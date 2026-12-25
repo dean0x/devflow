@@ -7,9 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Optional session archive** ([#927](https://github.com/dean0x/devflow/issues/927)). It is off by default.
+  `devflow archive --enable` keeps a private copy of your Claude Code sessions on this computer and learns from it.
+  On supported systems, `devflow init` asks if you want the archive.
+  A yes sets up the current project. Other Git projects set themselves up at their next session start. `devflow archive --enable --project` turns on one project only.
+  Ten commands search the lessons, and also the old decisions and pitfalls, for notes that fit the task.
+  The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or its older folder. The README names both.
+  `devflow archive --disable` and uninstall keep each store and print its path.
+  Deletion of a clone deletes its store.
+  The archive needs macOS or Linux and Node.js 22.22 or later. It does not support Windows or folders without Git.
+  With only an API key, it writes no lessons.
+  Claude Code's own memory stays as you set it.
+
 ### Breaking changes
 
 - **Version 4 upgrade.** before: Working Memory (`devflow memory`, `--memory`, `--no-memory`), Ambient Mode (`devflow ambient`, `--ambient`, `--no-ambient`) and the Refactor agent were available. After: Finish open Devflow commands and run `devflow init` without `--plugin` or `--hud-only`. Init removes the retired install files and keeps your project data and hooks. Start workflows with their slash commands. Remove the retired commands and flags from your scripts. Your old data stays in `.devflow/memory/`; copy or back it up if you still need it.
+
+- **Session archive for version 4.**
+  To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and its older folder, if you have them.
+  To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
+
+---
+
+## [3.32.1] - 2026-12-25
+
+### Fixed
+
+- **The status line no longer goes blank in long sessions** ([#650](https://github.com/dean0x/devflow/issues/650)). Each draw reads only the new part of the session file, so the size of the file does not matter. In a long session, the skill count and the todo progress can appear only after some draws.
+- **One slow part no longer blanks the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). The line shows the parts that are ready and names the others, for example `not ready: git`.
+- **The status line shows no false Git values** ([#650](https://github.com/dean0x/devflow/issues/650)). When Git does not answer in time, the branch shows `?`, not a clean tree. Unknown counts do not show as zero.
+- **The update check does not slow the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). It runs in the background once a day, or once an hour after a failure.
+- **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
+- **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
+- **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
+- **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
+- **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
+- **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
 
 ### Changed
 
@@ -19,14 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/devflow:code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
 - **Agent fallbacks can read the model list of the next proxy version.** An agent on `opus`, `sonnet`, `haiku` or `fable` still starts with the newest model of that family. Its fallback models do not change.
 
-### Fixed
+### Upgrade notes
 
-- **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
-- **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
-- **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
-- **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
-- **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
-- **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
+1. Update Devflow, then run `devflow init`. Init installs the corrected status line, commands, agents and scripts.
+2. Start a new Claude Code session. An open session can still use the old commands and agents.
+
+No command, option or setting is removed.
 
 ---
 
@@ -2904,7 +2937,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.1...HEAD
+[3.32.1]: https://github.com/dean0x/devflow/compare/v3.32.0...v3.32.1
 [3.32.0]: https://github.com/dean0x/devflow/compare/v3.31.2...v3.32.0
 [3.31.2]: https://github.com/dean0x/devflow/compare/v3.31.1...v3.31.2
 [3.31.1]: https://github.com/dean0x/devflow/compare/v3.31.0...v3.31.1

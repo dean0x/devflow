@@ -1,6 +1,6 @@
 # install-snapshot golden — config: all-off (#388 AC-2, AC-3, AC-4)
 # Records TODAY's behaviour, bugs included: a later PR that changes a section says why in its fixture-only test(snapshot): commit.
-# argv: devflow init --no-hud --no-knowledge --no-curation --no-rules --no-proxy --no-behavior --no-compliance --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
+# argv: devflow init --no-hud --no-knowledge --no-curation --no-rules --no-proxy --no-behavior --no-compliance --no-archive --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
 # Regenerate: npm run test:golden:update -- install-snapshot  (fixture-only test(snapshot): commit)
 # Normalised: sandbox paths (logical + realpath), ISO timestamps, the package version. Walk lines: d dir/, x executable, - file, l link.
 
@@ -289,6 +289,8 @@ d .devflow/
 - .devflow/manifest.json
 - .devflow/migrations.json
 d .devflow/scripts/
+x .devflow/scripts/archive-start.cjs
+x .devflow/scripts/archive.mjs
 x .devflow/scripts/ci-wait.cjs
 x .devflow/scripts/claude-md-audit.cjs
 d .devflow/scripts/core/
@@ -381,6 +383,7 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/cost-history.js
 - .devflow/scripts/hud/git.js
 - .devflow/scripts/hud/index.js
+- .devflow/scripts/hud/part-limit.js
 - .devflow/scripts/hud/render.js
 - .devflow/scripts/hud/stdin.js
 - .devflow/scripts/hud/token-format.js
@@ -388,6 +391,9 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/transcript.js
 x .devflow/scripts/knowledge-okf.cjs
 d .devflow/scripts/lib/
+x .devflow/scripts/lib/archive-consent.cjs
+x .devflow/scripts/lib/archive-runtime.cjs
+x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json

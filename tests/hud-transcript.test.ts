@@ -1,140 +1,229 @@
 // tests/hud-transcript.test.ts
-// Coverage of parseTranscript — the JSONL parser that feeds the HUD.
-// Validates Skill tool_use extraction + dedup, per-turn boundary clearing,
-// tool completion transitions, todo progress, and skill persistence.
+// The transcript reader of the HUD (D-HUD-TRANSCRIPT-INCREMENTAL). Its totals: skills and
+// todo progress. Its cost: a draw reads only the new end of the file and never more than one
+// window, proved by the bytes that it reads. Its positions: a cut line, a line longer than
+// the window, an empty file, a shorter file and another file at the same path.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parseTranscript } from '../src/hud/transcript.js';
+import { execFileSync } from 'node:child_process';
+import { TRANSCRIPT_WINDOW_BYTES, readTranscript, scanTranscript, type TranscriptScan } from '../src/hud/transcript.js';
 
-/** Build a JSONL line for an assistant turn with the given content blocks. */
-function assistantLine(blocks: Record<string, unknown>[]): string {
-  return JSON.stringify({ type: 'assistant', message: { content: blocks } });
+const NO_TODOS = { completed: 0, total: 0 };
+
+function toolLine(name: string, input: Record<string, unknown>): string {
+  return JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, id: 'id', input }] } }) + '\n';
 }
 
-/** Build a Skill tool_use block. */
-function skillBlock(skill: string, id: string): Record<string, unknown> {
-  return { type: 'tool_use', name: 'Skill', id, input: { skill } };
+const skillLine = (skill: string): string => toolLine('Skill', { skill });
+const todoLine = (...statuses: string[]): string => toolLine('TodoWrite', { todos: statuses.map((status) => ({ status })) });
+const userLine = (text: string): string => JSON.stringify({ type: 'user', message: { content: text } }) + '\n';
+
+let tmpDir: string;
+let file: string;
+let devflowDir: string;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hud-transcript-'));
+  file = path.join(tmpDir, 'transcript.jsonl');
+  devflowDir = path.join(tmpDir, '.devflow');
+});
+
+afterEach(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+const read = (windowBytes?: number) => readTranscript(file, devflowDir, { windowBytes });
+const savedScans = (): string[] => fs.readdirSync(path.join(devflowDir, 'cache', 'transcripts'));
+
+function savedOffset(): number {
+  const [name] = savedScans();
+  return JSON.parse(fs.readFileSync(path.join(devflowDir, 'cache', 'transcripts', name), 'utf8')).data.offset;
 }
 
-/** Build a Bash tool_use block. */
-function bashBlock(command: string, id: string): Record<string, unknown> {
-  return { type: 'tool_use', name: 'Bash', id, input: { command, description: command } };
+/** Scan to the end of the file. Fails when that takes more than `maxSteps` windows. */
+async function scanAll(windowBytes: number, maxSteps: number): Promise<{ scan: TranscriptScan; steps: number[] }> {
+  let scan: TranscriptScan | null = null;
+  const steps: number[] = [];
+  while (steps.length < maxSteps) {
+    const step = await scanTranscript(file, scan, windowBytes);
+    if (step === null) throw new Error('not a file');
+    steps.push(step.bytesRead);
+    scan = step.scan;
+    if (step.caughtUp) return { scan, steps };
+  }
+  throw new Error('the scan did not reach the end');
 }
 
-/** Real user turn line (clears tools/agents per-turn). */
-const USER_LINE = JSON.stringify({ type: 'user', message: { content: [] } });
-
-describe('parseTranscript', () => {
-  let tmpDir: string;
-  let transcriptPath: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hud-transcript-'));
-    transcriptPath = path.join(tmpDir, 'transcript.jsonl');
+describe('the totals', () => {
+  it('counts each skill once and keeps the last todo list', async () => {
+    fs.writeFileSync(file, [
+      skillLine('devflow:testing'), todoLine('pending'), userLine('next'), skillLine('devflow:git'),
+      skillLine('devflow:testing'), todoLine('completed', 'pending', 'completed'),
+    ].join(''));
+    expect(await read()).toEqual({ skills: ['devflow:testing', 'devflow:git'], todos: { completed: 2, total: 3 } });
   });
 
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+  it('counts only tool calls of the assistant, and skips malformed lines', async () => {
+    fs.writeFileSync(file, [
+      userLine('say "Skill" and "TodoWrite"'),
+      '{"type":"user","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"x"}}]}}\n',
+      '{"name":"Skill", broken\n', 'null "Skill"\n', '\n',
+      '{"type":"assistant","message":{"content":[null,{"type":"tool_use","name":"Skill"},{"type":"text","text":"Skill"}]}}\n',
+      skillLine('devflow:git'),
+    ].join(''));
+    expect(await read()).toEqual({ skills: ['devflow:git'], todos: NO_TODOS });
   });
 
-  it('extracts and deduplicates Skill tool_use entries', async () => {
-    // devflow:testing appears twice, devflow:git once — expect 2 unique skills
-    const lines = [
-      assistantLine([skillBlock('devflow:testing', 'skill-1')]),
-      assistantLine([skillBlock('devflow:testing', 'skill-2')]),
-      assistantLine([skillBlock('devflow:git', 'skill-3')]),
-    ];
-    fs.writeFileSync(transcriptPath, lines.join('\n') + '\n');
+  it('is null when there is no transcript, and zero for an empty one', async () => {
+    expect(await read()).toBeNull();
+    fs.writeFileSync(file, '');
+    expect(await read()).toEqual({ skills: [], todos: NO_TODOS });
+  });
+});
 
-    const result = await parseTranscript(transcriptPath);
-    expect(result).not.toBeNull();
-    expect(result!.skills).toHaveLength(2);
-    expect(result!.skills).toContain('devflow:testing');
-    expect(result!.skills).toContain('devflow:git');
+it('does not wait for a path that is not a file', async () => {
+  execFileSync('mkfifo', [file]);
+  expect(await read()).toBeNull();
+});
+
+describe('the cost of a draw', () => {
+  it('reads only what was added since the last draw', async () => {
+    fs.writeFileSync(file, userLine('x'.repeat(200_000)) + skillLine('devflow:git'));
+    const first = await scanTranscript(file, null);
+    expect(first).toMatchObject({ caughtUp: true, bytesRead: fs.statSync(file).size });
+
+    const added = skillLine('devflow:testing');
+    fs.appendFileSync(file, added);
+    const second = await scanTranscript(file, first!.scan);
+    // One byte more: the line end before the new text.
+    expect(second).toMatchObject({ caughtUp: true, bytesRead: added.length + 1 });
+    expect(second!.scan.totals.skills).toEqual(['devflow:git', 'devflow:testing']);
   });
 
-  it('skills persist across user turn boundaries while tools and agents clear', async () => {
-    // Pre-user: a Bash tool + a Skill + an Agent spawn
-    // User boundary (clears tools/agents but NOT skills)
-    // Post-user: another Bash tool
-    const agentBlock: Record<string, unknown> = {
-      type: 'tool_use',
-      name: 'Agent',
-      id: 'agent-1',
-      input: { subagent_type: 'Review', description: 'review code' },
-    };
-    const lines = [
-      assistantLine([bashBlock('ls', 'tool-1'), skillBlock('devflow:testing', 'skill-1'), agentBlock]),
-      USER_LINE,
-      assistantLine([bashBlock('pwd', 'tool-2')]),
-    ];
-    fs.writeFileSync(transcriptPath, lines.join('\n') + '\n');
-
-    const result = await parseTranscript(transcriptPath);
-    expect(result).not.toBeNull();
-
-    // Skills accumulated before the user turn must persist after it
-    expect(result!.skills).toContain('devflow:testing');
-
-    // Only the post-user Bash tool should appear (user boundary clears tools)
-    expect(result!.tools).toHaveLength(1);
-    expect(result!.tools[0].name).toBe('Bash');
-    // The pre-user 'ls' was cleared; only 'pwd' (post-user) remains
-    expect(result!.tools[0].description).toContain('pwd');
-
-    // The Agent spawned before the user boundary must also be cleared
-    expect(result!.agents).toHaveLength(0);
+  it('reads at most one window of a long transcript, whatever its size', async () => {
+    for (let i = 0; i < 400; i++) fs.appendFileSync(file, userLine('y'.repeat(i % 97)) + skillLine(`s${i % 10}`));
+    const windowBytes = 4096;
+    const { scan, steps } = await scanAll(windowBytes, 100);
+    expect(steps.length).toBeGreaterThan(5);
+    expect(Math.max(...steps)).toBeLessThanOrEqual(windowBytes + 1);
+    expect(scan.totals.skills).toHaveLength(10);
   });
 
-  it('tool_result within assistant turn marks tool as completed', async () => {
-    // A tool_use followed by tool_result in the same assistant entry transitions
-    // the tool's status from running → completed.
-    const lines = [
-      assistantLine([
-        { type: 'tool_use', name: 'Bash', id: 'bash-1', input: { command: 'git status', description: 'git status' } },
-        { type: 'tool_result', tool_use_id: 'bash-1', content: 'on branch main' },
-      ]),
-    ];
-    fs.writeFileSync(transcriptPath, lines.join('\n') + '\n');
-
-    const result = await parseTranscript(transcriptPath);
-    expect(result).not.toBeNull();
-    expect(result!.tools).toHaveLength(1);
-    expect(result!.tools[0].name).toBe('Bash');
-    expect(result!.tools[0].status).toBe('completed');
+  it('reads at most 32 MiB in one draw of a file of 1 GiB', async () => {
+    // A file with a hole: it uses no disk space.
+    fs.writeFileSync(file, '');
+    fs.truncateSync(file, 1024 ** 3);
+    expect((await scanTranscript(file, null))?.bytesRead).toBe(TRANSCRIPT_WINDOW_BYTES);
+    expect(await read()).toBeNull();
+    expect(savedOffset()).toBe(32 * 1024 * 1024);
   });
 
-  it('TodoWrite tool_use updates todo progress counts', async () => {
-    // Three todos with 2 completed: expects completed=2, total=3.
-    const lines = [
-      assistantLine([
-        {
-          type: 'tool_use',
-          name: 'TodoWrite',
-          id: 'todo-1',
-          input: {
-            todos: [
-              { id: '1', content: 'First task', status: 'completed', priority: 'high' },
-              { id: '2', content: 'Second task', status: 'pending', priority: 'medium' },
-              { id: '3', content: 'Third task', status: 'completed', priority: 'low' },
-            ],
-          },
-        },
-      ]),
-    ];
-    fs.writeFileSync(transcriptPath, lines.join('\n') + '\n');
-
-    const result = await parseTranscript(transcriptPath);
-    expect(result).not.toBeNull();
-    expect(result!.todos.total).toBe(3);
-    expect(result!.todos.completed).toBe(2);
+  it('starts no other window when the disk is slow, and saves its position', async () => {
+    fs.writeFileSync(file, userLine('u'.repeat(80)).repeat(20));
+    const start = Date.now();
+    let looks = 0;
+    // Each look at the clock is one second after the last one.
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + 1000 * looks++);
+    try {
+      expect(await read(300)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(savedOffset()).toBeGreaterThan(0);
+    expect(savedOffset()).toBeLessThanOrEqual(300);
   });
 
-  it('returns null when transcript file does not exist', async () => {
-    const result = await parseTranscript(path.join(tmpDir, 'nonexistent.jsonl'));
-    expect(result).toBeNull();
+  it('saves its position between draws, and shows no total before the end', async () => {
+    fs.writeFileSync(file, skillLine('a') + userLine('z'.repeat(300)).repeat(8) + skillLine('b') + todoLine('completed'));
+    const draws = [];
+    for (let i = 0; i < 20 && draws.at(-1) == null; i++) draws.push(await read(400));
+    expect(draws.length).toBeGreaterThan(1);
+    expect(draws.slice(0, -1).every((draw) => draw === null)).toBe(true);
+    expect(draws.at(-1)).toEqual({ skills: ['a', 'b'], todos: { completed: 1, total: 1 } });
+  });
+});
+
+describe('the position in the file', () => {
+  it('gives the same totals for every window size, wherever a window cuts a line', async () => {
+    fs.writeFileSync(file, skillLine('é-one') + userLine('…') + todoLine('completed', 'pending') + skillLine('two'));
+    const longest = Math.max(...fs.readFileSync(file, 'utf8').split('\n').map((line) => Buffer.byteLength(line) + 1));
+    for (let windowBytes = longest; windowBytes < longest + 150; windowBytes++) {
+      const { scan } = await scanAll(windowBytes, 20);
+      expect(scan.totals).toEqual({ skills: ['é-one', 'two'], todos: { completed: 1, total: 2 } });
+    }
+  });
+
+  it('reads a line that is not complete yet on a later draw', async () => {
+    const line = skillLine('devflow:git');
+    fs.writeFileSync(file, skillLine('a') + line.slice(0, 40));
+    expect((await read())?.skills).toEqual(['a']);
+    fs.appendFileSync(file, line.slice(40));
+    expect((await read())?.skills).toEqual(['a', 'devflow:git']);
+  });
+
+  it('skips a line longer than the window and reads the lines after it', async () => {
+    fs.writeFileSync(file, skillLine('a') + userLine('w'.repeat(5000)) + skillLine('b'));
+    const { scan } = await scanAll(300, 40);
+    expect(scan.totals.skills).toEqual(['a', 'b']);
+  });
+
+  it('starts again when the file gets shorter', async () => {
+    fs.writeFileSync(file, skillLine('a') + skillLine('b'));
+    expect((await read())?.skills).toEqual(['a', 'b']);
+    fs.writeFileSync(file, skillLine('c'));
+    expect((await read())?.skills).toEqual(['c']);
+  });
+
+  it('starts again when another file has the same path', async () => {
+    fs.writeFileSync(file, skillLine('a'));
+    await read();
+    const other = path.join(tmpDir, 'other.jsonl');
+    fs.writeFileSync(other, skillLine('b') + skillLine('c'));
+    fs.renameSync(other, file);
+    expect((await read())?.skills).toEqual(['b', 'c']);
+  });
+
+  it('starts again when no line ends at the saved position', async () => {
+    fs.writeFileSync(file, skillLine('a'));
+    await read();
+    fs.writeFileSync(file, userLine('v'.repeat(500)) + skillLine('b'));
+    expect((await read())?.skills).toEqual(['b']);
+  });
+
+  it('starts again when the saved position is damaged', async () => {
+    fs.writeFileSync(file, skillLine('a'));
+    await read();
+    const [name] = savedScans();
+    const saved = path.join(devflowDir, 'cache', 'transcripts', name);
+    const envelope = JSON.parse(fs.readFileSync(saved, 'utf8'));
+    fs.writeFileSync(saved, JSON.stringify({ ...envelope, data: { ...envelope.data, totals: { skills: [1], todos: NO_TODOS } } }));
+    expect((await read())?.skills).toEqual(['a']);
+  });
+});
+
+describe('the saved positions', () => {
+  it('has one file for each session, and removes the ones that are more than seven days old', async () => {
+    fs.writeFileSync(file, skillLine('a'));
+    await read();
+    const old = path.join(devflowDir, 'cache', 'transcripts', savedScans()[0]);
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 3_600_000);
+    fs.utimesSync(old, eightDaysAgo, eightDaysAgo);
+
+    const second = path.join(tmpDir, 'second.jsonl');
+    fs.writeFileSync(second, skillLine('b'));
+    await readTranscript(second, devflowDir);
+    expect(savedScans()).toHaveLength(1);
+    expect(fs.existsSync(old)).toBe(false);
+  });
+
+  it('holds no text of the session and no path', async () => {
+    fs.writeFileSync(file, userLine('private words') + skillLine('a'));
+    await read();
+    const [name] = savedScans();
+    const saved = fs.readFileSync(path.join(devflowDir, 'cache', 'transcripts', name), 'utf8');
+    expect(name + saved).not.toMatch(/private words|transcript\.jsonl/);
   });
 });

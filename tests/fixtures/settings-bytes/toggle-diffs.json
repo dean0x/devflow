@@ -1540,5 +1540,53 @@
       "+   \"tui\": \"fullscreen\""
     ],
     "assets": {}
+  },
+  "devflow archive --status": {
+    "settings": [
+      "@@ line 2 @@",
+      "-   \"statusLine\": {",
+      "-     \"type\": \"command\",",
+      "-     \"command\": \"<HOME>/.devflow/scripts/hud.sh\"",
+      "-   },",
+      "@@ line 227 @@",
+      "-   \"tui\": \"fullscreen\",",
+      "@@ line 231 @@",
+      "-     \"ENABLE_PROMPT_CACHING_1H\": \"true\",",
+      "-     \"CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS\": \"40\"",
+      "+     \"ENABLE_PROMPT_CACHING_1H\": \"true\"",
+      "@@ line 236 @@",
+      "-   \"showClearContextOnPlanAccept\": true",
+      "+   \"showClearContextOnPlanAccept\": true,",
+      "+   \"statusLine\": {",
+      "+     \"type\": \"command\",",
+      "+     \"command\": \"<HOME>/.devflow/scripts/hud.sh\"",
+      "+   },",
+      "+   \"tui\": \"fullscreen\""
+    ],
+    "assets": {}
+  },
+  "devflow archive --disable": {
+    "settings": [
+      "@@ line 2 @@",
+      "-   \"statusLine\": {",
+      "-     \"type\": \"command\",",
+      "-     \"command\": \"<HOME>/.devflow/scripts/hud.sh\"",
+      "-   },",
+      "@@ line 227 @@",
+      "-   \"tui\": \"fullscreen\",",
+      "@@ line 231 @@",
+      "-     \"ENABLE_PROMPT_CACHING_1H\": \"true\",",
+      "-     \"CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS\": \"40\"",
+      "+     \"ENABLE_PROMPT_CACHING_1H\": \"true\"",
+      "@@ line 236 @@",
+      "-   \"showClearContextOnPlanAccept\": true",
+      "+   \"showClearContextOnPlanAccept\": true,",
+      "+   \"statusLine\": {",
+      "+     \"type\": \"command\",",
+      "+     \"command\": \"<HOME>/.devflow/scripts/hud.sh\"",
+      "+   },",
+      "+   \"tui\": \"fullscreen\""
+    ],
+    "assets": {}
   }
 }

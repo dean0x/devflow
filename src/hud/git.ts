@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process';
 import { isTrunkBranch } from '../core/git.js';
 import type { GitStatus } from './types.js';
 
-const GIT_TIMEOUT = 1000; // 1s per command
+/**
+ * The time that all git calls of one draw share, in ms. It is below the limit of one part
+ * (PART_LIMIT_MS), so a slow call costs only its own value and the other values still show.
+ */
+export const GIT_BUDGET_MS = 800;
 const GIT_MAXBUFFER = 16 * 1024 * 1024; // 16 MiB — covers >500k refs at ~30 B/ref
 
 /**
@@ -13,11 +17,26 @@ const GIT_MAXBUFFER = 16 * 1024 * 1024; // 16 MiB — covers >500k refs at ~30 B
  */
 type StdoutTrim = 'both' | 'trailing';
 
-function shellExec(cmd: string, args: string[], cwd: string, trim: StdoutTrim = 'both'): Promise<string> {
+/** How one git call ended. `failed` is an answer (no tag, no such ref); `timed-out` is none. */
+type GitAnswer =
+  | { readonly kind: 'ok'; readonly stdout: string }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'timed-out' };
+
+/** Where the calls of one draw run, and when their shared time ends. */
+interface GitScope {
+  readonly cwd: string;
+  /** Epoch milliseconds. */
+  readonly deadline: number;
+}
+
+function shellExec(cmd: string, args: readonly string[], scope: GitScope, trim: StdoutTrim = 'both'): Promise<GitAnswer> {
+  const timeout = scope.deadline - Date.now();
+  if (timeout <= 0) return Promise.resolve({ kind: 'timed-out' });
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, timeout: GIT_TIMEOUT, maxBuffer: GIT_MAXBUFFER }, (err, stdout) => {
-      if (err) return resolve('');
-      resolve(trim === 'trailing' ? stdout.trimEnd() : stdout.trim());
+    execFile(cmd, [...args], { cwd: scope.cwd, timeout, maxBuffer: GIT_MAXBUFFER }, (err, stdout) => {
+      if (!err) resolve({ kind: 'ok', stdout: trim === 'trailing' ? stdout.trimEnd() : stdout.trim() });
+      else resolve({ kind: err.killed === true ? 'timed-out' : 'failed' });
     });
   });
 }
@@ -39,8 +58,8 @@ const FSMONITOR_CONFIG_READ: readonly string[] = ['config', '--type=bool', '--ge
  * Every HUD git call except the index reads: the override first, so no call
  * that never needs fsmonitor can run a repository's hook.
  */
-function gitExec(args: string[], cwd: string): Promise<string> {
-  return shellExec('git', ['-c', 'core.fsmonitor=false', ...args], cwd);
+function gitExec(args: readonly string[], scope: GitScope): Promise<GitAnswer> {
+  return shellExec('git', ['-c', 'core.fsmonitor=false', ...args], scope);
 }
 
 /**
@@ -49,7 +68,7 @@ function gitExec(args: string[], cwd: string): Promise<string> {
  *
  * `true` is the built-in fsmonitor daemon — git's own code, not a command from
  * the repository — and it is what keeps `status` fast in huge repositories,
- * where the HUD's 1s timeout would otherwise expire and draw a clean tree. Only
+ * where the HUD's time for git would otherwise expire. Only
  * that exact answer drops the override. A hook path (which `--type=bool`
  * refuses), any other value, an unset key and a failed read all come back as
  * something else, and keep it: the carve-out fails closed.
@@ -65,46 +84,53 @@ export function fsmonitorOverride(fsmonitorConfig: string): readonly string[] {
  * `core.fsmonitor` read named the built-in daemon (`fsmonitorOverride`).
  */
 function gitIndexRead(
-  args: string[],
-  cwd: string,
+  args: readonly string[],
+  scope: GitScope,
   fsmonitorConfig: string,
   trim: StdoutTrim = 'both',
-): Promise<string> {
-  return shellExec('git', [...fsmonitorOverride(fsmonitorConfig), ...args], cwd, trim);
+): Promise<GitAnswer> {
+  return shellExec('git', [...fsmonitorOverride(fsmonitorConfig), ...args], scope, trim);
 }
 
-/**
- * Gather git status for the given working directory.
- * Returns null if not in a git repo or on error.
- */
-export async function gatherGitStatus(cwd: string): Promise<GitStatus | null> {
-  // Check if in a git repo
-  const topLevel = await gitExec(['rev-parse', '--show-toplevel'], cwd);
-  if (!topLevel) return null;
+type TreeState = Pick<GitStatus, 'dirty' | 'staged'>;
+type BranchDistance = Pick<GitStatus, 'ahead' | 'behind' | 'filesChanged' | 'additions' | 'deletions'>;
+type ReleaseState = Pick<GitStatus, 'lastTag' | 'commitsSinceTag'>;
 
-  // Branch name — 'HEAD' means detached HEAD state. core.fsmonitor is read once
-  // per refresh, never cached (the setting can change between prompts), and
-  // without the override, which would answer for it.
-  const [branch, fsmonitorConfig] = await Promise.all([
-    gitExec(['rev-parse', '--abbrev-ref', 'HEAD'], cwd),
-    shellExec('git', [...FSMONITOR_CONFIG_READ], cwd),
-  ]);
-  if (!branch) return null;
+/** One group of values, and whether a call for it got no answer in time. */
+interface Gathered<T> {
+  readonly value: T;
+  readonly timedOut: boolean;
+}
 
-  // Dirty check — porcelain v1: two-char XY status prefix per path.
+const UNKNOWN_TREE: TreeState = { dirty: null, staged: null };
+const UNKNOWN_DISTANCE: BranchDistance = { ahead: null, behind: null, filesChanged: null, additions: null, deletions: null };
+const UNKNOWN_STATUS: GitStatus = {
+  branch: null,
+  ...UNKNOWN_TREE,
+  ...UNKNOWN_DISTANCE,
+  lastTag: null,
+  commitsSinceTag: null,
+  worktreeCount: null,
+  timedOut: true,
+};
+/** Nothing to compare against: the line shows no counter. */
+const NO_DISTANCE: BranchDistance = { ahead: 0, behind: 0, filesChanged: 0, additions: 0, deletions: 0 };
+
+function anyTimedOut(...answers: readonly GitAnswer[]): boolean {
+  return answers.some((answer) => answer.kind === 'timed-out');
+}
+
+/** Dirty check — porcelain v1: two-char XY status prefix per path. */
+async function gatherTreeState(scope: GitScope, fsmonitorConfig: string): Promise<Gathered<TreeState>> {
   // --no-optional-locks is a git-level option and MUST precede the subcommand:
-  // `git status --no-optional-locks` is rejected as an unknown option, which makes
-  // shellExec return '' and silently reports every tree as clean. Keeping the flag
-  // (in the right position) stops the HUD from writing .git/index on every prompt.
-  const statusOutput = await gitIndexRead(
-    ['--no-optional-locks', 'status', '--porcelain'],
-    cwd,
-    fsmonitorConfig,
-    'trailing',
-  );
+  // `git status --no-optional-locks` is rejected as an unknown option. The flag
+  // stops the HUD from writing .git/index on every prompt.
+  const answer = await gitIndexRead(['--no-optional-locks', 'status', '--porcelain'], scope, fsmonitorConfig, 'trailing');
+  if (answer.kind !== 'ok') return { value: UNKNOWN_TREE, timedOut: anyTimedOut(answer) };
+
   let dirty = false;
   let staged = false;
-  for (const line of statusOutput.split('\n')) {
+  for (const line of answer.stdout.split('\n')) {
     if (line.length < 2) continue;
     const index = line[0];
     const worktree = line[1];
@@ -113,76 +139,99 @@ export async function gatherGitStatus(cwd: string): Promise<GitStatus | null> {
     // Worktree column: unstaged change (M/D), or untracked (??)
     if (worktree !== ' ' || index === '?') dirty = true;
   }
+  return { value: { dirty, staged }, timedOut: false };
+}
 
-  let ahead = 0;
-  let behind = 0;
-  let filesChanged = 0;
-  let additions = 0;
-  let deletions = 0;
+/** Ahead and behind counts, and the diff size, against the base branch. */
+async function gatherBranchDistance(
+  branch: string,
+  scope: GitScope,
+  fsmonitorConfig: string,
+): Promise<Gathered<BranchDistance>> {
+  // Detached HEAD ('HEAD') has no branch reference to compare against.
+  if (branch === 'HEAD') return { value: NO_DISTANCE, timedOut: false };
+  const base = await detectBaseBranch(branch, scope);
+  if (base.kind === 'unknown') return { value: UNKNOWN_DISTANCE, timedOut: base.timedOut };
+  if (base.ref === null) return { value: NO_DISTANCE, timedOut: false };
 
-  // Detached HEAD ('HEAD') has no branch reference to compare against — skip ahead/behind and diff.
-  if (branch !== 'HEAD') {
-    const baseRef = await detectBaseBranch(branch, cwd);
-    if (baseRef) {
-      // rev-list and merge-base are independent — run in parallel.
-      // Ahead/behind: three-dot range is merge-base-equivalent (commit count only, no working tree).
-      const [revList, mergeBase] = await Promise.all([
-        gitExec(['rev-list', '--left-right', '--count', `${baseRef}...HEAD`], cwd),
-        gitExec(['merge-base', baseRef, 'HEAD'], cwd),
-      ]);
-
-      const parts = revList.split(/\s+/);
-      if (parts.length === 2) {
-        behind = parseInt(parts[0], 10) || 0;
-        ahead = parseInt(parts[1], 10) || 0;
-      }
-
-      // Diff stats: resolve the explicit merge base so the diff covers only this branch's changes
-      // relative to the default branch. git diff --shortstat <mergeBase> compares the working tree
-      // against the merge base, intentionally including uncommitted working-tree changes in the figure.
-      // NOTE: diff includes the working tree; ahead/behind counts commits only. This asymmetry is
-      // deliberate — both reference the same merge base but differ in working-tree inclusion.
-      if (mergeBase) {
-        const diffStat = await gitIndexRead(['diff', '--shortstat', mergeBase], cwd, fsmonitorConfig);
-        const filesMatch = diffStat.match(/(\d+)\s+file/);
-        const addMatch = diffStat.match(/(\d+)\s+insertion/);
-        const delMatch = diffStat.match(/(\d+)\s+deletion/);
-        filesChanged = filesMatch ? parseInt(filesMatch[1], 10) : 0;
-        additions = addMatch ? parseInt(addMatch[1], 10) : 0;
-        deletions = delMatch ? parseInt(delMatch[1], 10) : 0;
-      }
-    }
-  }
-
-  // Tag and worktree info (parallel)
-  const [tagOutput, worktreeOutput] = await Promise.all([
-    gitExec(['describe', '--tags', '--abbrev=0'], cwd),
-    gitExec(['worktree', 'list'], cwd),
+  // rev-list and merge-base are independent — run in parallel.
+  // Ahead/behind: three-dot range is merge-base-equivalent (commit count only, no working tree).
+  const [revList, mergeBase] = await Promise.all([
+    gitExec(['rev-list', '--left-right', '--count', `${base.ref}...HEAD`], scope),
+    gitExec(['merge-base', base.ref, 'HEAD'], scope),
   ]);
+  const counts = revList.kind === 'ok' ? /^(\d+)\s+(\d+)$/.exec(revList.stdout) : null;
 
-  const lastTag = tagOutput || null;
-  let commitsSinceTag = 0;
-  if (lastTag) {
-    const countOutput = await gitExec(['rev-list', `${lastTag}..HEAD`, '--count'], cwd);
-    commitsSinceTag = parseInt(countOutput, 10) || 0;
-  }
-
-  const worktreeCount = worktreeOutput
-    ? worktreeOutput.split('\n').filter(l => l.trim().length > 0).length
-    : 1;
+  // Diff stats: resolve the explicit merge base so the diff covers only this branch's changes
+  // relative to the default branch. git diff --shortstat <mergeBase> compares the working tree
+  // against the merge base, intentionally including uncommitted working-tree changes in the figure.
+  // NOTE: diff includes the working tree; ahead/behind counts commits only. This asymmetry is
+  // deliberate — both reference the same merge base but differ in working-tree inclusion.
+  const diff: GitAnswer = mergeBase.kind === 'ok'
+    ? await gitIndexRead(['diff', '--shortstat', mergeBase.stdout], scope, fsmonitorConfig)
+    : mergeBase;
+  const diffCount = (pattern: RegExp): number | null =>
+    diff.kind === 'ok' ? Number(pattern.exec(diff.stdout)?.[1] ?? 0) : null;
 
   return {
-    branch,
-    dirty,
-    staged,
-    ahead,
-    behind,
-    filesChanged,
-    additions,
-    deletions,
-    lastTag,
-    commitsSinceTag,
-    worktreeCount,
+    value: {
+      behind: counts === null ? null : Number(counts[1]),
+      ahead: counts === null ? null : Number(counts[2]),
+      filesChanged: diffCount(/(\d+)\s+file/),
+      additions: diffCount(/(\d+)\s+insertion/),
+      deletions: diffCount(/(\d+)\s+deletion/),
+    },
+    timedOut: anyTimedOut(revList, diff),
+  };
+}
+
+async function gatherReleaseState(scope: GitScope): Promise<Gathered<ReleaseState>> {
+  const tag = await gitExec(['describe', '--tags', '--abbrev=0'], scope);
+  if (tag.kind !== 'ok') return { value: { lastTag: null, commitsSinceTag: null }, timedOut: anyTimedOut(tag) };
+  const count = await gitExec(['rev-list', `${tag.stdout}..HEAD`, '--count'], scope);
+  return {
+    value: { lastTag: tag.stdout, commitsSinceTag: count.kind === 'ok' ? Number(count.stdout) : null },
+    timedOut: anyTimedOut(count),
+  };
+}
+
+/**
+ * Gather git status for the given working directory. Null outside a git work tree. The
+ * groups run in parallel, so a slow `status` in a large repository leaves the others whole.
+ */
+export async function gatherGitStatus(cwd: string): Promise<GitStatus | null> {
+  const scope: GitScope = { cwd, deadline: Date.now() + GIT_BUDGET_MS };
+  const topLevel = await gitExec(['rev-parse', '--show-toplevel'], scope);
+  if (topLevel.kind === 'timed-out') return UNKNOWN_STATUS;
+  if (topLevel.kind === 'failed' || topLevel.stdout === '') return null;
+
+  // Branch name — 'HEAD' means detached HEAD state. core.fsmonitor is read once
+  // per refresh, never cached (the setting can change between prompts), and
+  // without the override, which would answer for it.
+  const [branch, fsmonitorAnswer] = await Promise.all([
+    gitExec(['rev-parse', '--abbrev-ref', 'HEAD'], scope),
+    shellExec('git', FSMONITOR_CONFIG_READ, scope),
+  ]);
+  if (branch.kind === 'timed-out') return UNKNOWN_STATUS;
+  if (branch.kind === 'failed' || branch.stdout === '') return null;
+  const fsmonitorConfig = fsmonitorAnswer.kind === 'ok' ? fsmonitorAnswer.stdout : '';
+
+  const [tree, distance, release, worktrees] = await Promise.all([
+    gatherTreeState(scope, fsmonitorConfig),
+    gatherBranchDistance(branch.stdout, scope, fsmonitorConfig),
+    gatherReleaseState(scope),
+    gitExec(['worktree', 'list'], scope),
+  ]);
+
+  return {
+    branch: branch.stdout,
+    ...tree.value,
+    ...distance.value,
+    ...release.value,
+    worktreeCount: worktrees.kind === 'ok'
+      ? worktrees.stdout.split('\n').filter(l => l.trim().length > 0).length
+      : null,
+    timedOut: tree.timedOut || distance.timedOut || release.timedOut || anyTimedOut(worktrees),
   };
 }
 
@@ -215,6 +264,10 @@ function resolveComparisonRef(
   return defaultRef;
 }
 
+type BaseBranch =
+  | { readonly kind: 'known'; readonly ref: string | null }
+  | { readonly kind: 'unknown'; readonly timedOut: boolean };
+
 /**
  * Detect the base (default) branch for this repository using exactly two git spawns.
  *
@@ -226,8 +279,11 @@ function resolveComparisonRef(
  *       as a ref in the fetched Set.
  *   (c) No remote configured — first of main, master, develop, trunk that exists
  *       locally (in the fetched Set). Never compare a branch against itself.
- *   (d) Nothing resolves — return null; caller renders the counter absent rather than
+ *   (d) Nothing resolves — the ref is null; caller renders the counter absent rather than
  *       wrong. Rendering nothing is strictly better than a confidently wrong number.
+ *
+ * When git does not say which refs exist, the base is `unknown`: a fallback chosen
+ * without that answer could name the wrong branch.
  *
  * Both spawns run in parallel:
  *   1. git symbolic-ref --short refs/remotes/origin/HEAD
@@ -245,27 +301,30 @@ function resolveComparisonRef(
  * so tag objects never appear in the Set — a name that happens to match a tag is not
  * mistaken for a branch.
  */
-async function detectBaseBranch(branch: string, cwd: string): Promise<string | null> {
+async function detectBaseBranch(branch: string, scope: GitScope): Promise<BaseBranch> {
   const [originHead, refsOutput] = await Promise.all([
-    gitExec(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd),
+    gitExec(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], scope),
     gitExec(
       ['for-each-ref', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/origin/'],
-      cwd,
+      scope,
     ),
   ]);
+  if (originHead.kind === 'timed-out' || refsOutput.kind !== 'ok') {
+    return { kind: 'unknown', timedOut: anyTimedOut(originHead, refsOutput) };
+  }
 
-  const refs = new Set(refsOutput ? refsOutput.split('\n').filter(Boolean) : []);
+  const refs = new Set(refsOutput.stdout.split('\n').filter(Boolean));
 
   // (a) Authoritative when present: set by git clone or git remote set-head.
   //     Absence is common — do not treat as exceptional, just fall through.
-  if (originHead && refs.has(originHead)) {
-    return resolveComparisonRef(branch, originHead, refs);
+  if (originHead.kind === 'ok' && refs.has(originHead.stdout)) {
+    return { kind: 'known', ref: resolveComparisonRef(branch, originHead.stdout, refs) };
   }
 
   // (b) Scan common remote branch names when origin/HEAD is absent.
   for (const candidate of ['origin/main', 'origin/master', 'origin/develop', 'origin/trunk']) {
     if (refs.has(candidate)) {
-      return resolveComparisonRef(branch, candidate, refs);
+      return { kind: 'known', ref: resolveComparisonRef(branch, candidate, refs) };
     }
   }
 
@@ -273,10 +332,10 @@ async function detectBaseBranch(branch: string, cwd: string): Promise<string | n
   for (const candidate of ['main', 'master', 'develop', 'trunk']) {
     if (candidate === branch) continue; // Never compare a branch against itself
     if (refs.has(candidate)) {
-      return candidate;
+      return { kind: 'known', ref: candidate };
     }
   }
 
   // (d) Cannot determine base — degrade gracefully; caller renders counter as absent.
-  return null;
+  return { kind: 'known', ref: null };
 }

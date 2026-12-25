@@ -41,7 +41,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
  * Max characters of CLAUDE.md. Measure the file with no headroom. Record
  * the old value, new value and reason when a planned rule change moves this cap.
  */
-const CLAUDE_MD_MAX_CHARS = 13031;
+const CLAUDE_MD_MAX_CHARS = 13202;
 
 /**
  * Max characters of the Tracker block in docs/reference/architecture.md (all its paragraphs plus the

@@ -1,6 +1,7 @@
 import { ok } from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
+import { loadArchiveConsent } from '../src/core/archive-consent.js'
 import type { Sandbox } from './install-snapshot-helpers.js'
 
 export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--curation'] as const
@@ -38,6 +39,7 @@ const SKILL_SHADOWS = '<HOME>/.devflow/skills/**'
 const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
 const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
 const REPO_CURATION = '<REPO>/.devflow/curation/**'
+const ARCHIVE_CONSENT = '<HOME>/.devflow/archive/consent.json'
 
 export const NONE: readonly string[] = []
 
@@ -255,6 +257,17 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['gates', '--status', '--set', 'full'], allow: NONE, mustWrite: false, label: 'status wins' },
   { args: ['gates', '--status'], allow: NONE, mustWrite: false },
   { args: ['gates'], allow: NONE, mustWrite: false, label: 'usage' },
+  { args: ['archive', '--status'], allow: NONE, mustWrite: false },
+  {
+    args: ['archive', '--disable'], allow: [ARCHIVE_CONSENT], mustWrite: true,
+    seed: (sb) => {
+      const loaded = loadArchiveConsent()
+      if (!loaded.ok) throw new Error('Could not load the archive consent writer.')
+      const dir = path.join(sb.home, '.devflow')
+      mkdirSync(dir, { recursive: true })
+      ok(loaded.value.machineYes(dir, '1.2.3').ok, 'the seed must turn the archive on')
+    },
+  },
 ]
 
 export const rowName = (row: FenceRow): string =>

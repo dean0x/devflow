@@ -153,14 +153,20 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     expect(runContextHook(input)).toBe('');
   });
 
-  it('outputs decisions TL;DR when curation is enabled and decisions.md exists', () => {
+  it('starts context with the decisions and pitfalls summaries when only the rendered ledger exists', () => {
     mkCurationDir(tmpDir);
-    const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
-    const output = runContextHook(sessionInput(tmpDir));
-    expect(output.length).toBeGreaterThan(0);
-    const additionalContext = parseHookOutput(output);
-    expect(additionalContext).toContain('PROJECT DECISIONS');
+    const ledgerDir = path.join(tmpDir, '.devflow', 'curation');
+    fs.writeFileSync(path.join(ledgerDir, 'decisions.md'), '<!-- TL;DR: 2 decisions -->\n# Decisions\n');
+    fs.writeFileSync(path.join(ledgerDir, 'pitfalls.md'), '<!-- TL;DR: 1 pitfall -->\n# Pitfalls\n');
+
+    const additionalContext = parseHookOutput(runContextHook(sessionInput(tmpDir)));
+
+    expect(additionalContext).toMatch(/^--- PROJECT DECISIONS \(TL;DR\) ---\n2 decisions\n1 pitfall/);
+  });
+
+  it('omits the decisions section when the ledger folder is empty', () => {
+    mkCurationDir(tmpDir);
+    expect(runContextHook(sessionInput(tmpDir))).not.toContain('PROJECT DECISIONS');
   });
 
   it('skips decisions TL;DR when curation is switched off machine-wide', () => {

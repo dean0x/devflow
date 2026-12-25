@@ -1101,7 +1101,16 @@ function ledgerRootOf(toplevel, deps) {
 function askCurationArea(exec, root) {
   const call = trackedAreas.trackedAreaCall(root, 'curation');
   if (!('argv' in call)) return call.answer;
-  const res = exec('git', [...call.argv], {
+  return trackedAreas.judgeTrackedAreas(runAreaCall(exec, call, [])).answer;
+}
+
+/**
+ * @param {ExecFn} exec
+ * @param {{cwd: string, argv: readonly string[], env: NodeJS.ProcessEnv}} call
+ * @param {readonly string[]} extraSpecs
+ */
+function runAreaCall(exec, call, extraSpecs) {
+  return exec('git', [...call.argv, ...extraSpecs], {
     cwd: call.cwd,
     env: call.env,
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -1110,7 +1119,32 @@ function askCurationArea(exec, root) {
     windowsHide: true,
     shell: false,
   });
-  return trackedAreas.judgeTrackedAreas(res).answer;
+}
+
+const PERSONAL_CONFIG_NAMES = new Set(DEVFLOW_SPELLINGS.flatMap(dir => CONFIG_SPELLINGS.map(file => dir + '/' + file)));
+
+/**
+ * Read only the ledger's personal curation refusal. Check its tracking and the
+ * curation area in the same index query. A caller reuses the area answer.
+ * @param {string} root An already resolved ledger root, distinct from the checkout.
+ * @param {ExecFn} [exec]
+ * @returns {{off: boolean, area: AreaAnswer | null}}
+ */
+function readLedgerCuration(root, exec = defaultExec) {
+  try {
+    if (!fs.lstatSync(path.join(root, '.devflow')).isDirectory()) return { off: false, area: null };
+  } catch (_) {
+    return { off: false, area: null };
+  }
+  const file = readConfigFile(path.join(root, '.devflow', 'config.json'), projectConfig.parsePersonalBytes);
+  if (foldSwitch({ kind: 'absent' }, file, undefined, 'curation').on) return { off: false, area: null };
+  const call = trackedAreas.trackedAreaCall(root, 'curation');
+  if (!('argv' in call)) return { off: false, area: call.answer };
+  const res = runAreaCall(exec, call, PERSONAL_TRACKING_PATHSPECS);
+  const names = (res.stdout ?? '').toString().split('\0').filter(Boolean);
+  const areaNames = names.filter(name => !PERSONAL_CONFIG_NAMES.has(name.replace(/[A-Z]/g, letter => letter.toLowerCase())));
+  const area = trackedAreas.judgeTrackedAreas({ ...res, stdout: areaNames.join('\0') }).answer;
+  return { off: res.status === 0 && !res.error && names.length === 0, area };
 }
 
 /**
@@ -1120,10 +1154,11 @@ function askCurationArea(exec, root) {
  * @param {Settings} settings
  * @param {ExecFn} exec
  * @param {string | null} root
+ * @param {AreaAnswer | null} [answer]
  * @returns {Settings}
  */
-function narrowByCurationArea(settings, exec, root) {
-  if (!settings.switches.curation.on || (root !== null && askCurationArea(exec, root) === 'untracked')) return settings;
+function narrowByCurationArea(settings, exec, root, answer = null) {
+  if (!settings.switches.curation.on || (root !== null && (answer ?? askCurationArea(exec, root)) === 'untracked')) return settings;
   const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') });
   return Object.freeze({ ...settings, switches: Object.freeze({ ...settings.switches, curation }) });
 }
@@ -1169,6 +1204,14 @@ function resolveSettings(opts, deps) {
     if (folded.switches.curation.on) {
       const ledger = ledgerRootOf(toplevel.root, { exec });
       curationRoot = ledger.kind === 'root' ? ledger.root : null;
+    }
+    if (curationRoot !== null && curationRoot !== toplevel.root) {
+      const ledgerConfig = readLedgerCuration(curationRoot, exec);
+      if (ledgerConfig.off) {
+        const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('personal') });
+        return Object.freeze({ ...folded, switches: Object.freeze({ ...folded.switches, curation }) });
+      }
+      return narrowByCurationArea(folded, exec, curationRoot, ledgerConfig.area);
     }
     return narrowByCurationArea(folded, exec, curationRoot);
   } catch (_) {
@@ -1421,6 +1464,7 @@ module.exports = Object.freeze({
   foldSettings,
   readRepoLayers,
   sessionKnowledgeOn,
+  readLedgerCuration,
   machineSwitchOn,
   defaultExec,
   gitToplevel,

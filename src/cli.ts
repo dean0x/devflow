@@ -24,6 +24,7 @@ import { tddCommand } from './cli/commands/tdd.js';
 import { createDesignCommand } from './cli/commands/design.js';
 import { trackerCommand } from './cli/commands/tracker.js';
 import { gatesCommand } from './cli/commands/gates.js';
+import { archiveCommand, runArchiveCommand } from './cli/commands/archive.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -65,6 +66,7 @@ program.addCommand(tddCommand);
 program.addCommand(createDesignCommand(packageRoot));
 program.addCommand(trackerCommand);
 program.addCommand(gatesCommand);
+program.addCommand(archiveCommand);
 
 // Handle no command (bare `devflow`) or unknown subcommand.
 // When Commander sees an unrecognised first argument it does not route to any
@@ -78,11 +80,10 @@ program.action(() => {
   program.help();
 });
 
-// Parse arguments — parseAsync so async command handlers propagate rejection
-// rather than surfacing as an unhandled rejection with a bare stack trace.
-await program.parseAsync();
-
-// Show help if no arguments
-if (!process.argv.slice(2).length) {
-  program.outputHelp();
+const cliArgs = process.argv.slice(2);
+const archiveHelp = cliArgs.length === 2 && (cliArgs[1] === '--help' || cliArgs[1] === '-h');
+if (cliArgs[0] === 'archive' && !archiveHelp) {
+  process.exitCode = await runArchiveCommand(cliArgs.slice(1));
+} else {
+  await program.parseAsync();
 }

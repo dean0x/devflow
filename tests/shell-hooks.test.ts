@@ -6801,3 +6801,67 @@ describe('session-start-context: the notice of a skipped move', { timeout: GIT_F
     expect(notice.match(/`[^`]*`/g) ?? []).toEqual(reason === 'tracked' ? ['`git ls-files .devflow`', '`git rm --cached <file>`'] : []);
   });
 });
+
+describe('session-start-context archive notice', { timeout: 60_000 }, () => {
+  it('starts the helper only on eligible events and shows only a single valid code', async () => {
+    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-archive-gate-')));
+    const home = path.join(temp, 'home');
+    const repo = path.join(temp, "project's checkout");
+    const devflow = path.join(home, '.devflow');
+    const scripts = path.join(devflow, 'scripts');
+    const hook = path.join(scripts, 'hooks', 'session-start-context');
+    const result = path.join(home, 'archive-args.json');
+    const consent = path.join(devflow, 'archive', 'consent.json');
+    const code = path.join(repo, '.git', 'devflow-archive-code');
+    const line = 'Devflow archive: not ready in this project (IO_ERROR). Run: devflow archive --status';
+    const start = (source: string, extra: Record<string, string> = {}) => {
+      const run = runHook(hook, { cwd: repo, source }, home, extra);
+      expect(run.exitCode, run.stderr).toBe(0);
+      return run.stdout;
+    };
+    try {
+      fs.mkdirSync(repo);
+      initEmptyRepo(repo);
+      fs.cpSync(path.dirname(HOOKS_DIR), scripts, { recursive: true });
+      fs.mkdirSync(path.dirname(consent), { mode: 0o700 });
+      fs.writeFileSync(path.join(scripts, 'archive-start.cjs'), [
+        'const fs = require("node:fs");',
+        'const file = require("node:path").join(process.env.HOME, "archive-args.json");',
+        'fs.writeFileSync(file + "." + process.pid, JSON.stringify(process.argv.slice(2)));',
+        'fs.renameSync(file + "." + process.pid, file);',
+      ].join('\n'));
+      fs.writeFileSync(code, 'IO_ERROR\n');
+      expect(start('startup')).not.toContain(line);
+      expect(fs.existsSync(result)).toBe(false);
+      fs.writeFileSync(consent, '{}', { mode: 0o600 });
+      for (const source of ['compact', 'unknown']) expect(start(source)).not.toContain(line);
+      for (const mark of ['DEVFLOW_BG_UPDATER', 'ARCHIVE_INTERNAL']) {
+        expect(start('resume', { [mark]: '1' })).not.toContain(line);
+      }
+      expect(fs.existsSync(result)).toBe(false);
+      const features = path.join(repo, '.devflow', 'features');
+      fs.mkdirSync(features, { recursive: true });
+      fs.writeFileSync(path.join(features, 'index.md'), '# Feature index\n');
+      const output = start('resume');
+      expect(JSON.parse(output)).toMatchObject({
+        systemMessage: expect.stringContaining(line),
+        hookSpecificOutput: { additionalContext: expect.stringContaining('Feature knowledge (direct delegations only)') },
+      });
+      expect(output.split(line)).toHaveLength(2);
+      await vi.waitFor(() => {
+        expect(JSON.parse(fs.readFileSync(result, 'utf8'))).toEqual([devflow, repo, path.join(repo, '.git')]);
+      }, { timeout: 15_000 });
+      for (const invalid of ['IO_ERROR\nSECOND\n', 'ÉRROR\n', 'X'.repeat(41), 'IO_ERROR\0EXTRA']) {
+        fs.writeFileSync(code, invalid);
+        expect(start('startup')).not.toContain('Devflow archive: not ready');
+      }
+      fs.unlinkSync(code);
+      const linked = path.join(temp, 'linked-code');
+      fs.writeFileSync(linked, 'IO_ERROR\n');
+      fs.symlinkSync(linked, code);
+      expect(start('clear')).not.toContain(line);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+});

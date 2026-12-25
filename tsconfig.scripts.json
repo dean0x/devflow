@@ -11,6 +11,7 @@
   },
   "include": [
     "scripts/**/*.ts",
+    "tests/archive/*.test.ts",
     "tests/build-mds.test.ts",
     "tests/build-mds-compile-time.test.ts",
     "tests/token-audit.test.ts",

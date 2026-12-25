@@ -43,6 +43,8 @@ devflow/
 │   │   └── ...                       # feature-config.ts, curate-tuning-config.ts, …
 │   ├── hud/                          # HUD module (TypeScript source)
 │   │   ├── index.ts                  # Entry point: stdin → gather → render → stdout
+│   │   ├── part-limit.ts             # The time limit of each part of the line
+│   │   ├── transcript.ts             # Incremental transcript reader: skills and todo progress
 │   │   ├── render.ts                 # Smart multi-line layout assembly
 │   │   ├── config.ts                 # HUD_COMPONENTS, loadConfig, saveConfig
 │   │   └── components/               # 18 component renderers
@@ -97,6 +99,8 @@ devflow/
 │       │   ├── git/_ops_steps.mds      # Partial: the steps the tracker operations run under every provider (no output-dir:, never compiled directly)
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
 │       └── scripts/                  # Installed to ~/.devflow/scripts/ with the compiled HUD files
+│           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
+│           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
@@ -111,6 +115,9 @@ devflow/
 │           ├── ci-wait.cjs           # Bounded CI wait for one pushed head: reads gh only, prints one status line, plus a NEXT line with --waits and --fixes; /implement and /resolve call it inline
 │           ├── resolve-base.cjs      # Base resolver for branch diffs: at most one bounded fetch of the base per run (none with no origin or a cross-repository PR), one status line (`BASE_REF=<hex|none> …`); /implement calls it inline in `local` mode, where a local base ahead of origin stays the base (keep-local policy), and in `pr` mode on re-validation when `gh` returned a PR; the Git agent's PR operations call it in `pr` mode, where origin's tip wins when it resolves; a fetch killed at its bound can leave a `refs/remotes/origin/<name>.lock` file, which later runs read as fetch-failed until the file is deleted
 │           ├── knowledge-okf.cjs    # Checks the .devflow/features/ bundle before a write. It removes a stale migration lock only on proof that its owner ended. Migration uses a journal for recovery and commits only its exact path list.
+│           ├── lib/archive-consent.cjs # Reads and writes the private archive consent file
+│           ├── lib/archive-runtime.cjs # Checks the archive platform, Node version and installed entry
+│           ├── lib/archive-setup.cjs # Checks committed project settings and runs archive setup or cleanup
 │           ├── lib/knowledge-format.cjs # Shared format module. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. KB frontmatter is authoritative.
 │           ├── lib/project-config.cjs # The one parser of .devflow/project.json and .devflow/config.json (installed beside its two callers)
 │           └── hooks/                # Capture and session hooks
@@ -193,9 +200,14 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Skills | `~/.claude/skills/devflow:*/` | Namespaced (`devflow:` prefix); installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
+| Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
+| Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
+| Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; capture and session hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
+
+An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
 
 ## Asset Distribution
 
@@ -213,7 +225,7 @@ Assets live once in `src/assets/` and install to the user's `~/.claude/` — no 
 | Skill references (generated) | `src/assets/mds/**/*.mds` → `dist/skills/git/references/**` | `~/.claude/skills/devflow:git/references/**` | `npm run build:mds` |
 | Skill references (generated, compliance off) | The same modules → `dist/compliance-off/skills/git/references/**` | `~/.claude/skills/devflow:git/references/**`, in place of the row above, on a machine with compliance off | `npm run build:mds` |
 | GitHub posting recipes (static) | `src/assets/skills/git/references/github-posting.md` | `~/.claude/skills/devflow:git/references/github-posting.md` with compliance on; removed by exact name with compliance off | None — edit → init |
-| Scripts (root) | `src/assets/scripts/*.cjs`, `lib/`, `hud.sh` | `~/.devflow/scripts/` | None — edit → init |
+| Scripts (root) | `src/assets/scripts/*.cjs`, `lib/`, `archive.mjs`, `hud.sh` | `~/.devflow/scripts/` | None — edit → init |
 | Scripts (hooks) | `src/assets/scripts/hooks/` | `~/.devflow/scripts/hooks/` | None — edit → init |
 
 `templates/lint-pack/` is not an asset. It ships in the npm package, `devflow init` never installs it, and devflow never runs the template itself. A project copies the folder, owns the copy and wires it as a root `lint-pack` script or `Makefile` target, which Validate runs last at the `lean` gate level and at no other level. The script finds the faults a linter does not in the branch diff. A project clears an accepted match with an allow glob in `.lint-pack.conf`. The template README describes the wiring.
@@ -355,7 +367,11 @@ The `weekForecast` component is off by default. The HUD adds it only when the HU
 
 The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. The context part shows the tokens in the context against the window size, for example `210k / 1M`. The tokens are the sum of `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Without `current_usage` or the window size, it shows `used_percentage`. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
-Each Git command has a 1-second deadline. If the HUD reaches its 2-second deadline, it prints nothing.
+**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `curation`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
+
+**Transcript.** A draw reads only the text that the session added since the last draw, and at most 32 MiB. The HUD saves its position and its totals for each session in `~/.devflow/cache/transcripts/`. The files hold skill names and counts, but no session text. When the HUD sees a long session for the first time, it needs several draws to read it. Until then, it omits the skill count and the todo progress. When a new session starts, the HUD removes positions that are more than seven days old.
+
+**Update check.** No draw waits for npm. A process of its own asks npm for the newest version once a day, or once an hour after a failure. The badge uses the last known version.
 
 ## Namespace Ownership and Orphan Sweep
 
@@ -405,6 +421,8 @@ rm -rf ~/.devflow/scripts/
 ```
 
 This removal takes each of these folders whole, with any file in it that devflow did not ship. `~/.devflow/install-backups/` is user content: a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe.
+
+If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
 
 Skills are removed individually rather than by namespace directory, because `~/.claude/skills/` is shared with other tools. Two separate passes run to avoid deleting foreign dirs:
 - **Prefixed** (`devflow:name`): removed for every skill in the live registry ∪ `LEGACY_SKILL_NAMES`.

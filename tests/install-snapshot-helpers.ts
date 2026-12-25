@@ -76,7 +76,7 @@ export const INSTALL_CONFIGS: readonly InstallConfig[] = [
     name: 'all-off',
     initArgs: [
       '--no-hud', '--no-knowledge', '--no-curation',
-      '--no-rules', '--no-proxy', '--no-behavior', '--no-compliance', '--security', 'user',
+      '--no-rules', '--no-proxy', '--no-behavior', '--no-compliance', '--no-archive', '--security', 'user',
     ],
   },
 ]
@@ -678,6 +678,7 @@ export function hookMatrixHeader(): string[] {
     `install: devflow init ${config.initArgs.join(' ')}; each hook runs as sh -c <settings.json command>, JSON payload on stdin`,
     'Locations: root = repo/, subdir = repo/sub/, worktree = wt/ (git worktree add), non-git = nongit/. Paths are relative to the sandbox root.',
     'Each cell starts from the same post-install tree (restored after every cell). A = added, M = modified, D = removed; .git is not walked.',
+    'Session archive consent is absent. SessionStart does not start archive setup in this matrix.',
     'This records TODAY\'s behaviour, bugs included: a later PR that changes a cell says why in its fixture-only test(snapshot): commit.',
     'Regenerate: npm run test:golden:update -- install-snapshot',
   ]

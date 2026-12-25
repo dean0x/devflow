@@ -33,7 +33,7 @@ import * as path from 'path'
 
 import { RELEASE_TRACE_SCRIPT } from './seam.js'
 import { scopedEnv } from '../evidence-policy/scripted-shim.js'
-import { composeScripts } from '../../src/targets/claude-code/installer.js'
+import { installScripts } from '../../src/targets/claude-code/installer.js'
 
 // ---------------------------------------------------------------------------
 // The .cjs seam — transcribed from the module's JSDoc; open it before changing
@@ -1177,13 +1177,13 @@ describe('the git argv the script sends', SPAWN_BUDGET, () => {
 })
 
 // ---------------------------------------------------------------------------
-// Install path (composeScripts)
+// Install path (installScripts)
 // ---------------------------------------------------------------------------
 
 describe('install path pin', SPAWN_BUDGET, () => {
-  it('composeScripts puts release-trace.cjs at the top level, and the INSTALLED copy runs under {"type":"module"}', async () => {
+  it('installScripts puts release-trace.cjs at the top level, and the INSTALLED copy runs under {"type":"module"}', async () => {
     const target = path.join(fs.mkdtempSync(path.join(tmp, 'install-')), 'scripts')
-    await composeScripts(target)
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined })
     const installed = path.join(target, 'release-trace.cjs')
     expect(fs.existsSync(installed), 'release-trace.cjs must land at the top of the scripts dir').toBe(true)
     expect(fs.readFileSync(installed, 'utf8')).toBe(SOURCE)

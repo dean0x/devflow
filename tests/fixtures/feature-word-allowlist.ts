@@ -182,6 +182,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'release installed. Init deletes them on upgrade.',
   },
   {
+    path: 'src/cli/commands/archive.ts',
+    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
+    reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
+  },
+  {
     path: 'src/cli/commands/legacy-hooks.ts',
     pattern: /'(?:stop-update|session-end)-learning'/,
     reason:
@@ -240,6 +245,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason:
       'The repository file reader narrows under the current key and the pre-rename key, each ' +
       'classified on its own. The retired top-level keys are never read.',
+  },
+  {
+    path: 'src/assets/scripts/lib/archive-setup.cjs',
+    pattern: /^    const \{ curation, learning: legacyCuration \} = parsed\.features\.value;$/,
+    reason: 'The archive respects a committed refusal under either curation key.',
   },
   {
     path: 'src/assets/scripts/resolve-settings.cjs',

@@ -244,3 +244,11 @@ Each group can wait up to 60 minutes for replies. If the timer expires, the comm
 Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It drops text after the end line and can print a note or reject extra report structure. A copy with the title of another report gives `no copy`; a staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
 
 If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` The command prints the line in its reply for each missing report, also when it receives no reply or the call fails. The rerun uses the full `/devflow:` name and keeps the same arguments in the same order.
+
+## Notes from past sessions
+
+If the [session archive](cli-reference.md#session-archive) is on, ten commands search it before they start agents that use decisions: `/devflow:plan`, `/devflow:implement`, `/devflow:code-review`, `/devflow:resolve`, `/devflow:debug`, `/devflow:self-review`, `/devflow:explore`, `/devflow:research`, `/devflow:release` and `/devflow:bug-analysis`.
+
+The main session searches one time with 1 to 8 words from the task. If entries fit, it reads their full text. The search also finds the old decisions and pitfalls. Each agent gets only the entries that touch its work, marked as data and not as instructions. In `/devflow:explore` and `/devflow:release`, the notes stay in the main session, except that the Knowledge agent gets them when it writes feature knowledge.
+
+If the archive is off or no entry fits, the notes are `(none)` and the command continues.
