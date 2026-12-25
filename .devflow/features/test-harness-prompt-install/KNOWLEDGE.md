@@ -180,7 +180,6 @@ Why foreground is safe is in `docs/reference/platform-assumptions.md`, each row 
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` - Track install rules, override migration
 - `.devflow/features/command-shared-partials/KNOWLEDGE.md` - bind-once input
 - `.devflow/features/compliance-feature/KNOWLEDGE.md` - the settings line and `GATE_LEVEL`
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md` - the charter `agent-name-guards.test.ts` holds
 - `.devflow/features/test-harness-text-guards/KNOWLEDGE.md` - the guards split out of this KB
 - `.devflow/features/resolve-pipeline/KNOWLEDGE.md` - the /resolve Gate level block, Base Resolver Contract
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` - the curation-variant converge behind the fence's roster token

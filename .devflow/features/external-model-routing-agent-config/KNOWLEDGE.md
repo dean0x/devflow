@@ -273,6 +273,5 @@ A pure-reducer, pure-renderer, thin-shell split:
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — hub: proxy lifecycle, the update lock, the provider refresh that uses the locked reapply, `isProxyEnabled()` as the dormancy authority, init ordering (preflight before reapply), settings teardown
 - `src/assets/scripts/hooks/session-start-context` — the curate-model layer-2 check accepts a bare name or any admitted qualifier and ID (KB-AP-13)
 - `.devflow/features/external-model-routing-hook/KNOWLEDGE.md` — the relay spawn environment that discovery's `scrubChildEnv()` shares
-- `.devflow/features/curation-capture-system-memory-worker/KNOWLEDGE.md` — the memory worker's side of `agents.memory`: the version probe, the lean and legacy `claude -p` argv, the staged-file precondition, and the Curation directive's model precedence over the `devflow agents` Curate mapping
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — `resolveSeedFeatures` and uninstall artifact cleanup
 - `src/core/` and `src/cli/` — state I/O and pure logic in core, CLI orchestration in cli; `agent-state.ts` is a core leaf so the classifier keeps one responsibility

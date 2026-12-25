@@ -78,5 +78,4 @@ These guards hold the curation variants, the decisions seam, the feature-knowled
 - `.devflow/features/curation-capture-system/KNOWLEDGE.md` - owns the curation pipeline the variants and decisions seam sit beside
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md` - owns the KB shape and delivery the shape guards pin
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` - owns the curation-variant converge, language-stamp behaviour and `mergeManagedConfig`
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md` - owns the charter the `agent-name-guards.test.ts` checks hold
 - `src/assets/skills/agent-references/SKILL.md` - the Files table that lists the Validate reference and the by-path read rule; `tests/guards/agent-references.test.ts` holds the reference's size ceiling

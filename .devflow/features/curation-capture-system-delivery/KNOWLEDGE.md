@@ -136,7 +136,6 @@ The machine switches alone select prompt variants. `commandSourceDirs(switches, 
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md`: the Knowledge agent write-back, whose agent file also carries curation arms.
 - `.devflow/features/command-shared-partials/KNOWLEDGE.md`: the command hosts' settings block, decisions step and declared receivers.
 - `.devflow/features/resolve-pipeline/KNOWLEDGE.md`: `/resolve` and `/code-review`, consumers of `decisions_load()`.
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md`: the charter injection; the decisions pass rule lives in the session-start decisions block, recorded here.
 - `.devflow/features/installer-shadowing-curation-variants/KNOWLEDGE.md`: the generic install guard (`requireVariantFiles`, `requiredVariantFiles`) and the four-axis converge.
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: the installer side (the `curation` option of `installViaFileCopy`, `resolveSkillSource` in `src/targets/claude-code/installer.ts`); the converge is recorded here.
 - `.devflow/features/test-harness/KNOWLEDGE.md`: the install snapshots (the all-off one omits the apply-decisions skill).

@@ -83,7 +83,6 @@ Two small init-time side artifacts share this KB because both are written by ini
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub: install pipeline overview
 - `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — init's other behaviours (no repository writes at HOME, atomic settings)
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — the project-data step that keeps `DEVFLOW_TRACKED_PATHS` and the artifact entries for the audit stamp
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md` — the SessionStart hook (`session-start-context`) that reads and refreshes the audit stamp init writes; this KB covers only init's after-install call, the stamp's creation mode and the uninstall artifact entries
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md` — the Knowledge agent writes to `.devflow/features/`, tracked in git through this same carve-out
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the residue test that motivated the `.claudeignore` line, and the parity-table conventions
 - `.devflow/features/curation-capture-system/KNOWLEDGE.md` — link rules under `.devflow/`

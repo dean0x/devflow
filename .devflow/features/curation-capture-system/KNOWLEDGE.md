@@ -93,8 +93,6 @@ This area is large, so it is split into a hub (this file) and five focused KBs:
 | `.devflow/features/curation-capture-system-agent/KNOWLEDGE.md` | The Curate agent, the owned queue claim and heartbeat, the `session-start-context` directives (maintenance, tracker setup), the `devflow curation` CLI, the TS seam and HUD counts |
 | `.devflow/features/curation-capture-system-delivery/KNOWLEDGE.md` | How decisions reach agents (`DECISIONS_CONTEXT`, the defines, the pass rule), the curation-on and curation-off prompt variants and the converge |
 | `.devflow/features/curation-capture-system-links/KNOWLEDGE.md` | The rule that nothing writes, renames or reads through a symbolic link under a project's `.devflow/`, and the safe-create and mode rules |
-| `.devflow/features/curation-capture-system-memory-worker/KNOWLEDGE.md` | The memory worker, its model, effort and argv, the note cap and session pairing |
-| `.devflow/features/curation-capture-system-memory-backup-json/KNOWLEDGE.md` | The pre-compact backup and the jq-less JSON fallback |
 
 This hub holds what they share: the data files and the naming boundary, the machine feature switches, roots, the capture hooks and queues, hook ownership and logs, the bounds, and the table of D-series names with the KB that records each.
 
@@ -251,9 +249,8 @@ Every loop and read has a bound, each a named constant: in the store those its K
 
 ## Related
 
-- The five focused KBs of this area: the table in the Overview.
+- The focused KBs of this area: the table in the Overview.
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md`: the Knowledge agent write-back; its gate takes `KNOWLEDGE=` from the settings line that folds the same switch.
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md`: the charter hand-off, `session-start-orchestrator` and the `git-marker` basics (`df_has_git_marker`, `df_is_project_root`); the link helpers beside them are recorded in the links KB, and the decisions pass rule in the delivery KB.
 - `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection, the Setup agent's schema and the Git agent's reader side for the tracker-setup section.
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: managed config writes, queue drains at init, the install goldens that list the store, and the carve-out block and its TS twin.
 - `.devflow/features/test-harness/KNOWLEDGE.md`: guards on this area (`no-ledger-citations`, `no-fsmonitor-index-read`, `retired-wording`), the install snapshots and the write-set fence.
