@@ -1202,7 +1202,7 @@ export const agentsCommand = new Command('agents')
     // Interactive TUI
     //
     // D-MODEL-CHOICES: Read the catalog, listener and sign-in in parallel.
-    // Only the interactive picker does live discovery. Proxy off reads the cache only.
+    // With the proxy on, the picker always reads the live list. Proxy off reads the cache only.
     const installedRelay = proxyEnabled ? resolveProxyBin() : undefined;
     const pickerRead = Promise.all([
       installedRelay !== undefined
