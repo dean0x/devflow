@@ -66,6 +66,7 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
+import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
@@ -113,6 +114,7 @@ import {
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   type GateLevelDecision,
+  type StoredGateLevel,
 } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import {
@@ -1341,7 +1343,18 @@ export const initCommand = new Command('init')
     // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
     // reported as "unreadable". This is an init-side override; the seed itself still comes from
     // the manifest alone.
-    const { stored: storedGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
+    const { stored: rawGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
+    // D-UNINSTALL-COPY: with no manifest at all, the choices that the last full uninstall saved
+    // seed this run. They are choices only: nothing is installed, so `existingManifest` stays null
+    // for the upgrade, the partial plugin list and the install time. --reset ignores them.
+    const savedChoices = rawKind === 'absent' && !options.reset ? await readUninstallCopy(devflowDir) : null;
+    const priorChoices = existingManifest ?? savedChoices;
+    const storedGate: StoredGateLevel = savedChoices === null
+      ? rawGate
+      : { origin: 'manifest', value: savedChoices.features.gateLevel };
+    if (savedChoices !== null) {
+      p.log.info(`Using the choices that your last uninstall saved in ${getUninstallCopyDir(devflowDir)}. To start from the defaults, run \`devflow init --reset\`.`);
+    }
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -1366,7 +1379,7 @@ export const initCommand = new Command('init')
     // registry defaults — including viewMode 'default' (an externally-set /focus in settings.json
     // must not survive a factory reset).
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
-      !!options.reset, existingManifest, earlyProjectConfig, earlySettingsJson ?? '',
+      !!options.reset, priorChoices, earlyProjectConfig, earlySettingsJson ?? '',
     );
     const seed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
 
@@ -1553,7 +1566,9 @@ export const initCommand = new Command('init')
       // Re-init: skip the Recommended/Advanced mode prompt entirely and go straight to
       // advanced-style prompts pre-seeded from prior state. Enter-through keeps everything.
       // (seedManifest is null under --reset, so that path shows the mode prompt again.)
-      p.log.info('Existing installation detected — press Enter through prompts to keep current settings.');
+      p.log.info(savedChoices === null
+        ? 'Existing installation detected — press Enter through prompts to keep current settings.'
+        : 'Press Enter through the prompts to keep the saved choices.');
       useRecommended = false;
     } else {
       const modeChoice = await p.select({
@@ -1634,7 +1649,7 @@ export const initCommand = new Command('init')
     // makes; that is the only precedence site (--gate-level, then the wizard answer, then this
     // carried level), and `carried` says whether the level is still the carried one.
     const carriedGate = carriedGateLevel({
-      manifest: existingManifest,
+      manifest: priorChoices,
       reset: !!options.reset,
       stored: storedGate,
       seedLevel: seed.features.gateLevel,
@@ -2308,7 +2323,11 @@ export const initCommand = new Command('init')
       managedDenyDetected = detected.managed;
 
       const flagValue = options.security as SecurityMode | undefined;
-      const manifestMode = existingManifest?.features.security as SecurityMode | undefined;
+      // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
+      // list. Only a saved "none" counts, and only while no list is there.
+      const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
+        ? 'none' as const : undefined;
+      const manifestMode = existingManifest === null ? savedMode : existingManifest.features.security;
       const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
 
       if (resolution.warn) p.log.warn(resolution.warn);
@@ -2792,7 +2811,7 @@ export const initCommand = new Command('init')
       }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
-      const currentManifest = await readManifest(devflowDir, { heal: false });
+      const currentManifest = await readManifest(devflowDir, { heal: false }) ?? savedChoices;
       proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;

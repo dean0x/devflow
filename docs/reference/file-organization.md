@@ -438,6 +438,8 @@ The skills sweep matches entries starting with `devflow:` against `getAllSkillNa
 
 ### Full Uninstall (`devflow uninstall`)
 
+With no terminal, a full uninstall needs `--yes` (D-UNINSTALL-NEEDS-YES). Before the first change in the user scope, `saveUninstallCopy` copies `manifest.json` and the Claude settings file to `~/.devflow/uninstall-copy/` (D-UNINSTALL-COPY). `devflow init` seeds its choices from that manifest when `~/.devflow/manifest.json` does not exist. The folder is in neither list of uninstall.ts (`userContentPaths`, `installArtifactPaths`): it adds no question, and only a confirmed full wipe removes it.
+
 `removeAllDevFlow` removes the entire owned namespace directories and the scripts directory:
 
 ```

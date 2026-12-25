@@ -10,9 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A command stops when it gets a word that it does not take.** For example, `devflow uninstall hud` now prints an error and changes nothing. Before, devflow ignored the word `hud` and started the full uninstall.
+- **`devflow uninstall` with no terminal needs `--yes` to remove the whole install.** Without the flag it changes nothing and exits 1. Add `--yes` to your scripts. `--plugin`, `--dry-run` and an uninstall in a terminal work as before.
+- **You can come back to the same choices after an uninstall.** A full uninstall first copies the manifest and your Claude Code settings file to `~/.devflow/uninstall-copy/`. If `devflow init` finds no manifest, it uses the saved choices. To start from the defaults, use `devflow init --reset`.
 
 ### Fixed
 
+- **An empty `--plugin` list no longer starts a full uninstall.** `devflow uninstall --plugin ""` now prints an error and changes nothing.
 - **The status line stays fast with many saved cost files.** With 40,000 files, the slowest draw took 1.2 s. It now takes 0.1 s. Each draw moves up to 500 files into the cost archive. The weekly and monthly totals come back when 500 or fewer files are left.
 - **The Test agent runs its tests when the session gives a scratch folder.** Its rules allowed only `/tmp`, so it started no test.
 - **The Code agent does an approved removal.** It keeps each security and data-loss check, as before. If the approved plan or the task names a check for removal, it now removes that check and its tests, and lists it in the report. The Harden agent does not restore it.
