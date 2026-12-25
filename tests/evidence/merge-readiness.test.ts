@@ -84,6 +84,7 @@ interface CiWaitApi {
   classifyChecks(checks: ReadonlyArray<{ name: string; bucket: string; workflow?: string }>): { status: string; reason: string | null }
   isConflicting(mergeable: unknown): boolean
   mergeGate(status: string | null, mergeable: unknown, workflowsActive?: boolean | null): 'keep' | 'conflict' | 'await-merge-state' | 'probe' | 'workflow-active'
+  matchedStep(verdict: { status: string; reason: string | null } | null, mergeable: unknown, workflowsActive?: boolean | null): { state: string; status?: string }
 }
 const CW = createRequire(import.meta.url)(CI_WAIT_SCRIPT) as CiWaitApi
 
@@ -154,7 +155,7 @@ function processSteps(ref: string): Map<number, string> {
 
 type Clause =
   | { readonly kind: 'any'; readonly buckets: readonly string[]; readonly status: string }
-  | { readonly kind: 'every'; readonly allowed: readonly string[]; readonly required: string; readonly status: string }
+  | { readonly kind: 'every'; readonly allowed: readonly string[]; readonly required: string; readonly needsWorkflow: boolean; readonly mergeable: string | null; readonly status: string }
   | { readonly kind: 'else'; readonly status: string }
 
 const TICKED = /`([a-z]+)`/g
@@ -168,19 +169,25 @@ function parseClassifier(step5: string): Array<Clause | string> {
     const text = raw.trim()
     let m = /^(?:else )?any ((?:`[a-z]+`(?: or |, )?)+) → `([A-Z_]+)`$/.exec(text)
     if (m !== null) return { kind: 'any', buckets: ticked(m[1]), status: m[2] }
-    m = /^else every check ((?:`[a-z]+`(?: or |, )?)+) with at least one `([a-z]+)` → `([A-Z_]+)`$/.exec(text)
-    if (m !== null) return { kind: 'every', allowed: ticked(m[1]), required: m[2], status: m[3] }
+    m = /^else every check ((?:`[a-z]+`(?: or )?)+), at least one `([a-z]+)`( with a non-empty `workflow`)?(?:, and merge state `([A-Z]+)`)? → `([A-Z_]+)`$/.exec(text)
+    if (m !== null) return { kind: 'every', allowed: ticked(m[1]), required: m[2], needsWorkflow: m[3] !== undefined, mergeable: m[4] ?? null, status: m[5] }
     m = /^else → `([A-Z_]+)`$/.exec(text)
     if (m !== null) return { kind: 'else', status: m[1] }
     return `unparseable clause: ${text}`
   })
 }
 
-/** Run the clauses, first match wins; null when none matches. */
-function classify(clauses: readonly Clause[], buckets: readonly string[]): { status: string; kind: Clause['kind'] } | null {
+/** A check row: gh's bucket, and the Actions workflow name (empty for an external check). */
+interface MixedRow { readonly bucket: string; readonly workflow: string }
+
+/** Run the clauses, first match wins; null when none matches. A bare bucket is a GitHub Actions job. */
+function classify(clauses: readonly Clause[], checks: ReadonlyArray<string | MixedRow>, mergeable: unknown = 'MERGEABLE'): { status: string; kind: Clause['kind'] } | null {
+  const rows = checks.map(c => (typeof c === 'string' ? { bucket: c, workflow: 'CI' } : c))
+  const buckets = rows.map(r => r.bucket)
   for (const c of clauses) {
     if (c.kind === 'any' && buckets.some(b => c.buckets.includes(b))) return { status: c.status, kind: c.kind }
-    if (c.kind === 'every' && buckets.every(b => c.allowed.includes(b)) && buckets.includes(c.required)) return { status: c.status, kind: c.kind }
+    if (c.kind === 'every' && buckets.every(b => c.allowed.includes(b)) && rows.some(r => r.bucket === c.required && (!c.needsWorkflow || r.workflow !== ''))
+      && (c.mergeable === null || mergeable === c.mergeable)) return { status: c.status, kind: c.kind }
     if (c.kind === 'else') return { status: c.status, kind: c.kind }
   }
   return null
@@ -214,10 +221,10 @@ function collectCiClassifierDefects(ref: string, declared: readonly string[]): s
   const steps = processSteps(ref)
   const out: string[] = []
   const step3 = steps.get(3) ?? ''
-  const fields = /--json ([A-Za-z,]+)/.exec(step3)?.[1].split(',') ?? []
+  const fields = /gh pr checks \{number\} --json ([A-Za-z,]+)/.exec(step3)?.[1].split(',') ?? []
   if (fields.length === 0) out.push('step 3 requests no JSON fields')
   for (const f of fields) if (!GH_PR_CHECKS_FIELDS.includes(f)) out.push(`step 3 requests \`${f}\`, which gh pr checks --json does not have`)
-  if (!fields.includes('bucket')) out.push('step 3 does not request `bucket`')
+  for (const f of ['bucket', 'workflow']) if (!fields.includes(f)) out.push(`step 3 does not request \`${f}\``)
   if (/2>\/dev\/null/.test(step3)) out.push('step 3 discards stderr, so "no checks reported" cannot be told from a failure')
   if (!/\b8 \(checks pending\)/.test(step3)) out.push('step 3 does not accept exit 8 (checks pending) as a result')
   for (const [n, line] of steps) if (/conclusion/i.test(line)) out.push(`step ${n} names \`conclusion\``)
@@ -249,6 +256,17 @@ describe('#352: check-ci-status reads CI through fields gh has, and classifies t
   it('the Output enum is the six statuses, and the Process has its six steps', () => {
     expect(declaredStatuses('check-ci-status')).toEqual(['PASSING', 'FAILING', 'PENDING', 'NO_CI', 'NO_PR', 'INDETERMINATE'])
     expect([...processSteps(requirePrRef('check-ci-status')).keys()]).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it('returns no pull request only when the lookup confirms its absence', () => {
+    const rule = requirePrRef('check-ci-status').split('\n').find(line => line.startsWith('**Degradation (D4):**'))
+    expect(rule).toMatch(/repeat it once without `2>\/dev\/null`/)
+    expect(rule).toMatch(/only exit 1 with `no pull requests found for branch` for this branch gives `NO_PR`/)
+  })
+
+  it('returns an unknown CI status for other pull request lookup failures', () => {
+    const rule = requirePrRef('check-ci-status').split('\n').find(line => line.startsWith('**Degradation (D4):**'))
+    expect(rule).toMatch(/Any other lookup result or failed call gives `INDETERMINATE`/)
   })
 
   it('no defect: fields, stderr, exit 8, a total bucket classifier and the declared status set', () => {
@@ -300,7 +318,7 @@ describe('#352: check-ci-status reads CI through fields gh has, and classifies t
     const noCancel = live.replace('any `fail` or `cancel`', 'any `fail`')
     expect(noCancel, 'the seed must land').not.toBe(live)
     expect(collectCiClassifierDefects(noCancel, declared)).toContain('no arm names the documented bucket `cancel`')
-    const stray = live.replace('--json name,state,bucket', '--json name,state,bucket,conclusion')
+    const stray = live.replace('--json name,state,bucket,workflow', '--json name,state,bucket,workflow,conclusion')
     expect(stray, 'the seed must land').not.toBe(live)
     expect(collectCiClassifierDefects(stray, declared)).toContain('step 3 requests `conclusion`, which gh pr checks --json does not have')
   })
@@ -647,14 +665,8 @@ function collectClassifierDisagreements(prose: readonly Clause[], classifier: Bu
   return out
 }
 
-/** A check row as the workflow rule sees it: gh's bucket, and the Actions workflow name (empty for an external check). */
-interface MixedRow { readonly bucket: string; readonly workflow: string }
-type MixedClassifier = (rows: readonly MixedRow[]) => { status: string; reason: string | null }
-
-/** With every row a GitHub Actions job, the workflow rule has nothing to add: the script must equal the prose exactly. */
+/** Every row a GitHub Actions job. */
 const scriptClassifier: BucketClassifier = buckets => CW.classifyChecks(buckets.map((bucket, i) => ({ name: `check-${i}`, bucket, workflow: 'CI' }))).status
-
-const scriptMixed: MixedClassifier = rows => CW.classifyChecks(rows.map((row, i) => ({ name: `check-${i}`, bucket: row.bucket, workflow: row.workflow })))
 
 /** Every multiset of 1–3 rows over gh's buckets (plus one it does not document), each as an Actions job or an external check. */
 function mixedRowDomain(): MixedRow[][] {
@@ -662,26 +674,44 @@ function mixedRowDomain(): MixedRow[][] {
   return multisets(alphabet)
 }
 
-/**
- * Named collector: the row multisets on which a classifier is anything but step 5 over
- * `bucket` made stricter by the workflow rule. A defect is (i) a status that differs
- * from the executed prose, unless the prose says PASSING and the script says
- * INDETERMINATE for no-workflow-check, or a no-workflow-check anywhere else; and (ii) on
- * a prose PASSING, a script that passes when no passing row is an Actions job, or does
- * not pass when one is.
- */
-function collectStricterOnlyDefects(prose: readonly Clause[], classifier: MixedClassifier): string[] {
+/** What the text of steps 3 to 5 gives for one read: the check rows, the merge state and the answer on active workflow files. */
+type CiRule = (rows: readonly MixedRow[], mergeable: unknown, workflowsActive: WorkflowsAnswer) => string
+
+/** The step 3 and 4 clauses that the rule reads, as exact text. Without one of them the rule has no answer. */
+const CONFLICT_CLAUSE = '`CONFLICTING` → output status `INDETERMINATE`, stop.'
+const NO_CI_CLAUSE = 'output status `NO_CI` only if the merge state is `MERGEABLE` and the complete list (`total_count` rows) has no `active` row with a path under `.github/workflows/`; any other result or failure → output status `INDETERMINATE`'
+
+/** Steps 3 to 5 of check-ci-status, executed. */
+function proseRule(ref: string): CiRule {
+  const steps = processSteps(ref)
+  if (!(steps.get(3) ?? '').includes(CONFLICT_CLAUSE)) throw new Error('step 3 lacks the conflict clause')
+  if (!(steps.get(4) ?? '').includes(NO_CI_CLAUSE)) throw new Error('step 4 lacks the NO_CI clause')
+  const clauses = parseClassifier(steps.get(5) ?? '').filter((c): c is Clause => typeof c !== 'string')
+  return (rows, mergeable, workflowsActive) => {
+    if (mergeable === 'CONFLICTING') return 'INDETERMINATE'
+    if (rows.length === 0) return mergeable === 'MERGEABLE' && workflowsActive === false ? 'NO_CI' : 'INDETERMINATE'
+    return classify(clauses, rows, mergeable ?? null)?.status ?? 'none'
+  }
+}
+
+/** ci-wait.cjs on one read. A step that waits for more facts is no verdict, so one read alone gives INDETERMINATE. */
+const scriptRule: CiRule = (rows, mergeable, workflowsActive) => {
+  const verdict = rows.length === 0 ? null : CW.classifyChecks(rows.map((row, i) => ({ name: `check-${i}`, ...row })))
+  const step = CW.matchedStep(verdict, mergeable, workflowsActive)
+  return step.state === 'pending' ? 'PENDING' : step.status ?? 'INDETERMINATE'
+}
+
+/** Named collector: each case on which two rules differ, over every row set (the empty one too), merge state and workflow answer. */
+function collectRuleDisagreements(prose: CiRule, script: CiRule): string[] {
   const out: string[] = []
-  for (const rows of mixedRowDomain()) {
-    const label = rows.map(r => `${r.bucket}/${r.workflow === '' ? 'external' : 'actions'}`).join(', ')
-    const want = classify(prose, rows.map(r => r.bucket))?.status
-    const got = classifier(rows)
-    const stricter = want === 'PASSING' && got.status === 'INDETERMINATE' && got.reason === 'no-workflow-check'
-    if (got.status !== want && !stricter) out.push(`[${label}]: prose ${want}, script ${got.status} differs beyond the workflow rule`)
-    if (got.reason === 'no-workflow-check' && want !== 'PASSING') out.push(`[${label}]: script says no-workflow-check where the prose says ${want}`)
-    if (want === 'PASSING') {
-      const actionsPass = rows.some(r => r.bucket === 'pass' && r.workflow !== '')
-      if ((got.status === 'PASSING') !== actionsPass) out.push(`[${label}]: script ${got.status} when ${actionsPass ? 'an Actions row passed' : 'no Actions row passed'}`)
+  for (const rows of [[], ...mixedRowDomain()]) {
+    for (const mergeable of GATE_MERGEABLES) {
+      for (const answer of GATE_ANSWERS) {
+        const want = prose(rows, mergeable, answer)
+        const got = script(rows, mergeable, answer)
+        const label = rows.map(r => `${r.bucket}/${r.workflow === '' ? 'external' : 'actions'}`).join(', ')
+        if (want !== got) out.push(`[${label}] on ${String(mergeable)} with ${String(answer)}: text ${want}, script ${got}`)
+      }
     }
   }
   return out
@@ -705,21 +735,22 @@ describe('#421 AC-14: ci-wait\'s classifier agrees with check-ci-status step 5 o
     expect(collectClassifierDisagreements(prose(), skipPass)).toEqual(expect.arrayContaining(['[skipping]: prose INDETERMINATE, script PASSING']))
   })
 
-  it('over mixed Actions and external rows, the script is the prose or stricter only by no-workflow-check, and passes exactly when an Actions row passed', () => {
-    expect(prose().length, 'no clause parsed — the interpreter is blind').toBe(4)
+  it('#645: the text of steps 3 to 5 and ci-wait.cjs give the same status for each case', () => {
     expect(mixedRowDomain().length, 'the mixed-row domain is empty').toBeGreaterThanOrEqual(400)
-    expect(collectStricterOnlyDefects(prose(), scriptMixed)).toEqual([])
+    expect(collectRuleDisagreements(proseRule(requirePrRef('check-ci-status')), scriptRule)).toEqual([])
   })
 
-  it('known-bad probes: a classifier that ignores the workflow, passes over the prose, never passes or misplaces the reason is reported', () => {
-    const ignoresWorkflow: MixedClassifier = rows => scriptMixed(rows.map(r => ({ bucket: r.bucket, workflow: 'CI' })))
-    expect(collectStricterOnlyDefects(prose(), ignoresWorkflow).some(d => d.includes('no Actions row passed'))).toBe(true)
-    const lenient: MixedClassifier = rows => ({ status: rows.some(r => r.bucket === 'pending') ? 'PENDING' : rows.some(r => r.bucket === 'fail' || r.bucket === 'cancel') ? 'FAILING' : 'PASSING', reason: null })
-    expect(collectStricterOnlyDefects(prose(), lenient).some(d => d.includes('differs beyond the workflow rule'))).toBe(true)
-    const neverPasses: MixedClassifier = rows => { const r = scriptMixed(rows); return r.status === 'PASSING' ? { status: 'INDETERMINATE', reason: 'no-workflow-check' } : r }
-    expect(collectStricterOnlyDefects(prose(), neverPasses).some(d => d.includes('an Actions row passed'))).toBe(true)
-    const misplaced: MixedClassifier = rows => { const r = scriptMixed(rows); return r.status === 'INDETERMINATE' ? { status: 'INDETERMINATE', reason: 'no-workflow-check' } : r }
-    expect(collectStricterOnlyDefects(prose(), misplaced).some(d => d.includes('says no-workflow-check where the prose says'))).toBe(true)
+  it('#645 known-bad probes: a text that passes external checks alone, or an unknown merge state, is reported', () => {
+    const live = requirePrRef('check-ci-status')
+    const probe = (from: string): string[] => {
+      const old = live.replace(from, '')
+      expect(old, 'the seed must land').not.toBe(live)
+      return collectRuleDisagreements(proseRule(old), scriptRule)
+    }
+    expect(probe(' with a non-empty `workflow`')).toContain('[pass/external] on MERGEABLE with true: text PASSING, script INDETERMINATE')
+    expect(probe(', and merge state `MERGEABLE`')).toContain('[pass/actions] on UNKNOWN with true: text PASSING, script INDETERMINATE')
+    const emptyIsNoCi: CiRule = (rows, mergeable, answer) => (rows.length === 0 ? 'NO_CI' : scriptRule(rows, mergeable, answer))
+    expect(collectRuleDisagreements(emptyIsNoCi, scriptRule)).toContain('[] on MERGEABLE with true: text NO_CI, script INDETERMINATE')
   })
 })
 

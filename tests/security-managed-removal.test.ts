@@ -6,16 +6,25 @@
  * and left the managed file, which Claude Code applies at the HIGHEST precedence,
  * while the manifest recorded `none`. The managed path is injected (a parameter,
  * never an env var — see removeManagedSettings) so these tests never touch the
- * real system file. Non-TTY throughout: vitest runs without a terminal, so the
- * sudo branch is unreachable and a permission failure must surface as `failed`.
+ * real system file. The prompt double always declines admin access.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { promises as fs, existsSync } from 'fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs, existsSync, unlinkSync } from 'fs';
+import { confirm } from '@clack/prompts';
 import * as os from 'os';
 import * as path from 'path';
 import { removeManagedDenyList, describeManagedDenyRemoval } from '../src/cli/commands/security.js';
 import { loadTemplateDenyEntries, DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import { getPackageRoot } from '../src/core/paths.js';
+
+vi.mock('fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('fs')>();
+  return { ...fs, unlinkSync: vi.fn(fs.unlinkSync) };
+});
+vi.mock('@clack/prompts', async importOriginal => ({
+  ...await importOriginal<typeof import('@clack/prompts')>(),
+  confirm: vi.fn().mockResolvedValue(false),
+}));
 
 const ROOT = getPackageRoot();
 
@@ -91,6 +100,26 @@ describe('removeManagedDenyList', () => {
     const body = JSON.stringify({ permissions: { deny: ['Bash(unrelated *)'] } });
     await fs.writeFile(managedPath, body);
     expect((await removeManagedDenyList(ROOT, false, managedPath)).kind).toBe('no-devflow-entries');
+    expect(await fs.readFile(managedPath, 'utf-8')).toBe(body);
+  });
+
+  it.each([
+    { canAsk: false, prompts: 0 },
+    { canAsk: undefined, prompts: 1 },
+  ])('reports a permission failure in a terminal with $prompts prompts', async ({ canAsk, prompts }) => {
+    const body = JSON.stringify({ permissions: { deny: await templateDeny() } });
+    await fs.writeFile(managedPath, body);
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Object.create(process.stdin, { isTTY: { value: true } }));
+    vi.mocked(confirm).mockClear();
+    vi.mocked(unlinkSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+    });
+
+    const outcome = await removeManagedDenyList(ROOT, false, managedPath, canAsk);
+
+    expect(confirm).toHaveBeenCalledTimes(prompts);
+    expect(outcome).toEqual({ kind: 'failed', path: managedPath });
+    expect(describeManagedDenyRemoval(outcome).level).toBe('warn');
     expect(await fs.readFile(managedPath, 'utf-8')).toBe(body);
   });
 

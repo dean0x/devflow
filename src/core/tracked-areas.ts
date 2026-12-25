@@ -20,12 +20,12 @@
  * it answers as the leaf's own synchronous check does.
  */
 
-import { execFile, type ExecFileException } from 'child_process';
 import { existsSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { scriptsDir } from './assets.js';
 import { loadScript, type EvidencePolicyLoadError, type Result, type SurfaceKind } from './evidence-policy.js';
+import { runGit } from './git.js';
 
 /** The check module, relative to src/assets/scripts/ (and ~/.devflow/scripts/). */
 export const TRACKED_AREAS_SCRIPT_NAME = join('hooks', 'lib', 'tracked-areas.cjs');
@@ -72,6 +72,8 @@ export interface TrackedAreasModule {
   trackedAreaCall(root: unknown, area: unknown, baseEnv?: NodeJS.ProcessEnv): TrackedAreaCall;
   /** The answer, with its cause, of the result `spawnSync` (or a runner shaped like it) gave for the call. */
   judgeTrackedAreas(result: unknown): TrackedAreaInspection;
+  /** A copy of the environment for a Git call in the selected project. */
+  gitEnvWithoutRedirects(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 }
 
 /**
@@ -82,6 +84,7 @@ export const TRACKED_AREAS_SURFACE = Object.freeze({
   checkTrackedAreas: 'function',
   trackedAreaCall: 'function',
   judgeTrackedAreas: 'function',
+  gitEnvWithoutRedirects: 'function',
 } as const satisfies Record<keyof TrackedAreasModule, SurfaceKind>);
 
 export type TrackedAreasLoad = Result<TrackedAreasModule, EvidencePolicyLoadError>;
@@ -125,13 +128,6 @@ export const TRACKED_AREA_PROBE_TIMEOUT_MS = 5000;
  */
 export const TRACKED_AREA_PROBE_MAX_BUFFER = 4096;
 
-/**
- * How long past its timeout a probe waits for git to die before it stops waiting and
- * kills it: the timeout's own kill needs the process to end, and a process stuck in I/O
- * on a hung mount may not (the pattern of runGit in ledger-root.ts).
- */
-const KILL_GRACE_MS = 500;
-
 /** The cause a probe gives when it can not run the leaf's check at all: the leaf's `check-failed`. */
 const CHECK_FAILED_CAUSE = 'check-failed';
 
@@ -142,62 +138,6 @@ export interface ProbeTrackedAreaOptions {
   readonly timeoutMs?: number;
   /** The scripts directory to load the leaf from (default: the one of this copy of the code). */
   readonly dir?: string;
-}
-
-/** The result of one git run, in the shape the leaf's judge reads (spawnSync's). */
-interface SpawnShapedResult {
-  readonly error?: { readonly code: string };
-  readonly status: number | null;
-  readonly signal: string | null;
-  readonly stdout: string;
-}
-
-/**
- * Run the leaf's described call, bounded twice: Node kills git at `timeoutMs`, and the
- * run stops waiting KILL_GRACE_MS later even if git is still alive (and kills it then).
- * The result is spawnSync-shaped for the leaf's judge: a timeout is `ETIMEDOUT`, an output
- * overflow `ENOBUFS`, a spawn failure carries its own code, a signal its name and a normal
- * exit its status. Never rejects.
- */
-function runCall(call: TrackedAreaCommand, timeoutMs: number): Promise<SpawnShapedResult> {
-  return new Promise((resolve) => {
-    let settled = false;
-    let backstop: NodeJS.Timeout | undefined;
-    const settle = (result: SpawnShapedResult): void => {
-      if (settled) return;
-      settled = true;
-      if (backstop !== undefined) clearTimeout(backstop);
-      resolve(result);
-    };
-    const child = execFile(
-      'git',
-      [...call.argv],
-      { cwd: call.cwd, env: call.env, timeout: timeoutMs, maxBuffer: TRACKED_AREA_PROBE_MAX_BUFFER, encoding: 'utf-8', windowsHide: true },
-      (err, stdout) => {
-        if (!err) {
-          settle({ status: 0, signal: null, stdout });
-          return;
-        }
-        const failure: ExecFileException = err;
-        if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-          settle({ error: { code: 'ENOBUFS' }, status: null, signal: null, stdout });
-        } else if (failure.killed === true) {
-          settle({ error: { code: 'ETIMEDOUT' }, status: null, signal: failure.signal ?? null, stdout });
-        } else if (typeof failure.code === 'number') {
-          settle({ status: failure.code, signal: null, stdout });
-        } else if (typeof failure.code === 'string') {
-          settle({ error: { code: failure.code }, status: null, signal: null, stdout });
-        } else {
-          settle({ status: null, signal: failure.signal ?? null, stdout });
-        }
-      },
-    );
-    backstop = setTimeout(() => {
-      child.kill('SIGKILL');
-      settle({ error: { code: 'ETIMEDOUT' }, status: null, signal: 'SIGKILL', stdout: '' });
-    }, timeoutMs + KILL_GRACE_MS);
-    backstop.unref();
-  });
 }
 
 /**
@@ -223,7 +163,10 @@ export async function probeTrackedArea(
     if (!('argv' in call)) return call;
     const requested = options.timeoutMs;
     const timeoutMs = typeof requested === 'number' && Number.isFinite(requested) && requested > 0 ? requested : TRACKED_AREA_PROBE_TIMEOUT_MS;
-    return judgeTrackedAreas(await runCall(call, timeoutMs));
+    const result = await runGit(call.argv, {
+      cwd: call.cwd, env: call.env, timeout: timeoutMs, maxBuffer: TRACKED_AREA_PROBE_MAX_BUFFER,
+    });
+    return judgeTrackedAreas(result);
   } catch {
     return CHECK_FAILED;
   }

@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With only an API key, it writes no lessons.
   Claude Code's own memory stays as you set it.
 
+### Changed
+
+- **`devflow init --recommended` asks no question.** It uses the defaults and the language plugins that fit the files of your project. A second run keeps your saved plugins. A run with no terminal does the same. The last lines say what is installed and how to change it.
+
 ### Deprecated
 
 - **Version 4.0.0 removes working memory, curation and ambient mode.** They still work in version 3.
@@ -31,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The knowledge conversion no longer stops on a large file on a Mac.** Devflow calculates the Git ID of each file itself. Before, one Git command could stop on a file of more than about 64 KB, and Devflow skipped the conversion after 30 seconds.
 - **A knowledge conversion that waits too long for Git says what occurs next.** If a Git read does not answer in time, the conversion line says that the next write tries again.
+- **Init keeps a deny list where it is when it asks nothing.** A list in the managed settings gets no second copy in your user settings.
+- **Test reports incomplete QA when a required scenario is skipped and none fail or are blocked.** `/devflow:implement` shows that status instead of a pass.
+- **`/devflow:resolve` reports the push and the validation separately.** The Push line says when pushed commits did not pass validation, and when a push failed.
+- **`/devflow:implement` creates the first feature knowledge base when it finds durable knowledge.** ([#458](https://github.com/dean0x/devflow/issues/458))
+- **`/devflow:implement` reports when open criteria leave the branch not ready to merge.** The pull request shows the count, and a later run updates or removes it. ([#619](https://github.com/dean0x/devflow/issues/619))
+- **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)). A failed lookup no longer reads as "no pull request".
 
 ---
 

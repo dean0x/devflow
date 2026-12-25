@@ -73,7 +73,7 @@ export async function handleToggle(options: { enable?: boolean; disable?: boolea
 
   if (enabled) {
     p.log.success('Feature knowledge bases enabled in every project (a repository can opt out)');
-    p.log.info('Knowledge bases are created automatically when workflows detect documented area changes.');
+    p.log.info('/devflow:implement can create the first base from durable knowledge. Workflows update bases when they touch a documented area.');
   } else {
     p.log.success('Feature knowledge bases disabled in every project');
     p.log.info('Existing knowledge bases preserved. Write-back skipped while disabled.');

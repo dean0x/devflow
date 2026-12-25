@@ -884,7 +884,7 @@ describe('/implement to Evaluate input seam', () => {
   }
   const passedKeys = (fence: string): string[] => [...fence.matchAll(PASSED_KEY_RE)].map(m => m[1]).sort()
 
-  it('passes exactly the declared keys for each design state', () => {
+  it('passes RECHECK only on the re-check and all other inputs on the first spawn', () => {
     const evaluate = compiledBuilds('agents', 'evaluate')
     expect(evaluate.map(b => b.key)).toEqual(['on', 'design-off'])
     const commands = compiledBuilds('commands', 'implement')
@@ -893,11 +893,18 @@ describe('/implement to Evaluate input seam', () => {
       const off = key.endsWith('design-off')
       const agent = evaluate.find(build => build.key === (off ? 'design-off' : 'on'))
       const keys = declaredKeys(agent?.text ?? '')
+      expect(keys, label).toContain('RECHECK')
+      const initialKeys = keys.filter(name => name !== 'RECHECK')
       const fences = parseFences(text).filter(fence => isAgentBlock(fence, 'Evaluate'))
       expect(fences, label).toHaveLength(1)
-      expect(keys, label).toHaveLength(off ? 5 : 7)
-      expect(passedKeys(fences[0]), label).toEqual(keys)
-      expect(passedKeys(fences[0].replace(/^FEATURE_KNOWLEDGE: .*$/m, '')), label).not.toEqual(keys)
+      expect(initialKeys, label).toHaveLength(off ? 5 : 7)
+      expect(passedKeys(fences[0]), label).toEqual(initialKeys)
+      expect(passedKeys(fences[0].replace(/^FEATURE_KNOWLEDGE: .*$/m, '')), label).not.toEqual(initialKeys)
+
+      const onePass = text.split('\n').find(line => line.startsWith('**One pass, at `standard` and `lean`:**')) ?? ''
+      const recheck = /\brun Evaluate\b[^.]*`RECHECK:`/i
+      expect(onePass, label).toMatch(recheck)
+      expect(onePass.replace('`RECHECK:`', ''), label).not.toMatch(recheck)
     }
   })
 })

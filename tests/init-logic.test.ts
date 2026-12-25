@@ -3167,16 +3167,6 @@ describe('formatComplianceSummary', () => {
   it('returns single framework correctly', () => {
     expect(formatComplianceSummary(true, ['hipaa'])).toBe('enabled (hipaa)')
   })
-
-  it('hud-only path: preserves compliance state from existing manifest', () => {
-    // This tests the disable-keeps-frameworks contract for the hud-only branch.
-    // Verifies that a prior compliance state {enabled:true, frameworks:['gdpr']} is not
-    // erased by the hud-only install — the formatComplianceSummary would reflect the state.
-    const priorState = { enabled: true, frameworks: ['gdpr'] }
-    const effectiveState = priorState ?? { enabled: false, frameworks: [] }
-    expect(formatComplianceSummary(effectiveState.enabled, effectiveState.frameworks))
-      .toBe('enabled (gdpr)')
-  })
 })
 
 

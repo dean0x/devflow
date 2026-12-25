@@ -26,8 +26,8 @@
  * github-status-lines.txt is frozen, and the --unfreeze refusal guard below
  * protects that fixture only. Overriding the freeze takes an explicit, dated user
  * authorisation naming the exact bytes it permits, and each such authorisation is
- * spent by the single commit that uses it. Thirteen have been granted and all
- * thirteen are spent:
+ * spent by the single commit that uses it. Fourteen have been granted and all
+ * fourteen are spent:
  *
  *   2026-09-14  e4876e0  the extractor retarget after the mechanics split
  *   2026-09-15  c0b9860  the two `**Mechanics:**` pointer lines, at fixture
@@ -111,6 +111,14 @@
  *                        range. The sampler anchor for that line is now
  *                        `2. Collect commit list:`. 17,100 to 17,152 bytes; the
  *                        other 221 lines are byte-identical.
+ *   2026-12-25  (#645; maintainer)  the fourteenth re-capture, granted for
+ *                        lines 126, 127 and 128 and spent on all three: steps
+ *                        3 to 5 of check-ci-status now state the rule of
+ *                        ci-wait.cjs. 126 also reads the merge state and the
+ *                        workflow name, 127 gives NO_CI only with no active
+ *                        workflow file, and 128 passes only with a passed
+ *                        Actions job on a mergeable PR. 17,152 to 17,569
+ *                        bytes; the other 219 lines are byte-identical.
  *
  * THE AUTHORISATION IS SPENT. Any further change to this fixture requires a new
  * explicit authorisation; none is outstanding.
@@ -213,7 +221,7 @@ export const TOTAL_CHARS = 15_739
 export const TOTAL_LINES = 348
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
-export const FIXTURE_BYTES = 17_152
+export const FIXTURE_BYTES = 17_569
 export const FIXTURE_NEWLINES = 222
 
 describe('golden: github-status-lines frozen fixture (AC-0.9)', () => {

@@ -51,12 +51,12 @@ function collectImplementDefects(text: string): string[] {
   const postSpawns = testSpawns(afterPr)
   const [spawn = ''] = postSpawns
   return [
-    [preSpawns.length === 1 && preSpawns[0]?.includes('\n"PR: none\n') && pre.includes('first word of the Status'), 'Phase 7 passes no PR and reads the Status first word'],
+    [preSpawns.length === 1 && preSpawns[0]?.includes('\n"PR: none\n') && pre.includes('first word of Test Status is PASS or INCOMPLETE'), 'Phase 7 passes no PR and reads the Status first word'],
     [phase.includes(PR_CAPTURE) && phase.indexOf(PR_CAPTURE) < phase.indexOf(POST_STEP) && postSpawns.length === 1 && testSpawns(text).length === 2, 'one Test spawn after PR capture and before Phase 10'],
     [afterPr.includes(LAST_REPORT) && afterPr.includes('exactly one `Deferred TPs:` line') && afterPr.includes(VALIDATE_IDS) && afterPr.includes('digits-only `PR_NUMBER`') && afterPr.includes('Only then spawn Test once'), 'the last QA report and known IDs gate the spawn'],
-    [afterPr.includes('With `Deferred TPs: none`, do nothing') && afterPr.includes('Otherwise do not spawn') && report.includes('not verified'), 'none runs nothing and invalid handoff reports unverified'],
+    [afterPr.includes('With `Deferred TPs: none`, do nothing') && afterPr.includes('Otherwise do not spawn') && report.includes('unverified deferred TPs'), 'none runs nothing and invalid handoff reports unverified'],
     [spawn.includes(`\n"${PR_FIELD}\n`) && spawn.includes(SUBSET) && spawn.includes('FILES_CHANGED:') && spawn.includes('TEST_PLAN_FILE: {TEST_PLAN_FILE}') && spawn.includes('TEST_PLAN_SHA256: {TEST_PLAN_SHA256}') && spawn.includes('TEST_PLAN_IDS: {TEST_PLAN_IDS}'), 'Test receives the PR and only the selected TP lines'],
-    [afterPr.includes('Phase 6\'s **Evidence claims**') && afterPr.includes('only claims for the selected TPs') && afterPr.includes('PLAN_SHA check as in Phase 7') && afterPr.includes('first word is not PASS') && report.includes('post-PR Test status') && afterPr.includes('No Fix loop') && !parseFences(afterPr).some(fence => isAgentBlock(fence, 'Fix')), 'claims and non-PASS reach evidence and report without a Fix loop'],
+    [afterPr.includes('Phase 6\'s **Evidence claims**') && afterPr.includes('only claims for the selected TPs') && afterPr.includes('PLAN_SHA check as in Phase 7') && afterPr.includes('first word is not PASS') && report.includes("Phase 9's Test status, reason") && afterPr.includes('No Fix loop') && !parseFences(afterPr).some(fence => isAgentBlock(fence, 'Fix')), 'claims and non-PASS reach evidence and report without a Fix loop'],
   ].flatMap(([ok, defect]) => ok ? [] : [String(defect)])
 }
 
@@ -66,7 +66,7 @@ function collectResolveHandoffDefects(step: string): string[] {
   if (spawns.length !== 1) out.push('expected one stale Test spawn')
   if (!spawns[0]?.includes(RESOLVE_SUBSET_HEADER)) out.push('stale Test lacks the validated PR, subset mode or wrapped plan')
   if (!step.includes('and `pr_number` is digits only; otherwise skip it')) out.push('stale Test is not gated on a digits-only PR')
-  if (!step.includes('A Test Status whose first word is not PASS or FAIL still gets its claims')) out.push('stale Test does not dispatch on the first word')
+  if (!step.includes('Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word). Else, keep claims;')) out.push('stale Test does not dispatch on the first word')
   return out
 }
 

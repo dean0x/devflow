@@ -125,7 +125,7 @@ const ROWS: readonly Row[] = [
   {
     no: '4',
     item: 'Principle 3, loop limits',
-    anchor: 'Max 2 validation retries, max 2 alignment fix iterations, max 2 QA retries before escalating to user; the CI gate allows at most 3 waits and 2 fixes',
+    anchor: 'Validate and QA: 2 retries each. Alignment: 2 fixes at full; 1 fix and 1 security re-check at standard and lean. CI: 3 waits and 2 fixes.',
     section: PRINCIPLES,
   },
   {

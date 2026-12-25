@@ -89,7 +89,7 @@ Apply **Claim head match** before you claim. Immediately before each claim, also
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --plan ".devflow/docs/stale-plan-{branch_slug}.md" --head {CHECKED_HEAD} TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 ```
 
-On `CLAIM refused (evidence file unusable)` or `CLAIM refused (evidence file tracked)`, mark the file unavailable and record `Knowledge re-check: SKIPPED (evidence file unusable)`. With equal heads, apply the usual Test status rule: record a status other than PASS or FAIL as blocked. With `PLAN_SHA`, run the Phase 7 PLAN_SHA check in the same message as the claim. Do not spawn Test again or run Fix.
+On `CLAIM refused (evidence file unusable)` or `CLAIM refused (evidence file tracked)`, mark the file unavailable and record `Knowledge re-check: SKIPPED (evidence file unusable)`. With equal heads, read the first word of Test Status. Record only a status other than PASS, FAIL or INCOMPLETE as blocked. With `PLAN_SHA`, run the Phase 7 PLAN_SHA check in the same message as the claim. Do not spawn Test again or run Fix.
 
 ## Report
 

@@ -101,7 +101,7 @@ Return structured QA report:
 ```markdown
 ## QA Report
 
-### Status: PASS | PASS ({n} BLOCKING scenario(s) skipped: {reasons}) | FAIL | BLOCKED
+### Status: PASS | INCOMPLETE ({n} of {m} BLOCKING scenarios skipped: {reasons}) | FAIL | BLOCKED
 
 ### Summary
 - Scenarios designed: {total}
@@ -169,17 +169,21 @@ Report cap: about 1,500 tokens. Put excess in a `mktemp` file. The report gives 
 
 ## Boundaries
 
-**Report as PASS:**
-- All BLOCKING scenarios pass
-- WARNING-only failures are acceptable
-- A BLOCKING scenario skipped for its environment or PR state, and every BLOCKING scenario that ran passed: the Status line names every such skip, with PASS first: `### Status: PASS (1 BLOCKING scenario skipped: no browser tools)`. If none ran, it says so: `### Status: PASS (0 of 3 BLOCKING scenarios ran: all skipped, no browser tools)`
-
 **Report as FAIL:**
 - Any BLOCKING scenario fails
 
 **Report as BLOCKED:**
 - No BLOCKING scenario failed, and a BLOCKING scenario's command or tool gave no result
 - A scenario skipped for its environment or for `needs the PR` never makes the run BLOCKED
+
+**Report as INCOMPLETE:**
+- Use for BLOCKING skips due to environment or `needs the PR`, unless FAIL or BLOCKED applies.
+- Give all skip reasons. `{m}` is the total BLOCKING count, even if none ran.
+- `### Status: INCOMPLETE (1 of 3 BLOCKING scenarios skipped: no browser tools)`
+- `### Status: INCOMPLETE (3 of 3 BLOCKING scenarios skipped: needs the PR)`
+
+**Report as PASS:**
+- All BLOCKING scenarios ran and passed. WARNING failures are allowed.
 
 **Never:**
 - Make other PR reads, writes, comments or waits. Leave the CI verdict to the CI gate.
@@ -189,7 +193,7 @@ Report cap: about 1,500 tokens. Put excess in a `mktemp` file. The report gives 
 
 ## Completion
 
-Work until done or blocked. Use the QA Report `### Status:`, including PASS with skips. Give evidence with the status. A handoff may follow.
+Work until done or blocked. Use the QA Report `### Status:`, including INCOMPLETE. Give evidence with the status. A handoff may follow.
 
 Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input; or a native refusal below.
 Report the reason and completed work.

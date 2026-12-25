@@ -812,6 +812,10 @@ const PHASE_8_SKIP = 'If VERIFICATION_STATUS is not PASS → skip CI gate.'
 const GATE_LINE = 'Final gate: {the value Phase 7 recorded}'
 const PHASE_7_PRODUCES = '**Produces:** VERIFICATION_STATUS, VERIFICATION_BLOCKER'
 const BLOCKER_LINE = '{VERIFICATION_BLOCKER, if any}'
+const PUSH_SUCCESS = '- `exit=0`: `pushed` if PASS, else `pushed; validation did not pass: {Final gate value}`.'
+const PUSH_FAILURE = '- Other result: `DEGRADED (push failed)` in Phase 7, `DEGRADED (ci push failed)` in Phase 8.'
+const PUSH_REPORT_LINE = '- Push: {PUSH_RESULT, plus any knowledge result}'
+
 /** What a fixed-words record must not carry: a log path or a temp path. */
 const LOG_PATH = /log path|LOG=|\/tmp\/|\.log\b/
 
@@ -934,7 +938,7 @@ describe('the Effect Check contract', () => {
     expect(report).toContain('| No Effect | {n} |')
     expect(body).toContain('## No Effect\n| Issue | File:Line | Reason |')
     expect(body).toContain('Omit the `No Effect` row and section when empty.')
-    expect(body).toContain('Omit the `No Effect` row when empty.')
+    expect(body).toContain('Omit an empty `No Effect` row.')
   })
 
   it.each(RESOLVE_BUILDS)('$label: routes external threads with no effect to a person', ({ body }) => {
@@ -997,6 +1001,26 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
 
   it.each(RESOLVE_ALL_BUILDS)('$label: Phase 7, Phase 8 and both Final gate templates hold the rule', ({ body }) => {
     expect(collectResolveBlockedDefects(body)).toEqual([])
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: the last code push gives the push result without a change to the gate', ({ body }) => {
+    const phase7 = sectionBetween(body, '### Phase 7: Verification Gate', '**Route after push:**') ?? ''
+    expect(phase7).toContain(`After each Phase 7 or 8 push, set \`PUSH_RESULT\`:\n${PUSH_SUCCESS}\n${PUSH_FAILURE}`)
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: the report uses the recorded result for every gate value', ({ body }) => {
+    const report = sectionBetween(body, '### Phase 10: Report', '## Architecture') ?? ''
+    expect(report.split('\n').filter(line => line.startsWith('- Push: '))).toEqual([PUSH_REPORT_LINE])
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: the summary records the push result before the knowledge step', ({ body }) => {
+    const phase9b = sectionBetween(body, '### Phase 9b:', '**Knowledge push.**') ?? ''
+    expect(phase9b).toContain('Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.')
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: a failed code push skips stale evidence even after an earlier success', ({ body }) => {
+    const step = sectionBetween(body, '**Step 9b-0: Re-verify stale test-plan items**', 'Run this step only when a push of this run succeeded') ?? ''
+    expect(step).toContain('If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.')
   })
 
   it.each(RESOLVE_ALL_BUILDS)('$label: known-bad probes on the BLOCKED step: dropped, doubled, reworded to spawn Fix, moved behind the PASS line or the halt sentence are each reported', ({ label, body }) => {

@@ -32,7 +32,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { compiledBuilds, requireDistFile, requireDistFiles, ROOT } from '../helpers.js';
+import { compiledBuilds, requireDistFile, requireDistFiles, ROOT, sectionBetween } from '../helpers.js';
 import { SETTINGS_SCRIPT } from '../evidence-policy/scripted-shim.js';
 
 const { SETTINGS_FAIL_CLOSED_LINE } = createRequire(import.meta.url)(SETTINGS_SCRIPT) as {
@@ -115,6 +115,23 @@ function collectStep2Problems(commandText: string): string[] {
   return REQUIRED_STEP_2.filter(({ rule }) => !rule.test(step2)).map(({ label }) => `missing: ${label}`);
 }
 
+const FIRST_BASE_CLAUSES = [
+  'If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty.',
+  'Failed or cut loads and rejected entries do not prove absence.',
+  'Run Step 3 once with `FIRST_KB: true` for the main changed folder only.',
+  'Give one result line in the final report.',
+  'On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."',
+] as const;
+const FIRST_BASE_RULE = ['**First knowledge base.**', ...FIRST_BASE_CLAUSES].join(' ');
+const FIRST_BASE_STOP = 'With `FIRST_KB: true`, check the scoped change for durable knowledge before any write or migration. If none, write and commit nothing. Return `KB_STATUS: skipped` and `KB_COMMIT: skipped (nothing durable)`. Otherwise write at most one KB.';
+
+function collectFirstBaseDefects(commandText: string, expected: boolean): string[] {
+  const phase = sectionBetween(commandText, '### Phase 11: Evidence', '### Phase 12: Report') ?? '';
+  if (!expected) return /First knowledge base|FIRST_KB:/.test(commandText) ? ['first-base rule outside implement'] : [];
+  return commandText.split(FIRST_BASE_RULE).length === 2 && phase.includes(`${FIRST_BASE_RULE}\n\n**${STEP_HEADING}.**`)
+    ? [] : ['missing first-base rule before write-back'];
+}
+
 /** Every compiled command that carries the write-back step (by its heading). */
 function writebackCommands(): string[] {
   return requireDistFiles().filter(f => requireDistFile(f).includes(STEP_HEADING));
@@ -171,6 +188,39 @@ it('scopes the two-file rule and its exact exceptions to the agent boundaries (T
   const old = '## Boundaries\n\n- **Commits only the two knowledge files** (Commit Protocol). No external API calls.';
   expect(collectScopeDefects(old, skill)).toEqual(['no normal-commit scope rule', 'no exact script exceptions', 'unscoped two-file rule']);
   expect(collectScopeDefects(builds[0].text, `${skill}\n${EXCEPTIONS}`)).toEqual(['repeated scope or exceptions']);
+});
+
+describe('the first knowledge base', () => {
+  it('only implement can start the first base, once and for one folder', () => {
+    for (const file of writebackCommands()) {
+      const builds = compiledBuilds('commands', file.replace(/\.md$/, ''));
+      expect(builds.length, file).toBeGreaterThan(0);
+      for (const { label, text } of builds) expect(collectFirstBaseDefects(text, file === 'implement.md'), label).toEqual([]);
+    }
+  });
+
+  it.each(FIRST_BASE_CLAUSES)('detects a missing implement first-base clause: %s', clause => {
+    const text = requireDistFile('implement.md');
+    const changedRule = FIRST_BASE_RULE.replace(clause, '');
+    expect(text.includes(FIRST_BASE_RULE)).toBe(true);
+    expect(collectFirstBaseDefects(text.replace(FIRST_BASE_RULE, changedRule), true)).toEqual(['missing first-base rule before write-back']);
+  });
+
+  it('detects a first-base rule in the wrong host', () => {
+    const text = requireDistFile('debug.md');
+    expect(collectFirstBaseDefects(`${text}\n${FIRST_BASE_RULE}`, false)).toEqual(['first-base rule outside implement']);
+  });
+
+  it('leaves no files or commit when a first base has nothing durable', () => {
+    const builds = compiledBuilds('agents', 'knowledge');
+    expect(builds.length).toBeGreaterThan(0);
+    for (const { label, text } of builds) {
+      const check = sectionBetween(text, '## Knowledge Check', '## Responsibilities') ?? '';
+      expect(check, label).toContain(FIRST_BASE_STOP);
+      expect(check.indexOf(FIRST_BASE_STOP), label).toBeLessThan(check.indexOf('Run `(cd -P'));
+      expect(text, label).toContain('docs(knowledge): {add when created | update when refreshed} {slug} feature knowledge base');
+    }
+  });
 });
 
 describe('knowledge write-back gate takes KNOWLEDGE from the settings line', () => {

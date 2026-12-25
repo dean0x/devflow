@@ -1059,6 +1059,7 @@ const HOST_COMPOSED_REASONS: readonly string[] = [
   // exceptions are shape-checked at the paste, and a mismatch degrades the PR, never the verdict.
   'issue reference "{ref}" does not match any tracker reference grammar',
   'evidence exception does not match its grammar',
+  'invalid criteria count',
   // Step 5b: the PR's base is resolved by the base resolver, and a fetch that failed or timed out,
   // or a base that could not be resolved, degrades the PR report with the resolver's REASON code
   // and its fix. Step 5a degrades the same way when the PR gives no base name.
