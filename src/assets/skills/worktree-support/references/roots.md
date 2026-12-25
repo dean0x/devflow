@@ -9,7 +9,6 @@ Devflow's per-project data does not all live in the same checkout.
 | Data | Root | Why |
 |------|------|-----|
 | Curation ledger and queue (`.devflow/curation/`) | The main worktree, when its `.devflow/` exists and the main worktree is not HOME; else this checkout's toplevel | One ledger per repository, so ADR/PF numbers never restart or collide in a linked worktree (D-LEDGER-MAIN-WORKTREE) |
-| Working memory (`.devflow/memory/`) | This checkout's toplevel | Memory describes the branch in front of you |
 | Feature knowledge bases (`.devflow/features/`) | This checkout's toplevel | They are committed per branch (D-PROMPT-ROOT) |
 | Personal `.devflow/config.json` | This checkout's toplevel | Per-worktree by decision: a new worktree does not inherit the source checkout's personal settings |
 
@@ -25,5 +24,4 @@ A detached HEAD is a commit checked out without a branch (`git checkout <sha>`, 
 |---------|-----------|
 | Knowledge commit | Skipped: a commit there becomes unreachable once HEAD moves. The Knowledge agent reports `KB_COMMIT: skipped (detached HEAD) — uncommitted: <paths>`, and the calling workflow names those paths to the user |
 | Worktree discovery | Excluded from auto-review (discovery Step 3 in `discovery.md`): there is no branch to review, compare or push |
-| Memory bootstrap | The first compaction bootstraps `WORKING-MEMORY.md` stamped `branch: (detached)`, keyed on the HEAD commit; an unborn branch has no commit and still skips |
 | Memory header | Renders `detached @ <short-sha>` instead of `on unknown` |

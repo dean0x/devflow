@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Version 4 upgrade.** before: Working Memory (`devflow memory`, `--memory`, `--no-memory`), Ambient Mode (`devflow ambient`, `--ambient`, `--no-ambient`) and the Refactor agent were available. After: Finish open Devflow commands and run `devflow init` without `--plugin` or `--hud-only`. Init removes the retired install files and keeps your project data and hooks. Start workflows with their slash commands. Remove the retired commands and flags from your scripts. Your old data stays in `.devflow/memory/`; copy or back it up if you still need it.
+
 ### Changed
 
 - **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.

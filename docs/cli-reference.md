@@ -12,13 +12,13 @@ The interactive wizard offers two modes:
 
 For non-interactive setup, use `--recommended` or pass explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
+**Upgrade from version 3.** Finish open Devflow commands. Run a full `devflow init` before any partial init or partial uninstall. If Devflow cannot read the installed manifest, restore it from a backup, or use `devflow init --reset` to discard its saved choices.
+
 ### Init Options
 
 | Option | Description |
 |--------|-------------|
 | `--plugin <names>` | Comma-separated plugin names (e.g., `implement,code-review`) |
-| `--ambient` / `--no-ambient` | Turn ambient mode on or off (default for new installs: off). With it on, init installs the ambient plugin and registers its hooks. |
-| `--memory` / `--no-memory` | Turn working memory on or off (default for new installs: off) |
 | `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
@@ -31,7 +31,7 @@ For non-interactive setup, use `--recommended` or pass explicit feature flags. `
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras) |
 | `--recommended` | Apply the saved settings or the defaults for a new install. Skip the Advanced prompts. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
+| `--reset` | Restore factory defaults: curation off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
 | `--verbose` | Show detailed output |
 
@@ -62,7 +62,7 @@ Devflow's install folders belong to devflow, so keep your own files in their sta
 
 ### Your hooks stay yours
 
-`init`, the `ambient`, `memory` and `proxy` toggles, and `uninstall` add and remove only the hooks devflow wrote in `settings.json`. A hook is devflow's only when its command ends in `/scripts/hooks/run-hook <name>`, or in a form an older release wrote (such as `/scripts/hooks/session-start-memory.sh`). A hook of yours whose command merely mentions a devflow hook's name (`capture-turn`, `memory-worker`, `ensure-proxy`, ...) is never touched, and removing a devflow hook leaves the other hooks in its matcher group in place, in order.
+`init`, the `proxy` toggle, and `uninstall` add or remove only hooks that Devflow wrote. A hook belongs to Devflow when its command ends in the exact runner path and name, or in an exact older form. A command that only mentions a Devflow hook name stays in place.
 
 ### Your Explore and Plan agents stay yours
 
@@ -89,7 +89,6 @@ npx devflow-kit init --plugin=implement,code-review  # Install multiple
 | `devflow-release` | Core | Adaptive release with learned configuration |
 | `devflow-self-review` | Core | Polish + Harden |
 | `devflow-bug-analysis` | Core | Proactive bug finding with static and semantic analysis |
-| `devflow-ambient` | Core | Ambient mode (orchestrator charter + per-prompt reminder) |
 | `devflow-core-skills` | Core | Auto-activating quality skills |
 | `devflow-typescript` | Language | TypeScript patterns |
 | `devflow-react` | Language | React patterns |
@@ -99,19 +98,6 @@ npx devflow-kit init --plugin=implement,code-review  # Install multiple
 | `devflow-python` | Language | Python patterns |
 | `devflow-java` | Language | Java patterns |
 | `devflow-rust` | Language | Rust patterns |
-
-## Ambient Mode
-
-Ambient mode is off on new installs. Run `devflow init --ambient` to install the ambient plugin and turn the mode on.
-
-```bash
-npx devflow-kit init --ambient       # Install the ambient plugin and turn on ambient mode
-npx devflow-kit ambient --enable     # Register ambient hooks for an existing install
-npx devflow-kit ambient --disable    # Remove Devflow's ambient hooks
-npx devflow-kit ambient --status     # Show current status, also for a partial install
-```
-
-`devflow ambient --enable` registers the hooks under `~/.devflow` and replaces Devflow ambient hooks that point to another directory. It does not install the plugin. If the manifest lacks `devflow-ambient`, the toggle warns you to run init. Run `devflow init --ambient` to install the agents and the charter. A hook belongs to Devflow only if its command ends in `/scripts/hooks/run-hook <name>`. The toggle keeps your hooks, even if they share a matcher group or their commands mention `preamble`.
 
 ## Curation
 
@@ -143,22 +129,6 @@ The move skips a project, and changes nothing in it, when git tracks any entry u
 
 When git tracks a file in a curation data folder at the ledger root (the curation folder, the old ledger folder or a backup folder), or a `.git` entry stands and git does not answer, curation is paused for the project, and these commands read and write nothing there. `--status` prints the machine state line, then the fixed pause notice, and exits 0. `--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1. They ask before they read a ledger file, take a lock or ask you to confirm. `--enable` and `--disable` are not refused: `--disable` records the switch and deletes no queue file. The notice holds nothing from the repository. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>` for the files that git lists, in the main checkout, and to delete them if you did not make them. When git did not answer, it says that the check runs again at the next session start, and that you should check that git runs in the project if the notice stays. The pause ends when the files are untracked: the next command or session start asks git again.
 
-## Working Memory
-
-Working memory is off by default on new installs. A standard re-init keeps your choice.
-`devflow init --reset` restores the off default.
-The note has a limit of 8 KB (8,192 bytes). Use one worktree for each parallel session.
-See [Working Memory](working-memory.md) for the note format and restore rules.
-
-```bash
-npx devflow-kit memory --enable           # Enable working memory in every project (a repository can opt out)
-npx devflow-kit memory --disable          # Disable working memory in every project; drains the queue of the current project
-npx devflow-kit memory --status           # Show the state
-npx devflow-kit memory --clear            # Clean up queue files from the current project or from all projects
-```
-
-The memory folder of a checkout (`.devflow/memory/`) is paused while git tracks a file in it, or while a `.git` entry stands and git does not answer. `memory --status` asks at the git root of the current directory. For a paused folder it prints the state, then the fixed memory notice, and exits 0. `memory --clear`, `memory --disable` and `devflow init --no-memory` skip the queue drain of a paused project, leave its queue files in place and print the notice. `memory --clear` prints it as a warning for each paused project. The other two print `The memory queue was not drained.` and the notice. The notice says what is paused and why. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>`, in this checkout, and to delete the files if you did not make them. When git did not answer, it says that the check runs again at the next session start. The memory hooks and the memory worker read and write nothing in a paused folder (see `docs/reference/hooks.md`).
-
 ## Feature Knowledge
 
 ```bash
@@ -172,9 +142,9 @@ Run `knowledge list` from the checkout root. It is a bounded devflow reader, not
 
 One `Skipped` warning gives counts by reason. It says the list is incomplete if an input exceeds a read limit. `devflow init` installs `~/.devflow/scripts/knowledge-okf.cjs`. The Knowledge agent uses this helper to check and convert the bundle before a write.
 
-`memory --status`, `curation --status` and `knowledge --status` report the machine-wide switch. A repository can only narrow it: when the switch is on but the current directory's repository turns the feature off — under `features` in the committed `.devflow/project.json`, or in your personal `.devflow/config.json` — the output adds `Effective here: disabled (<file>)`, naming that file. When nothing narrows it, the line is absent and the output is unchanged. `knowledge --status` also prints `Effective here: disabled (<file> is unreadable)` when a repository file exists but is not a JSON object: commands then switch knowledge write-back off, while memory and curation capture carry on as the machine switch says. `--enable` turns a feature on in every project, and says so, but a repository can still opt out this way.
+`curation --status` and `knowledge --status` report the machine-wide switch. A repository can only narrow it: when the switch is on but the current directory's repository turns the feature off — under `features` in the committed `.devflow/project.json`, or in your personal `.devflow/config.json` — the output adds `Effective here: disabled (<file>)`, naming that file. When nothing narrows it, the line is absent and the output is unchanged. `knowledge --status` also prints `Effective here: disabled (<file> is unreadable)` when a repository file exists but is not a JSON object: commands then switch knowledge write-back off, while memory and curation capture carry on as the machine switch says. `--enable` turns a feature on in every project, and says so, but a repository can still opt out this way.
 
-When the current checkout's `.devflow/config.json` is tracked by git, `memory`, `curation`, `knowledge`, `tracker --status` and `gates --status` also warn that devflow ignores it — the file holds personal settings, and a committed copy would let a branch set them for whoever checks it out — and say how to fix it: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. The warning never prints the entry names.
+When the current checkout's `.devflow/config.json` is tracked by git, `curation`, `knowledge`, `tracker --status` and `gates --status` also warn that devflow ignores it — the file holds personal settings, and a committed copy would let a branch set them for whoever checks it out — and say how to fix it: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. The warning never prints the entry names.
 
 ## Behavior
 
@@ -339,7 +309,7 @@ npx devflow-kit gates               # No flag: print usage and the valid levels
 2. The machine default, `features.gateLevel` in `~/.devflow/manifest.json`.
 3. `standard`.
 
-**Raise or lower.** The memory, curation and knowledge switches are narrow-only: a repository file can turn them off but never on. The gate level is not a switch. Your personal `gateLevel` may raise the level above the machine default as well as lower it. The committed `.devflow/project.json` has no `gateLevel`: a key of that name there is ignored, and there is no team floor, so a repository that declares compliance can still run a lower personal level.
+**Raise or lower.** The curation and knowledge switches are narrow-only: a repository file can turn them off but never on. The gate level is not a switch. Your personal `gateLevel` may raise the level above the machine default as well as lower it. The committed `.devflow/project.json` has no `gateLevel`: a key of that name there is ignored, and there is no team floor, so a repository that declares compliance can still run a lower personal level.
 
 **Set it at init.** `devflow init` asks for the machine default, so you meet the choice during setup. The prompt lists `full`, `standard` and `lean` with a one-line effect each. On a first install it starts on `standard`. On a re-init it shows the current value and starts on it, so Enter keeps it. If the stored value is malformed or `null`, the prompt starts on `full`, the level that every reader gives it, and accepting it writes `full` in its place. The machine level that applies does not change. It runs under the same gate as the tracker question:
 
@@ -377,7 +347,7 @@ The level is matched **exactly**. `--set` rejects `Lean`, `lean ` with a trailin
 - A personal `config.json` or a `project.json` that cannot be read, or a git check that fails, fails the whole settings line closed, and the level is `full`.
 - A corrupt manifest and one over 1 MiB read as no machine default, so the level is `standard`. A manifest that is valid JSON with a `features` object but lacks a field devflow requires keeps its stored level.
 
-**A tracked `config.json`.** A `config.json` that git tracks is ignored as if it were absent, so its `gateLevel` does not apply, and `gates --status` warns with the fix (see the memory, curation and knowledge section above).
+**A tracked `config.json`.** A `config.json` that git tracks is ignored as if it were absent, so its `gateLevel` does not apply, and `gates --status` warns with the fix (see the curation and knowledge section above).
 
 **`--status`.** It resolves the settings once, writes nothing, and exits 0. Beside a valid `--set` it still only shows the status. Beside an invalid `--set` it prints the error and exits 1, as `tracker` and `compliance` do:
 
@@ -642,7 +612,6 @@ npx devflow-kit agents --set <agent> --effort <level>       # Assign an effort l
 npx devflow-kit agents --set <agent> --effort inherit       # Drop the agent's effort line so it follows your session
 npx devflow-kit agents --set <agent> --effort default       # Clear effort override (restores the shipped effort, if any)
 npx devflow-kit agents --set <agent> --model default        # Clear model override (restores shipped default)
-npx devflow-kit agents --set memory --model <claude-model> --effort <level>   # Set the memory worker
 npx devflow-kit agents --reset                              # Clear all agent customisations (prompts for confirmation)
 npx devflow-kit agents --reset --yes                        # Skip confirmation prompt
 ```
@@ -658,19 +627,13 @@ npx devflow-kit agents --reset --yes                        # Skip confirmation 
 | `Enter` | Confirm and save all changes |
 | `Escape` / `q` | Quit without saving |
 
-**Code runs as three agents.** `code` (the `implement` and `issue-fix` modes), `fix` (repairs after a failed validation, alignment, QA or CI check) and `refactor` (mechanical edits) are separate entries in the list and the TUI. Each ships on Sonnet at high effort. An override set on `code` does not reach `fix` or `refactor`; set each one you want to change.
+**Code and Fix are separate agents.** `code` handles implementation and issue fixes. `fix` handles failed validation, alignment, QA and CI checks. Each ships on Sonnet at high effort. Set each override separately.
 
 **Old slugs.** `--set <old slug>` still works after an agent rename. It prints an info line (`Agent '<old slug>' has been renamed to '<new slug>' — using canonical name.`), writes the new slug and leaves no old key in `~/.devflow/agent-models.json`. An old key that is already in that file is mapped to its new slug when the file is read. If the old key and the new key both exist, the new key wins. The CHANGELOG lists each old slug and its new slug.
 
 **Effort.** `default` restores the shipped effort, if any. A level from `low` to `max` replaces the shipped effort. `inherit` removes the agent's `effort:` line so the agent uses the session effort. For a catalog choice, the picker shows `default`, the levels that the row supports, then `inherit`. The CLI can save a level outside that list and warns if the catalog says the model does not accept it.
 
 External effort has an effect only if Claude Code sends it. Claude Code 2.1.346 sent `low` and `high` for `grok` and `cursor:opus` in a local check. That check did not verify how the relay or provider uses the value. See [Platform assumptions](reference/platform-assumptions.md#external-model-routing).
-
-**The memory entry.** `--list` shows `memory` after the agents with state `worker`. Devflow does not write an agent file for this worker or include it in agent counts. Its defaults are `claude-sonnet-5-5` and `high` effort.
-
-Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not `inherit`. Use `--set memory --model default` to clear the model override. Use `--set memory --effort default` to clear the effort override. Use `--reset` to clear all customisations.
-
-The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
 
 **Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names and [Known limits](reference/proxy.md#known-limits) for the pinned release.
 
@@ -684,7 +647,7 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 | `--provider codex --model astra` or `--model codex:astra` | Look up `astra` among the selectable Codex names. Save the catalog line `astra` and the provider `codex`. |
 | `--provider cursor --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
 | `--model default` with any `--provider` | Refuse the input. Omit `--provider` to restore the shipped model. |
-| A repeated or unknown provider, `together`, or a non-Claude provider on `memory` | Refuse the input. |
+| A repeated or unknown provider, `together` | Refuse the input. |
 | `--model opus` | Save the bare Claude name with no provider value. |
 | `--model carbon` | Use the exact bare catalog line. `carbon` belongs to Gemini. Use a provider or qualifier to select a different copy, if the relay offers it. |
 | A name with no match, or an external name with no cache | Refuse the input. To fill the cache, run `devflow proxy --enable`. Then open `devflow agents`. |
@@ -709,7 +672,7 @@ npx devflow-kit agents --set review --fallback default
 | `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
 | `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
 
-The memory worker and the TUI have no fallback controls. If you select an external model in the TUI, the save clears that agent's fallback and triggers. On the CLI, clear the fallback in the same command if you set an external model.
+The TUI has no fallback controls. If you select an external model in the TUI, the save clears that agent's fallback and triggers. On the CLI, clear the fallback in the same command if you set an external model.
 
 A successful `--set` with `--fallback` prints these facts:
 

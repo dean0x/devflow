@@ -28,14 +28,8 @@ Learned by `/release` on 2026-08-23 from: `package.json`, `.github/workflows/rel
 1. Clean working tree (`git status --porcelain` empty)
 2. Tag `v{VERSION}` does not exist (local + CI re-checks)
 3. `CHANGELOG.md` has a non-empty `## [Unreleased]` section
-4. Local build + test via Validate agent (`npm run build`, `npm test`) — on a busy machine
-   (load average ~9–12) the 3.1.0 run timed out in compliance-e2e, model-discovery,
-   redact-secrets and eager-memory-refresh, each green alone. The release job rebuilds and
-   reruns the full suite before it commits, tags or publishes anything, so a local failure
-   is non-blocking when CI ran green at the release commit AND the file passes an isolated
-   re-run. Load also causes non-timeout failures: the redact-secrets 2 s timing check,
-   the eager-memory-refresh probe-pid ENOENT and the model-discovery live-probe asserts
-   (3.5.0). queue-append and shell-hooks also time out under load
+4. Run `npm run build` and `npm test` with Validate. The release job builds again and
+   runs the full suite before it commits, tags or publishes anything.
 5. `gh` authenticated (needed for the release PR), and push access for the tag
 6. No pre-existing `## [{VERSION}]` header below a non-empty `[Unreleased]` — stale
    aborted-bump residue ships old notes (bump-version.ts fails loudly on this since 2.0.1)
@@ -61,8 +55,6 @@ Learned by `/release` on 2026-08-23 from: `package.json`, `.github/workflows/rel
 ## Build & Test
 
 - `npm run build` = `tsc` + `build:mds`; `npm test` = `vitest run`
-- Known flake: `capture-hooks.test.ts` memory-worker spawn test (teardown race) — re-run
-  isolated before treating as a real failure
 
 ## Publish
 

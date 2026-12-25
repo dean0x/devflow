@@ -10,7 +10,7 @@ const BARE_COMMAND = new RegExp(
 )
 
 const USER_DOCS = [
-  'README.md', 'CONTRIBUTING.md', 'docs/commands.md', 'docs/cli-reference.md', 'docs/working-memory.md',
+  'README.md', 'CONTRIBUTING.md', 'docs/commands.md', 'docs/cli-reference.md',
   'docs/reference/release-process.md', 'templates/lint-pack/README.md',
 ]
 const COMMAND_SOURCES = ['src/assets/commands', 'src/assets/skills/agent-references/references/commands']

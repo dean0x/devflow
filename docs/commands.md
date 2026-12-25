@@ -244,11 +244,3 @@ Each group can wait up to 60 minutes for replies. If the timer expires, the comm
 Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It drops text after the end line and can print a note or reject extra report structure. A copy with the title of another report gives `no copy`; a staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
 
 If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` The command prints the line in its reply for each missing report, also when it receives no reply or the call fails. The rerun uses the full `/devflow:` name and keeps the same arguments in the same order.
-
-## Ambient Mode
-
-Not a command — a two-hook orchestrator system (git repos only):
-
-**Orchestrator charter** — A `SessionStart` hook (`session-start-orchestrator`) injects a charter of up to ~850 tokens that establishes the main session as an orchestrator, routing each delegation to the roster agent that fits the kind of work — never pinning a model, so each agent runs on its configured model — and naming the installed devflow workflows for real-scale work; work that fits no row goes to the closest roster agent, never general-purpose. Judgment work stays mainline, plus one bounded inline exception: a single git, gh or script command whose output stays under about 40 lines, never a diff, log or test run. `devflow init` renders the charter for the plugins that are installed: it names only the installed workflows, and it routes gate failures and debug work by what is installed (Fix when a plugin ships it, else Code; `devflow:debug` when installed, else Explore investigates and Code fixes). After you update the package, run `devflow init` to refresh the charter.
-
-**Per-prompt dispatch** — A `UserPromptSubmit` hook (`preamble`) handles two cases: (1) slash commands are silenced; (2) all other prompts get a one-line orchestrator reminder that names no specific skill or agent. Both hooks are silent outside git repos.

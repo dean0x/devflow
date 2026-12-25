@@ -50,7 +50,7 @@ const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'Selection-scoped Skill Installation', bytes: 532, sha256: '6fb4e7f9edd3e3fadfa766384dfcedffaddb178beff86543823dfe0aa8aec9fb' },
   { lead: 'Compliance', bytes: 1678, sha256: 'a018b44dc934f6b7fad19152a393247ba6197799fc476f369b5408e517106284' },
   { lead: 'Claude Code Flags', bytes: 782, sha256: '7843e9825d330ea42971a6b3d61ceec28477d788ec60c792d42557005e8b38b7' },
-  { lead: 'Model Strategy', bytes: 639, sha256: 'f29f51ca87748d2bc9e161dfcfa20786b5c471508073656a1beedbe0309faedf' },
+  { lead: 'Model Strategy', bytes: 399, sha256: '85f640c152f3bda79bde5819ec28e8ca7a84a952f161dff406ef2a25a5bae118' },
   { lead: 'Review publication', bytes: 1420, sha256: '494c9c9fbbc36dd1d93610630d34f58aa474922a189540432a959801d84fe775' },
   { lead: 'Evidence policy', bytes: 1419, sha256: 'e8f0f7b9d8cb829e070e2f2d8c83c88e1a8009c85f4687a342372f7117c63052' },
   // Moves from 938 to 665 bytes: concise provider, Setup and skill-closure rules.
@@ -141,7 +141,7 @@ describe('the curation move and switch paragraphs state the same rules', () => {
 
   it('says which commands heal the manifest and which write nothing', () => {
     const heals = 'The first `devflow` command that loads the whole manifest (for example `devflow init` or `devflow flags --status`) heals it.';
-    const quiet = 'The `--status` commands of curation, memory, knowledge and gates write nothing.';
+    const quiet = 'The `--status` commands of curation, knowledge and gates write nothing.';
     for (const text of [switchRule, hooksPipeline]) {
       expect(text).toContain(heals);
       expect(text).toContain(quiet);
@@ -192,26 +192,20 @@ describe('the docs describe a paused data folder in the same words', () => {
   const cliLines = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8').split('\n');
   const changelog = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
   const architecture = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
-  const hooksMemory = lineStarting(HOOKS_LINES, '**A paused memory folder.**');
   const hooksCuration = lineStarting(HOOKS_LINES, '**A paused curation folder.**');
   const cliCuration = lineStarting(cliLines, 'When git tracks a file in a curation data folder at the ledger root');
-  const cliMemory = lineStarting(cliLines, 'The memory folder of a checkout (`.devflow/memory/`)');
   const untrackSteps = ['`git ls-files .devflow`', '`git rm --cached <file>`'];
 
   it('treats a git that does not answer like a git that tracks', () => {
-    for (const text of [architecture, hooksMemory, hooksCuration]) {
-      expect(text).toMatch(/`unknown` pauses (?:an area )?like `tracked`/);
+    for (const text of [architecture, hooksCuration]) {
+      expect(text).toMatch(/`unknown` pauses (?:(?:an area|curation) )?like `tracked`/);
     }
-    for (const text of [cliCuration, cliMemory]) {
-      expect(text).toContain('does not answer');
-    }
+    expect(cliCuration).toContain('does not answer');
   });
 
   it('names the two commands that the fixed notice tells the user to run', () => {
-    for (const area of ['curation', 'memory'] as const) {
-      for (const step of untrackSteps) expect(AREA_PAUSE_NOTICE[area].tracked).toContain(step.replace(/`/g, ''));
-    }
-    for (const text of [hooksCuration, cliCuration, cliMemory]) {
+    for (const step of untrackSteps) expect(AREA_PAUSE_NOTICE.curation.tracked).toContain(step.replace(/`/g, ''));
+    for (const text of [hooksCuration, cliCuration]) {
       for (const step of untrackSteps) expect(text).toContain(step);
     }
   });
@@ -219,19 +213,6 @@ describe('the docs describe a paused data folder in the same words', () => {
   it('gives the exit code of the curation status and of the other curation commands', () => {
     expect(cliCuration).toContain('`--status` prints the machine state line, then the fixed pause notice, and exits 0.');
     expect(cliCuration).toContain('`--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1.');
-  });
-
-  it('names the memory command that prints the notice and the three that skip the drain', () => {
-    expect(cliMemory).toContain('`memory --status`');
-    expect(cliMemory).toContain('exits 0');
-    for (const command of ['memory --clear', 'memory --disable', 'init --no-memory']) {
-      expect(cliMemory).toContain(command);
-      expect(hooksMemory).toContain(command);
-    }
-  });
-
-  it('names the bound on the probe of the memory worker', () => {
-    expect(hooksMemory).toContain('`DEVFLOW_BG_AREA_PROBE_SECS` seconds (default 5, from 1 to 60)');
   });
 
   it('says in the changelog what the change does, once, with its issue link', () => {
@@ -253,8 +234,8 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
   it('a folder that git tracks, or git not answering, pauses the feature, and architecture.md says so', () => {
     const trackedFolders = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
     expect(invariants[43]).toBe('44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.');
-    expect(trackedFolders).toContain('devflow reads and writes no file in that area\'s folders');
-    expect(trackedFolders).toContain('`unknown` pauses an area like `tracked`');
+    expect(trackedFolders).toContain('curation reads and writes no file there');
+    expect(trackedFolders).toContain('`unknown` pauses curation like `tracked`');
   });
 
   it('the tracked data folders paragraph follows the curation switch paragraph', () => {
@@ -286,13 +267,12 @@ describe('the manifest heal that the docs describe holds in code', () => {
     features: { ambient: true, memory: true, hud: false, knowledge: true, rules: true, flags: {}, proxy: false, learning: false },
   });
 
-  it('the status readers of curation, memory, knowledge and gates leave an unhealed manifest as it is, and the full reader heals it', async () => {
+  it('the status readers of curation, knowledge and gates leave an unhealed manifest as it is, and the full reader heals it', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'devflow-heal-doc-'));
     const file = path.join(dir, 'manifest.json');
     try {
       writeFileSync(file, unhealed, 'utf8');
       await readMachineFeature(dir, 'curation');
-      await readMachineFeature(dir, 'memory');
       await readMachineFeature(dir, 'knowledge');
       await readGateManifest(dir);
       expect(readFileSync(file, 'utf8')).toBe(unhealed);

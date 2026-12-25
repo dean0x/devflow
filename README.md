@@ -6,7 +6,7 @@
 [![Node.js 22+](https://img.shields.io/badge/node-22%2B-brightgreen.svg)](https://nodejs.org/)
 [![Website](https://img.shields.io/badge/Website-dean0x.github.io%2Fx%2Fdevflow-blue)](https://dean0x.github.io/x/devflow/)
 
-**A meta-harness for Claude Code.** Claude Code gives you one brilliant engineer. Devflow installs the engineering organization around it: an orchestrator that delegates, a roster of specialized agents, a review culture, institutional memory, and a delivery pipeline. Built for developers turning agentic development into a team that ships.
+**A meta-harness for Claude Code.** Claude Code gives you one brilliant engineer. Devflow installs the engineering organization around it: an orchestrator that delegates, a roster of specialized agents, a review culture, shared knowledge, and a delivery pipeline. Built for developers turning agentic development into a team that ships.
 
 ## The problem with AI-assisted development
 
@@ -49,17 +49,13 @@ you: /devflow:resolve
   Validate · Git         verification gate ✓ → pushed to the PR
 ```
 
-This is the **orchestrated flow**. You stay in control at each step. With ambient mode on, describe the task without a slash command. The orchestrator selects the same workflows.
+Start each workflow with its command. You stay in control at each step.
 
 ## What you get
-
-**Ambient orchestration is off by default.** Run `devflow init --ambient` to turn it on. A charter at session start tells the main session to delegate work to specialized agents. The main session makes decisions and can run one short git, gh or script command directly.
 
 **A staffed agent roster.** Devflow ships 23 agents with model assignments: Opus for analysis, Sonnet for execution, and Haiku for I/O. Git handles branches, pull requests, and releases. Track handles issues. Use `devflow agents` to change an agent's provider, model, or effort. Turn on `devflow proxy` to use external models.
 
 **Up to 20 parallel Review agents.** Security, architecture, performance, complexity, consistency, regression, testing, and more. Each produces findings with severity, confidence scoring, and concrete fixes. Conditional Review agents activate when relevant (language focuses such as TypeScript for `.ts` files, database for schema changes, compliance when regulated surface detected in the diff). The gate level narrows these sets: the default `standard` level drops the TypeScript focus, and `lean` runs fewer focuses still. Every finding gets validated and resolved automatically.
-
-**Working memory is off by default.** Run `devflow memory --enable` to keep a short note across restarts, `/clear`, and context compaction. The note has a limit of 8 KB (8,192 bytes). Use one worktree for each parallel session.
 
 **Curation is off by default.** Run `devflow curation --enable` to install the Curate agent. The agent finds decisions and pitfalls in your session text. It records them in `.devflow/curation/decisions.md` and `.devflow/curation/pitfalls.md` for later reviews and implementations.
 
@@ -79,7 +75,7 @@ This is the **orchestrated flow**. You stay in control at each step. With ambien
 
 **Full lifecycle.** Beyond the core flow: `/devflow:explore` maps a codebase into knowledge bases, `/devflow:research` runs multi-type research with trust-aware synthesis, `/devflow:debug` investigates with competing hypotheses in parallel, `/devflow:bug-analysis` hunts bugs before review, `/devflow:self-review` runs Polish + Harden quality passes, and `/devflow:release` ships with learned configuration.
 
-**Everything is composable.** 20 plugins (12 core + 8 optional). Install only what you need.
+**Everything is composable.** 19 plugins (11 core + 8 optional). Install only what you need.
 
 **HUD.** The status line shows your project, branch, diff stats, context use, and model. It also shows costs, quota reset times, and configuration counts.
 
@@ -121,16 +117,18 @@ After an upgrade, run `devflow init` again. See the [HUD reference](https://gith
 npx devflow-kit init
 ```
 
-The wizard offers Recommended defaults or an Advanced mode with more options. New installs start with ambient mode, curation, and working memory off. Feature knowledge stays on. Re-init keeps your saved choices. `devflow init --reset` restores the defaults.
+The wizard offers Recommended defaults or an Advanced mode with more options. New installs start with curation off. Feature knowledge stays on. Re-init keeps your saved choices. `devflow init --reset` restores the defaults.
+
+**Upgrade from version 3:** Finish open Devflow commands. Run `devflow init` once without `--plugin` or `--hud-only`. Start subsequent workflows with their commands.
 
 For non-interactive setup, run `npx devflow-kit init --recommended`.
 
 ## Privacy & Sharing
 
-Everything Devflow generates lives under `.devflow/` — working memory, decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](#evidence-policy):
+Everything Devflow generates lives under `.devflow/` — decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](#evidence-policy):
 
 ```gitignore
-# Devflow runtime data — local by default (memory, curation, docs, locks).
+# Devflow runtime data — local by default (curation, docs, locks).
 # Shared via git: feature knowledge bases under .devflow/features/ (index.md and
 # every {slug}/KNOWLEDGE.md), .devflow/conventions.md (naming authority),
 # .devflow/policy.json (retired; presence only) and .devflow/project.json (team settings).
@@ -187,13 +185,13 @@ A repository can commit `.devflow/project.json` to settle team-wide choices. Eve
 - `evidence` is the [evidence policy](#evidence-policy); `compliance` names the regulatory frameworks the repository answers to, and its presence raises the evidence floor to `required`.
 - `tracker` selects the repository's issue tracker. Your personal `.devflow/config.json` may only narrow it, to `github` or to the same provider.
 - `reviewPublication` is a ceiling only: it can lower your personal value, never raise it. With no personal value you get at most `auto` — a team `off` still lowers it — so a branch that commits `full` cannot switch off the visibility gate for whoever reviews it.
-- `features` can switch memory, curation or knowledge off for this repository, never back on. Your personal `config.json` can do the same for you. The key is `features.curation`. Devflow 3.8 reads the old key `features.learning` too, and the repository turns the feature off when either key is `false`. A 3.7 install reads only `features.learning`. In a team with mixed versions, keep the old key in the committed file, or set both keys, until every member runs 3.8.
+- `features` can switch curation or knowledge off for this repository, never back on. Your personal `config.json` can do the same for you. The key is `features.curation`. Devflow 3.8 reads the old key `features.learning` too, and the repository turns the feature off when either key is `false`. A 3.7 install reads only `features.learning`. In a team with mixed versions, keep the old key in the committed file, or set both keys, until every member runs 3.8.
 
 **Adopting it.** Commit `project.json` on the default branch. `evidence` is always read from the default branch, so a feature branch cannot lower the bar it is judged by. Every other key — `tracker` with its `site` and `key`, `features` and the `reviewPublication` ceiling — is read from the branch you have checked out, so a branch that edits them sees the change at once. `compliance` is read from both and joined with your machine's frameworks: a branch can add a framework, never remove one, so a pull request that deletes `"compliance":["hipaa"]` is still reviewed under HIPAA. The default branch's copy is read from your clone's tracking branch, as fresh as your last fetch, never over the network, so a framework added on the default branch reaches the lens once your checkout has fetched it.
 
 Each key is checked on its own, so one bad value never disables the rest: a bad `evidence` resolves to `required`, a bad `reviewPublication` to `off`, a bad `compliance` list to the generic lens. A `project.json` or `config.json` that exists but is not a JSON object is never read as absent: the settings fail closed (publication off, knowledge write-back off, the tracker reported as invalid). The compliance lens is the exception, because it only adds scrutiny: it keeps every framework a readable layer declares, and an unreadable `project.json` counts as the generic lens. Memory and curation capture fail open instead: the hooks read an unreadable file as narrowing nothing, so capture runs as your machine's switch says.
 
-`config.json` is personal, so it must not be committed. A `config.json` that git tracks is ignored as if it were absent — otherwise a branch could commit `"reviewPublication":"full"` for whoever reviews it — and `devflow tracker|memory|curation|knowledge|gates --status` say so, with the fix: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. Commands never read the file themselves — one local resolver folds it with your `config.json` and the machine settings, without touching the network.
+`config.json` is personal, so it must not be committed. A `config.json` that git tracks is ignored as if it were absent — otherwise a branch could commit `"reviewPublication":"full"` for whoever reviews it — and `devflow tracker|curation|knowledge|gates --status` say so, with the fix: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. Commands never read the file themselves — one local resolver folds it with your `config.json` and the machine settings, without touching the network.
 
 **Gate level.** The gate level (`full`, `standard` or `lean`) is not a narrow-only switch: your personal `.devflow/config.json` may carry a top-level `"gateLevel"` key that raises or lowers the machine default, which sits in `~/.devflow/manifest.json`, and `standard` applies when neither is set. `devflow init` asks for the machine default (an interactive run only; `devflow init --gate-level <full|standard|lean>` sets it with no prompt, and `--recommended` or a non-interactive init keeps the stored value), and `devflow gates --set <level>` changes it later. A `gateLevel` in `project.json` is ignored, and no command writes the personal key. A malformed value reads as `full`. `/devflow:code-review` and `/devflow:plan` read the level: `standard` and `lean` run fewer review focuses and fewer planning agents. The security checks and, in `/devflow:plan`, the design review run at every level and depth. The compliance gap agent runs on its own trigger at every level and depth. At `lean` and at no other level, `/devflow:implement` has Validate run your project's `lint-pack` script last (template in `templates/lint-pack/`). The script finds the faults a linter does not, such as a removed flag that a doc still names. To clear a match that you accept, add an allow glob to `.lint-pack.conf`. Run `devflow gates --set full` to keep Polish and the full `/devflow:plan` shape; `/devflow:plan` also proposes a per-run depth at Gate 0, and the full shape needs depth `normal` (a raise signal never gets `small`). `/devflow:implement` and `/devflow:resolve` also read the level and name it in their report. At `standard` and `lean` they skip Polish, and `full` keeps it. At `lean`, `/devflow:implement` also skips Harden on a docs-only diff (the root `README.md`, the root `CHANGELOG.md` or `.md` files under the root `docs/` that no agent loads as instructions, with the compliance lens `off`), and its report says `Harden: ran` or `Harden: SKIPPED (docs-only diff)`. Run `devflow gates --set standard` or `--set full` to keep Harden on every diff. At `standard` and `lean`, `/devflow:implement` runs one Evaluate pass. Evaluate reports a missed or partly met criterion or plan step, a behaviour defect, intent drift, unrequested additions, and a missing or weak test that a criterion or plan step asks for. It leaves out docs, KB, CHANGELOG, comment and cosmetic items that no criterion or plan step names. After a misalignment, one Fix round runs and Evaluate does not run again. When Fix completes, Validate and QA cover the fix and the report shows `MISALIGNED (fixed once, not re-checked)`. Run `devflow gates --set full` to keep up to two Fix rounds, each checked again. `/devflow:resolve` applies severity tiers at `standard` and `lean`: it fixes the findings that it keeps, fixes a prose-only MEDIUM finding with text edits alone, and sends lower findings to one backlog issue through manage-debt. The effect check sends an eligible small finding with a real effect to Code for a fix. The report lists findings with no real effect under `No Effect`, with no fix or ticket. A security finding is fixed or escalated at every level, and `full` still fixes a pre-existing finding in a touched file. Run `devflow gates --set full` to keep the `/devflow:resolve` fix of every FIX_NOW item as before. A level reference that cannot be read applies no row and keeps the level; `/devflow:plan` applies `full` at depth `normal`, also for a missing or malformed row. After updating, run `devflow init`. See the [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#gate-level).
 
@@ -272,14 +270,13 @@ npx devflow-kit init --plugin=typescript,react
 
 Devflow is the meta-harness layer: Claude Code harnesses the model; Devflow harnesses Claude Code. Concretely, it's a registry-driven plugin system — each plugin installs commands, agents, and skills into your Claude Code environment. Skills are tiny markdown files that activate automatically based on context. Agents are specialized workers (review, triage, code, etc.) with explicit model assignments — Opus for analysis, Sonnet for execution, Haiku for I/O. Commands orchestrate agent pipelines.
 
-For deep dives: [Working Memory](https://github.com/dean0x/devflow/blob/main/docs/working-memory.md) | [CLI Reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) | [Commands](https://github.com/dean0x/devflow/blob/main/docs/commands.md)
+For more detail, see the [CLI Reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) and [Commands](https://github.com/dean0x/devflow/blob/main/docs/commands.md).
 
 ## CLI Reference
 
 ```bash
 npx devflow-kit init                    # Install (interactive wizard)
 npx devflow-kit init --plugin=implement # Install specific plugin
-npx devflow-kit init --ambient          # Install and turn on ambient mode
 npx devflow-kit curation --enable       # Turn on decision and pitfall capture
 npx devflow-kit compliance --enable     # Enable compliance (pick frameworks); prints the keys to add to .devflow/project.json
 npx devflow-kit compliance --status     # Show compliance state and this repo's evidence policy
@@ -311,7 +308,7 @@ See [docs/cli-reference.md](https://github.com/dean0x/devflow/blob/main/docs/cli
 | Tool | Role | What It Does |
 |------|------|-------------|
 | **[Skim](https://github.com/dean0x/skim)** | Context Optimization | Code-aware AST parsing, command rewriting, output compression |
-| **Devflow** | Meta-Harness | Orchestrated workflow, parallel review, memory, curated decisions |
+| **Devflow** | Meta-Harness | Orchestrated workflow, parallel review, shared knowledge, curated decisions |
 | **[MDS](https://github.com/dean0x/mdscript)** | Prompt Engineering | Composable template language for prompts — variables, loops, conditionals, imports, compiled to clean Markdown |
 
 ## Building from Source
