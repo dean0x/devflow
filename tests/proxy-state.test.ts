@@ -232,7 +232,11 @@ describe('hot routing config', () => {
     expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, cursor: {} });
   });
 
-  it.each([{ port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { addBlocks: ['gemini'] }, { hints: { notEnabled: 'change' } }])('rejects a change outside the hot set: %j', async extra => {
+  it.each([
+    { port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { addBlocks: ['gemini'] },
+    ...['change', 'Run `devflow proxy --provider {id} --on`.', 'Devflow enables this provider after a check confirms sign-in.']
+      .map(notEnabled => ({ hints: { notEnabled } })),
+  ])('rejects a change outside the hot set: %j', async extra => {
     await fs.writeFile(file(), existing);
     const result = await run(handle => proxyState.writeRoutingConfigHot(handle,
       { ...change, ...extra } as typeof change, proxyState.readRoutingBase(handle.devflowDir)));

@@ -88,8 +88,11 @@ export function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId 
 
 /** @D-FALLBACK-RANK Use only these shipped defaults as fallback targets. */
 export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
-export const OLD_HINT_NOT_ENABLED = 'Run `devflow proxy --provider {id} --on`.';
-export const HINT_NOT_ENABLED = 'Devflow enables this provider after a check confirms sign-in.';
+export const OLD_NOT_ENABLED_HINTS = [
+  'Run `devflow proxy --provider {id} --on`.',
+  'Devflow enables this provider after a check confirms sign-in.',
+] as const;
+export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check confirms sign-in.';
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 /** The text that opens every message about a failed relay swap. The renderer wraps after the reason. */
 export const RELAY_FAILED_PREFIX = 'The relay update failed: ';

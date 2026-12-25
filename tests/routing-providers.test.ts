@@ -64,7 +64,7 @@ describe('provider setup lines', () => {
 });
 
 it('uses a neutral hint with no provider command', () => {
-  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow enables this provider after a check confirms sign-in.');
+  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check confirms sign-in.');
 });
 
 it('reserves the re-enable notice for the old relay (TP-192)', () => {
