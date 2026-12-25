@@ -100,6 +100,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await checkUpdate(configPath, config)).toBe(false);
   });
 
+  it('refuses an alias with an ollama: target', async () => {
+    const configPath = join(home, 'proxy-routing.json');
+    const config = { providers: { codex: { aliases: { local: 'ollama:fixture' } } } };
+    expect(load(configPath, config)).toMatchObject({ ok: false, error: { reason: 'ollama_alias' } });
+    expect(await checkUpdate(configPath, config)).toBe(false);
+  });
+
   it('reports a Devin block in a repository as refused, not as a check that could not run', async () => {
     const repo = join(home, 'repo');
     await mkdir(join(repo, '.git'), { recursive: true });

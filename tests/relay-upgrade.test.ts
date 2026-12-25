@@ -434,6 +434,33 @@ describe('relay handover', () => {
     expect(record()).not.toHaveProperty('reason');
   });
 
+  it('checks a refused config one time for each refresh and keeps the first record', async () => {
+    const { deps, run, recordPath } = fixture();
+    deps.identify.mockReset().mockResolvedValue(proof(old));
+    deps.validConfig.mockResolvedValue(false);
+    expect(await run()).toBe('hint');
+    const first = readFileSync(recordPath);
+    expect(await run()).toBe('hint');
+    expect(deps.validConfig).toHaveBeenCalledTimes(2);
+    expect(deps.writeFile).toHaveBeenCalledOnce();
+    expect(readFileSync(recordPath)).toEqual(first);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each(['routing config', 'record'] as const)('does not save a refusal if the %s changes during the check', async change => {
+    const { deps, run, configPath, recordPath } = fixture();
+    const other = recordText('reserved');
+    deps.validConfig.mockImplementation(async () => {
+      if (change === 'record') writeFileSync(recordPath, other, { mode: 0o600 });
+      else writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
+      return false;
+    });
+    expect(await run()).toBe('hint');
+    expect(deps.writeFile).not.toHaveBeenCalled();
+    expect(existsSync(recordPath) ? readFileSync(recordPath, 'utf8') : undefined).toBe(change === 'record' ? other : undefined);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
   it('does not reserve or restart while a routing check holds its marker', async () => {
     const { deps, run, record } = fixture();
     deps.doctorFree.mockReturnValue(false);

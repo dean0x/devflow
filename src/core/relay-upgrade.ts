@@ -291,7 +291,7 @@ async function validConfig(target: Target, bytes: Buffer): ReturnType<RelayUpgra
     if (!object(parsed)) return 'unavailable';
     if (parsed.ok === false && object(parsed.error)) {
       const { reason } = parsed.error;
-      return reason === 'schema' || reason === 'parse' || reason === 'size' ? false : 'unavailable';
+      return reason === 'schema' || reason === 'parse' || reason === 'size' || reason === 'ollama_alias' ? false : 'unavailable';
     }
     return parsed.ok === true && object(parsed.value) && object(parsed.value.config) &&
       parsed.value.config.port === target.port ? true : 'unavailable';
