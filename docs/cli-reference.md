@@ -72,10 +72,10 @@ devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's
 
 ## Plugin Management
 
-```bash
-npx devflow-kit init --plugin=implement       # Install specific plugin
-npx devflow-kit init --plugin=implement,code-review  # Install multiple
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit init --plugin=implement` | Install specific plugin |
+| `npx devflow-kit init --plugin=implement,code-review` | Install multiple |
 
 ### Available Plugins
 
@@ -108,12 +108,12 @@ Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
 
 Ambient mode is off on new installs. Run `devflow init --ambient` to install the ambient plugin and turn the mode on.
 
-```bash
-npx devflow-kit init --ambient       # Install the ambient plugin and turn on ambient mode
-npx devflow-kit ambient --enable     # Register ambient hooks for an existing install
-npx devflow-kit ambient --disable    # Remove Devflow's ambient hooks
-npx devflow-kit ambient --status     # Show current status, also for a partial install
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit init --ambient` | Install the ambient plugin and turn on ambient mode |
+| `npx devflow-kit ambient --enable` | Register ambient hooks for an existing install |
+| `npx devflow-kit ambient --disable` | Remove Devflow's ambient hooks |
+| `npx devflow-kit ambient --status` | Show current status, also for a partial install |
 
 `devflow ambient --enable` registers the hooks under `~/.devflow` and replaces Devflow ambient hooks that point to another directory. It does not install the plugin. If the manifest lacks `devflow-ambient`, the toggle warns you to run init. Run `devflow init --ambient` to install the agents and the charter. A hook belongs to Devflow only if its command ends in `/scripts/hooks/run-hook <name>`. The toggle keeps your hooks, even if they share a matcher group or their commands mention `preamble`.
 
@@ -123,17 +123,17 @@ Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
 
 Curation is off on new installs. `devflow curation --enable` or `devflow init --curation` installs the Curate agent for the selected plugins that use it. Devflow then applies any saved Curate model choice again. `devflow curation --disable` removes Devflow's Curate agent but keeps any Curate agent you own elsewhere.
 
-```bash
-npx devflow-kit curation --enable         # Install the curation-on prompts, Curate, and the apply-decisions skill
-npx devflow-kit curation --disable        # Install the curation-off prompts, remove Curate and the skill, and drain the current project's queue
-npx devflow-kit curation --status         # Show status and entry counts
-npx devflow-kit curation --list           # List entries, inactive entries with their notes, and observations
-npx devflow-kit curation --show <id>      # Print one entry (ADR-NNN or PF-NNN) or observation as JSON
-npx devflow-kit curation --restore <id>   # Make an inactive entry active again
-npx devflow-kit curation --configure      # Interactive config (model, debug, scope)
-npx devflow-kit curation --clear          # Drop the observations no entry uses; drain the queue
-npx devflow-kit curation --reset          # Remove all curation state files
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit curation --enable` | Install the curation-on prompts, Curate, and the apply-decisions skill |
+| `npx devflow-kit curation --disable` | Install the curation-off prompts, remove Curate and the skill, and drain the current project's queue |
+| `npx devflow-kit curation --status` | Show status and entry counts |
+| `npx devflow-kit curation --list` | List entries, inactive entries with their notes, and observations |
+| `npx devflow-kit curation --show <id>` | Print one entry (ADR-NNN or PF-NNN) or observation as JSON |
+| `npx devflow-kit curation --restore <id>` | Make an inactive entry active again |
+| `npx devflow-kit curation --configure` | Interactive config (model, debug, scope) |
+| `npx devflow-kit curation --clear` | Drop the observations no entry uses; drain the queue |
+| `npx devflow-kit curation --reset` | Remove all curation state files |
 
 Devflow 3.8 renamed this command from `devflow learning`, and renamed the init flags `--learning` and `--no-learning` to `--curation` and `--no-curation`. The old names are not aliases. They fail with the unknown command or option error and exit 1. The data folder is now `.devflow/curation/`, and the tuning file is `curation.json`. The first `devflow init` or Claude Code session in a project moves the old `.devflow/learning/` folder. See the 3.8.0 upgrade notes in the changelog.
 
@@ -153,15 +153,15 @@ When git tracks a file in a curation data folder at the ledger root (the curatio
 
 The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Say Yes in `devflow init` or run `devflow archive --enable` to turn it on. Devflow sets up the current project if it permits the archive. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
 
-```bash
-npx devflow-kit archive --enable             # Turn on the archive for each Git project that you open
-npx devflow-kit archive --enable --project   # Turn on the archive for the current project only
-npx devflow-kit archive --disable            # Turn off the archive in every project and keep the stores
-npx devflow-kit archive --disable --project  # Turn off the archive for the current project and keep its store
-npx devflow-kit archive --status             # Show each project, and the health of the current one
-npx devflow-kit archive --purge --project    # Turn off the current project and delete its store, after a typed yes
-npx devflow-kit archive notes <words>        # Search the lessons and the old decisions and pitfalls
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit archive --enable` | Turn on the archive for each Git project that you open |
+| `npx devflow-kit archive --enable --project` | Turn on the archive for the current project only |
+| `npx devflow-kit archive --disable` | Turn off the archive in every project and keep the stores |
+| `npx devflow-kit archive --disable --project` | Turn off the archive for the current project and keep its store |
+| `npx devflow-kit archive --status` | Show each project, and the health of the current one |
+| `npx devflow-kit archive --purge --project` | Turn off the current project and delete its store, after a typed yes |
+| `npx devflow-kit archive notes <words>` | Search the lessons and the old decisions and pitfalls |
 
 Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
 
@@ -200,23 +200,23 @@ Working memory is off by default on new installs. A standard re-init keeps your 
 The note has a limit of 8 KB (8,192 bytes). Use one worktree for each parallel session.
 See [Working Memory](working-memory.md) for the note format and restore rules.
 
-```bash
-npx devflow-kit memory --enable           # Enable working memory in every project (a repository can opt out)
-npx devflow-kit memory --disable          # Disable working memory in every project; drains the queue of the current project
-npx devflow-kit memory --status           # Show the state
-npx devflow-kit memory --clear            # Clean up queue files from the current project or from all projects
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit memory --enable` | Enable working memory in every project (a repository can opt out) |
+| `npx devflow-kit memory --disable` | Disable working memory in every project; drains the queue of the current project |
+| `npx devflow-kit memory --status` | Show the state |
+| `npx devflow-kit memory --clear` | Clean up queue files from the current project or from all projects |
 
 The memory folder of a checkout (`.devflow/memory/`) is paused while git tracks a file in it, or while a `.git` entry stands and git does not answer. `memory --status` asks at the git root of the current directory. For a paused folder it prints the state, then the fixed memory notice, and exits 0. `memory --clear`, `memory --disable` and `devflow init --no-memory` skip the queue drain of a paused project, leave its queue files in place and print the notice. `memory --clear` prints it as a warning for each paused project. The other two print `The memory queue was not drained.` and the notice. The notice says what is paused and why. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>`, in this checkout, and to delete the files if you did not make them. When git did not answer, it says that the check runs again at the next session start. The memory hooks and the memory worker read and write nothing in a paused folder (see `docs/reference/hooks.md`).
 
 ## Feature Knowledge
 
-```bash
-npx devflow-kit knowledge list              # List knowledge bases
-npx devflow-kit knowledge --enable          # Enable feature knowledge
-npx devflow-kit knowledge --disable         # Disable feature knowledge
-npx devflow-kit knowledge --status          # Show current status
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit knowledge list` | List knowledge bases |
+| `npx devflow-kit knowledge --enable` | Enable feature knowledge |
+| `npx devflow-kit knowledge --disable` | Disable feature knowledge |
+| `npx devflow-kit knowledge --status` | Show current status |
 
 Run `knowledge list` from the checkout root. It is a bounded devflow reader, not a general Open Knowledge Format (OKF) consumer. It reads legacy and OKF knowledge bases under the bundle root `.devflow/features/`. One bundle can contain both formats. The OKF index uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}` for each entry. The command uses each knowledge file's frontmatter as the source for its description, even if the index is absent.
 
@@ -230,11 +230,11 @@ When the current checkout's `.devflow/config.json` is tracked by git, `memory`, 
 
 The behavior rule is opt-in and off by default. It asks agents to write replies in ASD-STE100 Simplified Technical English: short sentences, one idea each, common words, active voice, simple tenses. Code, commands and quoted text keep their own form.
 
-```bash
-npx devflow-kit behavior --enable           # Turn it on (installs the rule)
-npx devflow-kit behavior --disable          # Turn it off (removes the rule)
-npx devflow-kit behavior --status           # Show whether it is on and whether the file is installed
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit behavior --enable` | Turn it on (installs the rule) |
+| `npx devflow-kit behavior --disable` | Turn it off (removes the rule) |
+| `npx devflow-kit behavior --status` | Show whether it is on and whether the file is installed |
 
 The rule is feature-owned (not plugin-scoped), like the compliance rule, and installs only while rules are enabled (`devflow rules --enable`). `--enable` and `--disable` write the machine switch `features.behavior` and update the installed file at once. `devflow init --behavior` / `--no-behavior` set the same switch: a plain re-init keeps it and `--reset` returns it to off. A shadow at `~/.devflow/rules/behavior.md` replaces the shipped text.
 
@@ -242,11 +242,11 @@ The rule is feature-owned (not plugin-scoped), like the compliance rule, and ins
 
 The TDD switch is on by default. With it on, the installed Code agent writes one failing test first for each acceptance-criterion behaviour and preloads the `devflow:test-driven-development` skill. With it off, the installed Code agent has none of the test-first text, the installed Triage agent no longer says that the Code agent works test-first, and the skill is not installed.
 
-```bash
-npx devflow-kit tdd --enable            # Install the Code agent with the test-first text and the TDD skill
-npx devflow-kit tdd --disable           # Install the Code agent without them, and remove the TDD skill
-npx devflow-kit tdd --status            # Show the switch and whether the installed files match it
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit tdd --enable` | Install the Code agent with the test-first text and the TDD skill |
+| `npx devflow-kit tdd --disable` | Install the Code agent without them, and remove the TDD skill |
+| `npx devflow-kit tdd --status` | Show the switch and whether the installed files match it |
 
 The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow curation` and `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
 
@@ -270,13 +270,13 @@ See [UI design files for `/devflow:implement`](commands.md#ui-design-files) for 
 
 Manage this machine's compliance frameworks: the always-on compliance rule, the frameworks stamped into the compliance skill, and whether the workflow commands carry steps that post to GitHub or a tracker.
 
-```bash
-npx devflow-kit compliance --status                    # Show frameworks, skill/rule state, posting state and the repo's evidence policy
-npx devflow-kit compliance --enable                    # Enable compliance on this machine (installs the stamped rule, the posting steps and the posting references)
-npx devflow-kit compliance --disable                   # Disable it (removes the rule and every posting step and reference; frameworks remembered)
-npx devflow-kit compliance --set gdpr,hipaa            # Set active frameworks (comma-separated IDs)
-npx devflow-kit compliance --set ""                    # Zero frameworks: generic controls only (stays enabled)
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit compliance --status` | Show frameworks, skill/rule state, posting state and the repo's evidence policy |
+| `npx devflow-kit compliance --enable` | Enable compliance on this machine (installs the stamped rule, the posting steps and the posting references) |
+| `npx devflow-kit compliance --disable` | Disable it (removes the rule and every posting step and reference; frameworks remembered) |
+| `npx devflow-kit compliance --set gdpr,hipaa` | Set active frameworks (comma-separated IDs) |
+| `npx devflow-kit compliance --set ""` | Zero frameworks: generic controls only (stays enabled) |
 
 Available frameworks: `gdpr`, `hipaa`, `pci-dss`, `soc2`, `iso-27001`, `sox`
 
@@ -296,14 +296,14 @@ The compliance skill and compliance rule are feature-owned (not plugin-scoped); 
 
 Select which issue tracker devflow's traceability speaks to. `github` is the default and needs no configuration.
 
-```bash
-npx devflow-kit tracker --status            # Show the provider, this repo's effective one and conventions; re-arms inference
-npx devflow-kit tracker --set jira          # Set the machine's default provider
-npx devflow-kit tracker --set github        # Back to the default (there is no --no-tracker)
-npx devflow-kit tracker --servers atlassian,linear  # Tracker servers that Track and Setup can use
-npx devflow-kit tracker --servers default           # Back to the default list
-npx devflow-kit tracker                     # No flag: print usage and the valid provider IDs
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit tracker --status` | Show the provider, this repo's effective one and conventions; re-arms inference |
+| `npx devflow-kit tracker --set jira` | Set the machine's default provider |
+| `npx devflow-kit tracker --set github` | Back to the default (there is no --no-tracker) |
+| `npx devflow-kit tracker --servers atlassian,linear` | Tracker servers that Track and Setup can use |
+| `npx devflow-kit tracker --servers default` | Back to the default list |
+| `npx devflow-kit tracker` | No flag: print usage and the valid provider IDs |
 
 Valid provider IDs: `github`, `jira`, `linear`. The ID is matched **exactly** — `JIRA`, `jira ` and `jira-cloud` are rejected with an error rather than repaired, so a typo never silently selects a tracker you did not name. `--status` wins over `--set` and `--servers`; `--set` and `--servers` may be combined.
 
@@ -376,12 +376,12 @@ The gate level is one of three words that say how much checking a command applie
 
 **Lint pack.** The lint pack is a script that your project owns. It finds the faults a linter does not: a removed flag that a doc still names, a plan ID or a tombstone phrase in new text, and a function that is too long. The package ships a template in `templates/lint-pack/`: `lint-pack.sh`, an example `.lint-pack.conf` and a README. You copy the files into your repository, and devflow does not install, update or run the template. At `lean`, the Validate step of `/devflow:implement` runs a root `package.json` script named `lint-pack`, else a root `Makefile` target of that name. It runs it last, after the build, typecheck, lint and test commands pass (a test command whose failures all passed alone counts as passed), and it passes the merge base with the base branch. Validate reports one `Lint pack:` line: `not configured`, `clean`, `<n> matches` or `UNVERIFIED (error <reason>)`. A match fails validation and goes to Fix as a file and line reference. An error does not change the result. A git older than 2.30, a config that the script cannot read, a linter that did not run and a run that a timeout stops are errors, never a clean run. An error reads `UNVERIFIED` in the final report and in the Testing part of the PR body. The pack also prints a `pack-changed` line for a changed build-file line in the compared range that names `lint-pack` or `BASE`, a `pack-dirty` line for an uncommitted change to a pack file, and the base it compared. Known limit: the pack prints the base it compared (`base <sha>`), but Validate does not check that base yet, and issue #537 adds that check. Fix does not edit the lint pack, its config, its build-file entry or any `.gitattributes` to clear a match. Fix does not silence the linter to clear a match, with a disable comment or a linter-config change. It reports the match under Blockers. The re-validation that you ask `/devflow:implement` for runs the pack. At `lean`, the re-validation after QA fixes also runs the pack over the branch, and its `Lint pack:` line, or `UNVERIFIED` when it prints none, replaces the one from the first validation. `/devflow:resolve`, `/devflow:self-review` and `/devflow:release` do not run it. When the settings line is not accepted, the level reads `full` and the pack does not run. A level reference that `/devflow:implement` cannot read does not stop the pack. To clear a match that you judge false, add an allow glob to `.lint-pack.conf` or a disable comment, commit it, and ask `/devflow:implement` to re-validate. The template README describes the steps.
 
-```bash
-npx devflow-kit gates --status      # The level in effect here, which layer decided it, and the machine default
-npx devflow-kit gates --set lean    # Set the machine default: full, standard or lean
-npx devflow-kit init --gate-level lean  # Set it during init, with no prompt
-npx devflow-kit gates               # No flag: print usage and the valid levels
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit gates --status` | The level in effect here, which layer decided it, and the machine default |
+| `npx devflow-kit gates --set lean` | Set the machine default: full, standard or lean |
+| `npx devflow-kit init --gate-level lean` | Set it during init, with no prompt |
+| `npx devflow-kit gates` | No flag: print usage and the valid levels |
 
 **Precedence.** The level in effect comes from the first of these that holds a value:
 
@@ -446,25 +446,36 @@ The output is titled `Gate Level Status`. The `Effective:` line is the level in 
 
 ## Rules
 
-```bash
-npx devflow-kit rules --enable       # Install rules from manifest plugins
-npx devflow-kit rules --disable      # Remove all installed rules
-npx devflow-kit rules --status       # Show installed rules with source plugin
-npx devflow-kit rules --list         # Show all available rules with install status and shadow state
-npx devflow-kit rules list           # List all rules with install status and shadow state
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit rules --enable` | Install rules from manifest plugins |
+| `npx devflow-kit rules --disable` | Remove all installed rules |
+| `npx devflow-kit rules --status` | Show installed rules with source plugin |
+| `npx devflow-kit rules --list` | Show all available rules with install status and shadow state |
+| `npx devflow-kit rules list` | List all rules with install status and shadow state |
+
+A rule is a short text that Claude reads with your prompts. Five core rules load in each project: `security`, `engineering`, `quality`, `reliability` and `context-economy`. The rules of the optional plugins load only for matching files:
+
+| Rule | Files |
+|---|---|
+| `typescript` | `.ts`, `.tsx` |
+| `react` | `.tsx`, `.jsx` |
+| `accessibility`, `ui-design` | `.tsx`, `.jsx`, `.css`, `.scss` |
+| `go`, `java`, `python`, `rust` | `.go`, `.java`, `.py`, `.rs` |
+
+Rules install from your selected plugins only. The `compliance` and `behavior` rules install when you turn on those features.
 
 ## HUD (Status Line)
 
-```bash
-npx devflow-kit hud --status         # Show current HUD config
-npx devflow-kit hud --enable         # Enable HUD
-npx devflow-kit hud --disable        # Disable HUD
-npx devflow-kit hud --detail         # Show tool/agent descriptions
-npx devflow-kit hud --no-detail      # Hide tool/agent descriptions
-npx devflow-kit hud --forecast       # Show the Claude week forecast
-npx devflow-kit hud --no-forecast    # Hide the Claude week forecast
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit hud --status` | Show current HUD config |
+| `npx devflow-kit hud --enable` | Enable HUD |
+| `npx devflow-kit hud --disable` | Disable HUD |
+| `npx devflow-kit hud --detail` | Show tool/agent descriptions |
+| `npx devflow-kit hud --no-detail` | Hide tool/agent descriptions |
+| `npx devflow-kit hud --forecast` | Show the Claude week forecast |
+| `npx devflow-kit hud --no-forecast` | Hide the Claude week forecast |
 
 `--status` reports the forecast choice. It applies no changes, even with other flags. You can combine a detail flag and a forecast flag with `--enable` or `--disable`.
 
@@ -522,31 +533,33 @@ A `statusLine` is devflow's only when its command ends in `/.devflow/scripts/hud
 
 ## Security (Deny List)
 
-```bash
-npx devflow-kit security --status            # Show deny list state + entry counts + location
-npx devflow-kit security --enable            # Install deny list (user settings, default)
-npx devflow-kit security --enable --managed  # Install into system managed settings
-npx devflow-kit security --disable           # Remove the deny list from all locations
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit security --status` | Show deny list state + entry counts + location |
+| `npx devflow-kit security --enable` | Install deny list (user settings, default) |
+| `npx devflow-kit security --enable --managed` | Install into system managed settings |
+| `npx devflow-kit security --disable` | Remove the deny list from all locations |
+
+The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, `mkfs` or a recursive delete of your home folder, and 25 `Read` patterns for files that can hold secrets, such as `.env` and private keys. Claude Code refuses these calls. Init installs the list into your user settings by default.
 
 ## Safe-Delete
 
-```bash
-npx devflow-kit safe-delete --status   # Show install state (installed/outdated/absent/unknown)
-npx devflow-kit safe-delete --enable   # Install the rm -> trash shell function
-npx devflow-kit safe-delete --disable  # Remove the safe-delete shell function
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit safe-delete --status` | Show install state (installed/outdated/absent/unknown) |
+| `npx devflow-kit safe-delete --enable` | Install the rm -> trash shell function |
+| `npx devflow-kit safe-delete --disable` | Remove the safe-delete shell function |
 
 ## Skill Shadowing
 
 Override any Devflow skill with your own version. Shadowed skills survive `devflow init` — your version is installed instead of Devflow's.
 
-```bash
-npx devflow-kit skills shadow software-design    # Create override (copies current as reference)
-vim ~/.devflow/skills/software-design/SKILL.md   # Edit your override
-npx devflow-kit skills list                      # List all skills: shadow state and which plugin provides each
-npx devflow-kit skills unshadow software-design  # Remove override
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit skills shadow software-design` | Create override (copies current as reference) |
+| `vim ~/.devflow/skills/software-design/SKILL.md` | Edit your override |
+| `npx devflow-kit skills list` | List all skills: shadow state and which plugin provides each |
+| `npx devflow-kit skills unshadow software-design` | Remove override |
 
 A shadow is seeded from the installed copy when there is one, else from the shipped source. The `compliance` skill is the exception: it is always seeded from the shipped source, because its installed copy is already stamped with this machine's frameworks — a shadow seeded from that would freeze the stamp, and a later `devflow compliance --set` could never change it.
 
@@ -554,12 +567,12 @@ A shadow is seeded from the installed copy when there is one, else from the ship
 
 Override any Devflow rule with your own version. Shadowed rules survive `devflow init` — your version is installed instead of Devflow's.
 
-```bash
-npx devflow-kit rules shadow security            # Create rule override (seeds from installed or source)
-vim ~/.devflow/rules/security.md                 # Edit your override
-npx devflow-kit rules list                       # List all rules with install status and shadow state
-npx devflow-kit rules unshadow security          # Remove override
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit rules shadow security` | Create rule override (seeds from installed or source) |
+| `vim ~/.devflow/rules/security.md` | Edit your override |
+| `npx devflow-kit rules list` | List all rules with install status and shadow state |
+| `npx devflow-kit rules unshadow security` | Remove override |
 
 The `compliance` skill and rule are dynamically composed at install time from per-framework fragment files. The skill template uses five tokens:
 
@@ -579,15 +592,15 @@ If you shadow `compliance`, the shadow's own tokens are replaced at install time
 
 ## Feature Flags
 
-```bash
-npx devflow-kit flags                    # Interactive TUI (TTY only); non-TTY prints status table + exits 1
-npx devflow-kit flags --status           # Show current flag states (non-destructive)
-npx devflow-kit flags --list             # List all flags with kind, target, and default
-npx devflow-kit flags --enable <ids>     # Enable boolean flag(s), comma-separated
-npx devflow-kit flags --disable <ids>    # Disable boolean flag(s), comma-separated
-npx devflow-kit flags --set <id=value>   # Set a flag value (repeatable); use 'unset' as value to clear
-npx devflow-kit flags --unset <ids>      # Reset flag(s) to neutral, comma-separated
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit flags` | Interactive TUI (TTY only); non-TTY prints status table + exits 1 |
+| `npx devflow-kit flags --status` | Show current flag states (non-destructive) |
+| `npx devflow-kit flags --list` | List all flags with kind, target, and default |
+| `npx devflow-kit flags --enable <ids>` | Enable boolean flag(s), comma-separated |
+| `npx devflow-kit flags --disable <ids>` | Disable boolean flag(s), comma-separated |
+| `npx devflow-kit flags --set <id=value>` | Set a flag value (repeatable); use 'unset' as value to clear |
+| `npx devflow-kit flags --unset <ids>` | Reset flag(s) to neutral, comma-separated |
 
 `--enable` and `--disable` accept boolean flags only. Non-boolean flags (enum, number, string) use `--set id=value`. Passing a non-boolean id to `--enable`/`--disable` prints an error and redirects to `--set`.
 
@@ -683,19 +696,19 @@ After a change to agent files, start a new Claude Code session. The `ensure-prox
 
 Configure which AI model each Devflow agent uses. Changes persist across reinstalls — Devflow reapplies your mapping after every `devflow init`.
 
-```bash
-npx devflow-kit agents                                      # Open interactive TUI (requires TTY)
-npx devflow-kit agents --list                               # List all agents with current model assignment
-npx devflow-kit agents --set <agent> --model <model>        # Select a Claude model or an exact catalog name
-npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
-npx devflow-kit agents --set <agent> --effort <level>       # Assign an effort level to one agent (low, medium, high, xhigh, max)
-npx devflow-kit agents --set <agent> --effort inherit       # Drop the agent's effort line so it follows your session
-npx devflow-kit agents --set <agent> --effort default       # Clear effort override (restores the shipped effort, if any)
-npx devflow-kit agents --set <agent> --model default        # Clear model override (restores shipped default)
-npx devflow-kit agents --set memory --model <claude-model> --effort <level>   # Set the memory worker
-npx devflow-kit agents --reset                              # Clear all agent customisations (prompts for confirmation)
-npx devflow-kit agents --reset --yes                        # Skip confirmation prompt
-```
+| Command | Result |
+|---|---|
+| `npx devflow-kit agents` | Open interactive TUI (requires TTY) |
+| `npx devflow-kit agents --list` | List all agents with current model assignment |
+| `npx devflow-kit agents --set <agent> --model <model>` | Select a Claude model or an exact catalog name |
+| `npx devflow-kit agents --set review --provider codex --model sol` | Select the Codex sol family |
+| `npx devflow-kit agents --set <agent> --effort <level>` | Assign an effort level to one agent (low, medium, high, xhigh, max) |
+| `npx devflow-kit agents --set <agent> --effort inherit` | Drop the agent's effort line so it follows your session |
+| `npx devflow-kit agents --set <agent> --effort default` | Clear effort override (restores the shipped effort, if any) |
+| `npx devflow-kit agents --set <agent> --model default` | Clear model override (restores shipped default) |
+| `npx devflow-kit agents --set memory --model <claude-model> --effort <level>` | Set the memory worker |
+| `npx devflow-kit agents --reset` | Clear all agent customisations (prompts for confirmation) |
+| `npx devflow-kit agents --reset --yes` | Skip confirmation prompt |
 
 **TUI keybindings:**
 
