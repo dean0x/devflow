@@ -32,12 +32,18 @@ describe('CLI: bare invocation exits 0 with help', () => {
     expect(result.stdout + result.stderr).toContain('Usage: devflow');
   });
 
-  it('devflow --help names the selected plugins and hides the retired flag', () => {
-    const result = runCli('--help');
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Usage: devflow');
-    expect(result.stdout).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
-    expect(result.stdout).not.toContain('--ambient');
+  it('devflow --help names the selected plugins and hides retired commands and flags', () => {
+    const sb = createSandbox();
+    try {
+      const { status, output } = runSandboxCli(sb, ['--help']);
+      expect(status).toBe(0);
+      expect(output).toContain('Usage: devflow');
+      expect(output).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
+      expect(output).not.toMatch(/^\s+(?:ambient|memory)\b/m);
+      expect(output).not.toMatch(/--(?:ambient|memory)\b/);
+    } finally {
+      removeSandbox(sb);
+    }
   });
 });
 

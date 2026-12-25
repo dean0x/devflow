@@ -46,7 +46,7 @@ program
 // Register commands
 program.addCommand(initCommand);
 program.addCommand(uninstallCommand);
-program.addCommand(createRetiredCommand('ambient'));
+program.addCommand(createRetiredCommand('ambient'), { hidden: true });
 program.addCommand(createRetiredCommand('memory'), { hidden: true });
 program.addCommand(skillsCommand);
 program.addCommand(hudCommand);
