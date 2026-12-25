@@ -442,7 +442,7 @@ function wholeKbCorpus(): Array<readonly [string, string]> {
 }
 
 describe('no shipped prompt delivers a whole KB (D-KB-DELIVERY-TIERS)', () => {
-  it('no command, the release source, the consumer skill reads or concatenates a KB in full', () => {
+  it('compiled commands, the release source and the consumer skill do not read or concatenate a whole KB', () => {
     const corpus = wholeKbCorpus()
     expect(corpus.length, 'nothing scanned').toBeGreaterThanOrEqual(12)
     expect(corpus.flatMap(([label, text]) => collectWholeKbShapes(label, text))).toEqual([])

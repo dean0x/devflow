@@ -324,7 +324,7 @@ export function collectRecordDefects(header: string, records: ReadonlyArray<read
 // ---------------------------------------------------------------------------
 
 describe('Code and Fix read a file once and cap their output, in both builds (D-CODE-READ-ONCE, D-CODE-QUIET)', () => {
-  it('reads four compiled bodies: three agents, curation on and off', () => {
+  it('reads Code and Fix with curation on and off', () => {
     const bodies = codeFamilyBodies()
     expect(bodies.map(b => b.label)).toEqual([
       'code (curation on)', 'code (curation off)',

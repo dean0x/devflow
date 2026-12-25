@@ -1,9 +1,7 @@
 /**
- * End-to-end (#391, D-EXACT-HOOK-OWNER): `devflow init`, and the
- * ambient toggles, touch only the hooks devflow wrote. A user's hook whose
- * command merely CONTAINS a devflow marker word — `capture-turn`,
- * `memory-worker`, `session-start-context`, `ensure-proxy`, ... — is theirs, and
- * so are the siblings of a devflow hook in a shared matcher group.
+ * End-to-end (#391, D-EXACT-HOOK-OWNER): `devflow init` changes only Devflow hooks.
+ * A marker word in a user command does not make it a Devflow hook.
+ * User hooks in the same matcher group as a Devflow hook also stay.
  *
  * Drives the REAL compiled CLI with HOME pinned to a temp dir through
  * `sandboxEnv`, so the assertion is about init's actual settings pass,
@@ -21,8 +19,8 @@ const CLI = requireBuiltCli();
 
 /** One CLI spawn under load runs well past vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000;
-/** The test chains four spawns. */
-const RUN_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
+/** Allow time for the assertions after one CLI spawn. */
+const RUN_TIMEOUT_MS = SUBPROCESS_TIMEOUT_MS + 5_000;
 
 interface Hook { type: string; command: string; timeout?: number }
 interface Group { matcher?: string; hooks: Hook[] }
@@ -109,7 +107,7 @@ afterEach(async () => {
   await fs.rm(cwd, { recursive: true, force: true });
 });
 
-describe('init and the feature toggles keep user hooks that mention devflow marker words (#391)', () => {
+describe('init keeps user hooks that mention Devflow marker words (#391)', () => {
   it('init removes only devflow\'s retired hooks', async () => {
     // `--security user`: the deny list lands in the sandboxed settings, beside the
     // hooks under test; `none` would reach the real managed file (D-TESTS-NO-SYSTEM-MANAGED).

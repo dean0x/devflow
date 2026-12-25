@@ -362,13 +362,13 @@ describe('unreadable repository settings keep the machine curation switch', () =
     expect(resolve(dir).line).toMatch(/ CURATION=off /);
   });
 
-  it('unreadable project.json and a tracked curation folder: CURATION=off,', () => {
+  it('unreadable project.json and a tracked curation folder: CURATION=off', () => {
     const dir = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
     writeFiles(dir, { '.devflow/project.json': '{ this is not json' });
     expect(resolve(dir).line).toMatch(/ CURATION=off /);
   });
 
-  it('unreadable personal config.json and a tracked memory folder:, CURATION=on', () => {
+  it('unreadable personal config.json and a tracked memory folder: CURATION=on', () => {
     const dir = makeRepo({ '.devflow/memory/a': 'x\n' });
     writeFiles(dir, { '.devflow/config.json': '{ this is not json' });
     const run = resolve(dir);
