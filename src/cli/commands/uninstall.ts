@@ -1579,7 +1579,7 @@ export async function runSelectivePhaseForScope(opts: {
   const mayRemoveRetiredFile = scope === 'local' ? mayChange
     : legacyLocalChangeGuard({ claudeDir, devflowDir }, 'Retired file not removed');
   await removeRetiredAmbientFiles(claudeDir, devflowDir, async file => {
-    if (!await mayRemoveRetiredFile(file)) return;
+    if (!await mayChange(file) || (scope === 'user' && !await mayRemoveRetiredFile(file))) return;
     try {
       await fs.unlink(file);
     } catch (error) {

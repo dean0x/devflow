@@ -33,6 +33,8 @@ import {
   sweepDevflowNamespaces,
   uninstallCommand,
 } from '../../src/cli/commands/uninstall.js';
+import { INSTALL_FORMAT } from '../../src/cli/commands/retired-commands.js';
+import { makeManifest } from '../helpers.js';
 import { formatRefusedFoldersSummary } from '../../src/cli/commands/install-report.js';
 import { stripAnsi } from '../../src/core/ansi.js';
 import { restampInstalledCommands } from '../../src/targets/claude-code/language-stamp.js';
@@ -77,7 +79,7 @@ beforeEach(async () => {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-link-uninstall-')));
   expect(() => assertTempHome(tmp)).not.toThrow();
   claudeDir = path.join(tmp, 'claude');
-  devflowDir = path.join(tmp, 'devflow');
+  devflowDir = path.join(tmp, '.devflow');
   outside = path.join(tmp, 'outside');
   warned = [];
   await fs.mkdir(claudeDir, { recursive: true });
@@ -494,7 +496,8 @@ describe('uninstall --plugin states the outcome of a refusal in its last lines',
   beforeEach(() => {
     savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = claudeDir;
-    expect(() => assertTempHome(os.homedir())).not.toThrow();
+    expect(() => assertTempHome(tmp)).not.toThrow();
+    vi.stubEnv('HOME', tmp);
     outros = [];
     successes = [];
     process.exitCode = 0;
@@ -506,6 +509,7 @@ describe('uninstall --plugin states the outcome of a refusal in its last lines',
 
   afterEach(() => {
     vi.mocked(p.outro).mockReset();
+    vi.unstubAllEnvs();
     if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
     process.exitCode = 0;
@@ -513,6 +517,9 @@ describe('uninstall --plugin states the outcome of a refusal in its last lines',
 
   /** Run the real command, with its option state cleared first. */
   async function runUninstall(): Promise<void> {
+    await fs.writeFile(path.join(devflowDir, 'manifest.json'), JSON.stringify(makeManifest({
+      installFormat: INSTALL_FORMAT, plugins: [PLUGIN],
+    })));
     (uninstallCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {};
     await uninstallCommand.parseAsync(['--plugin', PLUGIN, '--scope', 'user'], { from: 'user' });
   }
