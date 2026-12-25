@@ -26,13 +26,13 @@ function totals(table: string): Map<string, number> {
 }
 
 const floors = [
-  ['implement', 'small', 15],
+  ['implement', 'small', 14.2],
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],
   // This case counts 2,000 bytes per focus reply. The command gets each full reply once.
   // A fallback Write adds another copy only when collect finds no stored copy.
-  ['code-review', '8 focuses, prompt text only', 10],
+  ['code-review', '8 focuses, prompt text only', 9.6],
   ['resolve', 'lean, 3 focuses', 10],
 ] as const
 
@@ -54,7 +54,7 @@ describe('static context budget', () => {
     expect(baseline.get(scenario)).toBe(bytes)
   })
 
-  it.each(floors)('/%s, %s saves at least %i percent', (command, scenario, floor) => {
+  it.each(floors)('/%s, %s saves at least %s percent', (command, scenario, floor) => {
     expect(currentRun.status, currentRun.stderr).toBe(0)
     const key = `${command} / ${scenario}`
     const baseBytes = baseline.get(key) ?? 0

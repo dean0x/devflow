@@ -162,6 +162,25 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
     }
   });
 
+  it('reports the archive Git folder only for a normal clone and its linked worktree', () => {
+    const clone = path.join(base, 'clone');
+    const separate = path.join(base, 'separate');
+    const submodule = path.join(clone, 'module');
+    realGit(base, home, ['clone', '-q', plain, clone]);
+    realGit(base, home, ['init', '-q', '--separate-git-dir', path.join(base, 'git-data'), separate]);
+    realGit(clone, home, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', plain, 'module']);
+
+    for (const [cwd, common] of [[clone, path.join(clone, '.git')], [wt, path.join(main, '.git')], [separate, ''], [submodule, '']]) {
+      const result = spawnSync(
+        'bash',
+        ['-ec', 'source "$1"; df_resolve_roots "$2"; printf "%s\\n%s" "$DF_ROOT" "$DF_GIT_COMMON_DIR"', '_', PROJECT_ROOT_HELPER, cwd],
+        { encoding: 'utf8', env: scopedEnv(home), timeout: 60_000, killSignal: 'SIGKILL' },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(`${cwd}\n${common}`);
+    }
+  });
+
   describe('fails closed: nothing on stdout, one reason line on stderr, a non-zero exit', () => {
     const expectClosed = (r: { stdout: string; stderr: string; status: number | null }, status: number): void => {
       expect(r.stdout).toBe('');

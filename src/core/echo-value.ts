@@ -9,6 +9,13 @@
 /** Longest rejected value echoed back to the terminal, in CODE POINTS, unless the caller names another. */
 const MAX_ECHOED_VALUE = 40;
 
+/** Replace terminal controls. The output of a program can keep its layout: tabs and line feeds. */
+export function neutralizeTerminalControls(text: string, keepLayout = false): string {
+  // Match C0, DEL and C1. Use escapes, not literal control bytes in the source.
+  // eslint-disable-next-line no-control-regex
+  return text.replace(keepLayout ? /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g : /[\x00-\x1f\x7f-\x9f]/g, '?');
+}
+
 /**
  * Render an untrusted token for a terminal message.
  *
@@ -31,14 +38,7 @@ const MAX_ECHOED_VALUE = 40;
 export function describeEchoedValue(raw: unknown, maxLength: number = MAX_ECHOED_VALUE): string {
   if (typeof raw !== 'string') return `<${raw === null ? 'null' : typeof raw}>`;
   const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : MAX_ECHOED_VALUE;
-  // The class is written with ESCAPES, never literal control bytes. A raw NUL
-  // makes grep classify this whole file as binary — it prints "Binary file
-  // matches" and skips the lines — so every grep-based sweep over src/core/
-  // silently stops covering the file while still exiting 0. Pinned by
-  // tests/guards/no-control-bytes.test.ts.
-  // C0, DEL and C1: a terminal acts on all three (U+009B is the one-character CSI).
-  // eslint-disable-next-line no-control-regex
-  const stripped = raw.replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
+  const stripped = neutralizeTerminalControls(raw);
   // Cut by CODE POINT. `slice` cuts UTF-16 code units, so a cut landing inside an
   // astral character (emoji, CJK ext-B) emits the lone surrogate half of it.
   const points = [...stripped];
