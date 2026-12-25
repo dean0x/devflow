@@ -52,8 +52,8 @@ export const GATE_LEVEL_SELECT_MESSAGE = 'Gate level for this machine';
 
 /**
  * One short line for each level, as the select hint and the catalogue show it.
- * clack never wraps a note or a hint, so a hint stays within 60 characters and holds no line
- * break (a guard in `tests/gate-level-prompts.test.ts` holds both). The full effects of each
+ * A hint stays within 60 characters and holds no line break, so the option stays on one row
+ * (a guard in `tests/gate-level-prompts.test.ts` holds both). The full effects of each
  * level live in GATE_LEVEL_EFFECT in gates.ts, in `devflow gates` and in the docs.
  * Change a hint when the level it names changes how much it checks; then check
  * GATE_LEVEL_EFFECT and update the pin. The comment on GATE_LEVEL_EFFECT holds the full

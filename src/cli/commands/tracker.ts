@@ -25,6 +25,7 @@ import { Command } from 'commander';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 
 import {
@@ -422,7 +423,7 @@ export const trackerCommand = new Command('tracker')
     if (!hasFlag) {
       p.intro(color.bgCyan(color.white(' Tracker ')));
       const validIds = TRACKER_PROVIDERS.map(t => `${t.id} — ${t.hint}`).join('\n  ');
-      p.note(
+      clackNote(
         `${color.cyan('devflow tracker --status')}      Show the provider and learned conventions\n` +
         `${color.cyan('devflow tracker --set <id>')}    Set the machine's default provider\n` +
         `${color.cyan('devflow tracker --servers <names>')}  Set the tracker servers the agents may call\n\n` +
@@ -486,7 +487,7 @@ export const trackerCommand = new Command('tracker')
         ? `re-armed (${TRACKER_ATTEMPTS_MAX} attempts available)`
         : 're-arm failed — see the warning below';
 
-      p.note(
+      clackNote(
         formatTrackerStatus({
           machine: current.provider,
           selection,

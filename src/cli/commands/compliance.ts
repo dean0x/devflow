@@ -20,6 +20,7 @@ import { Command } from 'commander';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 
 import {
@@ -427,7 +428,7 @@ export const complianceCommand = new Command('compliance')
     if (!hasFlag) {
       p.intro(color.bgCyan(color.white(' Compliance ')));
       const validIds = COMPLIANCE_FRAMEWORKS.map(fw => `${fw.id} — ${fw.hint}`).join('\n  ');
-      p.note(
+      clackNote(
         `${color.cyan('devflow compliance --enable')}   Enable compliance (restores prior frameworks; installs the posting steps)\n` +
         `${color.cyan('devflow compliance --disable')}  Disable compliance (removes the posting steps; frameworks remembered)\n` +
         `${color.cyan('devflow compliance --status')}   Show current state and installed artifacts\n` +
@@ -515,7 +516,7 @@ export const complianceCommand = new Command('compliance')
         }
       }
 
-      p.note(lines.join('\n'), 'Compliance Status');
+      clackNote(lines.join('\n'), 'Compliance Status');
       return;
     }
 
@@ -533,7 +534,7 @@ export const complianceCommand = new Command('compliance')
       // TTY: prompt for frameworks if no --set provided
       if (process.stdin.isTTY && current.frameworks.length === 0) {
         // Multiselect for frameworks when enabling interactively and no prior selection
-        p.note(
+        clackNote(
           COMPLIANCE_FRAMEWORKS.map(fw => `${color.cyan(fw.id)} — ${fw.hint}`).join('\n'),
           'Available Frameworks',
         );
@@ -604,7 +605,7 @@ export const complianceCommand = new Command('compliance')
         p.log.warn(formatEvidencePolicyUnavailable(settingsModule.error));
       } else {
         const suggestion = evidencePolicySuggestion(applied.nextState, policyModule.value, settingsModule.value);
-        if (suggestion !== null) p.note(suggestion, 'Evidence policy');
+        if (suggestion !== null) clackNote(suggestion, 'Evidence policy');
       }
     }
   });

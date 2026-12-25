@@ -14,8 +14,11 @@
  * beside the seam every prompted step already imports.
  */
 
+import { Writable } from 'node:stream';
 import * as p from '@clack/prompts';
 import type { SelectOptions } from '@clack/prompts';
+import color from 'picocolors';
+import type { Spinner } from '../../targets/claude-code/installer.js';
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -81,9 +84,58 @@ export function shouldRunPromptedWizardStep(input: {
 
 // ── Shared clack adapters ─────────────────────────────────────────────────────
 
-/** Real clack adapter for the note prompt. */
+/**
+ * Stdout with no width limit. `write` hands each chunk on at once, so a note keeps its place
+ * between the direct writes of the other clack functions.
+ */
+const unwrappedStdout = Object.assign(
+  new Writable({
+    decodeStrings: false,
+    write(chunk: string, _encoding, done) {
+      process.stdout.write(chunk);
+      done();
+    },
+  }),
+  { columns: Number.MAX_SAFE_INTEGER },
+);
+
+/** The output option for a clack call that wraps: stdout itself only when it has a known width. */
+function wrapOutput(): { output?: Writable } {
+  return process.stdout.columns > 0 ? {} : { output: unwrappedStdout };
+}
+
+/**
+ * The one note function of the CLI. No command calls `p.note` itself.
+ *
+ * D-NOTE-WIDTH: clack wraps a note at the columns of its output. A pipe has no columns, so clack
+ * uses 80 and cuts a long path or name in two, and a search for the full text then fails. Without a
+ * known width a note therefore keeps each line whole. In a terminal it wraps at the real width.
+ * The width of stdout decides, not stdin: a person can type `devflow skills list | grep`. A
+ * terminal that reports 0 columns has no known width either.
+ */
 export function clackNote(message: string, title: string): void {
-  p.note(message, title);
+  p.note(message, title, { format: color.dim, ...wrapOutput() });
+}
+
+/**
+ * The one spinner of the CLI.
+ *
+ * D-SPINNER-STOP: clack prints nothing for a `stop` on a spinner that does not run. The installer
+ * stops the spinner of `init` before `init` reports its last steps through it, for example
+ * the sudo message and "Installation complete". A signal also stops it. So this adapter only clears
+ * the clack spinner and prints each stop line itself. It drops the dots at the end of a stop
+ * message, as a finished step shows none.
+ */
+export function clackSpinner(): Spinner {
+  const spinner = p.spinner(wrapOutput());
+  return {
+    start: spinner.start,
+    message: spinner.message,
+    stop(message = '') {
+      spinner.clear();
+      process.stdout.write(`${color.green(p.S_STEP_SUBMIT)}  ${message.replace(/\.+$/, '')}\n`);
+    },
+  };
 }
 
 /**

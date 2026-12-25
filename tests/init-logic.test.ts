@@ -234,7 +234,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       throw new Error(`Unexpected init prompt: ${message}`);
     });
     const confirm = vi.mocked(p.confirm).mockResolvedValue(false);
-    const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn() });
+    const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn(), clear: vi.fn() });
     const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`init exited with ${code}`); });
     try {
       process.env = sandboxEnv(home);

@@ -13,4 +13,4 @@ export async function select({ message, initialValue, options }) {
 
 export async function multiselect({ initialValues = [] }) { return initialValues; }
 export async function confirm({ initialValue = false }) { return initialValue; }
-export function spinner() { return { start() {}, message() {}, stop() {} }; }
+export function spinner() { return { start() {}, message() {}, stop() {}, clear() {} }; }

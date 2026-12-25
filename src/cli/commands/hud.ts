@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { syncManifestFeature } from '../../core/manifest.js';
@@ -159,7 +160,7 @@ export function createHudCommand(): Command {
       options.forecast !== undefined;
     if (!hasFlag) {
       p.intro(color.bgCyan(color.white(' HUD ')));
-      p.note(
+      clackNote(
         `${color.cyan('devflow hud --detail')}      Show tool/agent descriptions\n` +
           `${color.cyan('devflow hud --no-detail')}   Hide tool/agent descriptions\n` +
           `${color.cyan('devflow hud --forecast')}    Show the week quota forecast\n` +
@@ -169,7 +170,7 @@ export function createHudCommand(): Command {
           `${color.cyan('devflow hud --disable')}     Remove HUD from settings`,
         'Usage',
       );
-      p.note(
+      clackNote(
         `${HUD_COMPONENTS.length} components: ${HUD_COMPONENTS.join(', ')}`,
         'Components',
       );
@@ -180,7 +181,7 @@ export function createHudCommand(): Command {
     if (options.status) {
       const config = loadConfig();
       p.intro(color.bgCyan(color.white(' HUD Status ')));
-      p.note(
+      clackNote(
         `${color.dim('Enabled:')}    ${config.enabled ? color.green('yes') : color.dim('no')}\n` +
           `${color.dim('Detail:')}     ${config.detail ? color.green('on') : color.dim('off')}\n` +
           `${color.dim('Forecast:')}   ${config.forecast ? color.green('on') : color.dim('off')}\n` +

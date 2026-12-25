@@ -11,7 +11,7 @@ import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
-import { clackNote, clackSelect } from './prompt-io.js';
+import { clackNote, clackSelect, clackSpinner } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -1805,7 +1805,7 @@ export const initCommand = new Command('init')
         SAFE_DELETE_SUMMARY_ROW[safeDeleteAction],
       ].filter(l => l.trim()).join('\n');
 
-      p.note(summaryLines + `\n\nCustomize later: ${color.cyan('devflow init --advanced')}`, 'Recommended settings applied');
+      clackNote(summaryLines + `\n\nCustomize later: ${color.cyan('devflow init --advanced')}`, 'Recommended settings applied');
 
     } else {
       // ── Advanced path: full interactive flow ──
@@ -1813,7 +1813,7 @@ export const initCommand = new Command('init')
       if (options.hud !== undefined) {
         hudEnabled = options.hud;
       } else {
-        p.note(
+        clackNote(
           'The HUD displays git branch, context usage, and session stats\n' +
           'in the Claude Code status bar. Configurable via devflow hud.',
           'HUD',
@@ -1832,7 +1832,7 @@ export const initCommand = new Command('init')
       if (options.knowledge !== undefined) {
         knowledgeEnabled = options.knowledge;
       } else {
-        p.note(
+        clackNote(
           'Per-feature knowledge bases capture cross-cutting patterns,\n' +
           'conventions, and gotchas. /devflow:implement can create the first base\n' +
           'from durable knowledge. Workflows update bases in documented areas.\n' +
@@ -1853,7 +1853,7 @@ export const initCommand = new Command('init')
       if (options.curation !== undefined) {
         curationEnabled = options.curation;
       } else {
-        p.note(
+        clackNote(
           'Detects architectural decisions and pitfalls from your session\n' +
           'dialogs. Runs a background agent on session stop that consumes\n' +
           'additional tokens. Applies to every project.',
@@ -1873,7 +1873,7 @@ export const initCommand = new Command('init')
       if (options.rules !== undefined) {
         rulesEnabled = options.rules;
       } else {
-        p.note(
+        clackNote(
           'Rules are ultra-condensed engineering principles (~10-15 lines each).\n' +
           'Language rules only load for matching files (e.g., TypeScript rules\n' +
           'activate for .ts files) — minimal token cost. The compliance rule is\n' +
@@ -1920,7 +1920,7 @@ export const initCommand = new Command('init')
       if (options.proxy !== undefined) {
         proxyEnabled = options.proxy;
       } else {
-        p.note(
+        clackNote(
           'Routes compatible agents through a local relay that forwards requests to\n' +
           'GPT models via your OpenAI/Codex subscription.\n\n' +
           'Sign in to each provider that you want to use (for example `codex login`). ' +
@@ -2049,7 +2049,7 @@ export const initCommand = new Command('init')
       // .claudeignore prompt
       if (gitRoot) {
         discoveredProjects = await discoverRepoRoots(claudeDir, homeDir);
-        p.note(
+        clackNote(
           'Scans all projects Claude has worked on and creates a\n' +
           '.claudeignore in each git repository. Excludes secrets,\n' +
           'API keys, dependencies, and build artifacts from context.',
@@ -2061,7 +2061,7 @@ export const initCommand = new Command('init')
           const overflow = discoveredProjects.length > maxShow
             ? `\n... (${discoveredProjects.length - maxShow} more)`
             : '';
-          p.note(projectLines + overflow, `Discovered ${discoveredProjects.length} projects`);
+          clackNote(projectLines + overflow, `Discovered ${discoveredProjects.length} projects`);
           const claudeignoreChoice = await p.confirm({
             message: `Install .claudeignore to ${discoveredProjects.length} projects? (Recommended)`,
             initialValue: true,
@@ -2099,7 +2099,7 @@ export const initCommand = new Command('init')
           } else if (safeDeleteState === 'outdated') {
             safeDeleteAction = 'upgrade';
           } else {
-            p.note(
+            clackNote(
               'Overrides rm to use your system trash CLI instead of permanent\n' +
               'deletion. Prevents accidental data loss from rm -rf.',
               'Safe Delete',
@@ -2118,7 +2118,7 @@ export const initCommand = new Command('init')
 
       // Security deny list placement (TTY only)
       if (process.stdin.isTTY) {
-        p.note(
+        clackNote(
           'Devflow includes a security deny list that blocks dangerous\n' +
           'commands (rm -rf, sudo, eval, etc). It can be installed as a\n' +
           'read-only system file or in your editable settings.json.',
@@ -2142,7 +2142,7 @@ export const initCommand = new Command('init')
 
       // Managed settings sudo confirmation (last interactive step)
       if (securityMode === 'managed') {
-        p.note(
+        clackNote(
           'This writes a read-only security deny list to a system directory\n' +
           'and may prompt for your password (sudo).\n\n' +
           'Not sure about this? Paste this into another Claude Code session:\n\n' +
@@ -2178,7 +2178,7 @@ export const initCommand = new Command('init')
     const downgradeWarning = upgrade === null ? null : formatDowngradeWarning(upgrade, version);
     if (downgradeWarning !== null) p.log.warn(downgradeWarning);
 
-    const s = p.spinner();
+    const s = clackSpinner();
     s.start('Installing');
     if (upgrade?.isUpgrade) {
       s.message(`Upgrading from v${upgrade.previousVersion} to v${version}`);
@@ -3009,7 +3009,7 @@ export const initCommand = new Command('init')
       const commandsNote = orderedCommands
         .map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`))
         .join('\n');
-      p.note(commandsNote, 'Available commands');
+      clackNote(commandsNote, 'Available commands');
     }
 
     // Verbose mode: show details
@@ -3018,7 +3018,7 @@ export const initCommand = new Command('init')
         .map(plugin => `${color.yellow(plugin.name.padEnd(24))}${color.dim(plugin.description)}`)
         .join('\n');
 
-      p.note(pluginsList, 'Installed plugins');
+      clackNote(pluginsList, 'Installed plugins');
 
       p.log.info(`Claude dir: ${claudeDir}`);
       p.log.info(`Devflow dir: ${devflowDir}`);
@@ -3092,7 +3092,7 @@ export const initCommand = new Command('init')
       home: homeDir,
       devflowDir,
     }));
-    if (auditStep.note !== null) p.note(auditStep.note, 'CLAUDE.md import audit');
+    if (auditStep.note !== null) clackNote(auditStep.note, 'CLAUDE.md import audit');
     if (auditStep.degraded !== null) p.log.warn(auditStep.degraded);
 
     // External model routing status line (Advanced path / explicit --proxy flag only)

@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
@@ -136,7 +137,7 @@ async function printRulesList(claudeDir: string, devflowDir: string): Promise<vo
     }
   }
 
-  p.note(rows.join('\n'), `Rules (${allRules.length} known, ${shadowedCount} shadowed)`);
+  clackNote(rows.join('\n'), `Rules (${allRules.length} known, ${shadowedCount} shadowed)`);
 }
 
 /**
@@ -466,7 +467,7 @@ export const rulesCommand = new Command('rules')
           return formatRuleRow(n, shortOwner, shadowState);
         }),
       );
-      p.note(lines.join('\n'), `Installed rules (${installedFiles.length})`);
+      clackNote(lines.join('\n'), `Installed rules (${installedFiles.length})`);
 
     } else if (options.list) {
       await printRulesList(claudeDir, devflowDir);

@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
 import { readManifest, syncManifestFeature } from '../../core/manifest.js';
@@ -166,7 +167,7 @@ export const securityCommand = new Command('security')
 
     // With no flag, show usage.
     if (!options.enable && !options.disable && !options.status) {
-      p.note(
+      clackNote(
         `${color.cyan('devflow security --status')}           Show current deny list state\n` +
         `${color.cyan('devflow security --enable')}           Install deny list (user settings)\n` +
         `${color.cyan('devflow security --enable --managed')} Install deny list (managed settings)\n` +

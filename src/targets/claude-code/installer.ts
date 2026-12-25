@@ -326,11 +326,11 @@ export async function installAllRules(
 // ---------------------------------------------------------------------------
 
 /**
- * Minimal spinner interface matching @clack/prompts spinner().
+ * Minimal spinner interface. `clackSpinner` in prompt-io.ts is the real one.
  */
 export interface Spinner {
   start(msg?: string): void;
-  stop(msg?: string, code?: number): void;
+  stop(msg?: string): void;
   message(msg?: string): void;
 }
 
