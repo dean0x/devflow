@@ -13,7 +13,7 @@ import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
 import { verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
-import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from './core/relay-upgrade.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade, isConfigReason, isVersionHold } from './core/relay-upgrade.js';
 import { readOwnFileSync } from './core/read-own-file.js';
 import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
 import { clearRelayHold, hasRelayHoldForSavedPid, writeRelayHold } from './core/relay-hold-file.js';
@@ -263,8 +263,8 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       if (target.holdWanted) await syncHold('failed');
       await logFailure();
     };
-    // After a refused config, the refresh checks the config again. It swaps only a relay that has no handover.
-    const swapRelay = skew === 'cold' || reason === 'config-invalid';
+    // After a failed config check, the refresh checks the config again. It swaps only a relay that has no handover.
+    const swapRelay = skew === 'cold' || isConfigReason(reason);
     try {
       launchProviderRefresh(cli, devflowDir, deps.claudeDir, !upgrade, () => { void reportLaunchFailure(); }, deps.spawnRefresh, swapRelay);
     } catch {

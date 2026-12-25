@@ -5,8 +5,9 @@ import type { OwnFileRead } from './read-own-file.js';
 import { coldSwapCandidate, ownsRoutingConfig, type ColdSwapRelay } from './relay-identity.js';
 import { parseRelayPid, realCountRelayConnections, RELAY_PID_POLICY, relayStartRecord, type ConnectionCount } from './relay-ownership.js';
 import {
-  attemptFor, parseRecord, RECORD_POLICY, RELAY_COLD_WAIT_MAX_MS, RELAY_COLD_WAITING_AGE_MS, RELAY_UPGRADE_DEADLINE_MS,
-  RELAY_UPGRADE_FILE, realDeps, relayUpgradeRecordText, retryConfigCheck, type ColdSwapReason, type RelayUpgradeDeps, type RelayUpgradeState, type Target,
+  attemptFor, configCheckReason, parseRecord, RECORD_POLICY, RELAY_COLD_WAIT_MAX_MS, RELAY_COLD_WAITING_AGE_MS, RELAY_UPGRADE_DEADLINE_MS,
+  RELAY_UPGRADE_FILE, realDeps, relayUpgradeRecordText, retryConfigReason, sameUpgradeConfig,
+  type ColdSwapReason, type RelayUpgradeDeps, type RelayUpgradeState, type Target,
 } from './relay-upgrade.js';
 
 /**
@@ -14,8 +15,7 @@ import {
  * So Devflow swaps it only in an idle moment, in two phases:
  *   A. No update lock. Claim the attempt, then poll the relay's inbound connections until three polls in a row show none.
  *   B. Under the update and spawn locks. Recheck everything, stop the proved PID, start the installed relay, verify it.
- * Any doubt before the stop leaves the old relay running. Each version pair gets one attempt, but a refused config
- * lets each later refresh check the config again before it waits.
+ * Any doubt before the stop leaves the old relay up. After a failed config check, a later refresh checks again before it waits.
  */
 const IDLE_POLL_MS = 5_000;
 const IDLE_POLLS_REQUIRED = 3;
@@ -122,14 +122,24 @@ export async function waitForIdleRelay(dir: string, deps: ColdSwapDeps): Promise
     const prior = deps.readFile(recordPath, RECORD_POLICY);
     const at = deps.wallNow();
     const attempt = parseRecord(prior, at);
+    const pair = { running: relay.version, installed: target.version };
+    const previousFailure = retryConfigReason(attempt, pair.running, pair.installed);
     let checkedConfig: OwnFileRead | undefined;
-    if (retryConfigCheck(attempt, relay.version, target.version)) {
+    const stillCurrent = () => handle.stillHeld() && sameRoutingEntry(prior, deps.readFile(recordPath, RECORD_POLICY)) &&
+      (checkedConfig === undefined || sameUpgradeConfig(checkedConfig, deps.readConfig(dir)));
+    if (previousFailure !== undefined) {
       checkedConfig = deps.readConfig(dir);
-      if (checkedConfig.kind !== 'ok' || await deps.validConfig(target, checkedConfig.bytes) !== true) return undefined;
-    } else if (attemptFor(attempt, relay.version, target.version, at) !== 'none') return undefined;
-    const record = relayUpgradeRecordText({ running: relay.version, installed: target.version }, 'waiting', at);
-    const saved = await deps.writeFile(recordPath, record, { exactMode: 0o600 },
-      () => handle.stillHeld() && sameRoutingEntry(prior, deps.readFile(recordPath, RECORD_POLICY)));
+      const config = checkedConfig.kind === 'ok' ? await deps.validConfig(target, checkedConfig.bytes) : 'unavailable';
+      if (config !== true) {
+        const reason = configCheckReason(config);
+        if (reason !== previousFailure && stillCurrent()) {
+          await deps.writeFile(recordPath, relayUpgradeRecordText(pair, 'failed', at, reason), { exactMode: 0o600 }, stillCurrent);
+        }
+        return undefined;
+      }
+    } else if (attemptFor(attempt, pair.running, pair.installed, at) !== 'none') return undefined;
+    const record = relayUpgradeRecordText(pair, 'waiting', at);
+    const saved = await deps.writeFile(recordPath, record, { exactMode: 0o600 }, stillCurrent);
     return saved ? { relay, target, record, at, ...(checkedConfig === undefined ? {} : { checkedConfig }) } : undefined;
   });
   if (!claimed.ok || claimed.value === undefined) return undefined;
@@ -230,9 +240,9 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
   const pidPath = join(dir, 'proxy.pid');
   const log = (message: string) => say(deps, dir, message);
   let current = deps.readFile(recordPath, RECORD_POLICY);
-  const save = async (state: RelayUpgradeState, reason?: ColdSwapReason): Promise<boolean> => {
+  const save = async (state: RelayUpgradeState, reason?: ColdSwapReason, configCurrent?: () => boolean): Promise<boolean> => {
     const saved = await deps.writeFile(recordPath, relayUpgradeRecordText(pairOf(claim), state, deps.wallNow(), reason), { exactMode: 0o600 },
-      () => stillHeld() && sameRoutingEntry(current, deps.readFile(recordPath, RECORD_POLICY)));
+      () => stillHeld() && sameRoutingEntry(current, deps.readFile(recordPath, RECORD_POLICY)) && (configCurrent?.() ?? true));
     if (saved) current = deps.readFile(recordPath, RECORD_POLICY);
     return saved;
   };
@@ -265,10 +275,15 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
     return retryLater('The config changed during the wait. The relay stays.');
   }
   const config = claim.checkedConfig !== undefined || (base.kind === 'ok' ? await deps.validConfig(target, base.bytes) : 'unavailable');
-  if (config === 'unavailable' || !stillHeld() || !sameRoutingEntry(base, deps.readConfig(dir))) {
-    return retryLater('Devflow cannot check the config. The relay stays.');
+  const configCurrent = () => sameUpgradeConfig(base, deps.readConfig(dir));
+  if (!stillHeld() || !configCurrent()) return retryLater('The config or the locks changed during the check. The relay stays.');
+  if (config !== true) {
+    if (!await save('failed', configCheckReason(config), configCurrent)) {
+      return retryLater('Cannot save the config check result. The relay stays.');
+    }
+    await log(config === false ? 'The installed relay does not accept the config. The relay stays.' : 'Devflow cannot check the config. The relay stays.');
+    return 'failed';
   }
-  if (!config) return fail('config-invalid', 'The installed relay does not accept the config. The relay stays.');
   const owner = await deps.proveOwner(pidPath, target.port);
   if (!owner.ok || owner.value.kind !== 'bound' || owner.value.pid !== relay.pid || owner.value.nonce !== relay.nonce ||
       owner.value.version !== relay.version || await deps.listeningPid(target.port) !== relay.pid) {

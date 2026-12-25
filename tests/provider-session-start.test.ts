@@ -320,11 +320,14 @@ describe('cold swap at session start', () => {
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
-  it('shows a config refusal and asks a due background refresh for the swap', async () => {
-    saveAttempt('failed', Date.now() - 1_000, 'config-invalid');
+  it.each([
+    ['config-invalid', 'the relay config is not valid'],
+    ['config-unchecked', 'Devflow cannot check the relay config'],
+  ] as const)('shows %s and asks a due background refresh for the swap', async (reason, message) => {
+    saveAttempt('failed', Date.now() - 1_000, reason);
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
-    expect(print).toHaveBeenCalledExactlyOnceWith('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
+    expect(print).toHaveBeenCalledExactlyOnceWith(`The relay update failed: ${message}. Run devflow proxy --status.`);
     expect(spawnRefresh).toHaveBeenCalledOnce();
     expect(spawnRefresh.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['--if-stale', '--swap-relay']));
   });

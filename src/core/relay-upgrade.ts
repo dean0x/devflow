@@ -35,8 +35,10 @@ export type BoundRelay = { readonly pid: number; readonly nonce: string; readonl
 export type Target = { readonly port: number; readonly binPath: string; readonly configPath: string; readonly version: string };
 type UpgradeState = 'reserved' | 'done' | 'failed' | 'waiting' | 'busy';
 export type RelayUpgradeState = UpgradeState;
-const COLD_SWAP_REASONS = ['lsof-unavailable', 'stop-failed', 'start-failed', 'owner-changed', 'config-invalid', 'pid-unsaved'] as const;
+const COLD_SWAP_REASONS = ['lsof-unavailable', 'stop-failed', 'start-failed', 'owner-changed', 'config-invalid', 'config-unchecked', 'pid-unsaved'] as const;
 export type ColdSwapReason = (typeof COLD_SWAP_REASONS)[number];
+type ConfigFailure = Extract<ColdSwapReason, 'config-invalid' | 'config-unchecked'>;
+type ConfigCheck = boolean | 'unavailable';
 type UpgradeRecord = {
   readonly pair: { readonly running: string; readonly installed: string };
   readonly state: UpgradeState;
@@ -52,6 +54,7 @@ const COLD_SWAP_REASON_TEXT: Readonly<Record<ColdSwapReason, string>> = {
   'start-failed': 'the new relay did not start',
   'owner-changed': 'the relay changed during the update',
   'config-invalid': 'the relay config is not valid',
+  'config-unchecked': 'Devflow cannot check the relay config',
   'pid-unsaved': 'Devflow cannot save the new relay PID',
 };
 
@@ -66,6 +69,20 @@ export function relayFailedNotice(reason: ColdSwapReason): string {
 function isColdSwapReason(value: unknown): value is ColdSwapReason {
   return COLD_SWAP_REASONS.some(reason => reason === value);
 }
+
+export function isConfigReason(reason: ColdSwapReason | undefined): reason is ConfigFailure {
+  return reason === 'config-invalid' || reason === 'config-unchecked';
+}
+
+export function configCheckReason(check: Exclude<ConfigCheck, true>): ConfigFailure {
+  return check === false ? 'config-invalid' : 'config-unchecked';
+}
+
+/** Two rejected reads can confirm only that the check is still unavailable. */
+export function sameUpgradeConfig(base: OwnFileRead, live: OwnFileRead): boolean {
+  return base.kind === 'rejected' ? live.kind === 'rejected' : sameRoutingEntry(base, live);
+}
+
 type RestartOutput = { readonly code: number | null; readonly stdout: string };
 
 type HandoverDeps = Pick<RelayUpgradeDeps, 'identify' | 'listeningPid' | 'readFile' | 'writeFile' | 'runRestart' | 'now' | 'sleep' | 'log'>;
@@ -80,7 +97,7 @@ export interface RelayUpgradeDeps {
   readonly abandonedSpawnLock: (dir: string) => boolean;
   readonly readFile: typeof readOwnFileSync;
   readonly readConfig: typeof readRoutingBase;
-  readonly validConfig: (target: Target, bytes: Buffer) => Promise<boolean | 'unavailable'>;
+  readonly validConfig: (target: Target, bytes: Buffer) => Promise<ConfigCheck>;
   readonly removeRecord: (path: string, stillHeld: () => boolean) => Promise<boolean>;
   readonly writeFile: (path: string, text: string, mode: { exactMode: number }, stillHeld: () => boolean) => Promise<boolean>;
   readonly runRestart?: (target: Target) => Promise<RestartOutput>;
@@ -126,10 +143,11 @@ export function attemptFor(record: ReturnType<typeof parseRecord>, running: stri
   return 'none';
 }
 
-/** A refused config lets each later refresh check the same pair one more time. */
-export function retryConfigCheck(record: ReturnType<typeof parseRecord>, running: string | null | undefined, installed: string | undefined): boolean {
-  return typeof record === 'object' && record.reason === 'config-invalid' &&
-    record.pair.running === running && record.pair.installed === installed;
+/** A failed config check lets a later refresh check the same pair one more time. */
+export function retryConfigReason(record: ReturnType<typeof parseRecord>, running: string | null | undefined,
+  installed: string | undefined): ConfigFailure | undefined {
+  if (typeof record !== 'object' || record.pair.running !== running || record.pair.installed !== installed) return undefined;
+  return isConfigReason(record.reason) ? record.reason : undefined;
 }
 
 export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installed?: InstalledRelay,
@@ -395,7 +413,7 @@ export async function restartOwnedRelay(dir: string, target: Target, old: BoundR
     recordText(state), { exactMode: 0o600 },
     () => stillHeld() && sameRoutingEntry(prior, deps.readFile(recordPath, RECORD_POLICY)));
   const prior = parseRecord(previous);
-  if (attemptFor(prior, old.version, target.version) !== 'none' && !retryConfigCheck(prior, old.version, target.version)) return 'hint';
+  if (attemptFor(prior, old.version, target.version) !== 'none' && retryConfigReason(prior, old.version, target.version) === undefined) return 'hint';
   if (!stillHeld() || !await write('reserved', previous)) {
     await write('failed', previous);
     await log('Cannot reserve a handover.');
@@ -444,8 +462,8 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
   const runtime = installed.ok ? installed.value : undefined;
   const running = probe.ok ? probe.value.version : undefined;
   const attempt = attemptFor(record === 'invalid' ? 'absent' : record, running, runtime?.version);
-  const retry = retryConfigCheck(record, running, runtime?.version);
-  const decision = relayRestartDecision(probe, binPath, runtime, retry ? 'none' : attempt, ownsRoutingConfig(dir, configPath));
+  const previousFailure = retryConfigReason(record, running, runtime?.version);
+  const decision = relayRestartDecision(probe, binPath, runtime, previousFailure === undefined ? attempt : 'none', ownsRoutingConfig(dir, configPath));
   // A cold swap runs from its own claim. Without one, this path leaves the relay alone.
   const settled = decision === 'restart' ? undefined : decision === 'cold' || decision === 'wait' ? 'none' : decision;
   const recovery = attempt === 'failed' && probe.ok && probe.value.version === runtime?.version ? probe.value : undefined;
@@ -472,14 +490,18 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
     if (binPath === null || runtime.version === undefined || configPath !== join(dir, 'proxy-routing.json') || !probe.ok) return 'hint';
     const target = { port, binPath, configPath, version: runtime.version };
     const currentRecord = retire ? () => deps.readFile(recordPath, RECORD_POLICY).kind === 'absent' : unchanged;
-    const stillCurrent = () => stillHeld() && currentRecord() && base?.kind === 'ok' && sameRoutingEntry(base, deps.readConfig(dir));
-    if (base?.kind !== 'ok' || !stillCurrent()) return 'hint';
-    const config = await deps.validConfig(target, base.bytes);
-    if (config === false && !retry && probe.value.version !== null && stillCurrent()) {
-      const text = relayUpgradeRecordText({ running: probe.value.version, installed: target.version }, 'failed', Date.now(), 'config-invalid');
-      await deps.writeFile(recordPath, text, { exactMode: 0o600 }, stillCurrent);
+    if (base === undefined) return 'hint';
+    const stillCurrent = () => stillHeld() && currentRecord() && sameUpgradeConfig(base, deps.readConfig(dir));
+    if (!stillCurrent()) return 'hint';
+    const config = base.kind === 'ok' ? await deps.validConfig(target, base.bytes) : 'unavailable';
+    if (config !== true) {
+      const reason = configCheckReason(config);
+      if (previousFailure !== reason && probe.value.version !== null && stillCurrent()) {
+        const text = relayUpgradeRecordText({ running: probe.value.version, installed: target.version }, 'failed', Date.now(), reason);
+        await deps.writeFile(recordPath, text, { exactMode: 0o600 }, stillCurrent);
+      }
+      return 'hint';
     }
-    if (config !== true) return 'hint';
     const owner = await deps.proveOwner(join(dir, 'proxy.pid'), port);
     if (!owner.ok || owner.value.kind !== 'bound' || owner.value.pid !== probe.value.pid || owner.value.nonce !== probe.value.nonce ||
         owner.value.version !== probe.value.version || !stillCurrent()) return 'hint';

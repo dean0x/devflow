@@ -229,7 +229,9 @@ A relay below 0.15.0 has no handover, and a stop cuts the requests that are open
 
 For about 1 to 2 seconds, new connections are refused. Claude Code retries a refused connection. A request that starts in the few milliseconds between the last count and the stop gets a reset. Claude Code retries a reset too.
 
-Each version pair gets one attempt. A refused config is different: Devflow tries again after you correct the file. If the file changes during the wait, Devflow does not swap and tries again at a later session start. Any doubt before the stop leaves the old relay running. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
+Each version pair gets one attempt, except after a failed config check. If Devflow cannot check the config, it records `config-unchecked` and keeps the old relay. Session start and `devflow proxy --status` show `The relay update failed: Devflow cannot check the relay config.` The relay's refusal has a different message.
+
+For the same version pair, a later refresh checks the config again. For a relay below 0.15.0, the retry starts a new idle wait only if the check passes. If the file changes during the wait or the check, Devflow records no result. It also gives back a cold swap claim if it has one. Any doubt before the stop leaves the old relay up. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
 
 When no agents are held and the update waits, the picker and session start show `The relay update waits for an idle moment.` If the automatic update fails, they show `The relay update failed: <reason>. Run devflow proxy --status.`
 

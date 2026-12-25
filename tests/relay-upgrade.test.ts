@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -341,7 +341,7 @@ describe('relay handover', () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['enabled state', 'port', 'binPath', 'configPath', 'installed version', 'installed path', 'pid', 'nonce', 'running version', 'capability', 'unavailable routing config'] as const)(
+  it.each(['enabled state', 'port', 'binPath', 'configPath', 'installed version', 'installed path', 'pid', 'nonce', 'running version', 'capability'] as const)(
     'stops before restart when the locked check finds a different %s', async change => {
       const { deps, run, state } = fixture();
       const changes = {
@@ -350,7 +350,6 @@ describe('relay handover', () => {
       if (change === 'enabled state' || change === 'port' || change === 'binPath' || change === 'configPath') {
         deps.readState.mockResolvedValueOnce({ ok: true, value: state }).mockResolvedValue({ ok: true, value: { ...state, ...changes[change] } });
       }
-      if (change === 'unavailable routing config') deps.validConfig.mockResolvedValue('unavailable');
       if (change === 'installed version') deps.resolveBin.mockResolvedValueOnce(installed(next.version)).mockResolvedValue(installed('0.17.0'));
       if (change === 'installed path') deps.resolveBin.mockResolvedValueOnce(installed(next.version)).mockResolvedValue({
         ok: true, value: { ...installed(next.version).value, binPath: '/other' },
@@ -417,9 +416,10 @@ describe('relay handover', () => {
         expect(notice.notice).toBe('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
         expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
       } else if (scenario === 'no loader') {
-        expect(status).toBeUndefined();
-        expect(notice).not.toHaveProperty('reason');
-        expect(record()).toBeUndefined();
+        expect(record()).toMatchObject({ state: 'failed', reason: 'config-unchecked' });
+        expect(status).toEqual({ kind: 'failed', reason: 'config-unchecked' });
+        expect(notice.notice).toBe('The relay update failed: Devflow cannot check the relay config. Run devflow proxy --status.');
+        expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
       }
     },
   );
@@ -469,10 +469,14 @@ describe('relay handover', () => {
     expect(await realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath))).toBe(expected);
   });
 
-  it('does not load a start check module that another user can write', async () => {
+  it.each(['config.js', 'devin-config-source.js', 'server.js', 'logger.js'])('does not load %s if another user can write it', async file => {
     const { bin, configPath, dist } = startCheckFixture(startCheck);
-    chmodSync(join(dist, 'server.js'), 0o664);
-    expect(await realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath))).toBe('unavailable');
+    writeFileSync(join(dist, 'devin-config-source.js'), 'export const checkDevinConfigSource = () => true;');
+    const check = () => realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath));
+    chmodSync(join(dist, file), 0o664);
+    expect(await check()).toBe('unavailable');
+    chmodSync(join(dist, file), 0o600);
+    expect(await check()).toBe(true);
   });
 
   it('tries the handover again after the routing config is corrected', async () => {
@@ -504,17 +508,71 @@ describe('relay handover', () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['routing config', 'record'] as const)('does not save a refusal if the %s changes during the check', async change => {
-    const { deps, run, configPath, recordPath } = fixture();
+  it.each(['unavailable check', 'missing file', 'linked file'] as const)(
+    'records an unchecked config and retries the same pair after a valid check: %s', async scenario => {
+      const { deps, run, configPath, record, recordPath } = fixture();
+      deps.identify.mockResolvedValueOnce(proof(old)).mockResolvedValueOnce(proof(old));
+      if (scenario === 'unavailable check') deps.validConfig.mockResolvedValue('unavailable');
+      else {
+        unlinkSync(configPath);
+        if (scenario === 'linked file') symlinkSync(join(root, 'absent'), configPath);
+      }
+      expect(await run()).toBe('hint');
+      expect(record()).toMatchObject({ state: 'failed', reason: 'config-unchecked' });
+      const first = readFileSync(recordPath);
+      expect(await run()).toBe('hint');
+      expect(readFileSync(recordPath)).toEqual(first);
+      expect(childProcess.spawn).not.toHaveBeenCalled();
+
+      if (scenario === 'linked file') unlinkSync(configPath);
+      writeFileSync(configPath, JSON.stringify({ port }), { mode: 0o600 });
+      deps.validConfig.mockResolvedValue(true);
+      expect(await run()).toBe('done');
+      expect(record()).toMatchObject({ state: 'done' });
+    },
+  );
+
+  it('records an unavailable handover check in place of a prior refusal', async () => {
+    const { deps, run, record } = fixture();
+    deps.identify.mockResolvedValueOnce(proof(old));
+    deps.validConfig.mockResolvedValueOnce(false).mockResolvedValue('unavailable');
+    expect(await run()).toBe('hint');
+    expect(record()).toMatchObject({ state: 'failed', reason: 'config-invalid' });
+    expect(await run()).toBe('hint');
+    expect(record()).toMatchObject({ state: 'failed', reason: 'config-unchecked' });
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, 'unavailable'] as const)('does not record a stale config check with result %s', async answer => {
+    const { deps, run, configPath, record, recordPath } = fixture();
     const other = recordText('reserved');
     deps.validConfig.mockImplementation(async () => {
-      if (change === 'record') writeFileSync(recordPath, other, { mode: 0o600 });
-      else writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
-      return false;
+      writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
+      return answer;
     });
     expect(await run()).toBe('hint');
+    expect(record()).toBeUndefined();
+
+    deps.identify.mockResolvedValueOnce(proof(old));
+    deps.validConfig.mockImplementation(async () => {
+      writeFileSync(recordPath, other, { mode: 0o600 });
+      return answer;
+    });
+    expect(await run()).toBe('hint');
+    expect(readFileSync(recordPath, 'utf8')).toBe(other);
     expect(deps.writeFile).not.toHaveBeenCalled();
-    expect(existsSync(recordPath) ? readFileSync(recordPath, 'utf8') : undefined).toBe(change === 'record' ? other : undefined);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('does not record an unavailable check if the config changes before the record write', async () => {
+    const { deps, run, configPath, record } = fixture();
+    deps.validConfig.mockResolvedValue('unavailable');
+    deps.writeFile.mockImplementationOnce((path, text, mode, guard) => {
+      writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
+      return writeFileAtomicExclusive(path, text, mode, guard);
+    });
+    expect(await run()).toBe('hint');
+    expect(record()).toBeUndefined();
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
