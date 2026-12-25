@@ -1078,19 +1078,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 47592,
-      "pattern": "['resolve', 'on', 47_592],",
+      "ceiling": 47891,
+      "pattern": "['resolve', 'on', 47_891],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 47,677. New value: 47,592. Reason: Report the push result separately from validation and combine repeated CI push instructions."
+      "description": "Old value: 47,677. New value: 47,891. Reason: Report failed pushes separately from validation and keep the shared CI gate text."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 45587,
-      "pattern": "['resolve', 'off', 45_587],",
+      "ceiling": 45886,
+      "pattern": "['resolve', 'off', 45_886],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 45,672. New value: 45,587. Reason: Report the push result separately from validation and combine repeated CI push instructions."
+      "description": "Old value: 45,672. New value: 45,886. Reason: Report failed pushes separately from validation and keep the shared CI gate text."
     },
     {
       "id": "command-self-review-max",
@@ -1206,19 +1206,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 41272,
-      "pattern": "['resolve', 'compliance-off', 41_272],",
+      "ceiling": 41571,
+      "pattern": "['resolve', 'compliance-off', 41_571],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 41,418. New value: 41,272. Reason: Report the push result separately from validation and combine repeated CI push instructions."
+      "description": "Old value: 41,418. New value: 41,571. Reason: Report failed pushes separately from validation and keep the shared CI gate text."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 39251,
-      "pattern": "['resolve', 'both-off', 39_251],",
+      "ceiling": 39550,
+      "pattern": "['resolve', 'both-off', 39_550],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 39,397. New value: 39,251. Reason: Report the push result separately from validation and combine repeated CI push instructions."
+      "description": "Old value: 39,397. New value: 39,550. Reason: Report failed pushes separately from validation and keep the shared CI gate text."
     },
     {
       "id": "quality-cut-bullet-max-bytes",

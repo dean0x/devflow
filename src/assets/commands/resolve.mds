@@ -432,17 +432,16 @@ Use Phase 0's `pr_number` as `PR_NUMBER`. If absent, skip: "No PR/CI configured,
 git -C {worktree} push; echo "exit=$?"
 ```
 
-If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)` and stop the gate. Report "CI status unknown — verify manually before merging".
+Set `PUSH_RESULT` after every push here. If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)` and stop the gate. Report "CI status unknown — verify manually before merging". Pass `WORKTREE_PATH: {worktree_path}` on the fix spawn below.
 
 <!-- PATTERN: ci-status-gate -->
 1. Wait: run `cd {worktree} && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
 2. **If `NEXT=wait`** → step 1 again.
 <!-- curation:on -->
-3. **If `NEXT=fix`** → report SAY and the failed checks. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (if set), `CI_FAILURES`, `DECISIONS_CONTEXT`, `WORKTREE_PATH` and `PUSH: false`.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
 <!-- curation:off -->
-3. **If `NEXT=fix`** → report SAY and the failed checks. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (if set), `CI_FAILURES`, `WORKTREE_PATH` and `PUSH: false`.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
 <!-- curation:end -->
-   Use only failed-check names in `CI_FAILURES`. Read no logs. After Fix, use the same push command. On `exit=0`, return to step 1 if fewer than 3 waits ran. Else report "CI status unknown — verify manually before merging" and stop the gate.
 4. **If `NEXT=proceed`** → report SAY unless it is `none`, and the failing checks of a FAILING line, then proceed to next phase.
 <!-- /PATTERN: ci-status-gate -->
 
