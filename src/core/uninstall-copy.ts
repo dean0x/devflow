@@ -26,35 +26,51 @@ export function getUninstallCopyDir(devflowDir: string): string {
 async function readIfPresent(filePath: string): Promise<string | null> {
   try {
     return await fs.readFile(filePath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** The settings file can hold credentials, so only the user can read the copies. */
+function writeCopy(filePath: string, data: string): Promise<void> {
+  return writeFileAtomicExclusive(filePath, data, { exactMode: 0o600 });
+}
+
+function isJson(text: string | null): boolean {
+  if (text === null) return false;
+  try {
+    JSON.parse(text);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
 /**
- * Copy the manifest and the settings file. Returns the folder, or null when there is no readable
- * manifest: an older copy then stays as it is. Throws when a copy cannot be written.
+ * Copy the manifest and the settings file. Returns the folder, or null when there is no manifest
+ * or devflow rejects it: init could not use that copy, so an older one stays as it is. Throws when
+ * a file cannot be read or a copy cannot be written.
  *
  * When the copy already holds the same manifest, nothing is written. This run is then a retry of
  * an uninstall that did not complete, and that run can have changed the settings file already.
- *
- * The settings file can hold credentials, so only the user can read the copies.
+ * Copied settings that are not JSON made the first run stop, so the retry replaces them.
  */
 export async function saveUninstallCopy(devflowDir: string, settingsPath: string): Promise<string | null> {
   const manifest = await readIfPresent(path.join(devflowDir, MANIFEST_FILE));
-  if (manifest === null) return null;
+  if (manifest === null || await readManifest(devflowDir, { heal: false }) === null) return null;
 
   const dir = getUninstallCopyDir(devflowDir);
   const manifestCopy = path.join(dir, MANIFEST_FILE);
   const settingsCopy = path.join(dir, SETTINGS_FILE);
-  if (await readIfPresent(manifestCopy) === manifest) return dir;
-
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const settings = await readIfPresent(settingsPath);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  if (await readIfPresent(manifestCopy) === manifest && isJson(await readIfPresent(settingsCopy))) return dir;
+
   if (settings === null) await fs.rm(settingsCopy, { force: true });
-  else await writeFileAtomicExclusive(settingsCopy, settings, { exactMode: 0o600 });
+  else await writeCopy(settingsCopy, settings);
   // The manifest goes last: it is the file that init and a retry look for.
-  await writeFileAtomicExclusive(manifestCopy, manifest, { exactMode: 0o600 });
+  await writeCopy(manifestCopy, manifest);
   return dir;
 }
 

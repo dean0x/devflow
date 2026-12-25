@@ -95,20 +95,18 @@ describe('the CLI with no terminal', () => {
     expect(restored.status, restored.out).toBe(0);
     expect(restored.out).toContain(copyDir);
     expect(manifest().plugins).toEqual(plugins);
-    // A deny list in the machine's own managed settings file wins over a saved "none".
-    const security: unknown = existsSync(getManagedSettingsPath()) ? expect.any(String) : 'none';
-    expect(manifest().features).toEqual({ ...before.features, security });
+    expect(manifest().features).toEqual(before.features);
   }, SPAWN_TIMEOUT_MS * 7);
 
   /** Install choices that all differ from the defaults, and return the saved plugins. */
   function manifestPluginsAfterInstall(): string[] {
     const first = run('init', '--plugin=implement,go', '--no-hud', '--no-rules', '--no-knowledge',
-      '--memory', '--behavior', '--tracker', 'jira', '--gate-level', 'lean', '--security', 'none');
+      '--memory', '--behavior', '--tracker', 'jira', '--gate-level', 'lean', '--security', 'user');
     expect(first.status, first.out).toBe(0);
     const { plugins, features } = manifest();
     expect(features).toMatchObject({
       hud: false, rules: false, knowledge: false, memory: true, behavior: true,
-      tracker: { provider: 'jira' }, gateLevel: 'lean', security: 'none',
+      tracker: { provider: 'jira' }, gateLevel: 'lean',
     });
     expect(plugins).toContain('devflow-go');
     expect(plugins).not.toContain('devflow-debug');
@@ -132,21 +130,45 @@ describe('the CLI with no terminal', () => {
     expect(manifest().features.hud).toBe(true);
   }, SPAWN_TIMEOUT_MS);
 
-  async function seedCopy(features: Record<string, boolean>): Promise<void> {
+  it('a value that the user set after the uninstall wins over a saved flag', async () => {
+    await seedCopy({ flags: { 'subagent-cache-5m': true, 'suppress-attribution': true } });
+    const attribution = { commit: 'mine', pr: 'mine' };
+    await fs.writeFile(settingsPath, JSON.stringify({ subagentPromptCacheTtl: '1h', attribution }));
+    const result = run('init', '--recommended');
+    expect(result.status, result.out).toBe(0);
+    expect(JSON.parse(read(settingsPath))).toMatchObject({ subagentPromptCacheTtl: '1h', attribution });
+    expect(manifest().features.flags).toMatchObject({ 'subagent-cache-5m': false, 'suppress-attribution': false });
+  }, SPAWN_TIMEOUT_MS);
+
+  // A managed settings file with the deny list wins over a saved "none", so this needs a machine without one.
+  it.skipIf(existsSync(getManagedSettingsPath()))('a saved "none" keeps the deny list out', async () => {
+    await seedCopy({ security: 'none' });
+    const result = run('init', '--recommended');
+    expect(result.status, result.out).toBe(0);
+    expect(manifest().features.security).toBe('none');
+    expect(JSON.parse(read(settingsPath))).not.toHaveProperty('permissions.deny');
+  }, SPAWN_TIMEOUT_MS);
+
+  async function seedCopy(features: Record<string, unknown>): Promise<void> {
     await fs.mkdir(copyDir, { recursive: true });
-    await fs.writeFile(path.join(copyDir, 'manifest.json'), JSON.stringify({
-      version: '3.33.0', plugins: ['devflow-implement'], scope: 'user',
-      features: { ambient: false, memory: false, ...features },
-      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    }));
+    await fs.writeFile(path.join(copyDir, 'manifest.json'), manifestText('2026-01-01', features));
   }
 });
+
+/** A manifest that devflow reads. `day` tells one install from another. */
+function manifestText(day: string, features: Record<string, unknown> = {}): string {
+  const at = `${day}T00:00:00.000Z`;
+  return JSON.stringify({
+    version: '3.33.0', plugins: ['devflow-implement'], scope: 'user',
+    features: { ambient: false, memory: false, ...features }, installedAt: at, updatedAt: at,
+  });
+}
 
 describe('the saved copy', () => {
   beforeEach(async () => {
     vi.stubEnv('HOME', home);
     await fs.mkdir(devflowDir);
-    await fs.writeFile(manifestPath, '{"install":1}');
+    await fs.writeFile(manifestPath, manifestText('2026-01-01'));
     await fs.writeFile(settingsPath, '{"env":{"MINE":"1"}}', { mode: 0o644 });
   });
 
@@ -167,16 +189,25 @@ describe('the saved copy', () => {
     await saveUninstallCopy(devflowDir, settingsPath);
     expect(read(copyDir, 'settings.json')).toBe('{"env":{"MINE":"1"}}');
 
-    await fs.writeFile(manifestPath, '{"install":2}');
+    await fs.writeFile(manifestPath, manifestText('2026-01-02'));
     await fs.rm(settingsPath);
     await saveUninstallCopy(devflowDir, settingsPath);
     expect(readdirSync(copyDir)).toEqual(['manifest.json']);
-    expect(read(copyDir, 'manifest.json')).toBe('{"install":2}');
+    expect(read(copyDir, 'manifest.json')).toBe(manifestText('2026-01-02'));
   });
 
-  it('an uninstall with no manifest leaves an older copy as it is', async () => {
+  it('a retry replaces settings that were not JSON at the first try', async () => {
+    await fs.writeFile(settingsPath, '{ broken');
+    expect(await uninstall({ isTTY: false })).toBe('failed');
+    await fs.writeFile(settingsPath, '{"env":{"MINE":"2"}}');
+    expect(await uninstall({ isTTY: false })).toBe('complete');
+    expect(read(copyDir, 'settings.json')).toBe('{"env":{"MINE":"2"}}');
+  });
+
+  it.each(['no', 'a rejected'])('an uninstall with %s manifest leaves an older copy as it is', async kind => {
     await saveUninstallCopy(devflowDir, settingsPath);
-    await fs.rm(manifestPath);
+    if (kind === 'no') await fs.rm(manifestPath);
+    else await fs.writeFile(manifestPath, '{"features":{}}');
     await fs.writeFile(settingsPath, '{}');
     expect(await saveUninstallCopy(devflowDir, settingsPath)).toBeNull();
     expect(read(copyDir, 'settings.json')).toBe('{"env":{"MINE":"1"}}');
@@ -199,8 +230,12 @@ describe('the saved copy', () => {
     expect(info.mock.calls.flat().join('\n')).not.toContain(copyDir);
   });
 
-  it('removes nothing when the copy cannot be written', async () => {
-    await fs.writeFile(copyDir, 'a file in the way');
+  it.each(['written', 'read'])('removes nothing when a file cannot be %s', async kind => {
+    if (kind === 'written') await fs.writeFile(copyDir, 'a file in the way');
+    else {
+      await fs.rm(settingsPath);
+      await fs.mkdir(settingsPath);
+    }
     const state = treeState(home);
     const error = vi.spyOn(clack.log, 'error');
     expect(await uninstall({ isTTY: false })).toBe('failed');

@@ -68,7 +68,7 @@ import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
-import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
+import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
@@ -1381,7 +1381,12 @@ export const initCommand = new Command('init')
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
       !!options.reset, priorChoices, earlyProjectConfig, earlySettingsJson ?? '',
     );
-    const seed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
+    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
+    // The uninstall removed devflow's own values, so a value that is in settings.json now is the
+    // user's. Saved flags claim nothing: they give way to it (D-ADOPT-RESPECTS-USER).
+    const seed = savedChoices === null
+      ? priorSeed
+      : { ...priorSeed, flags: respectUserOwnedSettings(priorSeed.flags, null, seedSettings) };
 
     // Early validation: parse --compliance <list> at the boundary before any prompts (PF-parse-at-boundary).
     // options.compliance: string → --compliance <list>; false → --no-compliance; undefined → not passed
