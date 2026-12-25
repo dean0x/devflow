@@ -95,6 +95,9 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['guardRuleRemoval', 'agents path', 1, 'core', 'Checks which installed agents still use a routing rule.'],
     ['refreshLocked.derive', 'agents path', 1, 'core', 'Reads the installed fallback sources to derive routing rules.'],
   ]),
+  ...reviewed('src/core/uninstall-copy.ts', [
+    ['<module>', 'settings path', 1, 'core', 'Names the saved copy of the settings file in the Devflow folder.'],
+  ]),
   ...reviewed('src/hud/components/config-counts.ts', [
     ['gatherConfigCounts', 'claude folder', 1, 'read only', 'Finds the project rules to count.'],
     ['gatherConfigCounts', 'settings path', 2, 'read only', 'Counts hooks and MCP servers from user and project settings.'],

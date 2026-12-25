@@ -1469,14 +1469,15 @@ describe('AC-P4: buildListRows makes 0 cache reads', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC-P9: --set path makes 0 spawns (cache-only, validateSetArgs is pure)
+// AC-P9: the --set validation and mapping steps make 0 spawns (both are pure)
 // ---------------------------------------------------------------------------
 
 describe('AC-P9: validateSetArgs and applySetMapping are synchronous (0 spawns)', () => {
-  // The --set code path calls: getExternalModelsCached (sync read, no spawn) →
-  // validateSetArgs (pure sync) → applySetMapping (pure sync). No process spawn
-  // is involved. Prove this by verifying that validateSetArgs and applySetMapping
-  // return non-Promise values — spawning requires async/callback, not sync return.
+  // Each --set try calls: getExternalModelsCached (sync read, no spawn) →
+  // validateSetArgs (pure sync) → applySetMapping (pure sync). The command itself can
+  // read the model list between two tries (D-SET-FILLS-LIST); these functions cannot.
+  // Prove this by verifying that validateSetArgs and applySetMapping return
+  // non-Promise values — spawning requires async/callback, not sync return.
 
   it('validateSetArgs returns synchronously (not a Promise)', () => {
     // A function that spawns must await the spawn result — it cannot return a
@@ -1499,7 +1500,7 @@ describe('AC-P9: validateSetArgs and applySetMapping are synchronous (0 spawns)'
   });
 
   it('spy: validateSetArgs and applySetMapping do not invoke discovery functions (0 spawns)', () => {
-    // AC-P9: --set must make 0 spawns. A source import-grep can be evaded if child_process
+    // AC-P9: these two functions must make 0 spawns. A source import-grep can be evaded if child_process
     // is imported conditionally or spawning is wrapped in a helper. A module-level spy on
     // the discovery entry points (which are the only spawn paths in agents.ts) catches that.
     const discoverSpy = vi.spyOn(modelDiscovery, 'discoverExternalModels');

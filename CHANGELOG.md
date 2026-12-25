@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A command stops when it gets a word that it does not take.** For example, `devflow uninstall hud` now prints an error and changes nothing. Before, devflow ignored the word `hud` and started the full uninstall.
+- **`devflow uninstall` with no terminal needs `--yes` to remove the whole install.** Without the flag it changes nothing and exits 1. Add `--yes` to your scripts. `--plugin`, `--dry-run` and an uninstall in a terminal work as before.
+- **You can come back to the same choices after an uninstall.** A full uninstall first copies the manifest and your Claude Code settings file to `~/.devflow/uninstall-copy/`. If `devflow init` finds no manifest, it uses the saved choices. To start from the defaults, use `devflow init --reset`.
 - **The stated Node.js minimum is now correct.** Devflow needs Node.js 22.15 or later in version 22, or version 24 and later. Before, the package said 22.0, but two of its packages need a newer version. The session archive still needs 22.22 or later.
 - **External model routing uses relay 0.17.0** ([#943](https://github.com/dean0x/devflow/issues/943)). A relay at 0.15.1 hands its port to the new version, and open requests can finish.
 - **`opus` and `sonnet` in fallback rules now select the 5.6 models** ([#943](https://github.com/dean0x/devflow/issues/943)). They select Claude Opus 5.6 and Claude Sonnet 5.6.
@@ -23,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`devflow agents --set` fills the model list itself.** With an empty list and a relay that runs, a command such as `devflow agents --set code --provider codex --model astra` failed. You had to open `devflow agents` in a terminal first. The command now reads the list and saves the model.
+- **An empty `--plugin` list no longer starts a full uninstall.** `devflow uninstall --plugin ""` now prints an error and changes nothing.
+- **The status line stays fast with many saved cost files.** With 40,000 files, the slowest draw took 1.2 s. It now takes 0.1 s. Each draw moves up to 500 files into the cost archive. The weekly and monthly totals come back when 500 or fewer files are left.
+- **The Test agent runs its tests when the session gives a scratch folder.** Its rules allowed only `/tmp`, so it started no test.
+- **The Code agent does an approved removal.** It keeps each security and data-loss check, as before. If the approved plan or the task names a check for removal, it now removes that check and its tests, and lists it in the report. The Harden agent does not restore it.
+- **A test plan can cite a recorded RED run.** The contract now says that such a line is `method:manual`. The evidence then shows it as `ATTESTED-LOCAL`, not `UNVERIFIED`. ([#791](https://github.com/dean0x/devflow/issues/791))
 - **Devflow says so when the installed relay refuses the routing config** ([#943](https://github.com/dean0x/devflow/issues/943)). Session start and `devflow proxy --status` show the reason, and the old relay stays. The check includes the fallback rules and the provider addresses. After you correct the config, a later refresh does the update. You need no other command.
 - **The hint for a provider that is not on is correct for each provider** ([#943](https://github.com/dean0x/devflow/issues/943)). A refresh replaces the older Devflow hints. Your own hint stays.
 
