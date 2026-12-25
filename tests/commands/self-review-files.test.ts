@@ -8,8 +8,8 @@
  *
  * The rule is prose around git commands. This file extracts the commands from both compiled
  * builds, runs them in a real repository and applies the skip rule that the prose states.
- * The spawn prompts are checked for the two facts an agent cannot see in `git diff`: a new
- * file is in scope as a whole, and a commit needs `git add` for it.
+ * The spawn prompts carry the two facts an agent cannot see in `git diff`: a new file is in
+ * scope as a whole, and its commit needs `git add` and `--only`, or it takes other staged files.
  */
 
 import { execFileSync, execSync } from 'node:child_process';
@@ -30,8 +30,8 @@ const GIT_ENV: NodeJS.ProcessEnv = {
   GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
 };
 
-const NESTED_REPO_RULE = 'Skip entries that end in `/`';
-const NEW_FILE_LINE = 'An untracked file is new: all of it is in scope. Commit it only if you change it, after `git add`.';
+const NESTED_REPO_RULE = 'Skip other repositories: entries that end in `/` or `/"`';
+const NEW_FILE_LINE = 'An untracked file is new: all of it is in scope. Commit only files you change: `git add`, then `git commit --only {paths}`.';
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' });
@@ -65,7 +65,7 @@ function listedFiles(md: string, cwd: string): string[] {
   expect(commands.length, 'no git command read from step 2').toBeGreaterThan(1);
   const lines = commands.flatMap(c => execSync(c, { cwd, env: GIT_ENV, encoding: 'utf8' }).split('\n'));
   const skipsNested = step.includes(NESTED_REPO_RULE);
-  return [...new Set(lines)].filter(l => l !== '' && !(skipsNested && l.endsWith('/'))).sort();
+  return [...new Set(lines)].filter(l => l !== '' && !(skipsNested && /\/"?$/.test(l))).sort();
 }
 
 const BUILDS = [
@@ -109,20 +109,37 @@ describe.each(BUILDS)('D-SELF-REVIEW-NEW-FILES, %s build', (_build, md) => {
     expect(listedFiles(md, repo)).toEqual([]);
   });
 
-  it('another repository inside this one is not listed', () => {
-    write(repo, 'vendor/other/a.ts', 'x\n');
-    git(path.join(repo, 'vendor/other'), 'init', '-q');
-    git(path.join(repo, 'vendor/other'), 'add', '-A');
-    git(path.join(repo, 'vendor/other'), 'commit', '-q', '-m', 'other');
+  it.each(['vendor/other', 'vendor/autre-dépôt'])('another repository inside this one is not listed: %s', (dir) => {
+    write(repo, `${dir}/a.ts`, 'x\n');
+    git(path.join(repo, dir), 'init', '-q');
+    git(path.join(repo, dir), 'add', '-A');
+    git(path.join(repo, dir), 'commit', '-q', '-m', 'other');
     expect(listedFiles(md, repo)).toEqual([]);
   });
 
-  it('a failed command is not an empty list', () => {
-    expect(md).toContain('3. If git fails, report the error and stop. If FILES_CHANGED is empty, report "No changes to review" and exit');
+  it('a git failure is not an empty list, and the paths work from any directory', () => {
+    expect(md).toContain('3. If git fails, report the error and stop. Make each path absolute (git lists from the repo root). If FILES_CHANGED is empty, report "No changes to review" and exit');
   });
 
   it.each(['Polish', 'Harden'])('the %s prompt says how to treat a new file', (agent) => {
     const prompt = sectionBetween(md, `Agent(subagent_type="${agent}"`, '### Phase');
     expect(prompt).toContain(`FILES_CHANGED: {files_changed}\n${NEW_FILE_LINE}\n`);
+  });
+
+  it('the commit rule commits a changed new file and leaves another staged file out', () => {
+    write(repo, 'src/new.ts', 'new\n');
+    write(repo, 'src/other.ts', 'new\n');
+    git(repo, 'add', 'src/other.ts');
+    const file = path.join(repo, 'src/new.ts');
+    const prompt = sectionBetween(md, 'Agent(subagent_type="Polish"', '### Phase') ?? '';
+    const commands = [...prompt.matchAll(/`git ([^`]+)`/g)].map(m => m[1].replace(' {paths}', '').split(' '));
+    expect(commands.map(c => c[0])).toEqual(['add', 'commit']);
+
+    const cwd = path.join(repo, 'src');
+    git(cwd, ...commands[0], file);
+    git(cwd, ...commands[1], '-q', '-m', 'polish', file);
+
+    expect(git(repo, 'diff', '--name-only', 'HEAD~1..HEAD').trim()).toBe('src/new.ts');
+    expect(git(repo, 'diff', '--name-only', '--cached').trim()).toBe('src/other.ts');
   });
 });

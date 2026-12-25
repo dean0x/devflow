@@ -23,11 +23,11 @@ output-dir: dist/commands
 **Produces:** FILES_CHANGED, TASK_DESCRIPTION, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, HEAD_BEFORE
 <!-- curation:end -->
 
-1. If arguments provided, use those as FILES_CHANGED
-2. Else FILES_CHANGED is every path from `git diff --name-only HEAD`, `git diff --name-only --cached` and `git ls-files --others --exclude-standard --full-name ':/'` (new files). Skip entries that end in `/` (other repositories)
-3. If git fails, report the error and stop. If FILES_CHANGED is empty, report "No changes to review" and exit
+1. With arguments, use those as FILES_CHANGED
+2. Else FILES_CHANGED is every path from `git diff --name-only HEAD`, `git diff --name-only --cached` and `git ls-files --others --exclude-standard --full-name ':/'` (new files). Skip other repositories: entries that end in `/` or `/"`
+3. If git fails, report the error and stop. Make each path absolute (git lists from the repo root). If FILES_CHANGED is empty, report "No changes to review" and exit
 4. Build TASK_DESCRIPTION from recent commit messages or branch name
-5. Record `HEAD_BEFORE` (`git rev-parse HEAD`) now, before Polish runs — Phase 3 compares against it
+5. Record `HEAD_BEFORE` (`git rev-parse HEAD`) before Polish runs
 
 {{settings.settings_resolve()}}
 
@@ -50,7 +50,7 @@ Pass `FEATURE_KNOWLEDGE_RULES` to Harden agent.
 Agent(subagent_type="Polish", run_in_background=false):
 "TASK_DESCRIPTION: {task_description}
 FILES_CHANGED: {files_changed}
-An untracked file is new: all of it is in scope. Commit it only if you change it, after `git add`.
+An untracked file is new: all of it is in scope. Commit only files you change: `git add`, then `git commit --only {paths}`.
 Commit any improvements with a conventional-commit message."
 
 ### Phase 2: Harden agent (9-Pillar Quality Gate)
@@ -65,7 +65,7 @@ Commit any improvements with a conventional-commit message."
 Agent(subagent_type="Harden", run_in_background=false):
 "TASK_DESCRIPTION: {task_description}
 FILES_CHANGED: {files_changed}
-An untracked file is new: all of it is in scope. Commit it only if you change it, after `git add`.
+An untracked file is new: all of it is in scope. Commit only files you change: `git add`, then `git commit --only {paths}`.
 <!-- curation:on -->
 DECISIONS_CONTEXT: {decisions_context}
 <!-- curation:end -->
@@ -128,4 +128,3 @@ Run build, typecheck, lint, test on modified files"
 
 1. **Orchestration only** - Command spawns agents, doesn't do the work
 2. **Honest reporting** - Display actual agent outputs
-3. **Fail fast** - Stop on BLOCKED or a Validate status other than PASS
