@@ -107,6 +107,32 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await checkUpdate(configPath, config)).toBe(false);
   });
 
+  const source = 'claude-opus-4-8';
+  const fallbackRule = (target: string, enabled = true) => ({ modelRedirects: {
+    [source]: { primary: 'anthropic', enabled, fallbacks: [{ target }] },
+  } });
+
+  it('refuses an enabled gemini: fallback that the loader accepts, and accepts the corrected file', async () => {
+    const configPath = join(home, 'proxy-routing.json');
+    expect(load(configPath, fallbackRule('gemini:carbon'))).toMatchObject({ ok: true });
+    expect(await checkUpdate(configPath, fallbackRule('gemini:carbon'))).toBe(false);
+    expect(await checkUpdate(configPath, fallbackRule('codex:sol'))).toBe(true);
+  });
+
+  it('refuses a provider host that the relay does not start with', async () => {
+    const configPath = join(home, 'proxy-routing.json');
+    const config = { providers: { kimi: { baseUrl: 'http://127.0.0.1:9' } } };
+    expect(load(configPath, config)).toMatchObject({ ok: true });
+    expect(await checkUpdate(configPath, config)).toBe(false);
+  });
+
+  it.each([
+    ['a disabled rule with a gemini: fallback', fallbackRule('gemini:carbon', false)],
+    ['a redirect to a removed gemini: target', { modelRedirects: { [source]: { target: 'gemini:carbon' } } }],
+  ])('accepts %s, as the relay does', async (_name, config) => {
+    expect(await checkUpdate(join(home, 'proxy-routing.json'), config)).toBe(true);
+  });
+
   it('reports a Devin block in a repository as refused, not as a check that could not run', async () => {
     const repo = join(home, 'repo');
     await mkdir(join(repo, '.git'), { recursive: true });

@@ -366,13 +366,25 @@ describe('relay handover', () => {
       expect(deps.writeFile).not.toHaveBeenCalled();
     });
 
+  /** A private relay package. Its real modules decide the config check. */
+  function relayPackage(): { dist: string; bin: string } {
+    const dist = join(root, 'node_modules', 'subswitch', 'dist');
+    mkdirSync(dist, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dist, '..', 'package.json'), '{"type":"module"}');
+    const bin = join(dist, 'cli.js');
+    writeFileSync(bin, '');
+    // Check the private fixture files even if the system temp folder is shared.
+    const checkTrustedPath = ownFile.checkTrustedPath;
+    vi.spyOn(ownFile, 'checkTrustedPath').mockImplementation((path, dirs, options) => {
+      const local = path.startsWith(root + sep) && dirs !== null ? [...dirs].filter(dir => dir === root || dir.startsWith(root + sep)) : dirs;
+      return checkTrustedPath(path, local, options);
+    });
+    return { dist, bin };
+  }
+
   it.each(['permitted', 'refused', 'no source module', 'no loader'] as const)(
     'uses the installed loader to decide a handover: %s', async scenario => {
-      const dist = join(root, 'node_modules', 'subswitch', 'dist');
-      mkdirSync(dist, { recursive: true, mode: 0o700 });
-      writeFileSync(join(dist, '..', 'package.json'), '{"type":"module"}');
-      const bin = join(dist, 'cli.js');
-      writeFileSync(bin, '');
+      const { dist, bin } = relayPackage();
       const { deps, run, state, configPath, pidPath, record } = fixture(port, bin);
       const sourceModule = scenario === 'permitted' || scenario === 'refused';
       writeFileSync(configPath, JSON.stringify({ port, ...(sourceModule ? { providers: { devin: {} } } : {}) }));
@@ -391,12 +403,6 @@ describe('relay handover', () => {
         writeFileSync(join(dist, 'devin-config-source.js'),
           `export const checkDevinConfigSource = source => source === ${JSON.stringify(allowedPath)};`);
       }
-      // Check the private fixture files even if the system temp folder is shared.
-      const checkTrustedPath = ownFile.checkTrustedPath;
-      vi.spyOn(ownFile, 'checkTrustedPath').mockImplementation((path, dirs, options) => {
-        const local = path.startsWith(root + sep) && dirs !== null ? [...dirs].filter(dir => dir === root || dir.startsWith(root + sep)) : dirs;
-        return checkTrustedPath(path, local, options);
-      });
       deps.validConfig.mockImplementation(realDeps.validConfig);
 
       const canStart = scenario === 'permitted' || scenario === 'no source module';
@@ -417,6 +423,57 @@ describe('relay handover', () => {
       }
     },
   );
+
+  /** The loader accepts each config. Only the start check of the relay can refuse one. */
+  function startCheckFixture(server: string | undefined) {
+    const { dist, bin } = relayPackage();
+    writeFileSync(join(dist, 'config.js'),
+      'export const loadConfig = options => ({ ok: true, value: { config: JSON.parse(options.readFile()) } });');
+    writeFileSync(join(dist, 'logger.js'), 'export const noopLogger = { log: () => undefined };');
+    if (server !== undefined) writeFileSync(join(dist, 'server.js'), server);
+    const base = fixture(port, bin);
+    base.deps.validConfig.mockImplementation(realDeps.validConfig);
+    return { ...base, bin, dist };
+  }
+  const startCheck = `export function vetConfig(config, logger) {
+    logger.log('error', 'private refusal detail');
+    return config.bad ? { ok: false, error: 'private refusal detail', reason: 'schema' } : { ok: true, value: {} };
+  }`;
+
+  it('saves a refusal of the relay start check, then hands over after the config is corrected', async () => {
+    const { deps, run, state, configPath, pidPath, recordPath, record, bin } = startCheckFixture(startCheck);
+    deps.identify.mockResolvedValueOnce(proof(old));
+    writeFileSync(configPath, JSON.stringify({ port, bad: true }));
+    expect(await run()).toBe('hint');
+    expect(record()).toMatchObject({ state: 'failed', reason: 'config-invalid' });
+    expect(readFileSync(recordPath, 'utf8')).not.toContain('private refusal detail');
+    expect(recordedRelayUpgrade(root, proof(old))).toEqual({ kind: 'failed', reason: 'config-invalid' });
+    expect(describeRelayUpgrade(root, proof(old), state, { binPath: bin, version: next.version }).notice)
+      .toBe('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+    expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
+
+    writeFileSync(configPath, JSON.stringify({ port }));
+    expect(await run()).toBe('done');
+    expect(childProcess.spawn).toHaveBeenCalledOnce();
+    expect(record()).toMatchObject({ state: 'done' });
+  });
+
+  it.each([
+    ['has no start check module', undefined, true],
+    ['exports no start check', 'export const other = 1;', true],
+    ['throws in its start check', "export function vetConfig() { throw new Error('private'); }", 'unavailable'],
+    ['gives an unknown reply', 'export const vetConfig = () => undefined;', 'unavailable'],
+  ] as const)('gives the loader result or no result when the relay %s', async (_name, server, expected) => {
+    const { bin, configPath } = startCheckFixture(server);
+    expect(await realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath))).toBe(expected);
+  });
+
+  it('does not load a start check module that another user can write', async () => {
+    const { bin, configPath, dist } = startCheckFixture(startCheck);
+    chmodSync(join(dist, 'server.js'), 0o664);
+    expect(await realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath))).toBe('unavailable');
+  });
 
   it('tries the handover again after the routing config is corrected', async () => {
     const { deps, run, configPath, record } = fixture();

@@ -267,7 +267,22 @@ function fileAbsent(path: string): boolean {
   catch (error) { return error instanceof Error && 'code' in error && error.code === 'ENOENT'; }
 }
 
-/** Reuse the installed loader on the bounded Devflow config. Do not start a doctor or a relay. */
+/**
+ * Run the relay's own start check on a config that its loader accepts, with the relay's silent logger.
+ * A relay without this check gives the loader result. A throw goes to the caller.
+ */
+async function passesStartCheck(dist: string, dirs: ReturnType<typeof ancestorDirs>, config: unknown): ReturnType<RelayUpgradeDeps['validConfig']> {
+  const [server, logger] = [join(dist, 'server.js'), join(dist, 'logger.js')];
+  if (fileAbsent(server) || fileAbsent(logger)) return true;
+  if (!checkTrustedPath(server, dirs) || !checkTrustedPath(logger, dirs)) return 'unavailable';
+  const api: unknown = await import(pathToFileURL(server).href);
+  const loggerApi: unknown = await import(pathToFileURL(logger).href);
+  if (!object(api) || typeof api.vetConfig !== 'function' || !object(loggerApi) || !object(loggerApi.noopLogger)) return true;
+  const vetted: unknown = api.vetConfig(config, loggerApi.noopLogger);
+  return object(vetted) && typeof vetted.ok === 'boolean' ? vetted.ok : 'unavailable';
+}
+
+/** Reuse the installed loader and start check on the bounded Devflow config. Do not start a doctor or a relay. */
 async function validConfig(target: Target, bytes: Buffer): ReturnType<RelayUpgradeDeps['validConfig']> {
   try {
     const dirs = ancestorDirs(target.binPath);
@@ -293,8 +308,9 @@ async function validConfig(target: Target, bytes: Buffer): ReturnType<RelayUpgra
       const { reason } = parsed.error;
       return reason === 'schema' || reason === 'parse' || reason === 'size' || reason === 'ollama_alias' ? false : 'unavailable';
     }
-    return parsed.ok === true && object(parsed.value) && object(parsed.value.config) &&
-      parsed.value.config.port === target.port ? true : 'unavailable';
+    if (parsed.ok !== true || !object(parsed.value) || !object(parsed.value.config) ||
+        parsed.value.config.port !== target.port) return 'unavailable';
+    return await passesStartCheck(dist, dirs, parsed.value.config);
   } catch {
     return 'unavailable';
   }
