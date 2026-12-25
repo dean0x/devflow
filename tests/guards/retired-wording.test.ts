@@ -620,7 +620,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     allowLine: {
       'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
       'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|SessionStart): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}ambient-prompt\.sh`,$|^\s*'(?:preamble|session-start-classification)', /,
-      'src/cli/commands/init.ts': /^\s*\.addOption\(new Option\('--(?:no-)?ambient'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient[^\n]+$|^\s*ambient: existingManifest\?\.features\.ambient \?\? false,$/,
+      'src/cli/commands/init.ts': /^\s*\.addOption\(new Option\('--(?:no-)?ambient'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient[^\n]+$|^\s*ambient: seedManifest\?\.features\.ambient \?\? false,$/,
       'src/cli/commands/retired-commands.ts': /^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./,
       'src/core/manifest.ts': /^\s*ambient: features\.ambient === true,$/,
       'src/core/plugins.ts': /^\s*'devflow-ambient',$|^\s*\['devflow-ambient', 'ambient'\],$|^\s*[?:] 'The ambient plugin was removed in 4\.0\.0\./,

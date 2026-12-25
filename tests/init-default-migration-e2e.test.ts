@@ -69,12 +69,11 @@ async function expectDefaultSwitches(): Promise<void> {
   expect(manifest).toMatchObject({ plugins: expect.not.arrayContaining(['devflow-ambient']) });
 }
 
-async function expectAmbientHooks(enabled: boolean): Promise<void> {
+async function expectNoAmbientHooks(): Promise<void> {
   const settings = await fs.readFile(settingsFile(), 'utf-8');
   for (const name of ['preamble', 'session-start-orchestrator', 'ambient-prompt', 'session-start-classification']) {
     const command = `${hookFile('run-hook')} ${name}`;
-    const current = name === 'preamble' || name === 'session-start-orchestrator';
-    expect(settings.includes(JSON.stringify(command)), name).toBe(enabled && current);
+    expect(settings).not.toContain(JSON.stringify(command));
   }
   expect(settings).not.toContain('/scripts/hooks/ambient-prompt.sh');
 }
@@ -104,7 +103,7 @@ describe('init defaults and saved choices', () => {
     expect(existsSync(agentFile('refactor'))).toBe(false);
     expect(existsSync(agentFile('curate'))).toBe(false);
     expect(existsSync(path.join(claudeDir(), 'skills', 'devflow:apply-decisions'))).toBe(false);
-    await expectAmbientHooks(false);
+    await expectNoAmbientHooks();
     const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'debug.md'));
     const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'debug.md'));
     expect(installed.equals(await built('curation-off'))).toBe(true);
@@ -131,7 +130,7 @@ describe('init defaults and saved choices', () => {
     expect(existsSync(backupQueue)).toBe(false);
     for (const { file, text } of records) expect(await fs.readFile(file, 'utf-8')).toBe(text);
     await expectDefaultSwitches();
-    await expectAmbientHooks(false);
+    await expectNoAmbientHooks();
     expect(await readJson(settingsFile())).toMatchObject({
       hooks: { UserPromptSubmit: expect.arrayContaining([userHook]) },
     });
@@ -156,7 +155,7 @@ describe('init defaults and saved choices', () => {
     expect(existsSync(agentFile('curate'))).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('keeps memory on, HUD off and TDD off without a default-change note for them', async () => {
+  it('keeps the legacy memory value, HUD off and TDD off without a default-change note for them', async () => {
     runInit(repo, '--recommended', '--no-hud', '--no-curation');
     const prior = JSON.parse(await fs.readFile(manifestFile(), 'utf-8'));
     await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: true } }));
@@ -168,7 +167,7 @@ describe('init defaults and saved choices', () => {
     expect(out).not.toContain('New installs now start with');
   }, SCENARIO_TIMEOUT_MS);
 
-  it('prints both disabled rows with complete turn-on commands within 72 characters', () => {
+  it('prints the disabled curation row and its command within 72 characters', () => {
     const out = runInit(repo, '--recommended');
     const rows = out.split('\n').map(line => line.replace(/^[│ ]+|[│ ]+$/g, ''))
       .filter(line => /^(Ambient mode|Curation):/.test(line));

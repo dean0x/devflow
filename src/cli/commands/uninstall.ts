@@ -2130,7 +2130,7 @@ export const uninstallCommand = new Command('uninstall')
 
     const gitRoot = await getGitRoot();
     const requestedScope = options.scope?.toLowerCase();
-    if (options.plugin) {
+    if (options.plugin !== undefined) {
       for (const scope of ['user', 'local'] as const) {
         if (requestedScope && requestedScope !== scope) continue;
         const paths = await scopeInstallPaths(scope, gitRoot);
@@ -2145,7 +2145,7 @@ export const uninstallCommand = new Command('uninstall')
 
     // Parse plugin selection
     let selectedPluginNames: string[] = [];
-    if (options.plugin) {
+    if (options.plugin !== undefined) {
       const rawNames = options.plugin.split(',').map((s: string) => s.trim());
       const redirect = resolveFeatureRedirect(rawNames, 'uninstall');
       for (const notice of redirect.notices) console.log(notice);

@@ -5,6 +5,7 @@ import * as os from 'os';
 import { readInstallManifest, readManifest, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
 import { writeMachineFeature } from '../src/core/feature-switch.js';
 import { readGateManifest } from '../src/core/gate-level.js';
+import * as files from '../src/core/read-file-bytes.js';
 import { getManifestLockPath } from '../src/core/manifest-lock.js';
 import { makeManifest } from './helpers.js';
 
@@ -22,6 +23,20 @@ describe('readManifest', () => {
   it('returns null for missing file', async () => {
     const result = await readManifest(tmpDir);
     expect(result).toBeNull();
+  });
+
+  it('reports a dangling manifest link as unreadable, not absent', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    await fs.symlink('missing.json', file);
+    expect(await readInstallManifest(tmpDir)).toEqual({ ok: false, error: file });
+    expect(await fs.readlink(file)).toBe('missing.json');
+  });
+
+  it('refuses to recover a manifest larger than the settings resolver can read', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    await fs.writeFile(file, JSON.stringify({ ...makeManifest(), pad: 'x'.repeat(1_048_576) }));
+    expect(await readInstallManifest(tmpDir)).toEqual({ ok: false, error: file });
+    expect(await readManifest(tmpDir)).toBeNull();
   });
 
   it('returns null for corrupt JSON', async () => {
@@ -348,22 +363,23 @@ describe('readManifest', () => {
 
     describe('the heal and a toggle share one lock (no lost update)', () => {
       const manifestFile = (): string => path.join(tmpDir, 'manifest.json');
+      afterEach(() => { vi.restoreAllMocks(); });
 
       it('a --disable that lands between the heal\'s read and its write survives, both keys false', async () => {
         await fs.writeFile(manifestFile(), rawOf({ curation: true, learning: true, decisions: true }), 'utf-8');
 
         // The first read of the manifest is the heal's parse. Land the disable right
         // after it, so the heal holds the snapshot from before the disable.
-        const realReadFile = fs.readFile.bind(fs);
+        const realReadFile = files.readFileBytes;
         let injected = false;
-        vi.spyOn(fs, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
           const content = await realReadFile(...args);
           if (!injected && String(args[0]) === manifestFile()) {
             injected = true;
             expect((await writeMachineFeature(tmpDir, 'curation', false)).ok).toBe(true);
           }
           return content;
-        }) as typeof fs.readFile);
+        });
 
         await readManifest(tmpDir);
 
@@ -381,9 +397,9 @@ describe('readManifest', () => {
         // The first read is the heal's parse; the second is its check under the lock.
         // After the second, another caller takes the path: a new directory is made
         // before the heal's own is moved away, so the two never share an inode.
-        const realReadFile = fs.readFile.bind(fs);
+        const realReadFile = files.readFileBytes;
         let reads = 0;
-        vi.spyOn(fs, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
           const content = await realReadFile(...args);
           if (String(args[0]) === manifestFile() && ++reads === 2) {
             await fs.mkdir(`${lockDir}.other`);
@@ -392,7 +408,7 @@ describe('readManifest', () => {
             await fs.rm(`${lockDir}.gone`, { recursive: true });
           }
           return content;
-        }) as typeof fs.readFile);
+        });
 
         expect((await readManifest(tmpDir))!.features.curation, 'the read still answers the resolved switch').toBe(false);
         expect(reads).toBe(2);

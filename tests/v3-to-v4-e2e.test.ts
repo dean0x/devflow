@@ -21,6 +21,8 @@ const PARTIALS = [
   ['uninstall', '--plugin=code-review', '--dry-run'],
   ['init', '--plugin=ambient'],
   ['uninstall', '--plugin=devflow-ambient'],
+  ['init', '--plugin='],
+  ['uninstall', '--plugin='],
 ];
 const REFUSAL_START = 'This install is from devflow 3, or its update did not finish. ';
 const INIT_REFUSAL = `${REFUSAL_START}Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.`;
@@ -278,6 +280,39 @@ describe('version 3 installs', () => {
     expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
     runCliOk(sb, [...INIT, '--reset']);
     expect(readManifestJson(manifest).features).toMatchObject({ ambient: false, memory: false, curation: false, learning: false });
+  }, 120_000);
+
+  it('refuses to replace a manifest with invalid UTF-8 in a saved choice', () => {
+    const bytes = Buffer.concat([Buffer.from('{"features":{"memory":"'), Buffer.from([0xff]), Buffer.from('"}}')]);
+    writeFileSync(manifest, bytes);
+    const { status, output } = runCli(sb, INIT);
+    expect(status).toBe(1);
+    expect(output).toContain(`devflow can not read ${manifest}. Nothing was changed.`);
+    expect(readFileSync(manifest).equals(bytes)).toBe(true);
+  });
+
+  it('rejects empty plugin names after an update instead of changing the whole install', () => {
+    runCliOk(sb, INIT);
+    const before = readSandbox(sb);
+    for (const command of ['init', 'uninstall']) {
+      const { status, output } = runCli(sb, [command, '--plugin=']);
+      expect(status, output).toBe(1);
+      expect(output).toContain('Unknown plugin');
+      expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+    }
+  }, 120_000);
+
+  it('keeps settings and the manifest untouched when the settings root is not an object', () => {
+    runCliOk(sb, INIT);
+    const settings = join(sb.home, '.claude', 'settings.json');
+    writeFileSync(settings, '[{"user":"choice"}]');
+    const before = readSandbox(sb);
+    for (const args of [INIT, ['init', '--hud-only']]) {
+      const { status, output } = runCli(sb, args);
+      expect(status, output).toBe(1);
+      expect(output).toContain('settings.json');
+      expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+    }
   }, 120_000);
 
   it('allows partial commands after a full init without a package version change', () => {

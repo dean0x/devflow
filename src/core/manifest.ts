@@ -13,6 +13,10 @@ import { normalizeTrackerFeature, type TrackerFeatureState } from './tracker.js'
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
+import { readFileBytes } from './read-file-bytes.js';
+
+/** Keep the CLI and the settings resolver on the same manifest size limit. */
+export const MAX_MANIFEST_BYTES = 1048576;
 
 /**
  * Where the Devflow security deny list is installed.
@@ -282,15 +286,21 @@ async function readManifestSnapshot(
 ): Promise<InstallManifestRead> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
   const unreadable = { ok: false, error: manifestPath } as const;
-  let content: string;
-  try {
-    content = await fs.readFile(manifestPath, 'utf-8');
-  } catch (error) {
-    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
-      ? { ok: true, value: null, recovered: false }
-      : unreadable;
+  const bytes = await readFileBytes(manifestPath, MAX_MANIFEST_BYTES);
+  if (bytes === 'absent') {
+    // A dangling link still belongs to the user. Do not replace it with a fresh install.
+    try {
+      await fs.lstat(manifestPath);
+      return unreadable;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { ok: true, value: null, recovered: false }
+        : unreadable;
+    }
   }
+  if (typeof bytes === 'string') return unreadable;
   try {
+    const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const hasBom = recoverChoices && content.startsWith('\uFEFF');
     const raw: unknown = JSON.parse(hasBom ? content.slice(1) : content);
     if (typeof raw !== 'object' || raw === null || !('features' in raw)) return unreadable;
@@ -417,7 +427,8 @@ async function readManifestSnapshot(
         // bytes parsed above and the lock directory is still this heal's own; any
         // other writer's result stands, and a skipped heal is made by the next read.
         await withManifestLock(devflowDir, { timeoutMs: 0 }, async (lock) => {
-          if ((await fs.readFile(manifestPath, 'utf-8')) === content && (await lock.stillHeld())) {
+          const current = await readFileBytes(manifestPath, MAX_MANIFEST_BYTES);
+          if (Buffer.isBuffer(current) && current.equals(bytes) && (await lock.stillHeld())) {
             await writeManifest(devflowDir, manifest);
           }
         });

@@ -58,7 +58,7 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
-import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { readInstallManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { INSTALL_FORMAT, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
@@ -101,7 +101,7 @@ import {
   carriedGateLevel,
   formatGateLevelRow,
   formatGateLevelSummary,
-  readStoredGateState,
+  readStoredGateLevel,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   type GateLevelDecision,
@@ -930,13 +930,7 @@ export async function settleManifestStep<T>(input: {
  * D-HUD-ONLY-PRESERVE: over a prior install, --hud-only installs the HUD and
  * nothing else, so the manifest keeps every recorded value — plugins, version,
  * installedAt and every feature — and only `features.hud` turns on. The
- * earlier shape rewrote the whole record as a HUD-only fresh install (ambient,
- * curation, knowledge, rules and proxy all `false`, plugins `[]`) while
- * leaving those features' artifacts on disk: the record stopped describing the
- * machine, the next re-init seeded every feature off, and with
- * curation and knowledge switched by the manifest alone
- * (D-FEATURES-NARROW-ONLY) a HUD install would have really disabled them
- * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
+ * version stays as recorded: --hud-only reinstalls no plugin, and a
  * bumped version would make the next init skip the upgrade it still owes.
  *
  * With no prior manifest, the fresh HUD-only record leaves the other features off
@@ -1120,7 +1114,9 @@ export const initCommand = new Command('init')
 
     // --reset + --plugin are mutually exclusive: --reset clears prior state while --plugin
     // does a partial install that relies on the existing manifest — contradictory intents.
-    if (options.reset && options.plugin) {
+    const plugin = options.plugin;
+    const partialInstall = plugin !== undefined;
+    if (options.reset && partialInstall) {
       p.log.error('--reset and --plugin are mutually exclusive. Use --reset alone to restore defaults, or --plugin to update a specific plugin.');
       process.exit(1);
     }
@@ -1155,7 +1151,7 @@ export const initCommand = new Command('init')
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
     const prior = await readInstallManifest(devflowDir, message => p.log.warn(message));
     const refusal = await partialInstallRefusal('init', [
-      ...(options.plugin ? ['--plugin' as const] : []),
+      ...(partialInstall ? ['--plugin' as const] : []),
       ...(options.hudOnly ? ['--hud-only' as const] : []),
     ], resolvedPaths.value, prior);
     if (refusal !== null) {
@@ -1174,6 +1170,21 @@ export const initCommand = new Command('init')
     }
     const existingManifest = prior.ok ? prior.value : null;
     const target = getInstallTarget(claudeDir);
+    // Only a missing file is an empty configuration. Check before any install writes.
+    let earlySettingsJson: string | null = null;
+    try {
+      const bytes = await fs.readFile(target.settingsPath);
+      earlySettingsJson = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (!isJsonObject(JSON.parse(earlySettingsJson))) {
+        p.log.error('Cannot update settings.json. Restore a JSON object and run devflow init again.');
+        process.exit(1);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        p.log.error('Cannot read settings.json. Check its contents and permissions and run devflow init again.');
+        process.exit(1);
+      }
+    }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
@@ -1185,13 +1196,7 @@ export const initCommand = new Command('init')
       // Update statusLine in settings.json
       const { settingsPath } = target;
       try {
-        let content: string;
-        try {
-          content = await fs.readFile(settingsPath, 'utf-8');
-        } catch {
-          content = '{}';
-        }
-        const updated = addHudStatusLine(removeRetiredHooks(content), devflowDir);
+        const updated = addHudStatusLine(removeRetiredHooks(earlySettingsJson ?? '{}'), devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
@@ -1238,7 +1243,7 @@ export const initCommand = new Command('init')
     }
 
     const gateManifest = prior.ok && prior.recovered ? null : existingManifest;
-    const { stored: storedGate } = await readStoredGateState(devflowDir, gateManifest, !!options.reset);
+    const storedGate = await readStoredGateLevel(devflowDir, gateManifest, !!options.reset);
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -1252,10 +1257,6 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
-    } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -1301,8 +1302,8 @@ export const initCommand = new Command('init')
 
     // Select plugins to install
     let selectedPlugins: string[] = [];
-    if (options.plugin) {
-      const rawNames = options.plugin.split(',').map((s: string) => s.trim());
+    if (partialInstall) {
+      const rawNames = plugin.split(',').map((s: string) => s.trim());
       const redirect = resolveFeatureRedirect(rawNames, 'init');
       for (const notice of redirect.notices) console.log(notice);
       if (redirect.remaining.length === 0) {
@@ -1414,7 +1415,7 @@ export const initCommand = new Command('init')
     // selection (existing plugins ∪ new non-optional plugins not yet in knownPlugins).
     // Fresh non-interactive installs (no manifest) fall through to the default path
     // in resolvePluginsToInstall: every non-optional plugin.
-    if (!options.plugin && !process.stdin.isTTY && seedManifest !== null) {
+    if (!partialInstall && !process.stdin.isTTY && seedManifest !== null) {
       selectedPlugins = [...seed.workflowPlugins, ...seed.languagePlugins];
     }
 
@@ -2185,7 +2186,7 @@ export const initCommand = new Command('init')
     // install (`--plugin=X`) it merges the prior manifest's plugins with X, so a
     // previously-installed plugin's skills survive an add-one run (AC-22).
     const installedPluginNames = pluginsToInstall.map(pl => pl.name);
-    const effectivePluginNames = resolvePluginList(installedPluginNames, existingManifest, !!options.plugin);
+    const effectivePluginNames = resolvePluginList(installedPluginNames, existingManifest, partialInstall);
     const effectivePlugins = DEVFLOW_PLUGINS.filter(pl => effectivePluginNames.includes(pl.name));
 
     // Skills: the effective selection's closure — every plugin's own skills plus
@@ -2275,7 +2276,7 @@ export const initCommand = new Command('init')
         skillsMap,
         agentsMap,
         rulesMap,
-        isPartialInstall: !!options.plugin,
+        isPartialInstall: partialInstall,
         versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
@@ -2593,7 +2594,7 @@ export const initCommand = new Command('init')
     const { settingsPath } = target;
     const priorReadable = existingManifest !== null;
     const coreFeatures = {
-      ambient: existingManifest?.features.ambient ?? false,
+      ambient: seedManifest?.features.ambient ?? false,
       hud: hudEnabled,
       knowledge: knowledgeEnabled,
       curation: curationEnabled,
@@ -2622,8 +2623,12 @@ export const initCommand = new Command('init')
       }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
-      const currentManifest = await readManifest(devflowDir, { heal: false });
-      proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
+      const current = await readInstallManifest(devflowDir);
+      if (!current.ok && !options.reset) {
+        manifestState.settingsError = 'Could not read the installation manifest. Restore it from a backup.';
+        return null;
+      }
+      proxyEnabled = proxyChoice ?? (!options.reset && current.ok && current.value?.features.proxy === true &&
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
@@ -2764,7 +2769,7 @@ export const initCommand = new Command('init')
       const installRecord = installRecordFor(variantConverge.converged, switches);
       const manifestData = {
         version,
-        installFormat: options.plugin ? existingManifest?.installFormat ?? INSTALL_FORMAT : INSTALL_FORMAT,
+        installFormat: partialInstall ? existingManifest?.installFormat ?? INSTALL_FORMAT : INSTALL_FORMAT,
         // Resolved above, before the install, because the skills install set is
         // derived from it — one binding, so the manifest can never record a
         // selection other than the one the assets were installed for.

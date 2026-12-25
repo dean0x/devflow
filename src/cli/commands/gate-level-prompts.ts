@@ -158,32 +158,16 @@ export function storedGateLevelFromRaw(read: GateManifestRead): StoredGateLevel 
 
 /**
  * Read the level the run replaces. If readManifest() returned null, read the raw file once.
- * Return its kind even if it had no level, so init can report an unreadable prior manifest.
  * `--reset` hides an unreadable level but still reports a level it can read.
  */
-export async function readStoredGateState(
-  devflowDir: string,
-  manifest: ManifestData | null,
-  reset: boolean,
-): Promise<{ stored: StoredGateLevel; rawKind: GateManifestRead['kind'] | null }> {
-  if (manifest !== null) {
-    return { stored: { origin: 'manifest', value: manifest.features.gateLevel }, rawKind: null };
-  }
-  const read = await readGateManifest(devflowDir);
-  const stored = storedGateLevelFromRaw(read);
-  return {
-    stored: reset && stored.origin === 'unreadable' ? { origin: 'manifest', value: undefined } : stored,
-    rawKind: read.kind,
-  };
-}
-
-/** Use the same stored level for `--hud-only`, which does not report moved defaults. */
 export async function readStoredGateLevel(
   devflowDir: string,
   manifest: ManifestData | null,
   reset: boolean,
 ): Promise<StoredGateLevel> {
-  return (await readStoredGateState(devflowDir, manifest, reset)).stored;
+  if (manifest !== null) return { origin: 'manifest', value: manifest.features.gateLevel };
+  const stored = storedGateLevelFromRaw(await readGateManifest(devflowDir));
+  return reset && stored.origin === 'unreadable' ? { origin: 'manifest', value: undefined } : stored;
 }
 
 /**

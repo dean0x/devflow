@@ -16,11 +16,11 @@ import type { ManifestData } from '../src/core/manifest.js';
 import { makeManifest } from './helpers.js';
 
 const PRIOR = makeManifest().features;
-const DISABLED = { ...PRIOR, ambient: false, curation: false };
+const DISABLED = { ...PRIOR, curation: false };
 const CAPTURE = addCaptureHooks('{}', '/devflow');
 const CAPTURE_WARNING = 'Settings were not saved. Session capture stays on until devflow init succeeds.';
 const RESET_WARNING = 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
-  'Ambient mode on, Curation on. Session capture stays on.';
+  'Curation on. Session capture stays on.';
 const SETTINGS_PATH = '/claude/settings.json';
 const GIT_ROOT = '/repo-worktree';
 const LEDGER_ROOT = '/repo';
@@ -245,7 +245,7 @@ describe('settleManifestStep', () => {
     expectNoDrain(run.log);
   });
 
-  it('drains both queues exactly once after a saved manifest', async () => {
+  it('drains the curation queue exactly once after a saved manifest', async () => {
     const run = fixture(PRIOR);
     run.io.writeManifest.mockResolvedValue(undefined);
     const step = await run.settle({ ok: true, value: await run.persist() });
