@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The status line stays fast with many saved cost files.** With 40,000 files, the slowest draw took 1.2 s. It now takes 0.1 s. Each draw moves up to 500 files into the cost archive. The weekly and monthly totals come back when 500 or fewer files are left.
+- **The Test agent runs its tests when the session gives a scratch folder.** Its rules allowed only `/tmp`, so it started no test.
+- **A test plan can cite a recorded RED run.** The contract now says that such a line is `method:manual`. The evidence then shows it as `ATTESTED-LOCAL`, not `UNVERIFIED`. ([#791](https://github.com/dean0x/devflow/issues/791))
+
 ---
 
 ## [3.33.0] - 2026-12-25
