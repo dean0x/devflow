@@ -88,7 +88,7 @@ export interface ClassifyAgentStateOptions {
  *
  * Single source of truth shared by `--list` and the TUI so the two surfaces
  * cannot drift. The four-way result drives the STATE column in render.ts and
- * the STATE column in --list output. Worker rows never come through here.
+ * the STATE column in --list output.
  *
  * Pure function, no I/O.
  */
