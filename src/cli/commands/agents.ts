@@ -1126,8 +1126,8 @@ export const agentsCommand = new Command('agents')
           entry, relayVersion, shippedModel: fallback?.shippedDefaults[agentName]?.model, claudeCatalog: fallback?.claudeCatalog, view,
         });
         if (!validation.ok) {
-          const external = !worker && options.model !== undefined && options.model !== 'default' && !isClaudeModelName(options.model);
-          needsModelList = external && update.listener !== undefined &&
+          // With the proxy taken as off, the shared check says only if the name is external.
+          needsModelList = !worker && isDormantExternalModel(options.model, false) && update.listener !== undefined &&
             !getExternalModelsCached(cacheDir, update.listener.version ?? undefined).known;
           return validation;
         }
