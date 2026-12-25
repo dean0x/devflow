@@ -350,7 +350,7 @@ describe('runMigrations', () => {
     await fs.mkdir(project1, { recursive: true });
     await fs.mkdir(project2, { recursive: true });
 
-    const receivedCtxs: Array<{ scope: string; devflowDir: string; memoryDir: string; projectRoot: string }> = [];
+    const receivedCtxs: Array<{ scope: string; devflowDir: string; projectRoot: string }> = [];
     const stub: Migration = {
       id: 'test-per-project-fanout',
       description: 'records context for each project',
@@ -359,7 +359,6 @@ describe('runMigrations', () => {
         receivedCtxs.push({
           scope: ctx.scope,
           devflowDir: ctx.devflowDir,
-          memoryDir: ctx.memoryDir,
           projectRoot: ctx.projectRoot,
         });
         return { infos: [], warnings: [] };
@@ -376,7 +375,6 @@ describe('runMigrations', () => {
       expect(received.scope).toBe('per-project');
       expect(received.devflowDir).toBe(fakeHome);
       expect(received.projectRoot).toBeDefined();
-      expect(received.memoryDir).toBeDefined();
     }
     expect(receivedCtxs.map(c => c.projectRoot)).toContain(project1);
     expect(receivedCtxs.map(c => c.projectRoot)).toContain(project2);

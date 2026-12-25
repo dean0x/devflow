@@ -3,7 +3,7 @@
  * target: Uses the Claude Code install destination selected by the caller.
  * user only: Uses user settings or machine state regardless of the install destination.
  * read only: Reports configuration or checks for an install without a write.
- * goes: Belongs to an ambient, memory or curation action or its cleanup code.
+ * goes: Belongs to a retired command, curation action or its cleanup code.
  * resolver: Selects, validates, or compares roots, or locates a source template.
  * core: Uses a Claude folder supplied by the caller, without an import from the target layer.
  */
@@ -31,11 +31,6 @@ function reviewed(file: string, rows: readonly Review[]): SettingsCaller[] {
 // Both use one settings write in persistFlagConfig.
 // src/cli/commands/init.ts: discoverRepoRoots is user only and reads user Claude history.
 export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
-  ...reviewed('src/cli/commands/ambient.ts', [
-    ['<module>', 'resolver call', 1, 'goes', 'Locates the legacy ambient commands rule.'],
-    ['createAmbientCommand.action', 'resolver call', 1, 'goes', 'Locates the folder that holds ambient hooks.'],
-    ['createAmbientCommand.action', 'settings path', 1, 'goes', 'Locates the file that holds ambient hooks.'],
-  ]),
   ...reviewed('src/cli/commands/curation.ts', [
     ['convergeInstalledVariants', 'resolver call', 1, 'goes', 'Locates the prompt copies for the curation switch.'],
     ['handleToggle', 'resolver call', 1, 'goes', 'Opens the backup session for the curation switch.'],
@@ -50,10 +45,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['initCommand.action', 'settings path', 1, 'user only', 'Applies the deny list to user settings.'],
     ['reapplyAgentMappingForInit', 'agents path', 1, 'target', 'Reapplies saved model assignments to the installed agents.'],
   ]),
-  ...reviewed('src/cli/commands/memory.ts', [
-    ['memoryCommand.action', 'resolver call', 2, 'goes', 'Locates project history and the folder that holds memory hooks.'],
-    ['memoryCommand.action', 'settings path', 1, 'goes', 'Locates the file that holds memory hooks.'],
-  ]),
   ...reviewed('src/cli/commands/proxy.ts', [
     ['runDisableLocked', 'resolver call', 1, 'user only', 'Selects the user folder for proxy removal.'],
     ['runDisableLocked', 'settings path', 1, 'user only', 'Removes proxy hooks and values from user settings.'],
@@ -64,13 +55,15 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runStatus', 'resolver call', 1, 'user only', 'Selects the user folder for the proxy status check.'],
     ['runStatus', 'settings path', 1, 'user only', 'Reports the proxy values in user settings.'],
   ]),
+  ...reviewed('src/cli/commands/retired-commands.ts', [
+    ['createRetiredCommand.action', 'resolver call', 1, 'read only', 'Checks whether the user install needs a full init.'],
+  ]),
   ...reviewed('src/cli/commands/security.ts', [
     ['securityCommand.action', 'resolver call', 1, 'user only', 'Selects the user folder for the deny list.'],
     ['securityCommand.action', 'settings path', 1, 'user only', 'Reads or changes the deny list in user settings.'],
   ]),
   ...reviewed('src/cli/commands/uninstall.ts', [
     ['enumerateDryRunExtras', 'agents path', 1, 'read only', 'Lists agent files that the selected scope can remove.'],
-    ['isDevFlowInstalled', 'agents path', 1, 'read only', 'Checks if the selected folder has an install.'],
     ['legacyLocalInstallPaths', 'claude folder', 1, 'resolver', 'Locates the project folder for legacy uninstall.'],
     ['legacyLocalInstallPaths', 'resolver call', 1, 'resolver', 'Rejects a legacy root that aliases the user or machine root.'],
     ['refreshRetainedCommandsAndAgents', 'agents path', 1, 'target', 'Refreshes the agents kept by the selected scope.'],
@@ -81,7 +74,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runCleanupPhase', 'settings path', 1, 'user only', 'Reads the user deny list before the removal prompt.'],
     ['runFullPhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a full uninstall can restore.'],
     ['runSelectivePhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a selective uninstall can restore.'],
-    ['runSelectivePhaseForScope', 'settings path', 1, 'goes', 'Removes ambient hooks from the selected scope.'],
     ['sweepDevflowNamespaces', 'agents path', 1, 'target', 'Removes orphan agent files from the selected scope.'],
   ]),
   ...reviewed('src/core/claude-md-audit.ts', [

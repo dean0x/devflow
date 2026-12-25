@@ -175,23 +175,16 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'names are the ones an older release installed.',
   },
   {
-    path: 'src/cli/commands/init.ts',
-    pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
-    reason:
-      'LEGACY_HOOK_FILES and LEGACY_HOOK_SUFFIXES name the hook files and suffixes an older ' +
-      'release installed. Init deletes them on upgrade.',
-  },
-  {
     path: 'src/cli/commands/archive.ts',
     pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
     reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
   },
   {
-    path: 'src/cli/commands/memory.ts',
-    pattern: /'(?:stop-update|session-end)-learning'/,
+    path: 'src/cli/commands/legacy-hooks.ts',
+    pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
     reason:
-      'The memory command sweeps the retired hook suffixes that an older release registered ' +
-      'in the settings file.',
+      'Init and uninstall remove exact retired hook registrations from settings. Init also ' +
+      'removes exact retired hook files and libraries, with or without plugins installed.',
   },
   {
     path: 'src/core/agent-models.ts',
@@ -397,11 +390,6 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'tests/shell-hooks.test.ts',
     pattern: /\bagents\.learning\b/,
     reason: 'The title names the pre-rename agent key that the model lookup still reads as a fallback.',
-  },
-  {
-    path: 'tests/memory.test.ts',
-    pattern: /\b(?:stop-update|session-end)-learning\b/,
-    reason: 'The title names the retired hook files that the memory command removes from the settings.',
   },
   {
     path: 'tests/decisions/index-content.test.ts',

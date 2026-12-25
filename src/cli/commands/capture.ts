@@ -11,22 +11,8 @@ import {
 
 // ─── Capture hook utilities ────────────────────────────────────────────────
 //
-// The capture bundle (capture-prompt, capture-turn, capture-question) is
-// always-on, like session-start-context (context.ts) — registered
-// unconditionally by init, removed by uninstall. There is no per-feature
-// toggle: capture hooks only append to the memory/curation queues, gated
-// per-queue internally by each script's own feature-config read (see
-// queue-append's queue_read_gates). Follows the context.ts add/remove/has
-// pattern rather than memory.ts's toggle pattern.
-//
-// Stop-event concurrency contract: Claude Code runs the hooks of one event in
-// parallel, so array position in settings.json orders nothing at run time —
-// memory-worker can spawn background-memory-update before capture-turn has
-// appended this turn's assistant row. The worker tolerates that: a queue that
-// holds only user rows is left in place and the LLM run skipped
-// (D-QUEUE-NO-ORPHAN-DELETE in background-memory-update), so the next run
-// takes the whole turn. init.ts still registers the capture bundle before the
-// memory bundle, which keeps settings.json stable across re-inits.
+// Init registers the capture hooks and uninstall removes them. The scripts gate
+// their own queue writes. Claude Code can run hooks for the same event in parallel.
 
 const CAPTURE_PROMPT_MARKER = 'capture-prompt';
 const CAPTURE_TURN_MARKER = 'capture-turn';
@@ -83,7 +69,7 @@ export function addCaptureHooks(settingsJson: string, devflowDir: string): strin
  * Remove all capture hooks (UserPromptSubmit, Stop, PostToolUse) from settings JSON.
  * Accepts either a JSON string or a parsed Settings object.
  * Idempotent — returns unchanged JSON if no capture hooks present.
- * Preserves non-capture hooks (e.g. ambient preamble on UserPromptSubmit, memory-worker on Stop).
+ * Preserves non-capture hooks.
  */
 export function removeCaptureHooks(input: string | Settings): string {
   // No-change return must match the formatted style of the mutating return

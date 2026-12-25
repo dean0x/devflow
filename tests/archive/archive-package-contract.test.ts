@@ -224,7 +224,7 @@ esac
     mkdirSync(join(home, '.claude'));
     writeFileSync(config, JSON.stringify({ features: { curation: value } }));
     line(enable(), 'initialized');
-    run(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules']);
+    run(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules']);
     line(disable(), 'uninstalled');
     expect(curation()).toBe(value);
   });

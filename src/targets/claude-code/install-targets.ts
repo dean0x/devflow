@@ -1,5 +1,7 @@
+import { promises as fs } from 'fs';
 import { join } from 'path';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { SKILL_NAMESPACE } from '../../core/plugins.js';
 import { getClaudeDirectory } from './claude-paths.js';
 
 export interface InstallTarget {
@@ -15,6 +17,22 @@ export function getInstallTarget(claudeDir = getClaudeDirectory()): InstallTarge
     settingsPath: join(claudeDir, 'settings.json'),
     agentsDir: join(claudeDir, 'agents', 'devflow'),
   };
+}
+
+/** Detect an installed command, agent, or skill namespace. */
+export async function isDevFlowInstalled(claudeDir: string): Promise<boolean> {
+  const { agentsDir } = getInstallTarget(claudeDir);
+  for (const dir of [join(claudeDir, 'commands', 'devflow'), agentsDir]) {
+    try {
+      await fs.access(dir);
+      return true;
+    } catch { /* not present */ }
+  }
+  try {
+    return (await fs.readdir(join(claudeDir, 'skills'))).some(entry => entry.startsWith(SKILL_NAMESPACE));
+  } catch {
+    return false;
+  }
 }
 
 export function writeTargetSettings(settingsPath: string, content: string): Promise<void>;

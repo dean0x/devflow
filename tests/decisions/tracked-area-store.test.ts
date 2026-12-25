@@ -5,8 +5,8 @@
 // stderr line that states the fact and names no command. The check comes first. The
 // operation reads no ledger file, takes no lock and changes nothing, whether the curation
 // folder is on disk or not. A project that tracks nothing there is served as before, and the
-// answer costs one git call per process. The generic json-helper op `tracked-area` gives
-// the answer for either data area.
+// answer costs one git call per process. The json-helper op `tracked-area` gives
+// the answer for the curation area.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'child_process';
@@ -462,17 +462,8 @@ describe('the tracked-area op of json-helper', { timeout: 60_000 }, () => {
     return { code: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
   };
 
-  it.each(['curation', 'memory', 'both'])('prints untracked for the %s area of a project with no .git entry', area => {
-    expect(op([area, root])).toEqual({ code: 0, stdout: 'untracked\n', stderr: '' });
-  });
-
-  it('prints tracked for the area whose folder git tracks, and untracked for the other', () => {
-    initGitRepo(root);
-    trackInGit(root, ['.devflow/memory/WORKING-MEMORY.md'], { commit: true });
-
-    expect(op(['memory', root])).toEqual({ code: 0, stdout: 'tracked\n', stderr: '' });
+  it('prints untracked for a project with no .git entry', () => {
     expect(op(['curation', root])).toEqual({ code: 0, stdout: 'untracked\n', stderr: '' });
-    expect(op(['both', root])).toEqual({ code: 0, stdout: 'tracked\n', stderr: '' });
   });
 
   it('prints unknown and a cause word where git did not answer', () => {
@@ -486,7 +477,7 @@ describe('the tracked-area op of json-helper', { timeout: 60_000 }, () => {
     const empty = path.join(base, 'empty-bin');
     fs.mkdirSync(empty);
 
-    expect(op(['both', root], base, { PATH: empty })).toEqual({ code: 0, stdout: 'unknown\ncause git-not-found\n', stderr: '' });
+    expect(op(['curation', root], base, { PATH: empty })).toEqual({ code: 0, stdout: 'unknown\ncause git-not-found\n', stderr: '' });
   });
 
   it('prints unknown and the cause root-not-absolute for a root that is not an absolute path', () => {
@@ -504,6 +495,8 @@ describe('the tracked-area op of json-helper', { timeout: 60_000 }, () => {
     ['no arguments', []],
     ['an area and no root', ['curation']],
     ['an area it does not know', ['learning', '/tmp']],
+    ['a legacy data area', ['memory', '/tmp']],
+    ['a combined area', ['both', '/tmp']],
     ['an area in another case', ['Curation', '/tmp']],
     ['an empty area', ['', '/tmp']],
     ['a third argument', ['curation', '/tmp', 'extra']],
@@ -512,7 +505,7 @@ describe('the tracked-area op of json-helper', { timeout: 60_000 }, () => {
 
     expect(run.code).toBe(1);
     expect(run.stdout).toBe('');
-    expect(run.stderr).toBe('tracked-area: usage: tracked-area <curation|memory|both> <root> (the root is an absolute path)\n');
+    expect(run.stderr).toBe('tracked-area: usage: tracked-area curation <root> (the root is an absolute path)\n');
   });
 
   it('sends no heartbeat: an existing claim keeps its mtime', () => {
@@ -536,7 +529,7 @@ describe('the tracked-area op of json-helper', { timeout: 60_000 }, () => {
     if (realGit === undefined) throw new Error('no git on the PATH');
     fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
 
-    expect(op(['both', root], base, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }).stdout).toBe('untracked\n');
+    expect(op(['curation', root], base, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }).stdout).toBe('untracked\n');
     expect(fs.readFileSync(log, 'utf8').split('\n').filter(line => line.includes('ls-files -z --'))).toHaveLength(1);
   });
 });

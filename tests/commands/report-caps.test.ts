@@ -1,10 +1,7 @@
 /**
  * Report caps on the Explore and Plan spawns the commands write as prose.
  *
- * D-CHARTER-BOUNDED-INLINE. The orchestrator charter asks every direct
- * delegation for a final report of bounded size, so a delegated result does not
- * flood the main thread. The commands spawn Explore and Plan agents the same
- * way — as one prose instruction in the command ("Spawn 4
+ * Commands spawn Explore and Plan agents with prose instructions ("Spawn 4
  * `Agent(subagent_type="Explore")` agents"), not as a roster fence a template
  * could cap once — so each spawn instruction carries its own cap, with a token
  * figure: "at most about 1,500 tokens". A cap with no figure ("keep it short")
@@ -27,15 +24,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-
-import { readFileSync } from 'fs'
-import * as path from 'path'
-
 import { requireDistFile } from '../helpers.js'
-
-const CHARTER_PATH = path.resolve(
-  import.meta.dirname, '..', '..', 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md',
-)
 
 /** A cap with a token figure: "at most about 1,500 tokens", "under 2000 tokens", "no more than 1,500 tokens". */
 const CAP_WORDING = /\b(?:at most|under|no more than)\s+(?:about\s+)?(\d[\d,]*)\s+tokens\b/gi
@@ -73,19 +62,19 @@ function readCompiled(): Map<string, string> {
   return new Map(Object.keys(REQUIRED_CAPS).map(command => [command, requireDistFile(`${command}.md`)]))
 }
 
-describe('report caps on Explore and Plan spawns (D-CHARTER-BOUNDED-INLINE)', () => {
+describe('report caps on Explore and Plan spawns (D-COMMAND-ORCHESTRATION)', () => {
   it('explore, debug and plan each carry their report caps with a token figure', () => {
     const shortfalls = collectReportCapShortfalls(readCompiled())
     expect(shortfalls, `Report-cap shortfalls:\n  ${shortfalls.join('\n  ')}`).toEqual([])
   })
 
-  it('every command cap states the figure the orchestrator charter states, so the two never drift apart', () => {
+  it('every command cap states the same token limit', () => {
     const figuresIn = (body: string): string[] => [...body.matchAll(CAP_WORDING)].map(match => match[1])
-    const charterFigures = [...new Set(figuresIn(readFileSync(CHARTER_PATH, 'utf-8')))]
-    expect(charterFigures, 'the charter states exactly one cap figure').toHaveLength(1)
+    const cap = figuresIn(requireDistFile('explore.md'))[0]
+    expect(cap).toBeDefined()
 
     for (const [command, body] of readCompiled()) {
-      expect([...new Set(figuresIn(body))], `${command}.md states the charter's figure and no other`).toEqual(charterFigures)
+      expect([...new Set(figuresIn(body))], `${command}.md states the same figure and no other`).toEqual([cap])
     }
   })
 

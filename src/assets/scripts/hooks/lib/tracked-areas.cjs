@@ -3,10 +3,9 @@
 // Does git track any entry under one of devflow's data folders at a root? One
 // `git ls-files` call over a fixed set of pathspecs answers `tracked`, `untracked` or
 // `unknown`, for one area at a time: `curation` (the curation folder, the old ledger
-// folder and the backup folders), `memory` (the memory folder) or `both` (the union of the
-// two, one call, for a caller that serves both areas at one root). The one-time ledger move
-// and the backup sweep ask it for the curation area before they lock, read or rename
-// anything: a folder that git tracks is the repository's content, so they leave it alone.
+// folder and the backup folders), or `memory` (legacy project data at uninstall).
+// The ledger move and the backup sweep check the curation area before they lock,
+// read or rename anything. They leave folders that git tracks alone.
 //
 // DESIGN: a leaf. It loads node built-ins and project-paths.cjs (which loads node
 // built-ins only) and requires neither the store nor the move module (the move requires
@@ -34,9 +33,9 @@
 // COPIES: the leaf is not the only place that holds some of these lists. The shell twin in
 // the capture gate file (hooks/queue-append) keeps its own copy of the pathspecs
 // (`_qta_specs`) and of the list of git variables it removes (the `unset` line of
-// `_qta_probe`), because it runs git without node. Two folder-to-area maps restate which
-// folder belongs to which area: `_qar_area_of` in that file and `projectDataAreaOf` in
-// src/cli/commands/uninstall.ts. Each copy is held equal to the lists here by
+// `_qta_probe`), because it runs git without node. `queue_append_row` always checks the
+// curation area. `projectDataAreaOf` in src/cli/commands/uninstall.ts maps each folder to
+// its area. Each copy is held equal to the lists here by
 // tests/decisions/tracked-area-parity.test.ts, so a change to a list here fails that test
 // until every copy follows it.
 
@@ -98,18 +97,10 @@ const MEMORY_AREA_PATHSPECS = Object.freeze([
   ...DEVFLOW_SPELLINGS.map(dir => ':(icase,glob)[.]' + dir.slice(1)),
 ]);
 
-/**
- * The pathspecs of the two areas together: the curation set, then the memory set, each
- * pathspec once (the `.devflow` entry forms stand in both sets). One call over this set
- * answers `tracked` when git tracks anything either area covers.
- */
-const BOTH_AREAS_PATHSPECS = Object.freeze([...new Set([...TRACKED_AREA_PATHSPECS, ...MEMORY_AREA_PATHSPECS])]);
-
 /** The pathspecs of each area, by the area's name: the closed set of areas the check knows. */
 const AREA_PATHSPECS = Object.freeze({
   curation: TRACKED_AREA_PATHSPECS,
   memory: MEMORY_AREA_PATHSPECS,
-  both: BOTH_AREAS_PATHSPECS,
 });
 
 /**
@@ -262,7 +253,7 @@ function entryExists(target) {
  */
 function pathspecsOf(area) {
   if (typeof area !== 'string' || !Object.prototype.hasOwnProperty.call(AREA_PATHSPECS, area)) return null;
-  return AREA_PATHSPECS[/** @type {'curation' | 'memory' | 'both'} */ (area)];
+  return AREA_PATHSPECS[/** @type {'curation' | 'memory'} */ (area)];
 }
 
 /**
@@ -289,7 +280,7 @@ function pathspecsOf(area) {
  * one, and answers `unknown`. Each answer is a new object.
  *
  * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation', 'memory' or 'both'
+ * @param {unknown} area - 'curation' or 'memory'
  * @param {NodeJS.ProcessEnv} [baseEnv] - the environment the call's own derives from (default: the process environment)
  * @returns {{ answer: 'tracked' | 'untracked' | 'unknown', cause: string | null } | { cwd: string, argv: string[], env: NodeJS.ProcessEnv }}
  */
@@ -327,10 +318,9 @@ function timeoutOf(options) {
 }
 
 /**
- * Whether git tracks any entry under the folders of `area` ('curation', 'memory' or 'both',
- * the union of the two) at `root`, or an entry named `.devflow` itself (a link, a gitlink or
- * a file). The index
- * decides, not the disk, and a staged entry counts. The answer carries the cause (a value
+ * Whether git tracks any entry under the folders of `area` at `root`, or an entry named
+ * `.devflow` itself (a link, a gitlink or a file). The index decides, not the disk.
+ * A staged entry counts. The answer carries the cause (a value
  * of UNKNOWN_CAUSES) when it is `unknown`, and null otherwise.
  *
  *   untracked  no `.git` entry at the root (no git call is made), or git listed nothing
@@ -343,7 +333,7 @@ function timeoutOf(options) {
  * default TRACKED_AREAS_GIT_TIMEOUT_MS) and an output bound.
  *
  * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation', 'memory' or 'both'
+ * @param {unknown} area - 'curation' or 'memory'
  * @param {{ timeoutMs?: number }} [options]
  * @returns {{ answer: 'tracked' | 'untracked' | 'unknown', cause: string | null }}
  */
@@ -370,7 +360,7 @@ function inspectTrackedArea(root, area, options) {
  * The answer of {@link inspectTrackedArea}, without its cause.
  *
  * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation', 'memory' or 'both'
+ * @param {unknown} area - 'curation' or 'memory'
  * @returns {'tracked' | 'untracked' | 'unknown'}
  */
 function checkTrackedArea(root, area) {
@@ -393,7 +383,7 @@ const answerMemo = new Map();
  * answer is a new object.
  *
  * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation', 'memory' or 'both'
+ * @param {unknown} area - 'curation' or 'memory'
  * @returns {{ answer: 'tracked' | 'untracked' | 'unknown', cause: string | null }}
  */
 function inspectTrackedAreaOnce(root, area) {

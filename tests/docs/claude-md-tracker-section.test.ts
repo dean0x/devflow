@@ -41,7 +41,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
  * Max characters of CLAUDE.md. Measure the file with no headroom. Record
  * the old value, new value and reason when a planned rule change moves this cap.
  */
-const CLAUDE_MD_MAX_CHARS = 13332;
+const CLAUDE_MD_MAX_CHARS = 13202;
 
 /**
  * Max characters of the Tracker block in docs/reference/architecture.md (all its paragraphs plus the
@@ -154,10 +154,8 @@ describe('the docs on tracked data folders', () => {
   const CLI_MD = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8');
   const paragraphs: ReadonlyArray<readonly [string, string, string]> = [
     ['architecture.md', ARCHITECTURE_MD, '**Tracked data folders**'],
-    ['hooks.md (memory)', HOOKS_MD, '**A paused memory folder.**'],
     ['hooks.md (curation)', HOOKS_MD, '**A paused curation folder.**'],
     ['cli-reference.md (curation)', CLI_MD, 'When git tracks a file in a curation data folder at the ledger root'],
-    ['cli-reference.md (memory)', CLI_MD, 'The memory folder of a checkout'],
   ];
 
   for (const [label, text, start] of paragraphs) {

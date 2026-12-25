@@ -82,13 +82,13 @@ export interface AgentConfigRow {
  * D-SHARED-DENYLIST: the orchestration and host-UI tools that no worker agent
  * needs. One list, spelled exactly, with no wildcard: a wildcard in
  * `disallowedTools` removes MCP names, and the denylist agents that keep their
- * user-environment MCP and web access (Code, Fix, Refactor and Research) must not
+ * user-environment MCP and web access (Code, Fix and Research) must not
  * lose them, so every name is written out. A denied name the runtime does not expose
  * is assumed to be a no-op (verified 2026-11-09, Claude Code 2.1.319). Track and Setup
  * are not denylist agents: they hold an allowlist and reach their tracker servers
  * through whole-server entries the installer stamps (D-GIT-ROW, D-TRACKER-ROW).
  *
- * Code, Fix and Refactor deny exactly this list. Research also denies file tools.
+ * Code and Fix deny exactly this list. Research also denies file tools.
  * Harden and Polish deny it plus `Skill` and `mcp__*` as their own extra entries.
  *
  * The six names after DesignSync are unused by all six agents, and each start pays tokens for
@@ -250,20 +250,12 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     digest: [],
   },
   /**
-   * D-VARIANT-SLUGS: Fix and Refactor are their own `devflow agents` slugs, shipped with
+   * D-VARIANT-SLUGS: Fix is its own `devflow agents` slugs, shipped with
    * Code's model, effort and tool policy. A user override of `code` does not reach them, because the
    * installed frontmatter of each variant is the authority for its own tier. Their preloads are held
    * by tests/guards/code-preload.test.ts, which is why `skills` is not pinned here.
    */
   fix: {
-    model: 'sonnet',
-    effort: 'high',
-    policy: { kind: 'deny', extra: [] },
-    omitClaudeMd: false,
-    skills: null,
-    digest: [],
-  },
-  refactor: {
     model: 'sonnet',
     effort: 'high',
     policy: { kind: 'deny', extra: [] },

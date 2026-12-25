@@ -32,17 +32,11 @@
 //   git symbolic-ref --quiet refs/remotes/origin/HEAD     in a repository
 //   git cat-file blob refs/remotes/origin/<D>:.devflow/project.json
 //                                                         only when origin/HEAD names D
-//   git rev-parse --path-format=absolute --git-common-dir only when MEMORY or CURATION is
-//                                                         still on and <toplevel>/.git is
-//                                                         not a folder: it names the ledger root
-//   git ... ls-files -z -- <the pathspecs of an area>     only for a switch still on: ONE call
-//                                                         for both areas when their roots are
-//                                                         equal, one more per area only when it
-//                                                         lists something; otherwise one per root
-// MEMORY=off while git tracks the memory folder at the toplevel (or does not answer for it),
-// and CURATION=off while git tracks the curation folders at the ledger root (or does not
-// answer for them). The answer only narrows a switch; the leaf lib hooks/lib/tracked-areas.cjs
-// holds the pathspecs, the scrub of redirecting variables and the mapping of git's answer.
+//   git rev-parse --path-format=absolute --git-common-dir only when curation is on and
+//                                                         <toplevel>/.git is not a folder
+//   git ... ls-files -z -- <curation pathspecs>             only when curation is on
+// CURATION=off while git tracks the ledger folders or does not answer for them.
+// hooks/lib/tracked-areas.cjs holds the pathspecs, variable scrub and answer mapping.
 // The team's evidence FLOOR is the default branch's and is
 // resolve-evidence-policy.cjs's job (it runs over the network, from commands).
 // This script reads the WORKTREE's copy for every other key, so a branch that
@@ -67,7 +61,7 @@
 //   TRACKER=<github|jira|linear> TRACKER_SOURCE=<project|personal|machine|default>
 //   TRACKER_WARN=<none|mismatch|invalid> SITE=<url|none> KEY=<KEY|none>
 //   REVIEW_PUBLICATION=<off|auto|full> COMPLIANCE=<off|generic|id,…>
-//   MEMORY=<on|off> CURATION=<on|off> KNOWLEDGE=<on|off> GATE_LEVEL=<full|standard|lean>
+//   CURATION=<on|off> KNOWLEDGE=<on|off> GATE_LEVEL=<full|standard|lean>
 // (one line on stdout; wrapped here for reading). Every value is a closed token
 // or a SITE/KEY that passed its shape gate, so no other byte of a config file can
 // reach stdout. Whole-file rule: a project.json or config.json that EXISTS but
@@ -110,7 +104,6 @@ const {
   GATE_LEVELS,
   TRACKER_PROVIDER_IDS,
   COMPLIANCE_IDS,
-  FEATURE_SWITCHES,
   TRACKER_SITE_RE,
   TRACKER_KEY_RE,
   MAX_CONFIG_BYTES,
@@ -126,7 +119,7 @@ const {
 /** @typedef {'off' | 'auto' | 'full'} Publication */
 /** @typedef {'full' | 'standard' | 'lean'} GateLevel */
 /** @typedef {'personal' | 'machine' | 'default'} GateLevelSource */
-/** @typedef {'memory' | 'curation' | 'knowledge'} FeatureSwitch */
+/** @typedef {'curation' | 'knowledge'} FeatureSwitch */
 /** @typedef {'machine' | 'project' | 'personal'} SwitchSource */
 
 /** Who decided TRACKER. `default` is github with no layer naming a provider. */
@@ -187,7 +180,7 @@ const SETTINGS_LINE_RE = new RegExp(
   + ' REVIEW_PUBLICATION=(?<publication>' + PUBLICATIONS.join('|') + ')'
   + ' COMPLIANCE=(?<compliance>off|generic|(?:' + COMPLIANCE_IDS.join('|') + ')(?:,(?:'
   + COMPLIANCE_IDS.join('|') + ')){0,' + String(COMPLIANCE_IDS.length - 1) + '})'
-  + ' MEMORY=(?<memory>on|off) CURATION=(?<curation>on|off) KNOWLEDGE=(?<knowledge>on|off)'
+  + ' CURATION=(?<curation>on|off) KNOWLEDGE=(?<knowledge>on|off)'
   + ' GATE_LEVEL=(?<gateLevel>' + GATE_LEVELS.join('|') + ')$',
 );
 
@@ -201,14 +194,13 @@ const SETTINGS_LINE_RE = new RegExp(
  *   REVIEW_PUBLICATION=off   nothing is published (raised to a stub under required)
  *   COMPLIANCE=generic       the review lens still runs
  *   KNOWLEDGE=off            no knowledge write-back commits into the repository
- *   MEMORY/CURATION=off      a resolver that cannot say which repository it is in cannot
- *                            tell whether git tracks their folders, so both stay off
+ *   CURATION=off             a resolver that cannot find the repository cannot check its ledger
  *   GATE_LEVEL=full          the most checking applies: a resolver that cannot read
  *                            its inputs never lowers the level
  */
 const SETTINGS_FAIL_CLOSED_LINE =
   'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=invalid SITE=none KEY=none '
-  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic MEMORY=off CURATION=off KNOWLEDGE=off GATE_LEVEL=full';
+  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic CURATION=off KNOWLEDGE=off GATE_LEVEL=full';
 
 /** Bound on each local git call. */
 const GIT_TIMEOUT_MS = 5000;
@@ -284,7 +276,7 @@ const PROJECT_REL = '.devflow/project.json';
  *   key: string | null,
  *   reviewPublication: Publication,
  *   compliance: { enabled: boolean, frameworks: readonly string[] },
- *   switches: { memory: SwitchState, curation: SwitchState, knowledge: SwitchState },
+ *   switches: { curation: SwitchState, knowledge: SwitchState },
  *   gateLevel: GateLevel,
  *   gateLevelSource: GateLevelSource | null,
  *   gateLevelInvalid: boolean,
@@ -355,7 +347,6 @@ const FAIL_CLOSED_SETTINGS = Object.freeze({
   reviewPublication: 'off',
   compliance: Object.freeze({ enabled: true, frameworks: Object.freeze([]) }),
   switches: Object.freeze({
-    memory: Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') }),
     curation: Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') }),
     knowledge: Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') }),
   }),
@@ -392,7 +383,6 @@ function isPlainObject(value) {
  * `learning` (#529).
  */
 const CURRENT_SWITCH_KEYS = Object.freeze({
-  memory: Object.freeze(['memory']),
   curation: Object.freeze(['curation', 'learning']),
   knowledge: Object.freeze(['knowledge']),
 });
@@ -720,9 +710,8 @@ function foldGateLevel(personal, manifest) {
  * The whole-file rule's resolution (D-SETTINGS-LINE): the fail-closed values,
  * naming the layer whose file could not be read, except the compliance lens —
  * a broken file affects only the keys it owns, so the lens stays the fold of
- * every readable layer (D-LENS-UNION) — and the memory and curation switches,
- * which stay as the machine set them (an unreadable file narrows nothing, and
- * the area answers narrow them afterwards). An unreadable project.json declares
+ * every readable layer (D-LENS-UNION) — and the curation switch,
+ * which stays as the machine set it. The tracked-area check can narrow it. An unreadable project.json declares
  * nothing readable of its own (repoCompliance null) but reads as a malformed
  * declaration, so its lens is at least `generic`; an unreadable config.json
  * owns no compliance at all, so the worktree project.json's ids still count.
@@ -738,7 +727,7 @@ function unreadableSettings(layer, inputs) {
   const machine = feature => Object.freeze({ on: machineSwitchOn(inputs.manifest, feature), source: 'machine' });
   return Object.freeze({
     ...FAIL_CLOSED_SETTINGS,
-    switches: Object.freeze({ ...FAIL_CLOSED_SETTINGS.switches, memory: machine('memory'), curation: machine('curation') }),
+    switches: Object.freeze({ ...FAIL_CLOSED_SETTINGS.switches, curation: machine('curation') }),
     // The level stays `full` with no deciding layer, but a readable manifest still shows its own value.
     gateLevelMachine: machineGateLevel(inputs.manifest),
     compliance: lens.compliance,
@@ -765,7 +754,6 @@ function foldSettings(inputs) {
     reviewPublication: foldPublication(project, personal),
     compliance: lens.compliance,
     switches: Object.freeze({
-      memory: foldSwitch(project, personal, manifest, 'memory'),
       curation: foldSwitch(project, personal, manifest, 'curation'),
       knowledge: foldSwitch(project, personal, manifest, 'knowledge'),
     }),
@@ -962,6 +950,30 @@ function readRepoLayers(root, deps) {
 }
 
 /**
+ * The session hook needs only the knowledge switch, not the full settings line.
+ * An absent manifest defaults to on. An unreadable manifest does not.
+ *
+ * @param {string} root
+ * @returns {boolean}
+ */
+function sessionKnowledgeOn(root) {
+  const layer = projectConfig.readMachineManifestLayer();
+  if (layer.kind === 'invalid') return false;
+  const manifest = layer.kind === 'parsed' ? layer.value : undefined;
+  if (manifest !== undefined) {
+    if (!isPlainObject(manifest)) return false;
+    if (manifest.features !== undefined && !isPlainObject(manifest.features)) return false;
+  }
+  if (!machineSwitchOn(manifest, 'knowledge')) return false;
+  const { project, personal } = readRepoLayers(root, { rootConfirmed: true });
+  for (const file of [project, personal]) {
+    const features = fieldIn(file, 'features', 'malformed');
+    if (features.kind === 'malformed') return false;
+  }
+  return foldSwitch(project, personal, manifest, 'knowledge').on;
+}
+
+/**
  * The default branch's `compliance` declaration, from its LOCAL tracking copy
  * (D-LENS-UNION, D-SETTINGS-LOCAL-ONLY): origin/HEAD names the branch D, and
  * `refs/remotes/origin/<D>:.devflow/project.json` is read through the same
@@ -991,7 +1003,7 @@ function defaultBranchCompliance(exec, root) {
 }
 
 // ---------------------------------------------------------------------------
-// The tracked areas: memory at the toplevel, curation at the ledger root
+// Tracked curation data at the ledger root
 // ---------------------------------------------------------------------------
 
 /** What git before 2.31 prints first for `--path-format=absolute`: the flag it does not know, echoed back. */
@@ -1075,7 +1087,6 @@ function ledgerRootOf(toplevel, deps) {
 
 /**
  * @typedef {'tracked' | 'untracked' | 'unknown'} AreaAnswer
- * @typedef {{ memory: AreaAnswer, curation: AreaAnswer }} AreaAnswers
  */
 
 /**
@@ -1085,11 +1096,10 @@ function ledgerRootOf(toplevel, deps) {
  *
  * @param {ExecFn} exec
  * @param {string} root
- * @param {'curation' | 'memory' | 'both'} area
  * @returns {AreaAnswer}
  */
-function askArea(exec, root, area) {
-  const call = trackedAreas.trackedAreaCall(root, area);
+function askCurationArea(exec, root) {
+  const call = trackedAreas.trackedAreaCall(root, 'curation');
   if (!('argv' in call)) return call.answer;
   return trackedAreas.judgeTrackedAreas(runAreaCall(exec, call, [])).answer;
 }
@@ -1138,49 +1148,19 @@ function readLedgerCuration(root, exec = defaultExec) {
 }
 
 /**
- * The answers for the areas asked about. An area that is not asked about reads `untracked`
- * (nothing to narrow). Equal roots: ONE call over both areas; nothing listed ends it, git
- * not answering reads both `unknown`, and only a listing earns one call per area to tell
- * them apart. Different roots: one call per root. A curation root that is null (the ledger
- * root could not be named) reads `unknown`.
- *
- * @param {ExecFn} exec
- * @param {string} memoryRoot
- * @param {string | null} curationRoot
- * @param {{ memory: boolean, curation: boolean }} asked
- * @returns {AreaAnswers}
- */
-function trackedAreaAnswers(exec, memoryRoot, curationRoot, asked) {
-  /** @type {AreaAnswers} */
-  const answers = { memory: 'untracked', curation: 'untracked' };
-  if (asked.memory && asked.curation && curationRoot === memoryRoot) {
-    const union = askArea(exec, memoryRoot, 'both');
-    if (union === 'untracked') return answers;
-    if (union === 'unknown') return { memory: 'unknown', curation: 'unknown' };
-  }
-  if (asked.curation) answers.curation = curationRoot === null ? 'unknown' : askArea(exec, curationRoot, 'curation');
-  if (asked.memory) answers.memory = askArea(exec, memoryRoot, 'memory');
-  return answers;
-}
-
-/**
- * The settings with each switch whose area is not `untracked` off. Only a switch still on
- * is narrowed, and it carries source `machine`: no file of the repository turned it off, so
- * there is none to name. Answers `settings` itself when nothing changes.
+ * Turn curation off if the ledger root is unknown or git cannot confirm that
+ * its data folders are untracked. Keep the recorded source machine-side.
  *
  * @param {Settings} settings
- * @param {AreaAnswers} answers
+ * @param {ExecFn} exec
+ * @param {string | null} root
+ * @param {AreaAnswer | null} [answer]
  * @returns {Settings}
  */
-function narrowByAreas(settings, answers) {
-  /** @param {'memory' | 'curation'} feature @returns {SwitchState} */
-  const narrowed = feature => (answers[feature] === 'untracked' || !settings.switches[feature].on
-    ? settings.switches[feature]
-    : Object.freeze({ on: false, source: 'machine' }));
-  const memory = narrowed('memory');
-  const curation = narrowed('curation');
-  if (memory === settings.switches.memory && curation === settings.switches.curation) return settings;
-  return Object.freeze({ ...settings, switches: Object.freeze({ ...settings.switches, memory, curation }) });
+function narrowByCurationArea(settings, exec, root, answer = null) {
+  if (!settings.switches.curation.on || (root !== null && (answer ?? askCurationArea(exec, root)) === 'untracked')) return settings;
+  const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') });
+  return Object.freeze({ ...settings, switches: Object.freeze({ ...settings.switches, curation }) });
 }
 
 /**
@@ -1188,16 +1168,11 @@ function narrowByAreas(settings, answers) {
  * whether `opts.dir` is in a repository, or any internal failure, is the
  * fail-closed resolution, which main() maps to exit 4. A repository file that
  * exists but is unreadable fails every field closed but the compliance lens and
- * the memory and curation switches, naming its layer in `unreadable` (the
- * whole-file rule, D-SETTINGS-LINE); main() prints that line with exit 0.
+ * the curation switch. It names the unreadable layer and prints the line with exit 0.
  *
- * Every repository return is then narrowed by the areas: memory at the toplevel,
- * curation at the ledger root, each off while git tracks its folders or does not
- * answer for them. When git answers that `opts.dir` is no repository (a lookup
- * that fails for a reason such as a redirecting variable or a refusal for
- * ownership), the leaf lib's check still runs at `opts.dir`: with no `.git`
- * entry there it asks no git call and changes nothing; with one it asks a scrubbed
- * call, and an unanswered call reads both areas as unknown.
+ * The tracked-area check uses the ledger root. If the initial git lookup says
+ * this is not a repository, the check uses the start directory. With no .git
+ * entry there, it needs no further git call.
  *
  * @param {ResolveSettingsOptions} opts
  * @param {{ exec?: ExecFn }} [deps]
@@ -1212,11 +1187,7 @@ function resolveSettings(opts, deps) {
     if (toplevel.kind === 'none') {
       const none = projectConfig.parseProjectBytes(null);
       const folded = foldSettings({ project: none, personal: none, manifest, retiredPolicyFile: false });
-      const start = path.resolve(opts.dir);
-      return narrowByAreas(folded, trackedAreaAnswers(exec, start, start, {
-        memory: folded.switches.memory.on,
-        curation: folded.switches.curation.on,
-      }));
+      return narrowByCurationArea(folded, exec, path.resolve(opts.dir));
     }
     const layers = readRepoLayers(toplevel.root, { exec, rootConfirmed: true });
     /** @type {SettingsInputs} */
@@ -1229,20 +1200,20 @@ function resolveSettings(opts, deps) {
       retiredPolicyFile: existsNoFollow(path.join(toplevel.root, '.devflow', 'policy.json')),
     };
     const folded = settingsOfLayers(inputs);
-    const asked = { memory: folded.switches.memory.on, curation: folded.switches.curation.on };
     let curationRoot = null;
-    let ledgerConfig = { off: false, area: /** @type {AreaAnswer | null} */ (null) };
-    if (asked.curation) {
+    if (folded.switches.curation.on) {
       const ledger = ledgerRootOf(toplevel.root, { exec });
       curationRoot = ledger.kind === 'root' ? ledger.root : null;
-      if (curationRoot !== null && curationRoot !== toplevel.root) ledgerConfig = readLedgerCuration(curationRoot, exec);
     }
-    const areas = trackedAreaAnswers(exec, toplevel.root, curationRoot,
-      { ...asked, curation: asked.curation && ledgerConfig.area === null });
-    const layered = !ledgerConfig.off ? folded : Object.freeze({ ...folded, switches: Object.freeze({
-      ...folded.switches, curation: Object.freeze({ on: false, source: 'personal' }),
-    }) });
-    return narrowByAreas(layered, { ...areas, curation: ledgerConfig.area ?? areas.curation });
+    if (curationRoot !== null && curationRoot !== toplevel.root) {
+      const ledgerConfig = readLedgerCuration(curationRoot, exec);
+      if (ledgerConfig.off) {
+        const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('personal') });
+        return Object.freeze({ ...folded, switches: Object.freeze({ ...folded.switches, curation }) });
+      }
+      return narrowByCurationArea(folded, exec, curationRoot, ledgerConfig.area);
+    }
+    return narrowByCurationArea(folded, exec, curationRoot);
   } catch (_) {
     return FAIL_CLOSED_SETTINGS;
   }
@@ -1279,7 +1250,6 @@ function formatSettingsLine(s) {
     + ' KEY=' + (s.key === null ? 'none' : s.key)
     + ' REVIEW_PUBLICATION=' + s.reviewPublication
     + ' COMPLIANCE=' + complianceToken(s.compliance)
-    + ' MEMORY=' + onOff(s.switches.memory)
     + ' CURATION=' + onOff(s.switches.curation)
     + ' KNOWLEDGE=' + onOff(s.switches.knowledge)
     + ' GATE_LEVEL=' + s.gateLevel;
@@ -1493,6 +1463,7 @@ module.exports = Object.freeze({
   foldGateLevel,
   foldSettings,
   readRepoLayers,
+  sessionKnowledgeOn,
   readLedgerCuration,
   machineSwitchOn,
   defaultExec,

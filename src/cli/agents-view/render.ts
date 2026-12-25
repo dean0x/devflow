@@ -167,7 +167,7 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns:
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
-  if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
+  if (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven')) return undefined;
   const provider = persistedProviderFor(row);
   return provider === undefined ? undefined : view.providerSignIn?.(provider);
 }
@@ -193,9 +193,6 @@ function renderStateCell(row: AgentRow, view: AgentsViewState, maxWidth: number)
       break;
     case 'unknown':
       cell = dim(AGENT_STATE_LABELS['unknown']);
-      break;
-    case 'worker':
-      cell = dim(AGENT_STATE_LABELS['worker']);
       break;
     default: {
       const _: never = state;

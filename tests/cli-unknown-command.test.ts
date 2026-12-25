@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { createSandbox, runCli as runSandboxCli, removeSandbox, readSandbox, diffTree } from './install-snapshot-helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -31,12 +32,18 @@ describe('CLI: bare invocation exits 0 with help', () => {
     expect(result.stdout + result.stderr).toContain('Usage: devflow');
   });
 
-  it('devflow --help names the selected plugins and how to install ambient mode', () => {
-    const result = runCli('--help');
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Usage: devflow');
-    expect(result.stdout).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
-    expect(result.stdout).toMatch(/^  \$ devflow init --ambient +Enable ambient mode \(plugin, hooks, charter\)$/m);
+  it('devflow --help names the selected plugins and hides retired commands and flags', () => {
+    const sb = createSandbox();
+    try {
+      const { status, output } = runSandboxCli(sb, ['--help']);
+      expect(status).toBe(0);
+      expect(output).toContain('Usage: devflow');
+      expect(output).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
+      expect(output).not.toMatch(/^\s+(?:ambient|memory)\b/m);
+      expect(output).not.toMatch(/--(?:ambient|memory)\b/);
+    } finally {
+      removeSandbox(sb);
+    }
   });
 });
 
@@ -57,6 +64,19 @@ describe('CLI: unknown subcommand exits 1 with error message', () => {
     const result = runCli('list');
     expect(result.stderr).toContain("'list'");
   });
+});
+
+it('devflow memory on a fresh machine prints only its retirement line and writes nothing', () => {
+  const sb = createSandbox();
+  try {
+    const before = readSandbox(sb);
+    const { status, output } = runSandboxCli(sb, ['memory', '--enable']);
+    expect(status).toBe(1);
+    expect(output.trim()).toBe('devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status');
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+  } finally {
+    removeSandbox(sb);
+  }
 });
 
 describe('CLI: real subcommands are unaffected', () => {
@@ -154,4 +174,17 @@ describe('CLI: the curation forms exit 0 (#529)', () => {
     expect(result.stdout).toContain('--no-curation');
     expect(result.stdout).not.toMatch(/--(no-)?learning/);
   });
+});
+
+it('devflow ambient on a fresh machine prints only its retirement line and writes nothing', () => {
+  const sb = createSandbox();
+  try {
+    const before = readSandbox(sb);
+    const { status, output } = runSandboxCli(sb, ['ambient', '--disable']);
+    expect(status).toBe(1);
+    expect(output.trim()).toBe('devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan');
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+  } finally {
+    removeSandbox(sb);
+  }
 });

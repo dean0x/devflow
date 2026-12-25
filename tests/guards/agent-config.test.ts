@@ -730,8 +730,8 @@ describe('one shared denylist (D-SHARED-DENYLIST)', () => {
     }
   });
 
-  it('the deny-list agents are exactly Code, Fix, Refactor, Research, Harden and Polish', () => {
-    expect([...DENY_AGENTS].sort()).toEqual(['code', 'fix', 'harden', 'polish', 'refactor', 'research']);
+  it('the deny-list agents are exactly Code, Fix, Research, Harden and Polish', () => {
+    expect([...DENY_AGENTS].sort()).toEqual(['code', 'fix', 'harden', 'polish', 'research']);
   });
 
   it('only the agents MCP_DENY_AGENTS names deny MCP, and they are exactly Harden and Polish (D-SCAN-IN-CODE)', () => {

@@ -1,7 +1,7 @@
 /**
  * Unit tests for new Phase-2 installer functionality:
  *
- *   composeScripts()   — copies src/assets/scripts/ and walks the dist/hud/ import graph
+ *   installScripts()   — copies src/assets/scripts/ and walks the dist/hud/ import graph
  *   command-missing    — installViaFileCopy throws when dist/commands/{name}.md is absent
  *   prefix-diff sweep  — stale devflow:* skill dirs removed on full install, untouched
  *                        on partial (--plugin) install
@@ -16,7 +16,7 @@ import { createRequire } from 'module';
 import * as os from 'os';
 import * as path from 'path';
 
-import { composeScripts, installViaFileCopy } from '../src/targets/claude-code/installer.js';
+import { installScripts, installViaFileCopy } from '../src/targets/claude-code/installer.js';
 import { buildAssetMaps, DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import type { PluginDefinition } from '../src/core/plugins.js';
 import { RETIRED_SHIPPED } from '../src/core/retired-shipped-names.js';
@@ -51,36 +51,30 @@ async function installWithBackups(
 }
 
 // ---------------------------------------------------------------------------
-// composeScripts
+// installScripts
 // ---------------------------------------------------------------------------
 
-describe('composeScripts', () => {
+describe('installScripts', () => {
   it('creates the target directory if absent', async () => {
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
     await expect(fs.access(target)).resolves.toBeUndefined();
   });
 
   it('copies hook scripts from src/assets/scripts/ to the target', async () => {
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     // Well-known hook scripts that must always be present.
     const hooksDir = path.join(target, 'hooks');
-    await expect(
-      fs.access(path.join(hooksDir, 'capture-turn')),
-      'capture-turn hook not found in compose output',
-    ).resolves.toBeUndefined();
-
-    await expect(
-      fs.access(path.join(hooksDir, 'memory-worker')),
-      'memory-worker hook not found in compose output',
-    ).resolves.toBeUndefined();
+    const hooks = await fs.readdir(hooksDir);
+    expect(hooks).toContain('capture-turn');
+    expect(hooks).not.toContain('memory-worker');
   });
 
   it('writes a {"type":"module"} package.json to the target', async () => {
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     const pkgPath = path.join(target, 'package.json');
     const content = await fs.readFile(pkgPath, 'utf-8');
@@ -90,23 +84,23 @@ describe('composeScripts', () => {
 
   it('is idempotent — second call does not overwrite existing package.json content', async () => {
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target); // first call: creates package.json with {type:'module'}
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined }); // first call: creates package.json with {type:'module'}
 
     // Write a sentinel key into the existing package.json before the second call.
-    // If composeScripts uses 'wx' (exclusive-create), the second call leaves the file
+    // If installScripts uses 'wx' (exclusive-create), the second call leaves the file
     // untouched and the sentinel survives. If it incorrectly uses 'w' (overwrite), the
     // sentinel is wiped and the assertion below fails — proving the flag matters.
     const pkgPath = path.join(target, 'package.json');
     const firstContent = JSON.parse(await fs.readFile(pkgPath, 'utf-8')) as Record<string, unknown>;
     await fs.writeFile(pkgPath, JSON.stringify({ ...firstContent, _sentinel: true }));
 
-    await composeScripts(target); // second call — must not overwrite
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined }); // second call — must not overwrite
 
     const parsed = JSON.parse(await fs.readFile(pkgPath, 'utf-8')) as Record<string, unknown>;
     expect(parsed.type).toBe('module');
     expect(
       parsed['_sentinel'],
-      'sentinel key was wiped — composeScripts must use wx (exclusive-create) for package.json',
+      'sentinel key was wiped — installScripts must use wx (exclusive-create) for package.json',
     ).toBe(true);
   });
 
@@ -130,17 +124,17 @@ describe('composeScripts', () => {
         return out;
       };
 
-      await composeScripts(target);
+      await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
       const first = await modes();
       expect(first.get('package.json')! & 0o111, 'package.json is data, not a script').toBe(0);
 
-      await composeScripts(target);
+      await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
       expect(Object.fromEntries(await modes())).toEqual(Object.fromEntries(first));
     },
   );
 
   it('copies redact-secrets.cjs to the target alongside hud.sh (install path pin)', async () => {
-    // composeScripts copies src/assets/scripts/ verbatim (hooks/ + top-level entry scripts)
+    // installScripts copies src/assets/scripts/ verbatim (hooks/ + top-level entry scripts)
     // via copyDirectory. A top-level redact-secrets.cjs is picked up automatically — no
     // installer code changes required. This test pins the install path so a future rename
     // or move of the script fails RED immediately.
@@ -148,7 +142,7 @@ describe('composeScripts', () => {
     // Assert file exists AND is non-empty (guards against an empty sentinel being
     // accidentally installed in place of the real script).
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     const scrubberPath = path.join(target, 'redact-secrets.cjs');
     await expect(
@@ -165,12 +159,12 @@ describe('composeScripts', () => {
 
   it('copies resolve-evidence-policy.cjs to the top level, and the INSTALLED copy runs under the composed {"type":"module"} package (install path pin)', async () => {
     // Same verbatim copy as redact-secrets.cjs, so no installer code exists to pin —
-    // and composeScripts swallows a failed copy, so this is the only thing that
+    // and installScripts swallows a failed copy, so this is the only thing that
     // notices a missing one. Running the installed copy (not the src one) is what
     // proves the `.cjs` extension keeps it CommonJS next to package.json's
     // {"type":"module"}; PR3b's prompts invoke exactly this path.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     const installed = path.join(target, 'resolve-evidence-policy.cjs');
     await expect(
@@ -202,12 +196,12 @@ describe('composeScripts', () => {
 
   it('copies resolve-base.cjs to the top level, and the INSTALLED copy runs under the composed {"type":"module"} package (install path pin)', async () => {
     // A verbatim copy with no sibling to load, so no installer code exists to pin — and
-    // composeScripts swallows a failed copy, so this is the only thing that notices a
+    // installScripts swallows a failed copy, so this is the only thing that notices a
     // missing one. The prompts invoke exactly this path; running the installed copy (not the
     // src one) is what proves the `.cjs` extension keeps it CommonJS next to package.json's
     // {"type":"module"}.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     const installed = path.join(target, 'resolve-base.cjs');
     await expect(
@@ -235,7 +229,7 @@ describe('composeScripts', () => {
     // pair only works when lib/ lands under the scripts dir with them. Running the
     // installed copy is what proves the relative require resolves after install.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     for (const rel of ['resolve-settings.cjs', path.join('lib', 'project-config.cjs')]) {
       const installed = path.join(target, rel);
@@ -260,7 +254,7 @@ describe('composeScripts', () => {
     // resolve-root.cjs requires ./resolve-settings.cjs through __dirname, so the pair only
     // works when both land side by side at the top of the scripts dir.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     for (const rel of ['resolve-root.cjs', 'resolve-settings.cjs']) {
       const installed = path.join(target, rel);
@@ -284,7 +278,7 @@ describe('composeScripts', () => {
     // ./hooks/lib/tracked-areas.cjs through __dirname, so the set only works when all four land
     // in the same relative places.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     for (const rel of ['plan-files.cjs', path.join('lib', 'project-config.cjs'), 'resolve-settings.cjs', path.join('hooks', 'lib', 'tracked-areas.cjs')]) {
       const installed = path.join(target, rel);
@@ -313,7 +307,7 @@ describe('composeScripts', () => {
     const systemGit = await fs.stat('/usr/bin/git').then(() => '/usr/bin/git', () => '/bin/git');
     await fs.symlink(systemGit, path.join(bin, 'git'));
     expect(await fs.readdir(bin)).toEqual(['git']);
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     const helper = 'knowledge-okf.cjs';
     const library = path.join('lib', 'knowledge-format.cjs');
@@ -335,7 +329,7 @@ describe('composeScripts', () => {
   it('runs the review verdict script from beside the installed plan-files.cjs', async () => {
     const home = path.join(tmpDir, 'home');
     const target = path.join(home, '.devflow', 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
     await expect(fs.access(path.join(target, 'plan-files.cjs'))).resolves.toBeUndefined();
 
     const run = runResolver({
@@ -352,7 +346,7 @@ describe('composeScripts', () => {
     // the installed copy — not the src one — is what proves the sibling resolves and
     // the `.cjs` extension keeps both CommonJS next to package.json's {"type":"module"}.
     const target = path.join(tmpDir, 'scripts');
-    await composeScripts(target);
+    await installScripts({ devflowDir: path.dirname(target), scriptsTarget: target, warn: () => undefined });
 
     for (const name of ['pr-evidence.cjs', 'verify-evidence.cjs']) {
       const installed = path.join(target, name);
@@ -459,7 +453,7 @@ describe('installViaFileCopy — command-missing hard error', () => {
 
 describe('installViaFileCopy — prefix-diff sweep', () => {
   // Minimal no-op plugin: no commands, no agents, no skills, no rules.
-  // installViaFileCopy will still run the cleanup + sweep + composeScripts blocks.
+  // installViaFileCopy will still run the cleanup + sweep + installScripts blocks.
   const noOpPlugin: PluginDefinition = {
     name: 'devflow-test-noop',
     description: 'No-op test fixture',

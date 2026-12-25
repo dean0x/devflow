@@ -79,7 +79,7 @@ it.each(['absolute', 'relative'])('prints the installed tracker reference folder
   const config = kind === 'absolute' ? configured : claudeDir;
   await fs.mkdir(config);
   const env = sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured });
-  const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory'], {
+  const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended'], {
     cwd: work, env, encoding: 'utf-8', timeout: 90_000,
   });
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);

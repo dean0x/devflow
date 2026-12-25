@@ -18,8 +18,7 @@
  * listing it among its inputs); this file does not type it. Spawn sites come from
  * `collectCodeSpawnSites` in tests/helpers.ts, the one collector the OPERATION guard
  * and the compliance-lens test read, so the three count the same sites. It takes the
- * agent type as a parameter and, with none, reads the whole Code family (Code, Fix and
- * Refactor: D-CODE-VARIANTS), so a fix spawn moved to Fix keeps the rule 1 check.
+ * agent type as a parameter and, with none, reads the whole Code family (Code and Fix: D-CODE-VARIANTS), so a fix spawn moved to Fix keeps the rule 1 check.
  *
  * Rule 3 reads unfenced prose only: a fenced payload is a spawn, and rules 1 and 2
  * read it. Sentences that cannot name a declared receiver by construction — a
@@ -45,7 +44,7 @@ import {
 const CONTEXT_TOKEN = 'DECISIONS_CONTEXT'
 
 /**
- * Code-family spawn sites (Code, Fix and Refactor, D-CODE-VARIANTS) the hosts carry: implement 9,
+ * Code-family spawn sites (Code and Fix, D-CODE-VARIANTS) the hosts carry: implement 9,
  * resolve 3, debug 1 (13 in all). Floor: may only rise.
  * LOWERED 21 -> 13 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the 8
  * Code-family spawn sites of the dynamic-build host left the roster, so the counted code is removed and
@@ -213,10 +212,10 @@ function collectGateOrderDefects(host: string, text: string): string[] {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('the declared set is computed from the agent sources', () => {
-  it('is the eleven agents that list DECISIONS_CONTEXT among their inputs, the three Code variants and the two Design variants among them', () => {
+  it('is the ten agents that list DECISIONS_CONTEXT among their inputs, both Code and both Design variants among them', () => {
     const declared = collectDeclaredTypes()
     expect([...declared].sort()).toEqual(
-      ['Architect', 'Code', 'Debug', 'Design', 'Fix', 'Harden', 'Knowledge', 'Refactor', 'Research', 'Review', 'Triage'],
+      ['Architect', 'Code', 'Debug', 'Design', 'Fix', 'Harden', 'Knowledge', 'Research', 'Review', 'Triage'],
     )
   })
 

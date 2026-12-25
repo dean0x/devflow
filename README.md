@@ -6,7 +6,7 @@
 
 **Claude Code gives you one brilliant engineer. Devflow gives you the whole engineering organization.**
 
-23 agents plan, code, test, attack, judge and fix, to bring your pull request to enterprise standards. You approve the plan. Devflow runs your dark software factory: the agents do the work, and the lights stay off.
+22 agents plan, code, test, attack, judge and fix, to bring your pull request to enterprise standards. You approve the plan. Devflow runs your dark software factory: the agents do the work, and the lights stay off.
 
 **More than 600 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
 
@@ -114,13 +114,17 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 - **Session archive, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
 - **42 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
+Devflow offers 19 plugins (11 core and 8 optional). Install only what you need.
+
 ## Start the factory
 
 ```bash
 npx devflow-kit init --recommended
 ```
 
-It asks no questions and adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init`.
+It asks no questions and keeps your saved selections. On a new install it adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init` in a terminal.
+
+**Upgrade from version 3.** If you installed only the HUD, run `devflow init --hud-only`. If you installed plugins, finish open Devflow commands and run a full `devflow init`. Run this update before you install or uninstall a specific plugin.
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 

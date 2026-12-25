@@ -7,9 +7,9 @@ The numbers are a snapshot of commit `3bdc4d50`, after version 3.11.0. Measure a
 
 - **Bytes**: `wc -c` of the file that an install takes for each build variant key. The keys are `on` (both switches on), `co` (curation off), `cmo` (compliance off) and `both` (both off). The file for a key follows the lookup order in `src/core/assets.ts`. A compiled host is measured in `dist/`. A hand-authored agent or skill is measured in `src/assets/`.
 - **Load per spawn**: the agent body plus the `SKILL.md` of each skill in its `skills:` preload list. The spawn prompt and, for an agent that keeps CLAUDE.md, the CLAUDE.md of the project come on top. Neither is in the number.
-- **Spawns and turns**: the Claude Code session transcripts of one maintainer over 31 days. This data is not public. To collect it again, count the spawns of each agent type and the model calls of each spawn in your own transcripts. Turns are medians per spawn. The sample is older than some agent renames. The tables use the current names, and the changelog lists the renames. The sample has too few turn counts for Fix and Refactor: two spawns each.
+- **Spawns and turns**: the Claude Code session transcripts of one maintainer over 31 days. This data is not public. To collect it again, count the spawns of each agent type and the model calls of each spawn in your own transcripts. Turns are medians per spawn. The sample is older than some agent renames. The tables use the current names, and the changelog lists the renames. The sample has too few turn counts for Fix: two spawns.
 - **Re-read**: load per spawn, times spawns, times median turns, in MB over the sample. It is an index of the spend, not a price.
-- **Always-loaded text**: the rows that list skills and agents in a default install, built from the shipped frontmatter. A default install has the twelve core plugins, compliance off, and no language plugin. A skill row is `- devflow:<name>: <description>`, and an agent row is `- <Name>: <description> (Tools: <tools>)`. The rows that Claude Code prints can differ by a few bytes.
+- **Always-loaded text**: the rows that list skills and agents in a default install, built from the shipped frontmatter. A default install uses the core plugins, compliance off, and no language plugin. A skill row is `- devflow:<name>: <description>`, and an agent row is `- <Name>: <description> (Tools: <tools>)`. The rows that Claude Code prints can differ by a few bytes.
 
 ## Always-loaded text
 
@@ -17,19 +17,17 @@ The numbers are a snapshot of commit `3bdc4d50`, after version 3.11.0. Measure a
 |---|---|---|---|
 | Skill descriptions (`agent-references` is not listed, because it disables model invocation) | 32 | 3,887 | Every main turn |
 | Command descriptions | 10 | 1,140 | Every main turn |
-| Agent descriptions and tool lists | 20 | 5,619 | Every main turn |
+| Agent descriptions and tool lists for the listed agents | 19 | 5,206 | Every main turn |
 | Core rules: `security`, `engineering`, `quality`, `reliability`, `context-economy` | 5 | 3,207 | Every main turn, and every turn of each agent that keeps CLAUDE.md |
-| **Total of the fixed text** | | **13,853** | |
-| Ambient session charter, the charter file of the session-start hook. The install renders it for the installed plugins, so the installed copy can be smaller. | 1 | at most 3,382 | Every turn after the session start, when ambient mode is on |
-| Per-prompt reminder of the `preamble` hook | 1 | about 280 | Added to each prompt that is not a slash command, when ambient mode is on. It adds up in a long session. |
+| **Total of the fixed text** | | **13,440** | |
 
 With compliance on, the `compliance` rule (1,006 bytes) and the `compliance` skill row join the fixed text.
 The fixed text is about 3,500 tokens. A main turn of `/implement` reads about 190,000 cached tokens, so the fixed text is about 2% of a main turn.
 
 Notes for a cut:
 
-- The tool text of the agent rows is 2,033 bytes. Code, Fix, Refactor, Harden, Polish and Research each list the tools that they deny, and these six lists are 1,554 bytes of it. A change to an allow list changes the tool policy, so it needs a plan.
-- The longest agent rows are Polish (509 bytes), Explore (457), Harden (420), Refactor (413) and Research (403). The longest skill rows are `patterns` (219), `software-design` (200), `dependency-research` (198), `boundary-validation` (184) and `testing` (176).
+- A change to a tool allow list changes the tool policy. Make a plan for it.
+- The longest skill rows in the sample are `patterns`, `software-design`, `dependency-research`, `boundary-validation` and `testing`.
 - A description is what makes a skill or an agent load. Keep the cases where it applies, and cut what repeats the body.
 
 ## Agents
@@ -54,7 +52,6 @@ Notes for a cut:
 | Synthesize | haiku, medium | 4,036 in every key | worktree-support: 1,510 | 5,546 | 45 | 13 | 3 | No |
 | Skim | haiku, medium | 7,708 / 6,586 / 7,708 / 6,586 | worktree-support: 1,510 | 9,218 | 6 | 24 | 1 | No |
 | Fix | sonnet, high | 8,384 / 7,953 / 8,384 / 7,953 | git, testing, worktree-support, apply-decisions: 14,848 | 23,232 | about 80 | not measured | not measured | Yes |
-| Refactor | sonnet, high | 6,393 / 5,962 / 6,393 / 5,962 | git, worktree-support, apply-decisions: 10,200 | 16,593 | about 15 | not measured | not measured | Yes |
 | Setup | sonnet, inherit | 27,110 in every key | git: 6,383 | 33,493 | rare, once for each tracker setup | not measured | low | No |
 
 The Code agent carries more re-read volume than all other agents together. Its preloads are 70% of its load.
@@ -89,7 +86,7 @@ Shared partials, with the hosts that import them:
 | `_tracker` | 2,622 | debug, implement, plan |
 | `_plan_contract` | 4,493 | implement, plan |
 | `_publication` | 1,547 | code-review, implement, resolve |
-| agents `_code` | 5,898 | Code, Fix, Refactor |
+| agents `_code` | 5,898 | Code and Fix |
 
 ## Skills
 
@@ -98,9 +95,9 @@ A preloaded skill loads in every spawn of each agent that lists it. Another skil
 | Skill | SKILL.md bytes | Reference bytes | Preloaded by | Re-read MB as a preload |
 |---|---|---|---|---|
 | test-driven-development | 9,055 | 3,248 | Code | 410 |
-| git | 6,383 | 38,435, plus the compiled operation files | Code, Fix, Refactor, Git, Setup | at least 316 |
+| git | 6,383 | 38,435, plus the compiled operation files | Code, Fix, Git, Setup | at least 316 |
 | testing | 4,648 | 31,260 | Code, Fix | at least 210 |
-| apply-decisions | 2,307 | 0 | Code, Debug, Design, Fix, Harden, Knowledge, Refactor, Research, Review, Triage | at least 155 |
+| apply-decisions | 2,307 | 0 | Code, Debug, Design, Fix, Harden, Knowledge, Research, Review, Triage | at least 155 |
 | worktree-support | 1,510 | 4,031 | every agent except Curate, Explore and Setup | at least 131 |
 | apply-feature-knowledge | 1,584 | 0 | Code, Debug, Design, Evaluate, Harden, Research, Review, Triage | 104 |
 | feature-knowledge | 17,282 | 0 | Knowledge | 70 |
@@ -122,12 +119,12 @@ Rank by re-read volume. A target with a blank turn count ranks by its load and i
 |---|---|---|---|
 | 1 | Code agent body (`_code` partial and the Code host) | 485 | The largest volume: 10,718 bytes, re-read over 566 spawns of 80 turns. |
 | 2 | `test-driven-development` skill | 410 | A 9,055-byte preload of Code, the largest `SKILL.md` that a busy agent preloads. |
-| 3 | `git` skill | at least 316 | Preloaded by Code, Fix, Refactor, Git and Setup. |
+| 3 | `git` skill | at least 316 | Preloaded by Code, Fix, Git and Setup. |
 | 4 | `testing` skill | at least 210 | Preloaded by Code and Fix. |
-| 5 | Core rules | at least 206 | In every turn of Code, Fix, Refactor, Harden, Polish, Design, Debug and Review, and in every main turn on top. |
-| 6 | `apply-decisions` skill | at least 155 | Preloaded by ten agents. |
+| 5 | Core rules | at least 206 | In every turn of Code, Fix, Harden, Polish, Design, Debug and Review, and in every main turn on top. |
+| 6 | `apply-decisions` skill | at least 155 | Preloaded by nine agents. |
 | 7 | Harden agent, `quality-gates` and `software-design` | about 133 | The most turns per spawn (96), on opus. `software-design` is shared with Polish. |
-| 8 | `worktree-support` skill | at least 131 | Preloaded by seventeen agents. |
+| 8 | `worktree-support` skill | at least 131 | Preloaded by sixteen agents. |
 | 9 | Review agent, its methodology and focus skills | about 122 | Eleven spawns for each full review run, on opus at high effort. |
 | 10 | `/implement` command | 61 to 104 | The main session holds it for 27 to 46 turns of each run. |
 | 11 | `apply-feature-knowledge` skill | 104 | Preloaded by eight agents. |
@@ -145,7 +142,7 @@ Each group is one pull request. No two groups cut the same file. A group that ch
 | Group | Files | Cuts that fit |
 |---|---|---|
 | Implement | the `implement` host text and its reference files in the `agent-references` skill | Rare branches to references only with run counts. Scripts that print the next action. Turn audit. |
-| Code family | agents `_partials/_code.mds`, `code.mds`, `fix.mds`, `refactor.mds` | Subtract repeats and text that judgment covers. Cut spawn text that the body repeats. Turn audit. |
+| Code family | agents `_partials/_code.mds`, `code.mds`, `fix.mds` | Subtract repeats and text that judgment covers. Cut spawn text that the body repeats. Turn audit. |
 | Code-path skills | skills `test-driven-development`, `testing`, `git` (the `SKILL.md` only) | Subtract. Move rare detail to the reference files that exist. Check that each preload is one that the agent reads. The Git agent runs on Haiku and preloads `git`, so keep its "finish and verify" text. |
 | Spawn-wide skills | skills `worktree-support`, `apply-decisions`, `apply-feature-knowledge` | Say it once. Small files with the largest spread: every byte loads in nearly every spawn. |
 | Core rules | rules `security`, `engineering`, `quality`, `reliability`, `context-economy` | Subtract. Some agents quote a rule line in their core-rules digest. Keep those lines, or change the digest in the same pull request. |

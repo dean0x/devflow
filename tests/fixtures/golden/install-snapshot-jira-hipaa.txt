@@ -352,9 +352,6 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/tokenmeter-bin-state.js
 - .devflow/scripts/core/tracked-areas.js
 d .devflow/scripts/hooks/
-d .devflow/scripts/hooks/assets/
-x .devflow/scripts/hooks/assets/orchestrator-charter.md
-x .devflow/scripts/hooks/background-memory-update
 x .devflow/scripts/hooks/capture-prompt
 x .devflow/scripts/hooks/capture-question
 x .devflow/scripts/hooks/capture-turn
@@ -368,7 +365,6 @@ x .devflow/scripts/hooks/get-mtime
 x .devflow/scripts/hooks/git-marker
 x .devflow/scripts/hooks/hook-bootstrap
 x .devflow/scripts/hooks/hook-log-init
-x .devflow/scripts/hooks/is-hex-sha
 x .devflow/scripts/hooks/json-helper.cjs
 x .devflow/scripts/hooks/json-parse
 d .devflow/scripts/hooks/lib/
@@ -381,16 +377,10 @@ x .devflow/scripts/hooks/lib/render-decisions.cjs
 x .devflow/scripts/hooks/lib/safe-path.cjs
 x .devflow/scripts/hooks/lib/tracked-areas.cjs
 x .devflow/scripts/hooks/log-paths
-x .devflow/scripts/hooks/memory-permission
-x .devflow/scripts/hooks/memory-worker
-x .devflow/scripts/hooks/pre-compact-memory
-x .devflow/scripts/hooks/preamble
 x .devflow/scripts/hooks/queue-append
 x .devflow/scripts/hooks/resolve-project-root
 x .devflow/scripts/hooks/run-hook
 x .devflow/scripts/hooks/session-start-context
-x .devflow/scripts/hooks/session-start-memory
-x .devflow/scripts/hooks/session-start-orchestrator
 d .devflow/scripts/hud/
 x .devflow/scripts/hud.sh
 - .devflow/scripts/hud/colors.js
@@ -461,23 +451,23 @@ d sub/
     "command": "<HOME>/.devflow/scripts/hud.sh"
   },
   "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
             "timeout": 10
           }
         ]
@@ -525,6 +515,7 @@ d sub/
 ## install: manifest.json
 {
   "version": "<VERSION>",
+  "installFormat": 1,
   "plugins": [
     "devflow-core-skills",
     "devflow-plan",
@@ -551,7 +542,6 @@ d sub/
     "devflow-release",
     "devflow-self-review",
     "devflow-bug-analysis",
-    "devflow-ambient",
     "devflow-typescript",
     "devflow-react",
     "devflow-accessibility",
@@ -563,12 +553,12 @@ d sub/
   ],
   "features": {
     "ambient": false,
-    "memory": false,
     "hud": true,
     "knowledge": true,
     "curation": false,
     "learning": false,
     "rules": true,
+    "memory": false,
     "flags": {
       "tui": true,
       "tool-search": true,

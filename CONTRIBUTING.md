@@ -25,10 +25,10 @@ After setup, Devflow commands (`/devflow:code-review`, `/devflow:implement`, etc
 ```
 devflow/
 ├── src/assets/skills/   # 42 skills (single source of truth)
-├── src/assets/agents/   # 20 agents (single source of truth)
+├── src/assets/agents/   # 22 agents (single source of truth)
 ├── src/assets/rules/    # 15 rules (single source of truth, flat .md files)
 ├── src/assets/commands/ # Command sources (.mds hosts; partials in _partials/)
-├── src/assets/scripts/hooks/  # Working Memory + ambient hooks
+├── src/assets/scripts/hooks/  # Capture and session hooks
 ├── src/core/            # Shared CLI logic (DEVFLOW_PLUGINS registry, paths, flags, …)
 ├── src/cli/             # TypeScript CLI command modules (init, list, uninstall, …)
 ├── src/hud/             # HUD TypeScript source

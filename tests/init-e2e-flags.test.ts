@@ -41,7 +41,7 @@ import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI_PATH = requireBuiltCli();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
-const MINIMAL_INIT = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+const MINIMAL_INIT = ['init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules'];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -127,15 +127,6 @@ describe('init e2e — flags Phase 6 integration', () => {
     );
 
     // Seed settings.json with viewMode + a custom env var + custom hook.
-    //
-    // The hook entry MUST use Claude Code's real shape — `{ matcher, hooks: [...] }`.
-    // A flattened `{ matcher, command }` entry is not just unrealistic, it makes this
-    // test vacuous: removeCaptureHooks does `entry.hooks.some(...)`, which throws on a
-    // missing `hooks` array, and init.ts wraps its ENTIRE settings pass (ambient hooks,
-    // capture hooks, memory hooks, HUD, flags, proxy env) in one try/catch that only
-    // warns. With a malformed entry the whole pass aborts, settings.json is never
-    // touched, and every settings assertion below passes because nothing ran —
-    // a green test that proves nothing.
     const seedSettings = {
       viewMode: 'focus',
       env: { CUSTOM_USER_VAR: 'preserved' },
@@ -767,10 +758,16 @@ describe('init e2e — Code Mode convergence and warnings', () => {
   }, SUBPROCESS_TIMEOUT_MS);
 
   it.each([
+    { name: 'keeps saved routing on without a manifest version', relayName: 'subswitch', enabled: true, recover: true },
     { name: 'keeps routing on and warns about the proxy after successful preflight', relayName: 'subswitch', enabled: true },
     { name: 'turns routing off and warns only about traffic after failed preflight', relayName: 'another-application', enabled: false },
-  ])('$name', async ({ relayName, enabled }) => {
-    await seed('1', enabled ? {} : { 'code-mode': true, ...trafficOn }, !enabled);
+  ])('$name', async ({ relayName, enabled, recover = false }) => {
+    const wasEnabled = recover || !enabled;
+    await seed('1', enabled ? {} : { 'code-mode': true, ...trafficOn }, wasEnabled);
+    if (recover) {
+      const { version, ...prior } = await readManifest(tmpHome);
+      await fs.writeFile(path.join(tmpHome, '.devflow', 'manifest.json'), JSON.stringify(prior));
+    }
     // The loopback fixture serves a fixed health response. It sends no auth data.
     const server = createServer((req, res) => {
       if (req.method !== 'GET' || req.url !== '/__subswitch/health') {
@@ -785,9 +782,9 @@ describe('init e2e — Code Mode convergence and warnings', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected a TCP port');
       const proxyPath = path.join(tmpHome, '.devflow', 'proxy.json');
-      await fs.writeFile(proxyPath, JSON.stringify({ enabled: !enabled, port: address.port }));
+      await fs.writeFile(proxyPath, JSON.stringify({ enabled: wasEnabled, port: address.port }));
 
-      const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI_PATH, ...MINIMAL_INIT, '--proxy'], {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI_PATH, ...MINIMAL_INIT, ...(recover ? [] : ['--proxy'])], {
         cwd: tmpHome, env: sandboxEnv(tmpHome), timeout: SUBPROCESS_TIMEOUT_MS,
       });
       const output = stdout + stderr;

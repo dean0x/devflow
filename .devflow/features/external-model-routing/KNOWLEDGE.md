@@ -61,9 +61,9 @@ updated: 2026-12-21
 The proxy routes Claude Code requests through a local relay. Each agent can use an external model or a Claude alias. Provider modes and sign-in evidence control agent choices. The committed config controls the optional routing blocks. `ROUTING_PROVIDERS` owns provider labels and policy. This knowledge base covers lifecycle, preflight, routing config, and settings. Two other knowledge bases cover the hook and agent configuration:
 
 - `.devflow/features/external-model-routing-hook/KNOWLEDGE.md` — the `ensure-proxy` hook, relay spawn environment, binPath re-resolution, `proxy.log`
-- `.devflow/features/external-model-routing-agent-config/KNOWLEDGE.md` — `agent-models.json`, dormancy predicate, frontmatter rewriting, agent state, the agents TUI, model discovery and cache, the memory worker's entry
+- `.devflow/features/external-model-routing-agent-config/KNOWLEDGE.md` — `agent-models.json`, dormancy predicate, frontmatter rewriting, agent state, the agents TUI, model discovery and cache
 
-Two authority sources govern the proxy at different points. `manifest.features.proxy` (a manifest-group field like `ambient`, `hud` and `rules`, never in `config.json`) controls whether `devflow init` configures proxy hooks and env; `~/.devflow/proxy.json` controls whether the hook actually activates at runtime. Both must agree, and `devflow proxy --status` surfaces drift between them.
+Two authority sources govern the proxy at different points. `manifest.features.proxy` (a machine field, never in `config.json`) controls whether `devflow init` configures proxy hooks and env; `~/.devflow/proxy.json` controls whether the hook actually activates at runtime. Both must agree, and `devflow proxy --status` surfaces drift between them.
 
 ## System Context
 
@@ -296,5 +296,4 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 - `.devflow/features/external-model-routing-agent-config/KNOWLEDGE.md` — mapping engine, dormancy, agent state, TUI, discovery and cache; the proxy off-switch rules above feed its dormancy semantics
 - `.devflow/features/installer-shadowing-wizard-flags/KNOWLEDGE.md` — the Code Mode flag, its predicates and the flags-side refusal that pairs with the proxy enable refusal
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — `resolveSeedFeatures`, manifest-group feature seeding and uninstall artifact cleanup patterns that the proxy extends
-- `.devflow/features/curation-capture-system-memory-worker/KNOWLEDGE.md` — the memory worker's side of `agents.memory`
 - `src/core/` and `src/cli/` — all state I/O and pure logic in core, CLI orchestration in cli; the proxy feature is the canonical multi-module example of the split

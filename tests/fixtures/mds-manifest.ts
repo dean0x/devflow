@@ -113,8 +113,7 @@ export const MDS_PARTIALS = [
  * took much longer to compile modules with more defines. That cost led to a
  * separate `_steps.mds` and a split of the Git partials by importer.
  * `agents/_partials/_code.mds` holds the text the
- * three Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` and
- * `refactor` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
+ * two Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
  * variants share (D-DESIGN-VARIANTS), imported by the `design` and `architect` agent
  * hosts. `agents/_partials/_completion.mds` owns the shared completion rules and takes
  * each agent's report form and refusals as arguments. These partials declare no
@@ -231,7 +230,7 @@ export const SETTINGS_BLOCK_HOSTS_CURATION_OFF = [
  * src/assets/agents/{name}.mds → dist/agents/{name}.md. Evaluate has a design arm.
  * The agents that declare curation input, plus Skim, are hosts so the build can
  * produce their curation-off variants. Code is three hosts
- * (D-CODE-VARIANTS): `code`, `fix` and `refactor`, which share
+ * (D-CODE-VARIANTS): `code` and `fix`, which share
  * `src/assets/agents/_partials/_code.mds`. Design is two hosts (D-DESIGN-VARIANTS):
  * `design` and `architect`, which share `src/assets/agents/_partials/_design.mds`. The rest of the agents stay hand-authored,
  * and an agent never has both an .md and an .mds source.
@@ -246,7 +245,6 @@ export const MDS_GENERATOR_HOSTS = [
   'git',
   'harden',
   'knowledge',
-  'refactor',
   'research',
   'review',
   'skim',
@@ -262,7 +260,7 @@ export const MDS_GENERATOR_HOSTS = [
  * loses its arm and another gains one in the same commit.
  *
  * Every command host (10; each loads decisions, or hands them on, behind an arm)
- * and the twelve agent hosts that declare `DECISIONS_CONTEXT` (eleven, the three Code
+ * and the eleven agent hosts that declare `DECISIONS_CONTEXT` (ten, the two Code
  * variants and the two Design variants among them) or take the `CURATION` input (Skim). The Curate agent, `curate.md`, is hand-authored
  * and runs only when curation is on, so it has no variant. The assertions over
  * this set hold at every step: the printed variant count and the files under
@@ -280,7 +278,6 @@ export const CURATION_VARIANT_HOSTS: readonly string[] = [
     'fix',
     'harden',
     'knowledge',
-    'refactor',
     'research',
     'review',
     'skim',
@@ -323,7 +320,7 @@ export const COMPLIANCE_OFF_FILES: readonly string[] = COMPLIANCE_VARIANT_HOSTS.
  * each is `<kind>/<name>`, the spelling of the other rosters. Two agents have one: the
  * Code agent (its preload of the test-driven-development skill and the test-first
  * wording of its steps 3 and 4) and Triage (its Careful tier says the Code agent works
- * test-first only while tdd is on). Fix and Refactor are not test-first builds and carry
+ * test-first only while tdd is on). Fix is not a test-first build and carries
  * no arm. Triage also has a curation and a compliance arm, so it is the one host in all
  * four tdd trees.
  *

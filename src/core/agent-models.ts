@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { checkModelLinePair, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState } from './proxy-state.js';
@@ -38,7 +38,7 @@ import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
-import { isDormantExternalModel, isClaudeModelName, CLAUDE_MODEL_ALIASES } from './external-models.js';
+import { isDormantExternalModel, isClaudeModelName } from './external-models.js';
 import {
   rewriteAgentFrontmatter,
   readFrontmatterModel,
@@ -91,90 +91,10 @@ export const EFFORT_INHERIT = 'inherit';
 /** An effort as stored in agent-models.json: a level, or the `inherit` sentinel. */
 export type StoredEffort = EffortLevel | typeof EFFORT_INHERIT;
 
-// ---------------------------------------------------------------------------
-// Workers
-// ---------------------------------------------------------------------------
+const RETIRED_AGENTS: ReadonlySet<string> = new Set(['memory', 'refactor', 'code-edit']);
 
-/**
- * D-WORKER-AGENTS: background workers whose model and effort are settable in
- * `devflow agents` although they are not agents. A worker runs as its own
- * `claude -p` process outside any session and has no installed agent file, so
- * there is nothing for a reapply to rewrite.
- *
- * Worker entries are stored under `agents.<name>` in agent-models.json, in the
- * same map as agent entries; an absent entry means the default declared here.
- * Because the map is shared, every agent-only path (the reapply walk, the init
- * reapply gate, countExternalMappedAgents, the list and TUI agent sets) goes
- * through agentOnlyMapping, the one definition of the agent-only subset.
- *
- * A worker is not a DEVFLOW_PLUGINS agent: getAllAgentNames() and the roster
- * count are unaffected.
- *
- * Shipped value of `memory`: `claude-sonnet-5-5` at `high` effort. User decision
- * 2026-10-08: memory quality is worth more than the cost saving of Haiku.
- *
- * D-MEMORY-WORKER-LEAN: background-memory-update reads `agents.memory` from
- * `~/.devflow/agent-models.json` at run time, validating `model` and `effort`
- * field by field against the domain below, and passes `--effort` when the CLI
- * version probe puts it at or above the lean-argv floor. A field it cannot use
- * falls back to this row. The hook spells that fallback out for bash
- * (`MEMORY_MODEL_DEFAULT`, `MEMORY_EFFORT_DEFAULT`, the alias and effort lists and
- * the model-name rules), and tests/agent-models-worker.test.ts holds every one
- * equal to this row and to the domain, so the two cannot drift apart.
- */
-export const WORKER_AGENTS = {
-  memory: { model: 'claude-sonnet-5-5', effort: 'high' },
-} as const satisfies Readonly<Record<string, { model: string; effort: EffortLevel }>>;
-
-/** The names of the workers in WORKER_AGENTS. */
-export type WorkerName = keyof typeof WORKER_AGENTS;
-
-/**
- * True when `name` is a worker key. Own-property check, so a hostile key such as
- * `constructor` or `__proto__` is never answered from the prototype chain.
- */
-export function isWorkerAgent(name: string): name is WorkerName {
-  return Object.hasOwn(WORKER_AGENTS, name);
-}
-
-/** A full Claude model identifier: the `claude-` prefix and at least one more character. */
-const CLAUDE_FULL_ID_RE = /^claude-.+$/;
-
-/**
- * D-WORKER-AGENTS: the worker value domain, owned here once and shared by
- * `validateSetArgs` (the write boundary) and `readAgentMapping` (the read
- * boundary), so a hand-edited file and a CLI argument are held to one rule.
- *
- *  - model:  `default`, a CLAUDE_MODEL_ALIASES alias, or a full identifier
- *            starting `claude-`. Anything else is rejected, `inherit` included
- *            (a worker has no session model to inherit). External models are
- *            rejected too: the worker runs `claude -p` outside a session and
- *            nothing here verifies it routes through the proxy, so allowing
- *            them later is a deliberate change to this function.
- *  - effort: `default` or an EFFORT_LEVELS level. `inherit` is rejected because
- *            a worker has no session effort to inherit.
- *
- * Pure function — no catalog lookup, no I/O.
- */
-export function validateWorkerValue(field: 'model' | 'effort', value: string): Result<void, string> {
-  if (field === 'effort') {
-    if (value === 'default' || isEffortLevel(value)) return Ok(undefined);
-    return Err(
-      `Invalid effort "${value}" for a worker. Valid: default, ${EFFORT_LEVELS.join(', ')} ` +
-      `(a worker has no session effort to inherit)`,
-    );
-  }
-
-  const inDomain =
-    isValidModelName(value) &&
-    (value === 'default' ||
-      (CLAUDE_MODEL_ALIASES as readonly string[]).includes(value) ||
-      CLAUDE_FULL_ID_RE.test(value));
-  if (inDomain) return Ok(undefined);
-  return Err(
-    `Invalid model "${value}" for a worker. Valid: default, ${CLAUDE_MODEL_ALIASES.join(', ')}, ` +
-    `or a full claude- identifier (external models are not supported for workers)`,
-  );
+export function isRetiredAgent(name: string): boolean {
+  return RETIRED_AGENTS.has(name);
 }
 
 // ---------------------------------------------------------------------------
@@ -232,7 +152,6 @@ export const LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.assign
 
     // Rename of six agents to the names that state their job.
     'code-fix':     'fix',
-    'code-edit':    'refactor',
     'scrutinize':   'harden',
     'simplify':     'polish',
     'diagnose':     'debug',
@@ -291,7 +210,7 @@ export function canonicaliseAgentKeys<T>(
   const declared = Object.keys(LEGACY_AGENT_KEYS);
   const winnerByTarget = new Map<string, string>();
   for (const oldKey of originalKeys) {
-    if (oldKey === '__proto__' || !Object.hasOwn(LEGACY_AGENT_KEYS, oldKey)) continue;
+    if (oldKey === '__proto__' || isRetiredAgent(oldKey) || !Object.hasOwn(LEGACY_AGENT_KEYS, oldKey)) continue;
     const target = LEGACY_AGENT_KEYS[oldKey] as string;
     const held = winnerByTarget.get(target);
     if (held === undefined || declared.indexOf(oldKey) > declared.indexOf(held)) {
@@ -317,7 +236,7 @@ export function canonicaliseAgentKeys<T>(
       }
       continue;
     }
-    if (!Object.hasOwn(LEGACY_AGENT_KEYS, oldKey)) continue;
+    if (isRetiredAgent(oldKey) || !Object.hasOwn(LEGACY_AGENT_KEYS, oldKey)) continue;
 
     const newKey = LEGACY_AGENT_KEYS[oldKey] as string;
     // Guard new key: creating an own property named __proto__ would silently
@@ -457,31 +376,16 @@ export interface AgentMappingFile {
   agents: Record<string, AgentMapping>;
 }
 
-/**
- * D-WORKER-AGENTS: the agent-only subset of the mapping — every entry whose key
- * is not a worker. Unknown names stay: the file preserves entries for agents
- * whose plugin is not installed.
- *
- * This is the one definition of "the agents in the mapping". The reapply walk,
- * the init reapply gate, countExternalMappedAgents and the TUI's orphan rows all
- * call it, so a worker entry can never be mistaken for an agent with no
- * installed file.
- *
- * Pure function — returns a new record, never mutates the mapping.
- */
+/** Live entries only. Keep unknown names because a plugin might not be installed. */
 export function agentOnlyMapping(mapping: AgentMappingFile): Record<string, AgentMapping> {
   const agents: Record<string, AgentMapping> = Object.create(null);
   for (const [name, entry] of Object.entries(mapping.agents)) {
-    if (!isWorkerAgent(name)) agents[name] = entry;
+    if (!isRetiredAgent(name)) agents[name] = entry;
   }
   return agents;
 }
 
-/**
- * True when the mapping holds at least one agent entry. The `devflow init`
- * reapply gate: an agents.memory-only mapping keeps it closed, because there is
- * no agent file for a reapply to converge.
- */
+/** True when at least one live entry can affect installed agents. */
 export function hasAgentMappingEntries(mapping: AgentMappingFile): boolean {
   return Object.keys(agentOnlyMapping(mapping)).length > 0;
 }
@@ -489,14 +393,6 @@ export function hasAgentMappingEntries(mapping: AgentMappingFile): boolean {
 // ---------------------------------------------------------------------------
 // readAgentMapping
 // ---------------------------------------------------------------------------
-
-/** D-WORKER-AGENTS: Reject the whole worker row for a provider or a qualified input, even a malformed one. */
-function hasWorkerRoute(entry: { model?: unknown; provider?: unknown }): boolean {
-  if (entry.provider !== undefined) return true;
-  if (typeof entry.model !== 'string') return false;
-  const qualified = parseQualifiedModel(entry.model);
-  return qualified.ok || qualified.error.kind !== 'unqualified';
-}
 
 // Keep the original value of untouched rows, including fields the runtime does not use.
 const rawMappingRows = new WeakMap<AgentMapping, { readonly value: unknown }>();
@@ -508,13 +404,9 @@ export interface ReadAgentMappingOptions {
   onWarning?: (message: string) => void;
 }
 
-/** D-FALLBACK-SCHEMA: Read fallback fields without the model catalogs. A worker has no agent file. */
+/** D-FALLBACK-SCHEMA: Read fallback fields without the model catalogs. */
 function parseFallbackFields(raw: Record<string, unknown>, name: string, warn: (message: string) => void): AgentMapping {
   if (raw.fallback === undefined && raw.triggers === undefined) return {};
-  if (isWorkerAgent(name)) {
-    warn(`agent-models: dropped fallback and triggers for worker "${name}".`);
-    return {};
-  }
   const fields: AgentMapping = {};
   if (raw.fallback !== undefined) {
     const fallback = parseStoredFallbacks(raw.fallback);
@@ -559,53 +451,24 @@ export async function readAgentMapping(
   // ok arm: iterate rawAgents and validate per-entry fields.
   const agents: Record<string, AgentMapping> = Object.create(null);
   for (const [name, entry] of Object.entries(envelope.rawAgents)) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+    if (isRetiredAgent(name) || typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
       const rejected = {};
       rawMappingRows.set(rejected, { value: entry });
       agents[name] = rejected;
       continue;
     }
     const raw = entry as Record<string, unknown>;
-    // D-WORKER-AGENTS: a worker key is held to the worker value domain on read,
-    // by the same function the CLI write boundary uses.
-    const worker = isWorkerAgent(name);
-    if (worker && hasWorkerRoute(raw)) {
-      warn(`agent-models: invalid model or provider for worker ${JSON.stringify(name)}. Use the shipped defaults.`);
-      const rejected = {};
-      rawMappingRows.set(rejected, { value: raw });
-      agents[name] = rejected;
-      continue;
-    }
     const mapping = parseFallbackFields(raw, name, warn);
     if (Object.hasOwn(raw, 'provider')) mapping.provider = raw.provider;
 
     if (typeof raw.model === 'string') {
-      // Match the frontmatter grammar for agents. Keep workers on bare names.
-      const validateModelName = worker ? isValidModelName : isValidAgentModelName;
-      if (!validateModelName(raw.model)) {
-        if (mapping.provider === undefined) warn(`agent-models: invalid-model name for agent "${name}" — dropping entry`);
-      } else {
-        const workerCheck = worker ? validateWorkerValue('model', raw.model) : undefined;
-        if (workerCheck !== undefined && !workerCheck.ok) {
-          warn(`agent-models: dropping out-of-domain model "${raw.model}" for worker "${name}" — ${workerCheck.error}`);
-        } else {
-          mapping.model = raw.model;
-        }
-      }
+      if (isValidAgentModelName(raw.model)) mapping.model = raw.model;
+      else if (mapping.provider === undefined) warn(`agent-models: invalid-model name for agent "${name}" — dropping entry`);
     }
 
     if (typeof raw.effort === 'string') {
-      // `inherit` is a stored agent value; a worker has no session effort to
-      // inherit, so for a worker it is out of domain like any other non-level.
-      if (isEffortLevel(raw.effort)) {
-        mapping.effort = raw.effort;
-      } else if (raw.effort === EFFORT_INHERIT && !worker) {
-        mapping.effort = raw.effort;
-      } else if (worker) {
-        warn(`agent-models: dropping out-of-domain effort "${raw.effort}" for worker "${name}"`);
-      } else {
-        warn(`agent-models: dropping invalid effort "${raw.effort}" for agent "${name}"`);
-      }
+      if (isEffortLevel(raw.effort) || raw.effort === EFFORT_INHERIT) mapping.effort = raw.effort;
+      else warn(`agent-models: dropping invalid effort "${raw.effort}" for agent "${name}"`);
     }
 
     rawMappingRows.set(mapping, { value: raw });
@@ -723,9 +586,11 @@ export async function saveAgentMapping(
   try {
     const rows = Object.entries(mapping.agents);
     if (rows.length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
-    const rejected = rows.filter(([name, entry]) => !rawMappingRows.has(entry) &&
-      (isWorkerAgent(name) ? hasWorkerRoute(entry)
-        : entry.provider !== undefined && checkModelLinePair(entry).kind === 'mismatch'));
+    if (rows.some(([name, entry]) => isRetiredAgent(name) && !rawMappingRows.has(entry))) {
+      return Err('Cannot change a retired agent mapping.');
+    }
+    const rejected = rows.filter(([, entry]) => !rawMappingRows.has(entry) &&
+      entry.provider !== undefined && checkModelLinePair(entry).kind === 'mismatch');
     if (rejected.length !== 0) {
       const prior = await parseAgentMappingEnvelope(path.join(devflowDir, 'agent-models.json'));
       if (prior.kind !== 'ok' || rejected.some(([name, entry]) => {

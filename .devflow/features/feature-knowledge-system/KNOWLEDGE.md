@@ -59,7 +59,7 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 
 **Purpose.** Give agents pre-computed codebase context for their task area without exploring from scratch each session.
 
-**Role.** One of two persistence layers under `.devflow/`, beside the Decisions pipeline. Knowledge is not a Curation task; working memory is the background-memory-update worker's job.
+**Role.** Feature notes live under `.devflow/features/`. Knowledge write-back is separate from the Curation pipeline.
 
 **Dependencies.** The MDS compiler builds the partial and its hosts. The Knowledge agent uses Node to run the OKF helper, and the helper uses Git for migration.
 
@@ -93,7 +93,7 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 4. **Read each selected KB's Rules, never the whole file.** List its `##` headings with line numbers through Bash (`command grep -n '^## '`, a locator only), Read the `## Rules` range with `offset`/`limit`, and choose one to three bullets by judgment, per KB. A legacy KB with no `## Rules` yields one to three entries from its Anti-Patterns or Gotchas range instead (D-KB-LEGACY-FALLBACK). On any mismatch with the code, trust the code.
 5. **Set the two variables**, one block per KB: `--- Feature knowledge: {slug} ---`, a `KB:` path line, the `Rules:` bullets verbatim with their IDs (a legacy KB's entries sit under `Rules ({section name}):` with no ID), and a `Headings:` line (`L5 Rules · L40 Overview · …`). `FEATURE_KNOWLEDGE` is the blocks; `FEATURE_KNOWLEDGE_RULES` is the same blocks without the `Headings:` line; both are `(none)` if no KB is relevant. Bullets are pasted from the Read view, never a shell view.
 
-**Delivery is by tier (D-KB-DELIVERY-TIERS).** Every spawn line keeps the input name `FEATURE_KNOWLEDGE:` and names the variable its recipient's tier takes: Rules plus heading index (`{feature_knowledge}`) for Review, Triage, Design, Code, Debug, Research and plan's Explore; Rules only (`{feature_knowledge_rules}`) for Evaluate and Harden; nothing for Validate, Git and Test. Every `**Produces:**` line that lists `FEATURE_KNOWLEDGE` lists `FEATURE_KNOWLEDGE_RULES` too. `tests/guards/feature-knowledge-delivery.test.ts` holds all of it, in both curation variants, through named collectors with known-bad probes (`LOAD_HOSTS` names the load hosts; release loads by the same delivery but spawns nothing that takes the variables). The orchestrator charter's Feature knowledge bullet hands a direct delegation the same block by hand (owned by `ambient-orchestrator`).
+**Delivery is by tier (D-KB-DELIVERY-TIERS).** Every spawn line keeps the input name `FEATURE_KNOWLEDGE:` and names the variable its recipient's tier takes: Rules plus heading index (`{feature_knowledge}`) for Review, Triage, Design, Code, Debug, Research and plan's Explore; Rules only (`{feature_knowledge_rules}`) for Evaluate and Harden; nothing for Validate, Git and Test. Every `**Produces:**` line that lists `FEATURE_KNOWLEDGE` lists `FEATURE_KNOWLEDGE_RULES` too. `tests/guards/feature-knowledge-delivery.test.ts` holds all of it, in both curation variants, through named collectors with known-bad probes (`LOAD_HOSTS` names the load hosts; release loads by the same delivery but spawns nothing that takes the variables). The session-start hook supplies the rule for direct delegations.
 
 **Check before each read.** The prompts use the checked root and a validated slug to construct the path. The helper and CLI also check open file handles. `knowledge --status` counts names only and reads no KB or index content.
 
@@ -144,7 +144,7 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 
 **KB-INV-13 and KB-AP-12, why write-back moved ahead of evidence.** Write-back used to close the report phase, after the evidence check, so the knowledge commit changed HEAD behind evidence that named the earlier head, and the branch carried an unpushed commit with no check. Now the knowledge commit is made first and the evidence is checked at the head that includes it. The Knowledge agent's Commit Protocol therefore ends "the command that spawned you pushes it, if at all, only after it checks it", not "the user's normal workflow pushes it". The write-back steps stay one shared definition (`knowledge_writeback_steps`); the three wrappers differ only in heading and root handling, so a change to the steps lands in every host. The re-validation path in `implement-revalidate.md` reaches the same write-back as the first step of Phase 11.
 
-**KB-AP-1, the pre-block shapes.** `read KNOWLEDGE.md in full`, `Concatenate under slug headers` and the `{full KNOWLEDGE.md content}` placeholder are banned across the compiled commands, the release source, the charter and the consumer skill by the delivery guard.
+**KB-AP-1, the pre-block shapes.** `read KNOWLEDGE.md in full`, `Concatenate under slug headers` and the `{full KNOWLEDGE.md content}` placeholder are banned across the compiled commands, the release source and the consumer skill by the delivery guard.
 
 ## Gotchas
 
@@ -173,10 +173,9 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 - `.devflow/features/feature-knowledge-system-mds-build/KNOWLEDGE.md` — the compiler pipeline for the command hosts, agent hosts and reference modules, including curation-on/off variants and the prune
 - `.devflow/features/feature-knowledge-system-reference-modules/KNOWLEDGE.md` — the reference-module registry, generation gate and manifests
 - `.devflow/features/curation-capture-system-delivery/KNOWLEDGE.md` — the decisions slice that the write-back spawn passes as `DECISIONS_CONTEXT`
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md` — the orchestrator charter, whose Feature knowledge bullet hands a direct delegation the same Rules block by hand
 - `.devflow/features/command-shared-partials/KNOWLEDGE.md` — the command-host side: the settings block, decisions step and tracker vocabulary the compiled commands share
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — how the installer and the curation toggle consume `dist/curation-off/`
 - `.devflow/features/tracker-references/KNOWLEDGE.md`, `.devflow/features/tracker-feature/KNOWLEDGE.md` — reference-file content and the provider dimension
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the guard and golden conventions the knowledge tests build on
-- Working Memory (`.devflow/memory/WORKING-MEMORY.md`, the `background-memory-update` worker) and the Decisions pipeline (`.devflow/curation/`, `decisions-ledger.jsonl`) — sibling persistence layers, each with an independent toggle
+- The Decisions pipeline (`.devflow/curation/`, `decisions-ledger.jsonl`) — separate data and switch
 - `src/assets/scripts/hooks/ensure-root-gitignore` and `ensureDevflowGitignore` — the carve-out that makes `.devflow/features/` shared, amending the local-by-default rule

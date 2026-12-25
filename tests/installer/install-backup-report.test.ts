@@ -395,7 +395,7 @@ describe('the backup report wrappers', () => {
 });
 
 describe('init prints the record ahead of its exit', () => {
-  const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'];
+  const INIT_ARGS = ['--recommended', '--no-knowledge', '--no-hud'];
 
   it('names a file that the install moved aside before the exit of a failed install, once', async () => {
     const initHome = path.join(home, 'init-home');

@@ -89,6 +89,8 @@ function setupAndRecord(devflowDir, project) {
 }
 
 function start(devflowDir, cwd, key) {
+  // A version 3 background worker sets DEVFLOW_BG_UPDATER.
+  // It can still run during the update. Remove this flag check in a later release.
   if (process.env.DEVFLOW_BG_UPDATER === '1' || process.env.ARCHIVE_INTERNAL !== undefined) return;
   const location = runtime.inspectBundlePath(devflowDir);
   if (!location.ok) return;

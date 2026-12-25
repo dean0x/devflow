@@ -115,7 +115,7 @@ const CODE_SPAWN_FLOORS: Readonly<Record<string, number>> = {
 }
 
 /** Agents whose bodies may carry no compliance text at all (the Design focus list is the one allowance). */
-const STRICT_SLUGS = ['code', 'fix', 'refactor', 'review', 'design', 'architect'] as const
+const STRICT_SLUGS = ['code', 'fix', 'review', 'design', 'architect'] as const
 
 /** The focus enumeration Design keeps (its `Focus` input line): focus names shared with every other focus, not compliance-only text. */
 const DESIGN_FOCUS_LIST = /completeness, architecture, security, performance, compliance, consistency, or dependencies/
@@ -370,7 +370,7 @@ describe('AC-308: no Code-family body carries the compliance skill; each spawn s
 
   it('no Code-family body, curation on or off, names the compliance skill or the lens', () => {
     const agents = resolveAllAgents()
-    for (const slug of ['code', 'fix', 'refactor']) {
+    for (const slug of ['code', 'fix']) {
       const source = agents.get(slug)
       expect(source, `${slug}: the agent is not in the registry`).toBeDefined()
       expect(source!.content.length, `${slug}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)

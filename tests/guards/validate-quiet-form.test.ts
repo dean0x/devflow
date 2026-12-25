@@ -8,7 +8,7 @@
  * re-run: after a failed Test row, re-run each of its first 20 failed test files alone, once,
  * verbose, never the suite. It is the stated exception to the never-re-run rule in the shared
  * `## Running commands` block, so it sits outside the block. The block is byte-identical in the Code,
- * Fix, Refactor, Validate and Test agents (`tests/guards/running-commands-parity.test.ts` owns the
+ * Fix, Validate and Test agents (`tests/guards/running-commands-parity.test.ts` owns the
  * bytes; the arm here asserts that neither the quiet form nor the fallback sentence is in it).
  *
  * The five language rules (`typescript`, `python`, `go`, `java`, `rust`) each carry exactly one
@@ -90,8 +90,8 @@ describe('the Validation Order table has a Quiet form column and a fallback sent
     expect(collectTableDefects(body)).toEqual([])
   })
 
-  it('the Running commands block holds none of it, so its bytes stay shared with Code, Fix, Refactor and Test', () => {
-    for (const agent of ['code', 'fix', 'refactor', 'validate', 'test']) {
+  it('the Running commands block holds none of it, so its bytes stay shared with Code, Fix and Test', () => {
+    for (const agent of ['code', 'fix', 'validate', 'test']) {
       const body = resolveAgentSource(agent).content
       expect(collectBlockIntrusions(body), agent).toEqual([])
     }

@@ -45,14 +45,12 @@ import {
   type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafeDelete, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
-import { convergeAmbientHooks } from './ambient.js';
-import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
-import { removeDreamHook } from './legacy-hooks.js';
+import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
@@ -66,7 +64,8 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
-import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { INSTALL_FORMAT, inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
@@ -109,7 +108,6 @@ import {
   formatGateLevelRow,
   formatGateLevelSummary,
   readStoredGateLevel,
-  readStoredGateState,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   type GateLevelDecision,
@@ -137,8 +135,6 @@ import * as os from 'os';
 
 // Re-export pure functions for tests (canonical source is post-install.ts)
 export { substituteSettingsTemplate, mergeDenyList, discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
-export { addAmbientHook, removeAmbientHook, hasAmbientHook } from './ambient.js';
-export { addMemoryHooks, removeMemoryHooks, hasMemoryHooks } from './memory.js';
 export { addCaptureHooks, removeCaptureHooks, hasCaptureHooks } from './capture.js';
 export { removeDreamHook, hasDreamHook } from './legacy-hooks.js';
 export { addHudStatusLine, removeHudStatusLine, hasHudStatusLine } from './hud.js';
@@ -157,7 +153,7 @@ export type { MigrationLogger };
  *      migrations are vacuously applied per D37 semantics).
  *
  * Migrations are a one-time cleanup pass over ~/.devflow runtime data
- * (memory, curation, knowledge). They never touch the installer's
+ * (curation, knowledge). They never touch the installer's
  * copy targets (skills, agents, rules, commands, scripts), so ordering
  * relative to installViaFileCopy carries no data dependency.
  *
@@ -231,8 +227,7 @@ export function formatSweepSummary(
  * Init-only optimization: with an empty mapping and the proxy off, every agent already holds its
  * shipped default, so the walk would read the agent files and write none; it is skipped. The
  * disable and revert paths call `reapplyAgentMapping` directly and always need the full walk.
- * `hasAgentMappingEntries` counts agent entries only: an `agents.memory`-only mapping names no
- * installed file, so it keeps this gate closed (D-WORKER-AGENTS).
+ * `hasAgentMappingEntries` excludes retired agents because they have no installed file.
  *
  * The links this walk met are returned, not printed: the caller prints them once, through the same
  * summary as the install step. `verbose` prints the other warnings of the walk.
@@ -592,9 +587,8 @@ interface ManifestTrackerOptions {
  *
  * D-TRACKER-CONVERGE: the manifest write and the tracker file-lifecycle owners
  * are ONE unit because their relative order is the invariant, not an
- * implementation detail. The manifest write is explicitly failable —
- * init must not abort on it — so converging the sentinel ahead of it leaves the
- * two disagreeing in both directions: github→jira writes a sentinel naming a
+ * implementation detail. The manifest write can fail, so converging the
+ * sentinel ahead of it leaves the two disagreeing in both directions: github→jira writes a sentinel naming a
  * provider the manifest never records, and jira→github removes the sentinel while
  * the manifest stays on jira. Writing first and gating the owners on
  * `manifestWritten` makes them converge all-or-none, in the same order as the
@@ -605,8 +599,10 @@ interface ManifestTrackerOptions {
  * taken as a separate argument, so there is exactly one binding and the sentinel
  * cannot name a value other than the one on disk.
  *
- * A failed manifest write does not abort the install. An unexpected tracker
- * exception reaches the lock wrapper after the manifest has been saved.
+ * A failed manifest write returns `manifestWritten: false`. Init then stops with exit
+ * code 1 before its summary. The old install format and version stay on disk, and the next
+ * init finishes the work. An unexpected tracker exception reaches the lock wrapper after
+ * the manifest has been saved.
  */
 export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOptions & {
   /** Report the commit before a tracker error can stop the lock callback. */
@@ -616,16 +612,13 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
-  // of them, so the on-disk state stays internally consistent and the next
-  // `devflow init` retries the whole transition from an unchanged starting point.
+  // Commit the manifest before any tracker artifact can use the new selection.
   try {
     await io.writeManifest(devflowDir, manifestData);
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: `Failed to write installation manifest: ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -684,6 +677,7 @@ export interface InitManifestState {
   intended: ManifestSwitchSnapshot;
   persisted: boolean;
   cleanup: CaptureCleanupResult | null;
+  settingsError?: string;
 }
 
 /**
@@ -845,47 +839,18 @@ export async function lookupDrainLedgerRoot(
 
 /** The queue drains `drainDisabledFeatureQueues` performs — injected for tests. */
 export interface DisabledQueueDrainIO {
-  drainMemoryQueue(projectRoot: string): Promise<MemoryQueueDrain>;
   drainCurationQueue(ledgerRoot: string): Promise<CurationQueueDrain>;
 }
 
-const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
+const defaultQueueDrainIO: DisabledQueueDrainIO = { drainCurationQueue: drainDisabledCurationQueue };
 
 /**
- * Drain this repo's memory and curation queues for each feature init switched
- * off, so stale turns are not processed on a future re-enable — the same drains
- * `devflow memory --disable` and `devflow curation --disable` perform (the curation
- * drain also removes the pending rows of the backups a move left). Other
- * repos' queues are inert: every gate reads the machine-wide switch, so nothing
- * appends to or processes them while the feature is off.
- *
- * D-INIT-DRAIN-AFTER-SWITCH: the drain runs only AFTER the manifest holding the
- * switch is persisted (`manifestWritten`), the order the standalone toggles use
- * (write the switch, then drain). The capture hooks read the manifest on every
- * turn, so draining first left a window — the whole install — in which a
- * concurrent session, still reading the old "on", appended turns that then
- * survived the disable. When the manifest write failed the feature is still on
- * everywhere, so its queue is live and is left alone.
- *
- * D-LEDGER-MAIN-WORKTREE: each queue drains where the hooks write it — memory at
- * this checkout's toplevel (`gitRoot`), curation at the ledger root (`ledgerRoot`,
- * lookupOwnLedgerRoot), which in a linked worktree is the main checkout.
- *
- * Returns one warning for each drain refused because a folder on the way to its
- * queue is a symbolic link (D-CLI-NO-SYMLINK), one for a curation drain that
- * could not list the backups (the live queue is drained then), one for a curation
- * drain that left the project alone because git tracks a data folder or did not answer
- * (the fixed notice of a paused curation area), and one for a memory drain that left the project
- * alone because git tracks the memory folder or did not answer (the fixed notice of a
- * paused memory area); the caller prints them. When the move step has printed its own
- * notice of a skipped move for the ledger root (`shownSkip`, its reason), the curation
- * drain's line is only the short sentence that the queue was not drained.
+ * Drain the ledger's curation queue after the manifest records that curation is off.
+ * A linked worktree uses the ledger in the main checkout.
  */
 export async function drainDisabledFeatureQueues(
   opts: {
-    gitRoot: string | null;
     ledgerRoot: string | null;
-    memoryEnabled: boolean;
     curationEnabled: boolean;
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
@@ -894,10 +859,6 @@ export async function drainDisabledFeatureQueues(
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
   const refused: string[] = [];
-  if (!opts.memoryEnabled && opts.gitRoot !== null) {
-    const memory = await io.drainMemoryQueue(opts.gitRoot);
-    if (!memory.drained) refused.push(formatMemoryNotDrained(memory));
-  }
   if (!opts.curationEnabled && opts.ledgerRoot !== null) {
     const curation = await io.drainCurationQueue(opts.ledgerRoot);
     if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
@@ -926,20 +887,19 @@ export async function settleManifestStep<T>(input: {
   readonly prior: ManifestSwitchSnapshot | null;
   readonly settingsPath: string;
   readonly gitRoot: string | null;
-  readonly memoryEnabled: boolean;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
   { kind: 'stop' } | { kind: 'continue'; value: T; runDrain: () => Promise<void> }
 > {
-  const { lock, state, priorReadable, prior, settingsPath, gitRoot, memoryEnabled, curationEnabled, curationMove } = input;
+  const { lock, state, priorReadable, prior, settingsPath, gitRoot, curationEnabled, curationMove } = input;
   const { persisted, intended } = state;
 
   const value = lock.ok ? lock.value : null;
   let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
-    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
+    const reason = state.settingsError ?? (lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init'));
     io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
@@ -964,7 +924,7 @@ export async function settleManifestStep<T>(input: {
       const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
       if (drainRoot.warning !== null) io.warn(drainRoot.warning);
       const refused = await drainDisabledFeatureQueues({
-        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
+        ledgerRoot: drainRoot.ledgerRoot, curationEnabled, manifestWritten: persisted,
         shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
       }, io.drain);
       for (const line of refused) io.warn(line);
@@ -975,41 +935,28 @@ export async function settleManifestStep<T>(input: {
 /**
  * The manifest `devflow init --hud-only` writes. Pure — never mutates `existing`.
  *
- * D-HUD-ONLY-PRESERVE: over a prior install, --hud-only installs the HUD and
- * nothing else, so the manifest keeps every recorded value — plugins, version,
- * installedAt and every feature — and only `features.hud` turns on. The
- * earlier shape rewrote the whole record as a HUD-only fresh install (ambient,
- * memory, curation, knowledge, rules and proxy all `false`, plugins `[]`) while
- * leaving those features' artifacts on disk: the record stopped describing the
- * machine, the next re-init seeded every feature off, and with
- * memory/curation/knowledge switched by the manifest alone
- * (D-FEATURES-NARROW-ONLY) a HUD install would have really disabled them
- * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
- * bumped version would make the next init skip the upgrade it still owes.
- *
- * With no prior manifest the result is the fresh HUD-only record: every other
- * feature off, which is what is installed. `readManifest()` also reads a manifest it
- * refuses as no manifest, so `refusedGateLevel` carries the machine gate level found in
- * the raw file (`readStoredGateLevel`): the fresh record keeps it exactly as stored,
- * malformed and `null` included, and holds no key when it is `undefined`. Init never
- * writes a gate level the user did not choose. It is ignored over a prior install,
- * whose own level is already kept.
+ * D-HUD-ONLY-PRESERVE: keep the prior choices and turn on `features.hud`.
+ * Over a HUD-only install, record the current version and format. Over a
+ * plugin install, keep both values because the installed prompts do not change.
+ * A fresh HUD-only record leaves the other features off.
  */
 export function buildHudOnlyManifest(
   existing: ManifestData | null,
   version: string,
   now: string,
-  refusedGateLevel?: unknown,
+  hudOnly = false,
 ): ManifestData {
   if (existing !== null) {
     return {
       ...existing,
+      ...(hudOnly ? { version, installFormat: INSTALL_FORMAT } : {}),
       features: { ...existing.features, hud: true },
       updatedAt: now,
     };
   }
   return {
     version,
+    installFormat: INSTALL_FORMAT,
     plugins: [],
     scope: 'user',
     features: {
@@ -1022,26 +969,10 @@ export function buildHudOnlyManifest(
       // The exported default, not a literal — the one constant every other
       // module reads, so a moved default moves here too.
       tracker: { provider: DEFAULT_TRACKER_PROVIDER },
-      ...(refusedGateLevel !== undefined ? { gateLevel: refusedGateLevel } : {}),
     },
     installedAt: now,
     updatedAt: now,
   };
-}
-
-/**
- * The plugin names `init --hud-only` renders the orchestrator charter for. Pure.
- *
- * D-CHARTER-INSTALL-RENDER: --hud-only reinstalls no plugin, so the installed charter must keep describing
- * what the manifest says is installed: the recorded plugins, with a deleted name pruned and a legacy name
- * mapped as every other partial run does (`resolvePluginList`), and only names this registry has kept
- * ({@link registeredPluginNames}). With no manifest, or one `readManifest()` refused, nothing is known to be installed, so the set is EMPTY: the
- * render then names no workflow. The registry fallback that uninstall takes
- * would hand a machine with no record every workflow's routing line, which is the failure the render exists
- * to prevent.
- */
-export function hudOnlyCharterPlugins(manifest: ManifestData | null): string[] {
-  return registeredPluginNames(resolvePluginList([], manifest, true));
 }
 
 /**
@@ -1160,10 +1091,10 @@ export const initCommand = new Command('init')
   .addOption(new Option('--scope <type>', 'Retired: Devflow installs machine-wide only').hideHelp())
   .option('--verbose', 'Show detailed installation output')
   .option('--plugin <names>', 'Install specific plugin(s), comma-separated (e.g., implement,code-review)')
-  .option('--ambient', 'Enable ambient mode (orchestrator charter + per-prompt reminder)')
-  .option('--no-ambient', 'Disable ambient mode')
-  .option('--memory', 'Enable working memory (session context preservation)')
-  .option('--no-memory', 'Disable working memory hooks')
+  .addOption(new Option('--ambient').hideHelp())
+  .addOption(new Option('--no-ambient').hideHelp())
+  .addOption(new Option('--memory').hideHelp())
+  .addOption(new Option('--no-memory').hideHelp())
   .option('--hud', 'Enable HUD (git info, context usage, session stats)')
   .option('--no-hud', 'Disable HUD status line')
   .option('--knowledge', 'Enable feature knowledge bases')
@@ -1198,7 +1129,9 @@ export const initCommand = new Command('init')
 
     // --reset + --plugin are mutually exclusive: --reset clears prior state while --plugin
     // does a partial install that relies on the existing manifest — contradictory intents.
-    if (options.reset && options.plugin) {
+    const plugin = options.plugin;
+    const partialInstall = plugin !== undefined;
+    if (options.reset && partialInstall) {
       p.log.error('--reset and --plugin are mutually exclusive. Use --reset alone to restore defaults, or --plugin to update a specific plugin.');
       process.exit(1);
     }
@@ -1232,10 +1165,63 @@ export const initCommand = new Command('init')
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
     const target = getInstallTarget(claudeDir);
+    // Only a missing file is an empty configuration. Check before any install writes.
+    let earlySettingsJson: string | null = null;
+    try {
+      const bytes = await fs.readFile(target.settingsPath);
+      earlySettingsJson = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (earlySettingsJson.startsWith('\uFEFF')) {
+        p.log.error('Save settings.json as UTF-8 without a byte-order mark, then run devflow init again.');
+        process.exit(1);
+      }
+      if (!isJsonObject(JSON.parse(earlySettingsJson))) {
+        p.log.error('Cannot update settings.json. Restore a JSON object and run devflow init again.');
+        process.exit(1);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        p.log.error('Cannot read settings.json. Check its contents and permissions and run devflow init again.');
+        process.exit(1);
+      }
+    }
+    const prior = await readInstallManifest(devflowDir, message => p.log.warn(message));
+    const updateState = await inspectInstallUpdate(resolvedPaths.value, prior);
+    const refusal = partialInstallRefusal('init', [
+      ...(partialInstall ? ['--plugin' as const] : []),
+      ...(options.hudOnly ? ['--hud-only' as const] : []),
+    ], updateState);
+    if (refusal !== null) {
+      p.log.error(refusal);
+      process.exit(1);
+    }
+    if (!prior.ok && !options.reset) {
+      p.log.error(RETIRED_COMMAND_LINES.unreadableManifest(prior.error));
+      process.exit(1);
+    }
+    if (options.ambient !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initFlag(options.ambient ? '--ambient' : '--no-ambient'));
+    }
+    if (options.memory !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
+    }
+    const existingManifest = prior.ok ? prior.value : null;
+    if (updateState.needsUpdate) {
+      if (existingManifest?.features.memory === true) p.log.info(RETIRED_COMMAND_LINES.memoryStopped);
+      if (existingManifest?.features.ambient === true) p.log.info(RETIRED_COMMAND_LINES.ambientStopped);
+    }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
-    // --hud-only: install only HUD (skip plugins, hooks, extras)
-    if (options.hudOnly) {
+    // --recommended asks nothing, also in a terminal.
+    const canAsk = process.stdin.isTTY === true && !options.recommended;
+    const keepHudOnly = !canAsk && updateState.hudOnly && existingManifest?.features.hud === true &&
+      Object.keys(options).every(key => key === 'recommended' || key === 'verbose') &&
+      // The strict reader does not supply a default of true for an absent HUD choice.
+      (await readManifest(devflowDir, { heal: false }))?.features.hud === true;
+    if (keepHudOnly) {
+      p.log.info('This install stays HUD-only. To add plugins, run devflow init in a terminal or name them with --plugin.');
+    }
+
+    if (options.hudOnly || keepHudOnly) {
       // Save HUD config
       const existingHud = loadHudConfig();
       saveHudConfig({ ...existingHud, enabled: true });
@@ -1243,35 +1229,18 @@ export const initCommand = new Command('init')
       // Update statusLine in settings.json
       const { settingsPath } = target;
       try {
-        let content: string;
-        try {
-          content = await fs.readFile(settingsPath, 'utf-8');
-        } catch {
-          content = '{}';
-        }
-        const updated = addHudStatusLine(content, devflowDir);
+        const updated = addHudStatusLine(removeRetiredHooks(earlySettingsJson ?? '{}'), devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
       }
 
-      // Read the existing manifest: over a prior install, --hud-only touches only
-      // the HUD (D-HUD-ONLY-PRESERVE in buildHudOnlyManifest). Read before the scripts are
-      // installed, so the charter render works from the record as the run found it.
-      let existingHudManifest: ManifestData | null = null;
-      try {
-        existingHudManifest = await readManifest(devflowDir);
-      } catch { /* absent on fresh install — existingHudManifest stays null */ }
-
-      // Install HUD scripts to devflow dir. The orchestrator charter renders for the plugins
-      // the manifest records, and for the empty set when it records none
-      // (D-CHARTER-INSTALL-RENDER). A render failure is a warning.
+      // Install HUD scripts.
       try {
         await installScripts({
           devflowDir,
           scriptsTarget: path.join(devflowDir, 'scripts'),
-          plugins: hudOnlyCharterPlugins(existingHudManifest),
           warn: (msg) => p.log.warn(msg),
         });
       } catch (error) {
@@ -1279,44 +1248,33 @@ export const initCommand = new Command('init')
         process.exit(1);
       }
 
+      const opened = await openBackupSession({ claudeDir, devflowDir });
+      if (opened.ok) {
+        backupReport.begin(opened.session);
+        await removeRetiredAmbientFiles(claudeDir, devflowDir, file => opened.session.removeExact(file));
+        if (updateState.hudOnly) {
+          await removeLegacyHookFiles(devflowDir, file => opened.session.removeExact(file));
+        }
+        await opened.session.removeExact(retiredHudReader);
+        backupReport.print();
+      } else {
+        p.log.warn('Could not remove retired files. Run devflow init --hud-only again.');
+      }
+
+      try {
+        await writeManifest(devflowDir, buildHudOnlyManifest(existingManifest, version, new Date().toISOString(), updateState.hudOnly));
+      } catch (error) {
+        p.log.error(`Failed to write installation manifest: ${error instanceof Error ? error.message : error}. Run devflow init --hud-only again.`);
+        process.exitCode = 1;
+        return;
+      }
+
       await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
 
-      // A manifest readManifest() refuses reads as none, but its machine gate level is still
-      // stored there: --hud-only keeps it and says so, as the full init does. --reset does not
-      // apply here, so nothing asks to forget it.
-      const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
-
-      let hudManifestWritten = false;
-      try {
-        await writeManifest(
-          devflowDir,
-          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
-        );
-        hudManifestWritten = true;
-      } catch { /* non-fatal */ }
-      if (hudStoredGate.origin !== 'manifest') {
-        logSummaryLines(formatGateLevelSummary({
-          level: hudStoredGate.value,
-          priorLevel: hudStoredGate.value,
-          priorOrigin: hudStoredGate.origin,
-          kept: true,
-          manifestWritten: hudManifestWritten,
-        }));
+      if (!updateState.hudOnly) {
+        const hudOnlySkew = formatHudOnlySkew(existingManifest?.version ?? null, runningVersion);
+        if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
       }
-
-      if (existsSync(retiredHudReader)) {
-        const opened = await openBackupSession({ claudeDir, devflowDir });
-        if (opened.ok) {
-          backupReport.begin(opened.session);
-          await opened.session.removeExact(retiredHudReader);
-          backupReport.print();
-        } else {
-          p.log.warn('Could not remove the previous Codex quota reader.');
-        }
-      }
-
-      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
-      if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
 
       p.log.success('HUD installed');
       p.log.info(`Configure later: ${color.cyan('devflow hud --status')}`);
@@ -1324,24 +1282,8 @@ export const initCommand = new Command('init')
       return;
     }
 
-    // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
-    let existingManifest: ManifestData | null = null;
-    try {
-      existingManifest = await readManifest(devflowDir, {
-        heal: false,
-        allowUnknownVersion: !!options.plugin,
-        onWarning: (message) => p.log.warn(message),
-      });
-    } catch { /* unreadable manifest — seeded as a fresh install */ }
-    // The stored machine gate level, and where it was found. readManifest() reads a manifest it
-    // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
-    // the seed holds no level for it, yet `devflow gates` and the settings resolver still read
-    // that file's level. Init never writes a level the user did not choose, so when readManifest()
-    // returned none the raw file decides: a level found in it is the level the run replaces, and
-    // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
-    // reported as "unreadable". This is an init-side override; the seed itself still comes from
-    // the manifest alone.
-    const { stored: storedGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
+    const gateManifest = prior.ok && prior.recovered ? null : existingManifest;
+    const storedGate = await readStoredGateLevel(devflowDir, gateManifest, !!options.reset);
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -1355,10 +1297,6 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
-    } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -1406,22 +1344,13 @@ export const initCommand = new Command('init')
       p.log.error('Cannot use both --recommended and --advanced. Pick one.');
       process.exit(1);
     }
-    // --recommended asks nothing, also in a terminal.
-    const canAsk = process.stdin.isTTY === true && !options.recommended;
-
     // Select plugins to install
     let selectedPlugins: string[] = [];
     let projectLanguages: string[] = [];
-    if (options.plugin) {
-      // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
-      // Strip retired names, emit the notice, and continue with the remaining plugins so that a
-      // mixed list like `devflow-implement,devflow-compliance` still installs devflow-implement.
-      // Exit 0 only when nothing non-retired remains (compliance-only invocation).
-      const rawNames = options.plugin.split(',').map((s: string) => s.trim());
-      const redirect = resolveFeatureRedirect(rawNames);
-      if (redirect.notice) {
-        p.log.info(redirect.notice);
-      }
+    if (partialInstall) {
+      const rawNames = plugin.split(',').map((s: string) => s.trim());
+      const redirect = resolveFeatureRedirect(rawNames, 'init');
+      for (const notice of redirect.notices) console.log(notice);
       if (redirect.remaining.length === 0) {
         process.exit(0);
       }
@@ -1573,7 +1502,7 @@ export const initCommand = new Command('init')
     }
 
     if (!useRecommended && !process.stdin.isTTY) {
-      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-ambient).');
+      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-curation).');
       process.exit(1);
     }
 
@@ -1595,8 +1524,6 @@ export const initCommand = new Command('init')
     }
 
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
-    let ambientEnabled = seed.features.ambient;
-    let memoryEnabled = seed.features.memory;
     let hudEnabled = seed.features.hud;
     let knowledgeEnabled = seed.features.knowledge;
     let curationEnabled = seed.features.curation;
@@ -1634,7 +1561,7 @@ export const initCommand = new Command('init')
     // makes; that is the only precedence site (--gate-level, then the wizard answer, then this
     // carried level), and `carried` says whether the level is still the carried one.
     const carriedGate = carriedGateLevel({
-      manifest: existingManifest,
+      manifest: gateManifest,
       reset: !!options.reset,
       stored: storedGate,
       seedLevel: seed.features.gateLevel,
@@ -1784,8 +1711,6 @@ export const initCommand = new Command('init')
       // Precedence: explicit CLI flag > wizard result > seed value (prior state > registry default).
       // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
       const effectiveFeatures = applyCliToggles(seed.features, {
-        ambient: options.ambient,
-        memory: options.memory,
         hud: options.hud,
         knowledge: options.knowledge,
         curation: options.curation,
@@ -1796,8 +1721,6 @@ export const initCommand = new Command('init')
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
         tracker: cliTrackerOverride ?? wizardTracker,
       });
-      ambientEnabled = effectiveFeatures.ambient;
-      memoryEnabled = effectiveFeatures.memory;
       hudEnabled = effectiveFeatures.hud;
       knowledgeEnabled = effectiveFeatures.knowledge;
       curationEnabled = effectiveFeatures.curation;
@@ -1843,8 +1766,6 @@ export const initCommand = new Command('init')
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
-        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : 'disabled (turn on: devflow memory --enable)'}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
@@ -1869,46 +1790,6 @@ export const initCommand = new Command('init')
 
     } else {
       // ── Advanced path: full interactive flow ──
-
-      if (options.ambient !== undefined) {
-        ambientEnabled = options.ambient;
-      } else {
-        p.note(
-          'Puts every session (git repos only) in orchestrator posture:\n' +
-          'a charter of up to ~850 tokens at session start plus a per-prompt reminder\n' +
-          'steer the main model to delegate work to agents and devflow workflows\n' +
-          'instead of doing it mainline.',
-          'Ambient Mode',
-        );
-        const ambientChoice = await p.select({
-          message: 'Enable ambient mode?',
-          options: [
-            { value: true, label: 'Yes', hint: 'Charter and per-prompt reminder' },
-            { value: false, label: 'No', hint: 'Plain sessions — no charter, no reminder' },
-          ],
-          initialValue: seed.features.ambient,
-        });
-        if (p.isCancel(ambientChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        ambientEnabled = ambientChoice as boolean;
-      }
-
-      if (options.memory !== undefined) {
-        memoryEnabled = options.memory;
-      } else {
-        p.note(workingMemoryNote(), 'Working Memory');
-        const memoryChoice = await p.confirm({
-          message: 'Enable working memory?',
-          initialValue: seed.features.memory,
-        });
-        if (p.isCancel(memoryChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        memoryEnabled = memoryChoice;
-      }
 
       if (options.hud !== undefined) {
         hudEnabled = options.hud;
@@ -2351,7 +2232,7 @@ export const initCommand = new Command('init')
     s.message('Installing components');
     const rootDir = getPackageRoot();
 
-    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, ambientEnabled, DEVFLOW_PLUGINS);
+    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, DEVFLOW_PLUGINS);
 
     // The EFFECTIVE selection — what the manifest will record, resolved here
     // rather than at manifest-write time because the skills install set is
@@ -2359,7 +2240,7 @@ export const initCommand = new Command('init')
     // install (`--plugin=X`) it merges the prior manifest's plugins with X, so a
     // previously-installed plugin's skills survive an add-one run (AC-22).
     const installedPluginNames = pluginsToInstall.map(pl => pl.name);
-    const effectivePluginNames = resolvePluginList(installedPluginNames, existingManifest, !!options.plugin);
+    const effectivePluginNames = resolvePluginList(installedPluginNames, existingManifest, partialInstall);
     const effectivePlugins = DEVFLOW_PLUGINS.filter(pl => effectivePluginNames.includes(pl.name));
 
     // Skills: the effective selection's closure — every plugin's own skills plus
@@ -2449,7 +2330,7 @@ export const initCommand = new Command('init')
         skillsMap,
         agentsMap,
         rulesMap,
-        isPartialInstall: !!options.plugin,
+        isPartialInstall: partialInstall,
         versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
@@ -2546,6 +2427,8 @@ export const initCommand = new Command('init')
     const legacySkills = await sweepLegacySkillFolders({ claudeDir, backups, legacySkills: LEGACY_SKILL_NAMES });
     logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
 
+    await removeRetiredAmbientFiles(claudeDir, devflowDir, file => backups.removeExact(file));
+
     // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
     if (!rulesEnabled) {
       const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
@@ -2554,49 +2437,7 @@ export const initCommand = new Command('init')
       }
     }
 
-    // Clean up legacy hook scripts and lib files left by prior installs
-    // (paths relative to hooksDir; copyDirectory is additive, so stale files
-    // must be actively swept on init or they linger after upgrade)
-    const LEGACY_HOOK_FILES = [
-      'ambient-prompt',
-      'session-start-classification',
-      'session-end-kb-refresh',
-      'background-kb-refresh',
-      'lib/feature-kb.cjs',
-      'background-learning',
-      'prompt-capture-memory',
-      'stop-update-memory',
-      'stop-update-learning',
-      'session-end-learning',
-      'session-end-decisions',
-      'session-end-knowledge-refresh',
-      'background-knowledge-refresh',
-      'eval-learning',
-      'eval-reinforce',
-      'dream-capture',
-      'dream-dispatch',
-      'dream-evaluate',
-      'eval-helpers',
-      'eval-decisions',
-      'eval-curation',
-      'dream-collect-tasks',
-      'dream-recover',
-      'lib/transcript-filter.cjs',
-      'lib/dream-ops.cjs',
-      'spawn-dream-worker',
-      'background-dream-update',
-      'dream-procedure.md',
-      'lib/staleness.cjs',
-      'dream-lock',
-      'decisions-usage-scan.cjs',
-      'learning-lock',
-      'lib/learning-store.cjs',
-      'assets/implement-installed',
-    ];
-    const hooksDir = path.join(devflowDir, 'scripts', 'hooks');
-    for (const legacy of LEGACY_HOOK_FILES) {
-      await backups.removeExact(path.join(hooksDir, legacy));
-    }
+    await removeLegacyHookFiles(devflowDir, file => backups.removeExact(file));
     await backups.removeExact(retiredHudReader);
 
     // Every step that moves or removes files in devflow's folders has run: name what the session
@@ -2607,6 +2448,12 @@ export const initCommand = new Command('init')
     // the disabled-feature drain below, so the drain sees the moved folder. Its lines
     // and its one notice print with the install warnings, after the spinner stops.
     const curationMove = await moveCurationData({ discoveredProjects, gitRoot, homeDir, devflowDir });
+    // The move is done once, so each exit below prints its lines: the next init has nothing to tell.
+    const reportInstallAndMove = (): void => {
+      for (const warning of installWarnings) p.log.warn(warning);
+      for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
+      if (curationMove.notice !== null) p.log.info(curationMove.notice);
+    };
 
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
@@ -2615,7 +2462,7 @@ export const initCommand = new Command('init')
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
-    // memory/curation/knowledge are the manifest's; a hand-written `features`
+    // curation and knowledge are the manifest's; a hand-written `features`
     // object here only narrows them and is carried, never written
     // (D-FEATURES-NARROW-ONLY; the managed write drops the retired top-level
     // per-repo keys). A managed
@@ -2652,7 +2499,7 @@ export const initCommand = new Command('init')
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
     // hook covers projects that never re-run init; this covers the init-time path so a
-    // fresh install never tracks .devflow/. Decoupled from memory.
+    // fresh install never tracks .devflow/.
     if (gitRoot) {
       await ensureDevflowGitignore(gitRoot, verbose);
     }
@@ -2762,8 +2609,7 @@ export const initCommand = new Command('init')
     const { settingsPath } = target;
     const priorReadable = existingManifest !== null;
     const coreFeatures = {
-      ambient: ambientEnabled,
-      memory: memoryEnabled,
+      ambient: seedManifest?.features.ambient ?? false,
       hud: hudEnabled,
       knowledge: knowledgeEnabled,
       curation: curationEnabled,
@@ -2792,8 +2638,12 @@ export const initCommand = new Command('init')
       }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
-      const currentManifest = await readManifest(devflowDir, { heal: false });
-      proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
+      const current = await readInstallManifest(devflowDir);
+      if (!current.ok && !options.reset) {
+        manifestState.settingsError = 'Could not read the installation manifest. Restore it from a backup.';
+        return null;
+      }
+      proxyEnabled = proxyChoice ?? (!options.reset && current.ok && current.value?.features.proxy === true &&
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
@@ -2850,30 +2700,15 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
-      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
+      // Configure hooks and the HUD statusLine in a single read-modify-write pass
       try {
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
+        content = removeRetiredHooks(content);
 
-        // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
-        content = await convergeAmbientHooks(content, ambientEnabled, devflowDir);
-
-        // Capture hooks — always-on (like the context hook below), remove-then-add for
-        // upgrade safety. Queue-append only (capture-prompt/capture-turn/capture-question);
-        // each script gates its own per-queue write on the machine-wide switch, so there
-        // is no CLI-level enable/disable toggle here. Runs before convergeMemoryHooks below
-        // so capture-turn lands before memory-worker in the Stop array, matching what
-        // `devflow memory --enable` produces (AC-C2). The Stop hooks still run in
-        // parallel; the memory worker tolerates a not-yet-appended turn.
+        // Capture hooks are always registered. Each script gates its own work.
         const cleanedForCapture = removeCaptureHooks(content);
         content = addCaptureHooks(cleanedForCapture, devflowDir);
-
-        // Memory hooks — Stop (memory-worker), SessionStart (session-start-memory),
-        // PreCompact — through the same transform `devflow memory --enable/--disable`
-        // uses (D-FEATURES-NARROW-ONLY). Curate agent (spawned via
-        // session-start-context directive) handles decision/pitfall detection.
-        // Knowledge is handled in-command via write-through (knowledge_writeback MDS partial).
-        content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
 
         // HUD statusLine
         content = hudEnabled
@@ -2936,25 +2771,20 @@ export const initCommand = new Command('init')
         if (content !== original) {
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
           if (verbose) {
-            if (ambientEnabled) p.log.success('Ambient mode hook installed');
-            p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
             p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
           }
         }
       } catch (err) {
-        // settings.json write failed — warn but do not abort. The manifest records the
-        // intended state; the user can re-run devflow init to retry the settings write.
-        p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
-          'Manifest records intended state; run devflow init again to retry.',
-        );
+        manifestState.settingsError = `Could not configure settings.json: ${err instanceof Error ? err.message : err}`;
+        return null;
       }
       if (!handle.stillHeld()) return null;
-      // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
+      // Record the version and format together, only after the settings pass succeeds.
       const now = new Date().toISOString();
       const installRecord = installRecordFor(variantConverge.converged, switches);
       const manifestData = {
         version,
+        installFormat: partialInstall ? existingManifest?.installFormat ?? INSTALL_FORMAT : INSTALL_FORMAT,
         // Resolved above, before the install, because the skills install set is
         // derived from it — one binding, so the manifest can never record a
         // selection other than the one the assets were installed for.
@@ -2965,6 +2795,8 @@ export const initCommand = new Command('init')
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
         features: {
           ...coreFeatures,
+          ...(existingManifest === null || options.reset ? { memory: false }
+            : Object.hasOwn(existingManifest.features, 'memory') ? { memory: existingManifest.features.memory } : {}),
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
@@ -2980,7 +2812,7 @@ export const initCommand = new Command('init')
           // (see where `gateDecision` is read above).
           ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
         },
-        installedAt: existingManifest?.installedAt ?? now,
+        installedAt: existingManifest?.installedAt || now,
         updatedAt: now,
         // The install record, written only after a converge that finished clean (AC-29): an
         // unclean one leaves the field out, which reads as unknown and names `devflow init`.
@@ -3030,7 +2862,6 @@ export const initCommand = new Command('init')
       prior: existingManifest?.features ?? null,
       settingsPath,
       gitRoot,
-      memoryEnabled,
       curationEnabled,
       curationMove,
     }, {
@@ -3042,8 +2873,21 @@ export const initCommand = new Command('init')
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
-    if (settlement.kind === 'stop') return;
+    if (settlement.kind === 'stop') {
+      reportInstallAndMove();
+      return;
+    }
     const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
+    for (const msg of trackerLifecycle.messages) {
+      if (msg.level === 'warn') p.log.warn(msg.text);
+      else p.log.info(msg.text);
+    }
+    if (!trackerLifecycle.manifestWritten) {
+      if (!waitedForProxyUpdate) s.stop('');
+      reportInstallAndMove();
+      process.exitCode = 1;
+      return;
+    }
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
@@ -3133,9 +2977,7 @@ export const initCommand = new Command('init')
       isPluginListUnchanged(existingManifest?.plugins ?? null, effectivePluginNames);
     logSummaryLines(formatSkillScopeSummary(installReport, pluginListUnchanged));
 
-    for (const warning of installWarnings) p.log.warn(warning);
-    for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
-    if (curationMove.notice !== null) p.log.info(curationMove.notice);
+    reportInstallAndMove();
 
     const installedSet = new Set(pluginsToInstall.flatMap(p => p.commands).filter(c => c.length > 0));
     const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));
@@ -3161,11 +3003,6 @@ export const initCommand = new Command('init')
       const totalAgentDeclarations = pluginsToInstall.reduce((sum, p) => sum + p.agents.length, 0);
       p.log.info(`Deduplication: ${skillsMap.size} unique skills (from ${totalSkillDeclarations} declarations)`);
       p.log.info(`Deduplication: ${agentsMap.size} unique agents (from ${totalAgentDeclarations} declarations)`);
-    }
-
-    for (const msg of trackerLifecycle.messages) {
-      if (msg.level === 'warn') p.log.warn(msg.text);
-      else p.log.info(msg.text);
     }
 
     // The posting notice (AC-30): once, when the record moves from posting (compliance on, or no
@@ -3219,7 +3056,6 @@ export const initCommand = new Command('init')
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
       saved: savedFeatures,
-      rawKind,
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
@@ -3240,7 +3076,7 @@ export const initCommand = new Command('init')
       p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
     }
 
-    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
+    if (!canAsk && !partialInstall) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
     if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));

@@ -12,7 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { composeScripts } from '../src/targets/claude-code/installer.js';
+import { installScripts } from '../src/targets/claude-code/installer.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { probeTrackedArea, TRACKED_AREAS_SCRIPT_NAME } from '../src/core/tracked-areas.js';
 import type { StdinData } from '../src/hud/types.js';
@@ -81,7 +81,7 @@ beforeAll(async () => {
   home = path.join(tmp, 'home');
   fs.mkdirSync(home);
   scripts = path.join(tmp, 'installed', '.devflow', 'scripts');
-  await composeScripts(scripts);
+  await installScripts({ devflowDir: path.dirname(scripts), scriptsTarget: scripts, warn: () => undefined });
 });
 
 afterAll(() => {

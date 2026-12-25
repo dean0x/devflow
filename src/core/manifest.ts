@@ -13,6 +13,7 @@ import { normalizeTrackerFeature, type TrackerFeatureState } from './tracker.js'
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
+import { readFileBytes } from './read-file-bytes.js';
 
 /**
  * Where the Devflow security deny list is installed.
@@ -29,6 +30,8 @@ export type SecurityMode = 'managed' | 'user' | 'none';
  */
 export interface ManifestData {
   version: string;
+  /** Set only when the installer completes the settings and manifest writes for this format. */
+  installFormat?: number;
   plugins: string[];
   /**
    * Always `'user'` (D-MANIFEST-SCOPE-PINNED): an older devflow's reader requires
@@ -46,8 +49,10 @@ export interface ManifestData {
    */
   knownPlugins?: string[];
   features: {
+    /** Compatibility field for earlier versions. */
     ambient: boolean;
-    memory: boolean;
+    /** Raw choice for downgrade compatibility. Do not set this on an existing install. */
+    memory?: unknown;
     hud: boolean;
     /** Absent (with no legacy `kb`) reads as true — D-FEATURES-ABSENT-ON in readManifest */
     knowledge: boolean;
@@ -205,30 +210,32 @@ function parseManifestFlags(
 }
 
 /**
- * Check for a version, a plugin list, a `features` object with boolean `ambient`
- * and `memory`, and string `installedAt` and `updatedAt`.
- * Raw readers require a stored `memory` boolean. {@link readManifest} supplies
- * `true` before this check if the key is absent.
+ * Check for a version, a plugin list, a `features` object,
+ * and string `installedAt` and `updatedAt`.
  */
 export function hasRequiredManifestFields(data: Record<string, unknown>): boolean {
   const features = data.features as Record<string, unknown> | undefined;
   return !(
-    !data.version ||
+    typeof data.version !== 'string' || data.version.trim() === '' ||
     !Array.isArray(data.plugins) ||
     typeof features !== 'object' ||
     features === null ||
-    typeof features.ambient !== 'boolean' ||
-    typeof features.memory !== 'boolean' ||
+    Array.isArray(features) ||
     typeof data.installedAt !== 'string' ||
     typeof data.updatedAt !== 'string'
   );
+}
+
+interface ManifestReadOptions {
+  readonly onWarning?: (message: string) => void;
+  readonly heal?: boolean;
 }
 
 /**
  * Read and parse the manifest file. Returns null if missing or corrupt.
  *
  * Self-heals the following on-disk inconsistencies:
- * - features.memory absent → true (D-FEATURES-ABSENT-ON); a non-boolean value is rejected
+ * - features.memory passes through as stored for downgrade compatibility
  * - features.kb → features.knowledge rename (both absent → true, D-FEATURES-ABSENT-ON)
  * - the curation switch (features.curation beside its pre-rename copy features.learning,
  *   and the oldest features.decisions) resolves by the machine rule — false in either
@@ -257,34 +264,50 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
  * the parse is never written over with the older snapshot.
  * Pass `heal: false` to normalize in memory without a write.
  */
-export async function readManifest(
-  devflowDir: string,
-  opts?: {
-    readonly onWarning?: (message: string) => void;
-    readonly heal?: boolean;
-    /** Partial init must keep the plugin list when it cannot verify the installed version. */
-    readonly allowUnknownVersion?: boolean;
-  },
-): Promise<ManifestData | null> {
-  const manifestPath = path.join(devflowDir, 'manifest.json');
-  try {
-    const content = await fs.readFile(manifestPath, 'utf-8');
-    const raw: unknown = JSON.parse(content);
-    if (typeof raw !== 'object' || raw === null || !('features' in raw)) return null;
-    const rawFeatures = raw.features;
-    if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return null;
+export async function readManifest(devflowDir: string, opts?: ManifestReadOptions): Promise<ManifestData | null> {
+  const result = await readManifestSnapshot(devflowDir, opts);
+  return result.ok ? result.value : null;
+}
 
-    // Runtime gates read an absent memory key as on. Keep that state on re-init.
-    // Only this reader supplies the absent key. A stored value must still be a boolean.
-    const memoryMissing = !Object.hasOwn(rawFeatures, 'memory');
-    const record: Record<string, unknown> = memoryMissing
-      ? { ...raw, features: { ...rawFeatures, memory: true } }
-      : raw;
-    const data = opts?.allowUnknownVersion && (typeof record.version !== 'string' || record.version === '')
-      ? { ...record, version: 'unknown' }
-      : record;
-    if (!hasRequiredManifestFields(data)) return null;
-    const features = data.features as Record<string, unknown>;
+export type InstallManifestRead =
+  | { readonly ok: true; readonly value: ManifestData | null; readonly recovered: boolean }
+  | { readonly ok: false; readonly error: string };
+
+/** Read without a heal. Recover each choice even if the install metadata is incomplete. */
+export function readInstallManifest(devflowDir: string, onWarning?: (message: string) => void): Promise<InstallManifestRead> {
+  return readManifestSnapshot(devflowDir, { heal: false, onWarning }, true);
+}
+
+async function readManifestSnapshot(
+  devflowDir: string, opts?: ManifestReadOptions, recoverChoices = false,
+): Promise<InstallManifestRead> {
+  const manifestPath = path.join(devflowDir, 'manifest.json');
+  const unreadable = { ok: false, error: manifestPath } as const;
+  const bytes = await readFileBytes(manifestPath);
+  if (bytes === 'absent') {
+    // A dangling link still belongs to the user. Do not replace it with a fresh install.
+    try {
+      await fs.lstat(manifestPath);
+      return unreadable;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { ok: true, value: null, recovered: false }
+        : unreadable;
+    }
+  }
+  if (typeof bytes === 'string') return unreadable;
+  try {
+    const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    const hasBom = recoverChoices && content.startsWith('\uFEFF');
+    const raw: unknown = JSON.parse(hasBom ? content.slice(1) : content);
+    if (typeof raw !== 'object' || raw === null || !('features' in raw)) return unreadable;
+    const rawFeatures = raw.features;
+    if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return unreadable;
+
+    const data: Record<string, unknown> = raw;
+    const recovered = hasBom || !hasRequiredManifestFields(data);
+    if (recovered && !recoverChoices) return unreadable;
+    const features = rawFeatures as Record<string, unknown>;
 
     // Self-heal: rename features.kb → features.knowledge on disk.
     // Coalesce: features.knowledge wins; fall back to features.kb; default ON.
@@ -326,7 +349,6 @@ export async function readManifest(
     // (a disagreeing pair, one key alone and neither key all heal); once healed,
     // the pair holds and a second read writes nothing.
     const needsHeal =
-      memoryMissing ||
       features.kb !== undefined ||
       features.decisions !== undefined ||
       features.curation !== curation ||
@@ -341,15 +363,18 @@ export async function readManifest(
     const SECURITY_MODES = ['none', 'user', 'managed'] as const;
 
     const manifest: ManifestData = {
-      version: data.version as string,
-      plugins: data.plugins as string[],
+      version: typeof data.version === 'string' ? data.version.trim() : '',
+      ...(typeof data.installFormat === 'number' && Number.isSafeInteger(data.installFormat) && data.installFormat >= 0
+        ? { installFormat: data.installFormat }
+        : {}),
+      plugins: Array.isArray(data.plugins) ? data.plugins.filter((entry): entry is string => typeof entry === 'string') : [],
       // D-MANIFEST-SCOPE-PINNED: the on-disk value is not consulted.
       scope: 'user',
       knownPlugins,
       features: {
-        ambient: features.ambient as boolean,
-        memory: features.memory as boolean,
-        hud: typeof features.hud === 'boolean' ? features.hud : false,
+        ambient: features.ambient === true,
+        ...(Object.hasOwn(features, 'memory') ? { memory: features.memory } : {}),
+        hud: typeof features.hud === 'boolean' ? features.hud : recoverChoices,
         knowledge,
         curation,
         rules: typeof features.rules === 'boolean' ? features.rules : true,
@@ -382,8 +407,8 @@ export async function readManifest(
         // key is present, a stored `null` included, and left out when it is absent.
         ...(Object.hasOwn(features, 'gateLevel') ? { gateLevel: features.gateLevel } : {}),
       },
-      installedAt: data.installedAt as string,
-      updatedAt: data.updatedAt as string,
+      installedAt: typeof data.installedAt === 'string' ? data.installedAt : '',
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
       // The install record of the prompt variants, raw (see the field's doc comment). Last, where
       // the writer that records it puts it, so a read and a write never move the key.
       ...(Object.hasOwn(data, 'installedVariants') ? { installedVariants: data.installedVariants } : {}),
@@ -399,7 +424,8 @@ export async function readManifest(
         // bytes parsed above and the lock directory is still this heal's own; any
         // other writer's result stands, and a skipped heal is made by the next read.
         await withManifestLock(devflowDir, { timeoutMs: 0 }, async (lock) => {
-          if ((await fs.readFile(manifestPath, 'utf-8')) === content && (await lock.stillHeld())) {
+          const current = await readFileBytes(manifestPath);
+          if (Buffer.isBuffer(current) && current.equals(bytes) && (await lock.stillHeld())) {
             await writeManifest(devflowDir, manifest);
           }
         });
@@ -408,9 +434,9 @@ export async function readManifest(
       }
     }
 
-    return manifest;
+    return { ok: true, value: manifest, recovered };
   } catch {
-    return null;
+    return unreadable;
   }
 }
 
@@ -427,7 +453,12 @@ export async function writeManifest(devflowDir: string, data: ManifestData): Pro
   // The manifest mirror (#529): the pre-rename key `learning` is written equal to
   // `curation`, right after it, so every typed writer keeps the copy a 3.7.0 CLI reads.
   const pinned = { ...data, scope: 'user' as const, features: withCurationMirror(data.features) };
-  await writeFileAtomicExclusive(manifestPath, JSON.stringify(pinned, null, 2) + '\n');
+  // A reset needs a readable manifest. Restore owner access on the replacement, not the old file.
+  const prior = await fs.stat(manifestPath).catch(() => undefined);
+  const replacementMode = prior !== undefined && (prior.mode & 0o400) === 0
+    ? { exactMode: (prior.mode & 0o777) | 0o600 }
+    : undefined;
+  await writeFileAtomicExclusive(manifestPath, JSON.stringify(pinned, null, 2) + '\n', replacementMode);
 }
 
 /**
@@ -448,7 +479,7 @@ function withCurationMirror(features: ManifestData['features']): Record<string, 
  * Update a single feature field in the manifest. No-op when no manifest exists.
  * Reads, mutates, and writes atomically. The `updatedAt` timestamp is always refreshed.
  *
- * Use this in toggle commands (ambient, hud, memory, decisions, security) instead of
+ * Use this in toggle commands (hud, curation, security) instead of
  * the repeated read → if-exists → mutate → write pattern.
  */
 export async function syncManifestFeature<K extends keyof ManifestData['features']>(
@@ -546,30 +577,6 @@ export async function removeManifestPlugins(
   const isDoomed = doomedEntryTest(names);
   const before = (raw as { plugins: unknown[] }).plugins;
   return { ok: true, removed: before.filter((entry): entry is string => typeof entry === 'string' && isDoomed(entry)) };
-}
-
-/**
- * The plugin names `<devflowDir>/manifest.json` records as installed, or null when there is no usable record.
- * Read only: unlike {@link readManifest} it never heals, never takes the manifest lock and writes nothing, so
- * the file stays byte-identical. That is the property a selective uninstall needs. Its caller works from the
- * record as `removeManifestPlugins` does, and a heal would rewrite a manifest the uninstall did not mean to
- * touch (and write through a link in a legacy local install).
- *
- * A record must hold every required field, including a `memory` boolean.
- * If the record does not pass this check, return null so the caller can tell
- * "nothing recorded" from "nothing installed". Skip entries that are not strings.
- */
-export async function readManifestPlugins(devflowDir: string): Promise<string[] | null> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
-  } catch {
-    return null;
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const record = raw as Record<string, unknown>;
-  if (!hasRequiredManifestFields(record)) return null;
-  return (record.plugins as unknown[]).filter((entry): entry is string => typeof entry === 'string');
 }
 
 /**

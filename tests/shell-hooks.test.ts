@@ -6,14 +6,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as net from 'net';
 import { createRequire } from 'module';
-import { REMINDER_TEMPLATE } from './fixtures/ambient-templates.js';
-import { requireBuiltCli } from './helpers.js';
+import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { QUALIFIED_MODEL_ID_RE } from '../src/core/routing-providers.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
-import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
 import { getCurationMoveMarkerPath } from '../src/core/curation-move-notice.js';
 import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
@@ -33,9 +31,9 @@ import {
   HOOK_RUN_ALLOWANCE_MS,
   HOOKS_DIR,
   NODE_EXEC_STALL_MS,
-  execHook,
   makeFifo,
   releaseFifo,
+  resolveOnPath,
   runHook,
   spawnWithStdin,
 } from './shell-hooks-helpers.js';
@@ -54,28 +52,20 @@ const HOOK_SCRIPTS = [
   'debug-trace',
   'hook-bootstrap',
   'hook-log-init',
-  'session-start-memory',
   'session-start-context',
-  'session-start-orchestrator',
-  'pre-compact-memory',
-  'preamble',
   'git-marker',
   'json-parse',
   'get-mtime',
-  'is-hex-sha',
   'ensure-devflow-init',
   'ensure-root-gitignore',
   'resolve-project-root',
   'queue-append',
-  'memory-permission',
   'curation-lock',
   'curation-move',
   'capture-prompt',
   'capture-turn',
   'capture-question',
-  'memory-worker',
   'ensure-proxy',
-  'background-memory-update',
 ];
 
 describe('shell hook syntax checks', () => {
@@ -312,16 +302,6 @@ describe('json-helper.js operations', () => {
       expect(out).toEqual({ systemMessage: 'only a message' });
     }, 60_000);
 
-    it('the orchestration caller passes one argument, so its envelope is unchanged', () => {
-      const callers: Array<[string, number]> = [['session-start-orchestrator', 1]];
-      for (const [name, expected] of callers) {
-        const source = fs.readFileSync(path.join(HOOKS_DIR, name), 'utf-8');
-        const sites = source.split('\n').filter(line => /^\s*json_session_output\b/.test(line));
-        expect(sites, name).toHaveLength(expected);
-        for (const site of sites) expect(site.trim(), name).toMatch(/^json_session_output "\$[A-Z_]+"$/);
-      }
-    });
-
     it('ensure-proxy keeps both session output methods inside emit_session', () => {
       const source = fs.readFileSync(path.join(HOOKS_DIR, 'ensure-proxy'), 'utf-8');
       const emitter = source.match(/^emit_session\(\) \{\n([\s\S]*?)^\}/m)?.[1] ?? '';
@@ -337,28 +317,11 @@ describe('json-helper.js operations', () => {
       expect(perl).toContain('print JSON::PP->new->encode(\\%out);');
     });
 
-    it('session-start-memory passes exactly the context and the message, both quoted variables, at each of its two output sites (the paused area and the run)', () => {
-      const source = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-memory'), 'utf-8');
-      const sites = source.split('\n').filter(line => /^\s*json_session_output\b/.test(line));
-      expect(sites).toHaveLength(2);
-      for (const site of sites) expect(site.trim()).toBe('json_session_output "$CONTEXT" "$SYSTEM_MESSAGE"');
-    });
-
     it('session-start-context passes the message as the second argument and never inside the context', () => {
       const source = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-context'), 'utf-8');
       expect(source).toContain('json_session_output "$CONTEXT" "$SYSTEM_MESSAGE"');
       expect(source).not.toMatch(/CONTEXT="\$\{CONTEXT\}[^"]*SYSTEM_MESSAGE/);
     });
-  });
-
-  it('prompt-output builds correct envelope', () => {
-    const result = execSync(
-      `node "${JSON_HELPER}" prompt-output "test preamble"`,
-      { stdio: 'pipe' },
-    ).toString().trim();
-    const parsed = JSON.parse(result);
-    expect(parsed.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
-    expect(parsed.hookSpecificOutput.additionalContext).toBe('test preamble');
   });
 
   it('a generic op loads none of the curation modules; a curation op loads the store, the renderer only to render, the move module only to move, the tracked-area op the check alone', () => {
@@ -528,73 +491,7 @@ describe('json-parse wrapper', () => {
     }
   });
 
-  describe('json_array_length_file: the count of an array field, `unknown` for anything else', () => {
-    const hasJq = spawnSync('jq', ['--version'], { encoding: 'utf8' }).status === 0;
-    const backends = [
-      { name: 'jq', prelude: '', enabled: hasJq },
-      { name: 'node fallback', prelude: '_HAS_JQ=false &&', enabled: true },
-    ] as const;
 
-    for (const backend of backends) {
-      describe.skipIf(!backend.enabled)(`${backend.name} backend`, () => {
-        let dir: string;
-        beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'json-array-length-')); });
-        afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
-
-        const count = (file: string, field: string) => {
-          const run = spawnSync('bash', [
-            '-c', `source "$1" && ${backend.prelude} json_array_length_file "$2" "$3"`,
-            '_', path.join(HOOKS_DIR, 'json-parse'), file, field,
-          ], { encoding: 'utf8' });
-          return { status: run.status, stdout: run.stdout, stderr: run.stderr };
-        };
-
-        it('prints the element count of an array, 0 for an empty one, nested fields included', () => {
-          const file = path.join(dir, 'r.json');
-          fs.writeFileSync(file, JSON.stringify({ two: [{ a: 1 }, 'x'], none: [], deep: { list: [1, 2, 3] } }));
-
-          expect(count(file, 'two')).toEqual({ status: 0, stdout: '2\n', stderr: '' });
-          expect(count(file, 'none')).toEqual({ status: 0, stdout: '0\n', stderr: '' });
-          expect(count(file, 'deep.list')).toEqual({ status: 0, stdout: '3\n', stderr: '' });
-        }, 60_000); // cold `node` execs, which a loaded macOS host can stall for seconds each
-
-        it('prints `unknown`, never a number, for an absent field and every other JSON type', () => {
-          const file = path.join(dir, 'r.json');
-          fs.writeFileSync(file, JSON.stringify({ n: 42, s: 'abc', t: true, z: null, o: { a: 1 } }));
-
-          for (const field of ['missing', 'n', 's', 't', 'z', 'o', 's.deeper', 'n.deeper']) {
-            expect(count(file, field), field).toEqual({ status: 0, stdout: 'unknown\n', stderr: '' });
-          }
-        }, 60_000);
-
-        it('prints nothing on stderr for a file it cannot parse or open, and does not succeed', () => {
-          const broken = path.join(dir, 'broken.json');
-          fs.writeFileSync(broken, 'not-json{{{');
-          for (const target of [broken, path.join(dir, 'absent.json')]) {
-            const run = count(target, 'permission_denials');
-            expect({ stdout: run.stdout, stderr: run.stderr }, path.basename(target)).toEqual({ stdout: '', stderr: '' });
-            expect(run.status, path.basename(target)).not.toBe(0);
-          }
-        }, 60_000);
-      });
-    }
-  });
-
-  it('every node fallback whose jq path discards stderr is silent on input it cannot parse, and still fails', () => {
-    // json_field_file, whose fallback reads its file on stdin, is covered by the test above.
-    const rows: ReadonlyArray<readonly [string, readonly string[]]> = [
-      ['json_field', ['k', 'fallback']],
-      ['json_extract_cwd_field', ['prompt']],
-    ];
-    for (const [fn, args] of rows) {
-      const run = spawnSync('bash', [
-        '-c', 'source "$1" && _HAS_JQ=false && fn="$2" && shift 2 && "$fn" "$@"',
-        '_', path.join(HOOKS_DIR, 'json-parse'), fn, ...args,
-      ], { input: 'not-json{{{', encoding: 'utf8' });
-      // Status 1 is the non-vacuity: the fallback really reached its error path.
-      expect({ status: run.status, stdout: run.stdout, stderr: run.stderr }, fn).toEqual({ status: 1, stdout: '', stderr: '' });
-    }
-  });
 });
 
 // =============================================================================
@@ -692,8 +589,8 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
-      // Queue written at the REAL repo root .devflow/memory/ ...
-      const rootQueue = path.join(real, '.devflow', 'memory', '.pending-turns.jsonl');
+      // Queue written at the repository root ...
+      const rootQueue = path.join(real, '.devflow', 'curation', '.pending-turns.jsonl');
       expect(fs.existsSync(rootQueue)).toBe(true);
       const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n').filter(Boolean)[0]);
       expect(entry.role).toBe('assistant');
@@ -757,9 +654,6 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
   /** SessionStart and UserPromptSubmit, every hook installed on either event. */
   const HOOKS = [
     'session-start-context',
-    'session-start-memory',
-    'session-start-orchestrator',
-    'preamble',
     'capture-prompt',
   ] as const;
 
@@ -858,7 +752,6 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
 
     expect(fs.existsSync(path.join(project, '.gitignore'))).toBe(true);
     expect(fs.existsSync(path.join(project, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(true);
-    expect(fs.existsSync(path.join(project, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(true);
   });
 });
 
@@ -899,7 +792,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     return { root, ledger };
   }
 
-  it('TP-17: capture in the worktree appends to the main queue; memory stays in the worktree', () => {
+  it('TP-17: capture in the worktree appends to the main queue', () => {
     fs.mkdirSync(path.join(main, '.devflow', 'curation'), { recursive: true });
 
     const { exitCode } = runHook(path.join(HOOKS_DIR, 'capture-prompt'), { cwd: wt, prompt: 'we chose X over Y' }, homeDir);
@@ -907,8 +800,6 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
 
     expect(rowsOf(queueOf(main))).toHaveLength(1);
     expect(rowsOf(queueOf(wt)), 'the worktree must not start a ledger queue of its own').toHaveLength(0);
-    expect(rowsOf(path.join(wt, '.devflow', 'memory', '.pending-turns.jsonl'))).toHaveLength(1);
-    expect(fs.existsSync(path.join(main, '.devflow', 'memory')), 'memory is per checkout').toBe(false);
     // ensure-devflow-init scaffolds per-checkout data only: a curation/ in the
     // worktree would be an empty directory nothing ever writes to.
     expect(fs.existsSync(path.join(wt, '.devflow', 'curation')), 'no dead ledger dir in the worktree').toBe(false);
@@ -978,11 +869,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
   const curationOf = (root: string) => path.join(root, '.devflow', 'curation');
   const indexOf = (root: string) => path.join(curationOf(root), 'index.md');
 
-  /**
-   * The pass rule the section ends with (D-DECISIONS-CHARTER-HANDOFF). It lived in the
-   * orchestrator charter until the section took it over, so it is written out here
-   * rather than read back from the hook: the pin is on what the model is TOLD.
-   */
+  // Pin the text the model receives, independent of the hook source.
   const PASS_RULE =
     'Decisions (direct delegations only — workflow skills load their own): ' +
     'when the settings line does not say CURATION=off, read this index once, then pass each agent that takes DECISIONS_CONTEXT the index lines that touch its work, ' +
@@ -1059,16 +946,11 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     expect(decisionsSection(admitted)).toContain(`Index: ${fs.realpathSync(indexOf(admitted))}`);
   });
 
-  it('the pass rule lives in this section and not in the orchestrator charter (D-DECISIONS-CHARTER-HANDOFF)', () => {
-    const charter = fs.readFileSync(path.join(HOOKS_DIR, 'assets', 'orchestrator-charter.md'), 'utf-8');
+  it('the decisions section provides the pass rule', () => {
     const hook = fs.readFileSync(SESSION_CONTEXT, 'utf-8');
     expect(hook).toContain('--- PROJECT DECISIONS (TL;DR) ---');
     expect(hook).toContain('DECISIONS_INDEX_LINE="Index: $_SC_INDEX"');
     expect(hook).toContain(PASS_RULE);
-    // The charter is paid for in every ambient session, curation or not; the section is
-    // gated on the machine switch narrowed by the repository.
-    expect(charter).not.toContain('DECISIONS_CONTEXT');
-    expect(charter).not.toContain('PROJECT DECISIONS');
   });
 
   it('the rule is appended in the same branch as the Index line, so a section without an index never carries it', () => {
@@ -1163,79 +1045,6 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
   });
 });
 
-describe('D-DETACHED-HEAD: memory on a detached HEAD (TP-53, TP-54)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
-  const PRE_COMPACT = path.join(HOOKS_DIR, 'pre-compact-memory');
-  const SESSION_MEMORY = path.join(HOOKS_DIR, 'session-start-memory');
-
-  let base: string;
-  let homeDir: string;
-  let repo: string;
-  let sha: string;
-
-  beforeEach(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-detached-'));
-    homeDir = path.join(base, 'home');
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    repo = path.join(base, 'repo');
-    initCommittedRepo(repo);
-    sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
-  });
-
-  afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  const memoryFile = () => path.join(repo, '.devflow', 'memory', 'WORKING-MEMORY.md');
-
-  function sessionContext(): string {
-    const { stdout } = runHook(SESSION_MEMORY, { cwd: repo }, homeDir);
-    return JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
-  }
-
-  it('TP-53: a first compaction on a detached HEAD bootstraps memory stamped `(detached)`, keyed on the commit', () => {
-    execFileSync('git', ['checkout', '-q', '--detach'], { cwd: repo });
-
-    runHook(PRE_COMPACT, { cwd: repo }, homeDir);
-
-    const lines = fs.readFileSync(memoryFile(), 'utf-8').split('\n');
-    expect(lines[0]).toBe(`<!-- memory-head: ${sha} branch: (detached) -->`);
-    const backup = JSON.parse(fs.readFileSync(path.join(repo, '.devflow', 'memory', 'backup.json'), 'utf-8'));
-    expect(backup.git.branch, 'the backup names the state instead of leaving it blank').toBe('(detached)');
-  });
-
-  it('TP-53: an unborn branch still bootstraps nothing — there is no commit to key on', () => {
-    const unborn = path.join(base, 'unborn');
-    fs.mkdirSync(unborn);
-    execFileSync('git', ['init', '-q'], { cwd: unborn });
-
-    runHook(PRE_COMPACT, { cwd: unborn }, homeDir);
-
-    expect(fs.existsSync(path.join(unborn, '.devflow', 'memory', 'WORKING-MEMORY.md'))).toBe(false);
-  });
-
-  it('TP-54: SessionStart on a detached HEAD labels the header `detached @ <short-sha>`', () => {
-    fs.mkdirSync(path.dirname(memoryFile()), { recursive: true });
-    fs.writeFileSync(memoryFile(), `<!-- memory-head: ${sha} branch: main -->\n## Now\n- x\n`);
-    execFileSync('git', ['checkout', '-q', '--detach'], { cwd: repo });
-
-    const ctx = sessionContext();
-
-    expect(ctx).toContain(`synced @ ${sha} detached @ ${sha.slice(0, 7)},`);
-    expect(ctx).not.toContain('on unknown');
-  });
-
-  it('TP-54: on a branch the header keeps `on <branch>`, and a detached stamp is named as a state', () => {
-    const branch = execFileSync('git', ['branch', '--show-current'], { cwd: repo, encoding: 'utf-8' }).trim();
-    fs.mkdirSync(path.dirname(memoryFile()), { recursive: true });
-    fs.writeFileSync(memoryFile(), `<!-- memory-head: ${sha} branch: (detached) -->\n## Now\n- x\n`);
-
-    const ctx = sessionContext();
-
-    expect(ctx).toContain(`synced @ ${sha} on ${branch},`);
-    expect(ctx).toContain(`Memory was written on a detached HEAD; you are now on ${branch}.`);
-  });
-});
-
 describe('hook-log-init: first invocation for a fresh log dir', () => {
   const HOOK_LOG_INIT = path.join(HOOKS_DIR, 'hook-log-init');
 
@@ -1271,501 +1080,6 @@ describe('hook-log-init: first invocation for a fresh log dir', () => {
     }
   });
 });
-
-/**
- * The routing roster is derived from the devflow-ambient plugin's agents, never listed, so an
- * ambient agent the charter forgets fails here. `curate` is spawned by a session-start hook and is
- * never a routing target. An agent is spelled as the charter writes it: its slug, capitalised.
- */
-function ambientRosterNames(): string[] {
-  const ambient = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-ambient');
-  expect(ambient, 'the devflow-ambient plugin is registered').toBeDefined();
-  return (ambient?.agents ?? [])
-    .filter(slug => slug !== 'curate')
-    .map(slug => slug.charAt(0).toUpperCase() + slug.slice(1));
-}
-
-/** Whole-word match, so `Codebase` does not name Code and `GitHub` does not name Git. */
-function namesAgent(text: string, agent: string): boolean {
-  return new RegExp(`\\b${agent}\\b`).test(text);
-}
-
-/**
- * Every agent slug any plugin registers, spelled as the charter writes it. The preamble reminder
- * must name none of them, so this covers Fix and Debug as well as the devflow-ambient roster.
- */
-function allRosterAgentNames(): string[] {
-  const slugs = new Set(DEVFLOW_PLUGINS.flatMap(plugin => plugin.agents));
-  return [...slugs].map(slug => slug.charAt(0).toUpperCase() + slug.slice(1));
-}
-
-/** The skills and agents a preamble reminder names: any `devflow:` token or whole-word roster agent. */
-function reminderNamings(text: string): string[] {
-  const agents = allRosterAgentNames().filter(agent => namesAgent(text, agent));
-  return /devflow:/.test(text) ? ['devflow:', ...agents] : agents;
-}
-
-// =============================================================================
-// preamble — orchestrator charter mode (Suites 1-4)
-// =============================================================================
-
-describe('preamble — orchestrator charter mode', () => {
-  const PREAMBLE_HOOK = path.join(HOOKS_DIR, 'preamble');
-  const PREAMBLE_SRC = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'preamble');
-
-  let tmpDir: string;   // has a .git dir → git gate passes
-  let noGitDir: string; // plain dir, no .git → git gate rejects
-
-  // REMINDER_TEMPLATE is imported from tests/fixtures/ambient-templates.ts.
-
-  beforeAll(() => {
-    // Guard: verify that os.tmpdir() is not inside a git repository.
-    // If it were, noGitDir (created in beforeEach) would have a .git ancestor and
-    // the git gate would pass — making F6a/F6b assert empty output against a prompt
-    // that actually goes through the full dispatch (producing reminder output instead).
-    const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-gitguard-'));
-    try {
-      const result = execSync(
-        `bash -c 'source "${path.join(HOOKS_DIR, 'git-marker')}"; df_has_git_marker "$PROBE" && printf YES || printf NO'`,
-        { stdio: 'pipe', env: { ...process.env, PROBE: probe } },
-      ).toString().trim();
-      if (result === 'YES') {
-        throw new Error(
-          `os.tmpdir() (${os.tmpdir()}) has a .git ancestor — non-git preamble tests cannot run safely on this machine.`,
-        );
-      }
-    } finally {
-      fs.rmSync(probe, { recursive: true, force: true });
-    }
-  });
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-preamble-test-'));
-    fs.mkdirSync(path.join(tmpDir, '.git'));  // git gate must pass
-    noGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-preamble-nogit-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(noGitDir, { recursive: true, force: true });
-  });
-
-  /** Run the preamble hook in a git repo and return stdout. */
-  function runPreamble(prompt: string, cwd?: string): string {
-    const dir = cwd ?? tmpDir;
-    const input = JSON.stringify({ cwd: dir, prompt });
-    return execSync(`bash "${PREAMBLE_HOOK}"`, {
-      input,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).toString();
-  }
-
-  /** Run the preamble hook in a non-git dir. */
-  function runPreambleNoGit(prompt: string): string {
-    const input = JSON.stringify({ cwd: noGitDir, prompt });
-    return execSync(`bash "${PREAMBLE_HOOK}"`, {
-      input,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).toString();
-  }
-
-  // -------------------------------------------------------------------------
-  // Suite 1 — Functionality
-  // -------------------------------------------------------------------------
-
-  describe('Suite 1 — Functionality', () => {
-    // --- Slash / empty skip ---
-
-    it('F4a: slash command → empty stdout', () => {
-      expect(runPreamble('/implement foo')).toBe('');
-    });
-
-    it('F4b: slash command with leading spaces → empty stdout', () => {
-      expect(runPreamble('  /help now')).toBe('');
-    });
-
-    it('F4c: bare slash → empty stdout', () => {
-      expect(runPreamble('/')).toBe('');
-    });
-
-    it('F4d: path-like prompt → empty stdout (slash prefix)', () => {
-      expect(runPreamble('/Users/dean/x.ts')).toBe('');
-    });
-
-    it('F4e: empty prompt → empty stdout', () => {
-      expect(runPreamble('')).toBe('');
-    });
-
-    it('F4f: whitespace-only prompt → empty stdout', () => {
-      expect(runPreamble('   \n\n  ')).toBe('');
-    });
-
-    // --- Orchestrator reminder (normal prompts) ---
-
-    it('F2a: normal prompt → reminder template exact', () => {
-      const out = runPreamble('fix the auth bug');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('F2c: reminder names no devflow skill and no roster agent, in the template and in the hook output', () => {
-      const out = runPreamble('fix the auth bug');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      const emitted = parsed.hookSpecificOutput.additionalContext;
-      expect(emitted).toContain('Orchestrator reminder:');
-      expect(REMINDER_TEMPLATE).toContain('Orchestrator reminder:');
-      expect(allRosterAgentNames().length, 'no roster derived').toBeGreaterThan(0);
-      expect(reminderNamings(REMINDER_TEMPLATE), 'template names a skill or agent').toEqual([]);
-      expect(reminderNamings(emitted), 'hook output names a skill or agent').toEqual([]);
-    });
-
-    it('F2d: known-bad probe: a reminder that names devflow:debug and the Debug agent is flagged', () => {
-      const bad = REMINDER_TEMPLATE +
-        ' Send debug work to the devflow:debug skill, never to the Debug agent.';
-      expect(reminderNamings(bad)).toEqual(['devflow:', 'Debug']);
-      expect(reminderNamings('Orchestrator reminder: coordinate. Fix the Codebase on GitHub.')).toEqual(['Fix']);
-    });
-
-    it('F2b: reminder names no model (no haiku/sonnet/opus)', () => {
-      const out = runPreamble('fix the auth bug');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).not.toMatch(/haiku|sonnet|opus/i);
-    });
-
-    it('F5a: old keyword prompt (implement the cache) → reminder, not directive [AC-F5]', () => {
-      const out = runPreamble('implement the cache');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('F5b: old keyword prompt (plan a caching layer) → reminder, not directive [AC-F5]', () => {
-      const out = runPreamble('plan a caching layer');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('F5c: 3-marker plan body (## Goal/Steps/Files) → reminder, not directive [AC-F5]', () => {
-      const out = runPreamble('## Goal\nBuild a cache\n## Steps\n1. Add\n## Files\ncache.ts');
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    // --- Git gate ---
-
-    it('F6a: non-git CWD → empty stdout for normal prompt [AC-F6]', () => {
-      expect(runPreambleNoGit('fix the auth bug')).toBe('');
-    });
-
-    it('F6b: non-git CWD → empty stdout for a multi-line prompt [AC-F6]', () => {
-      expect(runPreambleNoGit('plan a caching layer\n\n1. Add Redis\n2. Write tests')).toBe('');
-    });
-
-    it('F6c: .git as a plain FILE (worktree style) → fires correctly', () => {
-      const worktreeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-wt-'));
-      try {
-        fs.writeFileSync(path.join(worktreeDir, '.git'), 'gitdir: /some/path/.git');
-        const out = runPreamble('fix the auth bug', worktreeDir);
-        expect(out.length).toBeGreaterThan(0);
-        const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-        expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-      } finally {
-        fs.rmSync(worktreeDir, { recursive: true, force: true });
-      }
-    });
-
-    it('F6d: .git in ancestor dir (subdir of git repo) → fires correctly', () => {
-      const subDir = path.join(tmpDir, 'src', 'auth');
-      fs.mkdirSync(subDir, { recursive: true });
-      // tmpDir already has .git — subDir is a child of the repo
-      const out = runPreamble('fix the auth bug', subDir);
-      expect(out.length).toBeGreaterThan(0);
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    // --- 256-window bound ---
-
-    it('F12a: 300 leading spaces → HEAD collapses to empty after strip → silent exit [AC-F12]', () => {
-      // HEAD = PROMPT[0:256] = 256 spaces.  After whitespace-strip, HEAD = "".
-      // The empty-HEAD branch fires: exit 0, no output (same as F4f whitespace-only rule).
-      const prompt = ' '.repeat(300) + 'fix the auth bug';
-      const out = runPreamble(prompt);
-      expect(out).toBe('');
-    });
-
-    it('F12b: non-space prefix pushed past byte 256 → orchestrator reminder [AC-F12]', () => {
-      // HEAD = PROMPT[0:256] = 'a' × 256.  After strip, HEAD = 'a' × 256.
-      // Not empty and not a slash → orchestrator reminder branch fires.
-      const prompt = 'a'.repeat(260) + 'fix the auth bug';
-      const out = runPreamble(prompt);
-      expect(out.length).toBeGreaterThan(0);
-      const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-    });
-
-    // --- Background-session re-entrancy guard ---
-
-    it('F13: DEVFLOW_BG_UPDATER=1 → empty stdout (no injection into nested bg sessions) [AC-F9]', () => {
-      // The background memory worker (claude -p) runs in the project git root and fires
-      // UserPromptSubmit; the guard must suppress the orchestrator reminder there.
-      // The guard exits before reading stdin: execHook, not execSync (D-STDIN-EPIPE).
-      const input = JSON.stringify({ cwd: tmpDir, prompt: 'refresh working memory from these turns' });
-      const out = execHook(PREAMBLE_HOOK, input, { env: { ...process.env, DEVFLOW_BG_UPDATER: '1' } });
-      expect(out).toBe('');
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // Suite 2 — API contract (C1–C6)
-  // -------------------------------------------------------------------------
-
-  describe('Suite 2 — API contract', () => {
-    it('C1/C6: reminder output has exactly one top-level key hookSpecificOutput with correct schema', () => {
-      const out = runPreamble('fix the auth bug');
-      const parsed = JSON.parse(out) as Record<string, unknown>;
-      expect(Object.keys(parsed)).toEqual(['hookSpecificOutput']);
-      const hso = parsed.hookSpecificOutput as Record<string, unknown>;
-      expect(hso.hookEventName).toBe('UserPromptSubmit');
-      expect(typeof hso.additionalContext).toBe('string');
-      expect((hso.additionalContext as string).length).toBeGreaterThan(0);
-      expect(Object.keys(hso).sort()).toEqual(['additionalContext', 'hookEventName'].sort());
-    });
-
-    it('C2: empty stdout on slash → zero bytes', () => {
-      expect(runPreamble('/implement foo').length).toBe(0);
-    });
-
-    it('C2: empty stdout on empty prompt → zero bytes', () => {
-      expect(runPreamble('').length).toBe(0);
-    });
-
-    it('C3b: exit code 0 on reminder (normal prompt)', () => {
-      expect(() => runPreamble('fix the auth bug')).not.toThrow();
-    });
-
-    it('C3c: exit code 0 on empty prompt', () => {
-      expect(() => runPreamble('')).not.toThrow();
-    });
-
-    it('C3d: exit code 0 when cwd does not exist', () => {
-      const input = JSON.stringify({ cwd: '/nonexistent/path/devflow-test', prompt: 'implement it' });
-      expect(() => {
-        execSync(`bash "${PREAMBLE_HOOK}"`, { input, stdio: ['pipe', 'pipe', 'pipe'] });
-      }).not.toThrow();
-    });
-
-    it('C4: no file I/O on reminder — tmpDir unchanged', () => {
-      const before = fs.readdirSync(tmpDir).sort();
-      runPreamble('fix the auth bug');
-      expect(fs.readdirSync(tmpDir).sort()).toEqual(before);
-    });
-
-    it('C5: preamble source contains no bash-4-only ${var,,} or ${var^^} in non-comment code', () => {
-      const src = fs.readFileSync(PREAMBLE_SRC, 'utf-8');
-      const codeLines = src
-        .split('\n')
-        .filter((line) => !line.trimStart().startsWith('#'))
-        .join('\n');
-      expect(codeLines).not.toMatch(/\$\{[^}]+,,\}/);
-      expect(codeLines).not.toMatch(/\$\{[^}]+\^\^\}/);
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // Suite 3 — Security / fuzz (C3 zero-interpolation)
-  // -------------------------------------------------------------------------
-
-  describe('Suite 3 — Security / fuzz', () => {
-    const hostilePayloads: Array<{ label: string; tail: string }> = [
-      { label: 'backticks',      tail: '`rm -rf /tmp/devflow-test`' },
-      { label: 'dollar-parens',  tail: '$(echo injected)' },
-      { label: 'IFS expansion',  tail: '${IFS}injected' },
-      { label: 'embedded quote', tail: 'foo " bar \' baz' },
-      { label: 'backslashes',    tail: 'foo\\nbar\\\\baz' },
-      { label: 'newlines',       tail: 'line1\nline2\nline3' },
-      { label: 'unicode',        tail: '漢字 привет مرحبا 🚀' },
-      { label: 'large body',     tail: 'x'.repeat(200_000) },
-    ];
-
-    for (const { label, tail } of hostilePayloads) {
-      it(`C3: hostile standalone prompt (${label}) — fixed reminder template, no injection`, () => {
-        const prompt = `${tail}`;
-        const inputFile = path.join(tmpDir, `input-stand-${label.replace(/\W/g, '_')}.json`);
-        fs.writeFileSync(inputFile, JSON.stringify({ cwd: tmpDir, prompt }));
-        // Run only if prompt doesn't start with / (which would be silenced)
-        const head = tail.trimStart().slice(0, 256);
-        if (head.startsWith('/')) return; // slash-prefix → empty, not reminder
-        const out = execSync(`bash "${PREAMBLE_HOOK}" < "${inputFile}"`, {
-          stdio: ['pipe', 'pipe', 'pipe'],
-        }).toString();
-        if (out.length === 0) return; // empty (e.g., whitespace-only) → no assertion needed
-        const parsed = JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } };
-        expect(parsed.hookSpecificOutput.additionalContext).toBe(REMINDER_TEMPLATE);
-      });
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // Suite 4 — Performance (P1–P3)
-  // -------------------------------------------------------------------------
-
-  describe('Suite 4 — Performance', () => {
-    it('P1: no subprocess calls in git-gate + dispatch blocks (awk/sed/tr/$() absent)', () => {
-      const src = fs.readFileSync(PREAMBLE_SRC, 'utf-8');
-      // Locate the git-gate block through to end of dispatch
-      const blockStart = src.indexOf('# --- Git-repo gate');
-      const blockEnd = src.indexOf('dbg "=== HOOK COMPLETE ===');
-      expect(blockStart).toBeGreaterThan(-1);
-      expect(blockEnd).toBeGreaterThan(blockStart);
-      const block = src.slice(blockStart, blockEnd);
-
-      const codeLines = block
-        .split('\n')
-        .filter((line) => !line.trimStart().startsWith('#'))
-        .join('\n');
-
-      expect(codeLines).not.toMatch(/\bawk\b/);
-      expect(codeLines).not.toMatch(/\bsed\b/);
-      expect(codeLines).not.toMatch(/\btr\b/);
-      expect(codeLines).not.toMatch(/\$\(\s*[a-zA-Z]/);
-    });
-
-    it('P1b: git-marker source is pure bash — no subprocess calls (no git command, awk, sed, tr, $())', () => {
-      // git-marker is sourced on every UserPromptSubmit call; it must never spawn a
-      // subprocess.  A reintroduced `git rev-parse` or similar would pass the preamble
-      // P1 scan but this test would catch it in git-marker itself.
-      // Note: `.git` appears as a path string literal ("$_dir/.git") which is fine —
-      // we check for `git` as a command invocation (git followed by whitespace+word),
-      // not as a path component.
-      const src = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'git-marker'), 'utf-8');
-      const codeLines = src
-        .split('\n')
-        .filter((line) => !line.trimStart().startsWith('#'))
-        .join('\n');
-
-      // `git rev-parse`, `git status`, etc. — git used as a command (not `.git` path literal)
-      expect(codeLines).not.toMatch(/\bgit\s+\w/);
-      expect(codeLines).not.toMatch(/\bawk\b/);
-      expect(codeLines).not.toMatch(/\bsed\b/);
-      expect(codeLines).not.toMatch(/\btr\b/);
-      expect(codeLines).not.toMatch(/\$\(\s*[a-zA-Z]/);
-    });
-
-    it('P2/P3: wall-time on large prompt is bounded — delta < 500ms and ratio < 5×', () => {
-      // O(1) dispatch (capped at 256 bytes); wall-time difference is dominated by JSON parsing.
-      // Thresholds are intentionally generous — correctness test, not a benchmark.
-      const K = 5;
-
-      function median(times: number[]): number {
-        const sorted = [...times].sort((a, b) => a - b);
-        return sorted[Math.floor(sorted.length / 2)];
-      }
-
-      function measureMs(prompt: string): number[] {
-        return Array.from({ length: K }, () => {
-          const start = Date.now();
-          runPreamble(prompt);
-          return Date.now() - start;
-        });
-      }
-
-      const smallPrompt = 'fix the auth module';
-      const largePrompt = `fix ${'x'.repeat(200_000)}`;
-
-      const smallMs = median(measureMs(smallPrompt));
-      const largeMs = median(measureMs(largePrompt));
-
-      const delta = largeMs - smallMs;
-      const ratio = smallMs > 0 ? largeMs / smallMs : largeMs;
-
-      expect(delta).toBeLessThan(500);
-      expect(ratio).toBeLessThan(5);
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // Suite 5 — A plan-handoff prompt is an ordinary prompt
-  // -------------------------------------------------------------------------
-  //
-  // A prompt that begins `Implement the following plan:` once made the preamble
-  // direct the model to invoke devflow:implement while the file
-  // hooks/assets/implement-installed existed. The preamble reads no such file
-  // now: the prompt gets the orchestrator reminder, as any other prompt does.
-  // These tests run the preamble from a private copy of the hooks directory so a
-  // case can leave that file next to the hook (an install from before the
-  // removal that the legacy sweep has not reached yet); HOME points into a temp
-  // dir so no run can reach the real one.
-
-  describe('Suite 5 — A plan-handoff prompt is an ordinary prompt', () => {
-    const HOOKS_FILES = ['preamble', 'hook-bootstrap', 'debug-trace', 'log-paths', 'json-parse', 'json-helper.cjs', 'git-marker'];
-    const LEFTOVER_MARKER = 'implement-installed';
-    const NATIVE_PLAN_PROMPT =
-      'Implement the following plan:\n\n# Add caching\n\n1. Add Redis\n2. Write tests\n\n' +
-      '...before exiting plan mode (if you are in plan mode), read the full transcript at: /tmp/session.jsonl';
-    const SAME_SESSION_PLAN_PROMPT = 'Implement the following plan: add caching to the system';
-
-    let hooksCopy: string;
-    let fakeHome: string;
-
-    beforeEach(() => {
-      hooksCopy = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-preamble-hooks-'));
-      fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-preamble-home-'));
-      for (const name of HOOKS_FILES) {
-        fs.copyFileSync(path.join(HOOKS_DIR, name), path.join(hooksCopy, name));
-      }
-      fs.mkdirSync(path.join(hooksCopy, 'assets'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(hooksCopy, { recursive: true, force: true });
-      fs.rmSync(fakeHome, { recursive: true, force: true });
-    });
-
-    function writeLeftoverMarker(): void {
-      fs.writeFileSync(path.join(hooksCopy, 'assets', LEFTOVER_MARKER), 'marker\n');
-    }
-
-    function emitted(prompt: string): string {
-      const out = execSync(`bash "${path.join(hooksCopy, 'preamble')}"`, {
-        input: JSON.stringify({ cwd: tmpDir, prompt }),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, HOME: fakeHome },
-      }).toString();
-      if (out.length === 0) return '';
-      return (JSON.parse(out) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
-    }
-
-    it('G1: the native handoff prompt gets exactly the orchestrator reminder', () => {
-      expect(emitted(NATIVE_PLAN_PROMPT)).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('G2: the same-session handoff prompt gets exactly the orchestrator reminder', () => {
-      expect(emitted(SAME_SESSION_PLAN_PROMPT)).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('G3: a leftover implement-installed file does not change the reminder for a handoff prompt', () => {
-      writeLeftoverMarker();
-      expect(emitted(NATIVE_PLAN_PROMPT)).toBe(REMINDER_TEMPLATE);
-      expect(emitted(SAME_SESSION_PLAN_PROMPT)).toBe(REMINDER_TEMPLATE);
-    });
-
-    it('G4: a leftover implement-installed file does not change a normal prompt or the slash and empty skips', () => {
-      writeLeftoverMarker();
-      expect(emitted('fix the auth bug')).toBe(REMINDER_TEMPLATE);
-      expect(emitted('/implement foo')).toBe('');
-      expect(emitted('')).toBe('');
-    });
-  });
-});
-
-// =============================================================================
-// git-marker helper: df_has_git_marker behavioral tests
-// =============================================================================
-//
-// git-marker is sourced on every UserPromptSubmit call via preamble.  Tests here
-// exercise df_has_git_marker directly so a regression in the helper is caught
-// without relying on end-to-end preamble invocations.
-// =============================================================================
 
 describe('git-marker helper: df_has_git_marker', () => {
   const GIT_MARKER_SRC = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'git-marker');
@@ -1803,11 +1117,18 @@ describe('git-marker helper: df_has_git_marker', () => {
     expect(hasGitMarker(repoDir)).toBe(true);
   });
 
-  it('returns true for a nested subdirectory inside a git repo', () => {
+  it('finds a git marker above a nested directory without any program on PATH', () => {
     const subDir = path.join(repoDir, 'src', 'auth');
+    const emptyPath = path.join(repoDir, 'empty-bin');
     fs.mkdirSync(subDir, { recursive: true });
-    expect(hasGitMarker(subDir)).toBe(true);
-  });
+    fs.mkdirSync(emptyPath);
+
+    const { status, stdout, stderr } = spawnSync('/bin/bash', [
+      '-c', 'source "$1" && df_has_git_marker "$2"', '_', GIT_MARKER_SRC, subDir,
+    ], { encoding: 'utf8', env: sandboxEnv(os.homedir(), { PATH: emptyPath }), timeout: NODE_RUN_MS, killSignal: 'SIGKILL' });
+
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
+  }, NODE_RUN_MS);
 
   it('returns true when .git is a plain file (worktree / submodule style)', () => {
     const worktreeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-gm-wt-'));
@@ -2034,170 +1355,6 @@ describe('git-marker helper: df_file_below (D-HOOKS-NO-SYMLINK)', () => {
   });
 });
 
-// =============================================================================
-// session-start-orchestrator: orchestrator charter injection
-// =============================================================================
-
-describe('session-start-orchestrator', () => {
-  const ORCHESTRATOR_HOOK = path.join(HOOKS_DIR, 'session-start-orchestrator');
-  const CHARTER_FILE = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md');
-
-  let tmpDir: string;   // has a .git dir
-  let homeDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-test-'));
-    fs.mkdirSync(path.join(tmpDir, '.git'));
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-home-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(homeDir, { recursive: true, force: true });
-  });
-
-  /** Copy the hook + all sourced dependencies to destDir so tests can manipulate the charter. */
-  function copyHookDepsToDir(destDir: string): void {
-    const deps = ['hook-bootstrap', 'debug-trace', 'json-parse', 'json-helper.cjs', 'git-marker', 'session-start-orchestrator'];
-    for (const f of deps) {
-      const src = path.join(HOOKS_DIR, f);
-      const dest = path.join(destDir, f);
-      fs.cpSync(src, dest);
-      try { fs.chmodSync(dest, fs.statSync(src).mode); } catch { /* ignore */ }
-    }
-  }
-
-  it('AC-C1: SessionStart envelope — correct schema', () => {
-    const { stdout } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir);
-    expect(stdout.length).toBeGreaterThan(0);
-    const parsed = JSON.parse(stdout) as Record<string, unknown>;
-    expect(Object.keys(parsed)).toEqual(['hookSpecificOutput']);
-    const hso = parsed.hookSpecificOutput as Record<string, unknown>;
-    expect(hso.hookEventName).toBe('SessionStart');
-    expect(typeof hso.additionalContext).toBe('string');
-    expect(Object.keys(hso).sort()).toEqual(['additionalContext', 'hookEventName'].sort());
-  });
-
-  it('AC-F1: additionalContext contains ORCHESTRATOR CHARTER', () => {
-    const { stdout } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir);
-    const parsed = JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } };
-    expect(parsed.hookSpecificOutput.additionalContext).toContain('ORCHESTRATOR CHARTER');
-  });
-
-  it('AC-F1: additionalContext routes by roster agent and pins no model (no haiku/sonnet/opus)', () => {
-    const { stdout } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir);
-    const parsed = JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } };
-    const ctx = parsed.hookSpecificOutput.additionalContext;
-    // Each agent's model/effort is user-configured; naming a model would steer the
-    // orchestrator into overriding it on the Agent call.
-    expect(ctx).not.toMatch(/haiku|sonnet|opus/i);
-    const roster = ambientRosterNames();
-    expect(roster.length, 'no roster derived').toBeGreaterThan(0);
-    const missing = roster.filter(agent => !namesAgent(ctx, agent));
-    expect(missing, `the charter names no routing for: ${missing.join(', ')}`).toEqual([]);
-  });
-
-  it('AC-F1: known-bad probe: the roster match is whole-word, so Codebase is not Code and GitHub is not Git', () => {
-    expect(namesAgent('Codebase orientation: Skim. GitHub work.', 'Code')).toBe(false);
-    expect(namesAgent('Codebase orientation: Skim. GitHub work.', 'Git')).toBe(false);
-    expect(namesAgent('Codebase orientation: Skim. GitHub work.', 'Skim')).toBe(true);
-    expect(namesAgent('Git (git/GitHub)', 'Git')).toBe(true);
-  });
-
-  it('AC-F1: additionalContext carries no HTML comment (maintainer notes never reach users)', () => {
-    const { stdout } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir);
-    const parsed = JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } };
-    expect(parsed.hookSpecificOutput.additionalContext).not.toContain('<!--');
-  });
-
-  it('AC-F9: DEVFLOW_BG_UPDATER=1 → empty stdout (no injection into nested bg sessions)', () => {
-    const { stdout, exitCode } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir, { DEVFLOW_BG_UPDATER: '1' });
-    expect(stdout).toBe('');
-    expect(exitCode).toBe(0);
-  });
-
-  it('AC-F6: non-git CWD → empty stdout', () => {
-    const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-nogit-'));
-    try {
-      const { stdout, exitCode } = runHook(ORCHESTRATOR_HOOK, { cwd: nonGitDir }, homeDir);
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(0);
-    } finally {
-      fs.rmSync(nonGitDir, { recursive: true, force: true });
-    }
-  });
-
-  it('AC-C4: bad CWD → empty stdout', () => {
-    const { stdout, exitCode } = runHook(ORCHESTRATOR_HOOK, { cwd: '/nonexistent/path/devflow-orch' }, homeDir);
-    expect(stdout).toBe('');
-    expect(exitCode).toBe(0);
-  });
-
-  it('AC-F10: charter missing → empty stdout, exit 0 (fail-open)', () => {
-    const hooksTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-nocharter-'));
-    try {
-      copyHookDepsToDir(hooksTemp);
-      // orchestrator-charter.md intentionally NOT copied
-      const { stdout, exitCode } = runHook(path.join(hooksTemp, 'session-start-orchestrator'), { cwd: tmpDir }, homeDir);
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(0);
-    } finally {
-      fs.rmSync(hooksTemp, { recursive: true, force: true });
-    }
-  });
-
-  it('AC-F10: oversize charter (>4096 chars, i.e. 4097) → empty stdout, exit 0 (fail-open)', () => {
-    // The guard is `[ "${#CHARTER}" -gt 4096 ]` so 4097+ bytes are rejected.
-    const hooksTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-bigcharter-'));
-    try {
-      copyHookDepsToDir(hooksTemp);
-      fs.mkdirSync(path.join(hooksTemp, 'assets'));
-      fs.writeFileSync(path.join(hooksTemp, 'assets', 'orchestrator-charter.md'), 'x'.repeat(4097));
-      const { stdout, exitCode } = runHook(path.join(hooksTemp, 'session-start-orchestrator'), { cwd: tmpDir }, homeDir);
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(0);
-    } finally {
-      fs.rmSync(hooksTemp, { recursive: true, force: true });
-    }
-  });
-
-  it('AC-F10: charter at exact 4096-byte boundary → accepted, non-empty stdout', () => {
-    // The guard is `[ "${#CHARTER}" -gt 4096 ]` (-gt, not -ge).
-    // Exactly 4096 bytes passes the guard and is injected as additionalContext.
-    const hooksTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-orch-exactcharter-'));
-    try {
-      copyHookDepsToDir(hooksTemp);
-      fs.mkdirSync(path.join(hooksTemp, 'assets'));
-      fs.writeFileSync(path.join(hooksTemp, 'assets', 'orchestrator-charter.md'), 'x'.repeat(4096));
-      const { stdout, exitCode } = runHook(path.join(hooksTemp, 'session-start-orchestrator'), { cwd: tmpDir }, homeDir);
-      expect(exitCode).toBe(0);
-      expect(stdout.length).toBeGreaterThan(0);
-      const parsed = JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } };
-      expect(parsed.hookSpecificOutput.additionalContext).toBe('x'.repeat(4096));
-    } finally {
-      fs.rmSync(hooksTemp, { recursive: true, force: true });
-    }
-  });
-
-  it('AC-F10: LC_ALL=C — the real source charter is injected whole', () => {
-    // Under the C locale bash counts bytes, not characters, so a charter with a multibyte character
-    // could cross the cap in the field while it passes here. The source is read as shipped.
-    const source = fs.readFileSync(CHARTER_FILE, 'utf-8');
-    expect(source.length, 'nothing read').toBeGreaterThan(1000);
-    const { stdout, exitCode } = runHook(ORCHESTRATOR_HOOK, { cwd: tmpDir }, homeDir, { LC_ALL: 'C' });
-    expect(exitCode).toBe(0);
-    const parsed = JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } };
-    // The hook reads the charter with $(cat), which drops the trailing newline.
-    expect(parsed.hookSpecificOutput.additionalContext).toBe(source.replace(/\n+$/, ''));
-  });
-
-  it('AC-P3: repo charter asset exists, is non-empty, and is <4096 chars', () => {
-    expect(fs.existsSync(CHARTER_FILE)).toBe(true);
-    const content = fs.readFileSync(CHARTER_FILE, 'utf-8');
-    expect(content.length).toBeGreaterThan(0);
-    expect(content.length).toBeLessThan(4096);
-  });
-});
 
 describe('ensure-devflow-init behavioral', () => {
   const ENSURE_DEVFLOW = path.join(HOOKS_DIR, 'ensure-devflow-init');
@@ -2226,7 +1383,7 @@ describe('ensure-devflow-init behavioral', () => {
   });
 
   it('a root .gitignore linked outside the project is left alone, and capture goes on (D-GITIGNORE-LINK-INSIDE)', () => {
-    // The capture and memory hooks stop when this file returns non-zero
+    // The capture hooks stop when this file returns non-zero
     // (`|| exit 0`), so a refused carve-out must not refuse the whole scaffold.
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-features-outside-'));
     try {
@@ -2239,18 +1396,18 @@ describe('ensure-devflow-init behavioral', () => {
       const run = spawnSync(
         'bash',
         ['-c', 'set -e; log() { printf "%s\\n" "$1" >> "$HOOK_LOG"; }; source "$0" "$1" || { echo stopped; exit 0; }; echo continued', ENSURE_DEVFLOW, tmpDir],
-        { encoding: 'utf-8', env: { ...process.env, HOME: outside, HOOK_LOG: logFile } },
+        { encoding: 'utf-8', env: sandboxEnv(outside, { HOOK_LOG: logFile }), timeout: NODE_RUN_MS, killSignal: 'SIGKILL' },
       );
 
       expect({ status: run.status, out: run.stdout.trim() }).toEqual({ status: 0, out: 'continued' });
       expect(fs.readFileSync(target, 'utf-8'), 'nothing is written through the link').toBe(UNTOUCHED);
-      expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory')), 'the scaffold is still made').toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, '.devflow', 'docs')), 'the scaffold is still made').toBe(true);
       expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6')), 'no carve-out, no marker').toBe(false);
       expect(fs.readFileSync(logFile, 'utf-8').trim().split('\n'), 'the skip is logged once').toEqual([expect.stringContaining('symbolic link')]);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
-  });
+  }, NODE_RUN_MS);
 
   it('writes the .devflow/ carve-out to the project root .gitignore (creates it when absent)', () => {
     execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
@@ -2277,7 +1434,7 @@ describe('ensure-devflow-init behavioral', () => {
     // written. If the fast path still keyed on -v4, this project would never be upgraded.
     // The ledger folder has its current name: an old `learning/` would start the one-time
     // folder move, a node process this test does not check (curation-move has its own tests).
-    for (const d of ['memory', 'docs', 'curation', 'features']) {
+    for (const d of ['docs', 'curation', 'features']) {
       fs.mkdirSync(path.join(tmpDir, '.devflow', d), { recursive: true });
     }
     fs.writeFileSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v4'), '');
@@ -2306,7 +1463,7 @@ describe('ensure-devflow-init behavioral', () => {
     // D-GITIGNORE-V6: the installed base after #400 — dirs scaffolded, v5 marker, v5
     // block. If the fast path still keyed on -v5, project.json would stay ignored. The
     // ledger folder has its current name, as in the v4 test above.
-    for (const d of ['memory', 'docs', 'curation', 'features']) {
+    for (const d of ['docs', 'curation', 'features']) {
       fs.mkdirSync(path.join(tmpDir, '.devflow', d), { recursive: true });
     }
     fs.writeFileSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v5'), '');
@@ -2383,7 +1540,7 @@ describe('ensure-devflow-init behavioral', () => {
 
   it('returns non-zero and creates nothing where the link points when .devflow is a symbolic link (D-HOOKS-NO-SYMLINK)', () => {
     // A repository can commit .devflow itself as a link; `mkdir -p` would then create
-    // memory/, features/ and docs/ inside the folder the link names, and
+    // features/ and docs/ inside the folder the link names, and
     // the carve-out marker would land there too. The refusal is logged once.
     const outsideDir = path.join(tmpDir, 'outside');
     fs.mkdirSync(outsideDir);
@@ -2414,6 +1571,14 @@ describe('ensure-devflow-init behavioral', () => {
     expect(hookContent, 'fast-path must not reference -v4 marker').not.toContain('-v4');
     expect(hookContent, 'fast-path must not reference -v3 marker').not.toContain('-v3');
   });
+});
+
+it('the package repository has a feature knowledge carve-out in its root .gitignore', () => {
+  const lines = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf-8').split('\n');
+  expect(lines).toContain('.devflow/*');
+  expect(lines).toContain('!.devflow/features/');
+  expect(lines).toContain('!.devflow/features/*/KNOWLEDGE.md');
+  expect(lines).not.toContain('.devflow/');
 });
 
 describe('ensure-root-gitignore behavioral', () => {
@@ -3245,7 +2410,7 @@ describe('ensure-root-gitignore × computeDevflowGitignore cross-implementation 
   const wholeLines = (content: string): string[] => content.split('\n').map(l => l.trim());
 
   /** The comment word moved with the feature name; it is comment text, never a block sentinel. */
-  const CURATION_COMMENT = '# Devflow runtime data — local by default (memory, curation, docs, locks).';
+  const CURATION_COMMENT = '# Devflow runtime data — local by default (curation, docs, locks).';
   const OLD_COMMENT = '# Devflow runtime data — local by default (memory, learning, docs, locks).';
   /** The shipped current block as a user's .gitignore holds it from before the rename. */
   const OLD_COMMENT_BLOCK = DEVFLOW_GITIGNORE_BLOCK.replace(CURATION_COMMENT, OLD_COMMENT);
@@ -3699,8 +2864,6 @@ describe('ensure-root-gitignore × computeDevflowGitignore cross-implementation 
     expect(tsResult, 'ts: the retired comment word is gone').not.toContain(OLD_COMMENT);
     expect(OLD_COMMENT_BLOCK).not.toBe(DEVFLOW_GITIGNORE_BLOCK);
     expect(OLD_COMMENT_BLOCK.split('\n').slice(1)).toEqual(DEVFLOW_GITIGNORE_BLOCK.split('\n').slice(1));
-    // Same length: the swap moves no byte count.
-    expect(OLD_COMMENT_BLOCK.length).toBe(DEVFLOW_GITIGNORE_BLOCK.length);
   });
 
   for (const row of PARITY_CASES) {
@@ -4183,16 +3346,10 @@ describe('run-hook behavioral', () => {
 });
 
 // =============================================================================
-// session-start-context: memory-independent root .gitignore write
+// SessionStart writes the root .gitignore
 // =============================================================================
-//
-// The root .gitignore write must NOT depend on the memory feature toggle. Before
-// this fix the only writer (ensure-devflow-init) was reached only behind the memory
-// gate, so a project with memory OFF but decisions/knowledge ON never got .devflow/
-// ignored. session-start-context (always-on) now sources ensure-root-gitignore early,
-// covering exactly that case.
 
-describe('session-start-context root .gitignore (memory-independent)', { timeout: NODE_RUN_MS }, () => {
+describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () => {
   const CONTEXT_HOOK = path.join(HOOKS_DIR, 'session-start-context');
 
   let tmpDir: string;
@@ -4211,13 +3368,9 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('adds .devflow/ to the root .gitignore even when memory is disabled', () => {
-    // Memory OFF, decisions implicitly ON — the case the memory-gated writer missed.
-    fs.mkdirSync(path.join(tmpDir, '.devflow', 'dream'), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, '.devflow', 'dream', 'config.json'),
-      JSON.stringify({ memory: false }),
-    );
+  it('adds .devflow/ to the root .gitignore even when curation is disabled', () => {
+    fs.mkdirSync(path.join(homeDir, '.devflow'), { recursive: true });
+    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify({ features: { curation: false } }));
     // No root .gitignore present to begin with.
     expect(fs.existsSync(path.join(tmpDir, '.gitignore'))).toBe(false);
 
@@ -4231,6 +3384,33 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
     expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6'))).toBe(true);
   });
 
+  it('TP-132: uses the project root from a nested start when git returns only the toplevel', () => {
+    const cwd = path.join(tmpDir, 'src', 'nested');
+    fs.mkdirSync(cwd, { recursive: true });
+    const git = resolveOnPath('git', process.env.PATH ?? '');
+    expect(git).toBeDefined();
+    const bin = path.join(homeDir, 'git');
+    fs.writeFileSync(bin, [
+      '#!/bin/bash',
+      'case "$*" in',
+      '  *--show-toplevel*) printf "%s\\n" "$TEST_TOP" ;;',
+      '  *) exec "$TEST_GIT" "$@" ;;',
+      'esac',
+    ].join('\n'), { mode: 0o755 });
+
+    fs.mkdirSync(path.join(tmpDir, '.devflow/features'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.devflow/features/index.md'), 'index');
+
+    const result = runHook(CONTEXT_HOOK, { cwd, source: 'startup' }, homeDir, {
+      PATH: `${homeDir}:${process.env.PATH ?? ''}`, TEST_TOP: tmpDir, TEST_GIT: git ?? '',
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Feature knowledge (direct delegations only):');
+    expect(fs.existsSync(path.join(tmpDir, '.gitignore'))).toBe(true);
+    expect(fs.existsSync(path.join(cwd, '.devflow'))).toBe(false);
+  });
+
   it('a linked .devflow gets no carve-out marker and no curation folder where the link points (D-HOOKS-NO-SYMLINK)', () => {
     const outsideDir = path.join(homeDir, 'outside');
     fs.mkdirSync(outsideDir);
@@ -4242,7 +3422,7 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
     expect(fs.readdirSync(outsideDir), 'nothing is created in the folder the link names').toEqual([]);
   });
 
-  // With memory and curation both off, this hook is the only one that reaches the
+  // With curation off, this hook is the only one that reaches the
   // carve-out, so its log is the only record of a skip there: the log must be set
   // up before the carve-out runs, and the skip written with log(), not dbg().
   describe('each link skip at the carve-out is logged once per run (D-HOOKS-NO-SYMLINK, D-GITIGNORE-LINK-INSIDE)', () => {
@@ -4256,7 +3436,7 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
     beforeEach(() => {
       fs.writeFileSync(
         path.join(homeDir, '.devflow', 'manifest.json'),
-        JSON.stringify({ version: '2.0.0', features: { memory: false, learning: false } }),
+        JSON.stringify({ version: '2.0.0', features: { learning: false } }),
       );
     });
 
@@ -4290,6 +3470,138 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
       expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6')), 'non-vacuity: the carve-out ran').toBe(true);
       expect(linkSkips()).toEqual([]);
     });
+  });
+});
+
+describe('session-start-context: feature knowledge (TP-58)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
+  const hook = path.join(HOOKS_DIR, 'session-start-context');
+  const pathCheck = `r='{worktree}';f=$r/.devflow/features;cd -P "$f"&&[[ $PWD = "$f" && $(env -i PATH="$PATH" git -C "$r" rev-parse --show-toplevel||echo !) = "$r" && ! -L '{dir}' && $(find './{file}' -prune -type f -size -40001c) ]]&&echo OK`;
+  const rulePrefix = 'Feature knowledge (direct delegations only):';
+  let sandbox: string;
+  let root: string;
+  let home: string;
+  let index: string;
+  let files: Record<'machine' | 'project' | 'personal', string>;
+
+  beforeEach(() => {
+    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-knowledge-start-')));
+    root = path.join(sandbox, 'repo');
+    home = path.join(sandbox, 'home');
+    index = path.join(root, '.devflow/features/index.md');
+    files = {
+      machine: path.join(home, '.devflow/manifest.json'),
+      project: path.join(root, '.devflow/project.json'),
+      personal: path.join(root, '.devflow/config.json'),
+    };
+    fs.mkdirSync(path.dirname(index), { recursive: true });
+    fs.mkdirSync(path.dirname(files.machine), { recursive: true });
+    initEmptyRepo(root);
+  });
+
+  afterEach(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+
+  function start(source = 'startup', cwd = root): string {
+    const bash = resolveOnPath('bash', process.env.PATH ?? '') ?? '/bin/bash';
+    const result = spawnWithStdin(bash, [hook], {
+      input: JSON.stringify({ cwd, source }),
+      env: { ...process.env, HOME: home },
+      timeout: NODE_RUN_MS,
+    });
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  function writeSwitch(layer: keyof typeof files, features: Record<string, boolean>): void {
+    fs.writeFileSync(files[layer], JSON.stringify({ features }));
+  }
+
+  it.each(['startup', 'resume', 'clear', 'compact'])('prints the rule and its path checks on %s', (source) => {
+    fs.writeFileSync(index, 'index text must not enter the context');
+
+    const output: unknown = JSON.parse(start(source) || '{}');
+
+    expect(output).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: expect.stringContaining(pathCheck) },
+    });
+    const rendered = JSON.stringify(output);
+    expect(rendered).toContain(`${rulePrefix} before delegating non-trivial code work`);
+    expect(rendered).toContain('after delegated changes to a covered area, spawn Knowledge to refresh that KB');
+    expect(rendered).toContain('Gate slugs by `^[a-z0-9-]{1,50}$`');
+    expect(rendered).not.toContain('index text must not enter the context');
+  });
+
+  it.each(['absent', 'directory', 'linked file', 'linked features', 'linked .devflow'])(
+    'omits the rule with an %s index path', (kind) => {
+      if (kind === 'directory') fs.mkdirSync(index);
+      if (kind === 'linked file') {
+        const target = path.join(sandbox, 'outside-index.md');
+        fs.writeFileSync(target, 'outside index');
+        fs.symlinkSync(target, index);
+      }
+      if (kind === 'linked features' || kind === 'linked .devflow') {
+        const folder = kind === 'linked features' ? path.dirname(index) : path.join(root, '.devflow');
+        const target = path.join(sandbox, 'outside');
+        fs.writeFileSync(index, 'outside index');
+        fs.renameSync(folder, target);
+        fs.symlinkSync(target, folder);
+      }
+
+      expect(start()).not.toContain(rulePrefix);
+    },
+  );
+
+  it.each(['machine', 'project', 'personal'] as const)('omits the rule with %s knowledge off', (layer) => {
+    fs.writeFileSync(index, 'index');
+    writeSwitch('machine', { curation: false, knowledge: true });
+    writeSwitch('project', { knowledge: true });
+    writeSwitch('personal', { knowledge: true });
+    expect(start()).toContain(rulePrefix);
+
+    writeSwitch(layer, { curation: false, knowledge: false });
+    if (layer === 'project') trackInGit(root, '.devflow/project.json', { commit: true });
+
+    expect(start()).not.toContain(rulePrefix);
+  });
+
+  describe.each(['machine', 'project', 'personal'] as const)('with a bad %s layer', (layer) => {
+    it.each(['{', 'null', '{"features":[]}'])('omits the rule for malformed content: %s', (content) => {
+      fs.writeFileSync(index, 'index');
+      expect(start()).toContain(rulePrefix);
+
+      fs.writeFileSync(files[layer], content);
+
+      expect(start()).not.toContain(rulePrefix);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('omits the rule when the file cannot be opened', () => {
+      fs.writeFileSync(index, 'index');
+      fs.writeFileSync(files[layer], '{}');
+      expect(start()).toContain(rulePrefix);
+
+      fs.chmodSync(files[layer], 0o000);
+
+      expect(start()).not.toContain(rulePrefix);
+    });
+  });
+
+  it('uses the legacy machine switch only when the current switch is absent', () => {
+    fs.writeFileSync(index, 'index');
+    writeSwitch('machine', { curation: false, kb: false });
+    expect(start()).not.toContain(rulePrefix);
+
+    writeSwitch('machine', { curation: false, kb: false, knowledge: true });
+
+    expect(start()).toContain(rulePrefix);
+  });
+
+  it.each(['{"features":{"knowledge":false}}', '{'])('ignores a tracked personal config: %s', (content) => {
+    fs.writeFileSync(index, 'index');
+    fs.writeFileSync(files.personal, content);
+    expect(start()).not.toContain(rulePrefix);
+
+    trackInGit(root, '.devflow/config.json');
+
+    expect(start()).toContain(rulePrefix);
   });
 });
 
@@ -7021,7 +6333,8 @@ describe('curation-move: the shim that moves the old ledger folder (#529)', { ti
 //
 // Session start and the capture hooks (through ensure-devflow-init) call the shim on
 // the LEDGER root, in the root, subdirectory and linked-worktree cells, with the
-// curation switch off as well as on. While a move is held, no creator makes the new
+// curation switch on. Session start also moves the ledger when curation is off.
+// While a move is held, no creator makes the new
 // folder beside the old one.
 // =============================================================================
 
@@ -7074,7 +6387,8 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
 
   for (const [cellName, cwdOf] of CELLS) {
     for (const [hookName, hook, input] of HOOKS) {
-      for (const switchState of ['on', 'off'] as const) {
+      const states = hookName === 'capture-prompt' ? ['on'] : ['on', 'off'];
+      for (const switchState of states) {
         it(`${hookName} in ${cellName}, curation ${switchState}: the old folder is moved, and no second folder is made`, () => {
           if (switchState === 'off') switchOff();
           const cwd = cwdOf();
@@ -7086,8 +6400,7 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
           expect(fs.readFileSync(path.join(main, '.devflow', NEW, 'notes.txt'), 'utf-8')).toBe('kept\n');
           const queued = rowsOf(path.join(main, '.devflow', NEW, QUEUE));
           expect(queued[0], 'the seeded row came along').toBe(SEED_ROW);
-          expect(queued, hookName === 'capture-prompt' && switchState === 'on' ? 'the captured row follows it' : 'nothing else is queued')
-            .toHaveLength(hookName === 'capture-prompt' && switchState === 'on' ? 2 : 1);
+          expect(queued).toHaveLength(hookName === 'capture-prompt' ? 2 : 1);
           if (cwd === wt) {
             expect(fs.existsSync(path.join(wt, '.devflow', NEW)), 'no dead folder in the worktree').toBe(false);
             expect(fs.existsSync(path.join(wt, '.devflow', OLD))).toBe(false);
@@ -7123,7 +6436,7 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
 
       expect(fs.existsSync(path.join(main, '.devflow', OLD))).toBe(false);
       expect(fs.readFileSync(path.join(main, '.devflow', NEW, QUEUE), 'utf-8')).toBe(`${SEED_ROW}\n`);
-      for (const folder of ['memory', 'features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
+      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
     });
 
     it('a held move: the scaffold makes the other folders and no new ledger folder, and a repeat run forks no mkdir', () => {
@@ -7138,7 +6451,6 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
       expect(source(env).stdout).toBe('after\n');
       expect(fs.existsSync(path.join(main, '.devflow', NEW)), 'no new ledger folder beside the old one').toBe(false);
       expect(fs.existsSync(path.join(main, '.devflow', OLD, QUEUE))).toBe(true);
-      expect(fs.existsSync(path.join(main, '.devflow', 'memory'))).toBe(true);
       fs.rmSync(mkdirLog, { force: true });
 
       expect(source(env).stdout).toBe('after\n');
@@ -7191,7 +6503,7 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
       expect({ stdout: res.stdout, stderr: res.stderr }).toEqual({ stdout: 'after\n', stderr: '' });
       expect(fs.existsSync(probeLog), 'non-vacuity: the probe stub ran').toBe(true);
       expect(fs.existsSync(path.join(main, '.devflow', OLD)), 'no old folder is made again').toBe(false);
-      for (const folder of ['memory', 'features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
+      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
     });
 
     it('session-start-context: the old folder is gone after the probe, and the heal makes no old folder', () => {
@@ -7277,20 +6589,19 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
     });
 
     it('queue-append sourced under set -e: it sources, and an append is refused and logged, not an exit', () => {
-      const res = sourceNoShim('queue-append', '', `queue_append_row "${main}" "${path.join(main, '.devflow', 'memory', QUEUE)}" user hi 1; echo after`);
+      const res = sourceNoShim('queue-append', '', `queue_append_row "${main}" "${path.join(main, '.devflow', 'curation', QUEUE)}" user hi 1; echo after`);
 
       expect(res.status, res.stderr).toBe(0);
       expect(res.stdout).toBe('after\n');
       expect(res.stderr, 'the documented refusal ran').toContain('Queue skipped: the ledger folder names are unavailable; nothing written');
-      expect(fs.existsSync(path.join(main, '.devflow', 'memory', QUEUE)), 'nothing is written without the names').toBe(false);
       oldFolderIntact();
     });
 
-    it('ensure-devflow-init sourced under set -e: it scaffolds the memory folders, and makes no ledger folder', () => {
+    it('ensure-devflow-init sourced under set -e: it scaffolds the project folders, and makes no ledger folder', () => {
       const res = sourceNoShim('ensure-devflow-init', `"${main}"`, 'echo after');
 
       expect({ stdout: res.stdout, status: res.status }, res.stderr).toEqual({ stdout: 'after\n', status: 0 });
-      for (const folder of ['memory', 'features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
+      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
       oldFolderIntact();
     });
 
@@ -7316,7 +6627,6 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
 
         expect({ status: res.status, stderr: res.stderr }).toEqual({ status: 0, stderr: '' });
         expect(hookLogs(), 'the hook reached the append and took the documented refusal').toContain('Queue skipped: the ledger folder names are unavailable; nothing written');
-        expect(fs.existsSync(path.join(main, '.devflow', 'memory', QUEUE)), 'no memory row without the names').toBe(false);
         oldFolderIntact();
       });
     }
@@ -7499,24 +6809,6 @@ describe('session-start-context: the notice of a skipped move', { timeout: GIT_F
   });
 });
 
-describe('session-start-memory: the notice of a paused memory area', () => {
-  const SESSION_MEMORY = path.join(HOOKS_DIR, 'session-start-memory');
-
-  it.each(['tracked', 'unknown'] as const)('holds the words of the memory pause notice for %s as the one single-quoted assignment of its arm, with nothing interpolated', (reason) => {
-    const hook = fs.readFileSync(SESSION_MEMORY, 'utf-8');
-    const notice = AREA_PAUSE_NOTICE.memory[reason];
-    expect(notice).not.toContain("'");
-    const escaped = notice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    expect(hook).toMatch(new RegExp(`\\n    ${reason}\\)\\n      AREA_PAUSE_MESSAGE='${escaped}'\\n`));
-  });
-
-  it('assigns the message words in those two arms only', () => {
-    const hook = fs.readFileSync(SESSION_MEMORY, 'utf-8');
-    expect(hook.match(/AREA_PAUSE_MESSAGE='/g)).toHaveLength(2);
-  });
-});
-
-
 describe('session-start-context archive notice', { timeout: 60_000 }, () => {
   it('starts the helper only on eligible events and shows only a single valid code', async () => {
     const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-archive-gate-')));
@@ -7537,7 +6829,7 @@ describe('session-start-context archive notice', { timeout: 60_000 }, () => {
     try {
       fs.mkdirSync(repo);
       initEmptyRepo(repo);
-      fs.cpSync(HOOKS_DIR, path.join(scripts, 'hooks'), { recursive: true });
+      fs.cpSync(path.dirname(HOOKS_DIR), scripts, { recursive: true });
       fs.mkdirSync(path.dirname(consent), { mode: 0o700 });
       fs.writeFileSync(path.join(scripts, 'archive-start.cjs'), [
         'const fs = require("node:fs");',
@@ -7554,8 +6846,14 @@ describe('session-start-context archive notice', { timeout: 60_000 }, () => {
         expect(start('resume', { [mark]: '1' })).not.toContain(line);
       }
       expect(fs.existsSync(result)).toBe(false);
+      const features = path.join(repo, '.devflow', 'features');
+      fs.mkdirSync(features, { recursive: true });
+      fs.writeFileSync(path.join(features, 'index.md'), '# Feature index\n');
       const output = start('resume');
-      expect(JSON.parse(output)).toMatchObject({ systemMessage: expect.stringContaining(line) });
+      expect(JSON.parse(output)).toMatchObject({
+        systemMessage: expect.stringContaining(line),
+        hookSpecificOutput: { additionalContext: expect.stringContaining('Feature knowledge (direct delegations only)') },
+      });
       expect(output.split(line)).toHaveLength(2);
       await vi.waitFor(() => {
         expect(JSON.parse(fs.readFileSync(result, 'utf8'))).toEqual([devflow, repo, path.join(repo, '.git')]);

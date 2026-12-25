@@ -79,6 +79,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'pr-comments',
     'project-state',
     'pull-request',
+    'refactor',
     'release',
     'resolver',
     'reviewer',

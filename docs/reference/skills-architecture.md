@@ -110,7 +110,7 @@ skills:
 ---
 ```
 
-All six listed skills are loaded when the Code agent is spawned. Code ships as three variants built from one shared partial, and each variant fixes its preload at compile time: Code (`implement`, `issue-fix`) preloads the six above; Fix (the four gate-failure fix modes) preloads `git`, `testing`, `worktree-support` and `apply-decisions`; Refactor (`edit`) preloads `git`, `worktree-support` and `apply-decisions`. No variant chooses a skill at run time. `software-design`, `patterns`, `boundary-validation` and `dependency-research` stay available for a model to invoke by their descriptions. `tests/guards/code-preload.test.ts` holds each variant's skill set and a byte ceiling on it.
+All six listed skills load for Code (`implement`, `issue-fix`). Code and Fix compile from one shared partial. Fix preloads `git`, `testing`, `worktree-support` and `apply-decisions` for its four gate repair modes.
 
 ## Skill File Template
 

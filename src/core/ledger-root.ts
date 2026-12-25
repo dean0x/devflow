@@ -24,7 +24,6 @@
  *   - any other output → `git rev-parse --show-toplevel` alone, the hooks' df_resolve_root
  *     fallback, with the same time budget as the first call.
  *
- * Memory is NOT resolved here: working memory stays per checkout (getGitRoot).
  * Parity with the shell helper is pinned by tests/core/ledger-root.test.ts, which
  * runs df_resolve_roots on the same fixtures.
  */

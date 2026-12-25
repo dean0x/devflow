@@ -159,12 +159,7 @@ describe('removeCaptureHooks', () => {
     expect(settings.hooks.Stop[0].hooks[0].command).toContain('memory-worker');
   });
 
-  it('does not touch legacy dream-dispatch/dream-capture entries — that sweep belongs to memory.ts', () => {
-    // capture.ts is a pure always-on registrar (context.ts pattern) with no legacy
-    // awareness of its own; the dream-dispatch/dream-capture/dream-evaluate legacy
-    // sweep is memory.ts's LEGACY_HOOK_MARKERS responsibility (see memory.test.ts).
-    // This test proves removeCaptureHooks coexists safely: it removes only its own
-    // current markers and leaves legacy entries untouched for memory.ts to sweep.
+  it('keeps the retired hook registrations for the legacy cleanup', () => {
     const input = JSON.stringify({
       hooks: {
         UserPromptSubmit: [

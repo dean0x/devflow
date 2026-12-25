@@ -67,9 +67,10 @@ import { ALL_SWITCHES_ON } from '../src/core/curation-variants.js';
 import { DEVFLOW_PLUGINS, buildAssetMaps, buildRulesMap, getAllAgentNames, getAllCommandNames } from '../src/core/plugins.js';
 import type { RunMigrationsResult } from '../src/core/migrations.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
-import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
 import * as trackerInstall from '../src/targets/claude-code/tracker-install.js';
+import { INSTALL_FORMAT } from '../src/cli/commands/retired-commands.js';
+
 
 vi.mock('@clack/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof p>();
@@ -101,7 +102,7 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
       fs.mkdir(path.join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 }),
     ]);
     const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
-      '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+      '--no-hud', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     for (const target of [state, override, claims]) {
@@ -124,7 +125,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   const TWO_INIT_TIMEOUT_MS = 2 * SUBPROCESS_TIMEOUT_MS + FIXTURE_ALLOWANCE_MS;
   const PARTIAL_INSTALL = ['--plugin', 'implement'];
   const SANDBOX_INIT_FLAGS = [
-    '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    '--no-hud', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     '--security', 'user',
   ];
   const attemptCounts = { '.tracker.jira.attempts': '2\n', '.tracker.linear.attempts': '3\n' };
@@ -142,7 +143,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
     oldAgent = path.join(installedAgentDir, 'tracker.md');
     mappingFile = path.join(devflowDir, 'agent-models.json');
     await fs.mkdir(installedAgentDir, { recursive: true });
-    await writeManifest(devflowDir, makeManifest({ version: '3.25.0' }));
+    await writeManifest(devflowDir, makeManifest({ version: '3.25.0', installFormat: INSTALL_FORMAT }));
   });
 
   afterEach(async () => fs.rm(home, { recursive: true, force: true }));
@@ -162,7 +163,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   }
 
   async function seedTrackerRename(provider: TrackerProvider): Promise<void> {
-    const prior = makeManifest({ version: '3.25.0' });
+    const prior = makeManifest({ version: '3.25.0', installFormat: INSTALL_FORMAT });
     await writeManifest(devflowDir, { ...prior, features: { ...prior.features, tracker: { provider } } });
     await fs.writeFile(oldAgent, '---\nname: Tracker\nmodel: sonnet\n---\n');
     for (const [name, content] of Object.entries(attemptCounts)) {
@@ -440,10 +441,7 @@ describe('substituteSettingsTemplate', () => {
   });
 });
 
-// AC-C2 end-state shape: the shipped settings.json template must seed all 5
-// always-on hooks (UserPromptSubmit/PostToolUse/Stop capture bundle + the
-// SessionStart/PreCompact memory-dream bundle) exactly, not rely on init's
-// addCaptureHooks runtime healing to fill gaps.
+// The template registers the capture and context hooks.
 describe('settings.json template: AC-C2 complete hook seed shape', () => {
   const TEMPLATE_PATH = path.resolve(__dirname, '..', 'src', 'targets', 'claude-code', 'templates', 'settings.json');
 
@@ -452,10 +450,10 @@ describe('settings.json template: AC-C2 complete hook seed shape', () => {
     return JSON.parse(raw).hooks;
   }
 
-  it('seeds all 5 always-on hook event types', async () => {
+  it('seeds the four hook events', async () => {
     const hooks = await loadHooks();
     expect(Object.keys(hooks).sort()).toEqual(
-      ['PostToolUse', 'PreCompact', 'SessionStart', 'Stop', 'UserPromptSubmit'].sort(),
+      ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit'],
     );
   });
 
@@ -472,25 +470,16 @@ describe('settings.json template: AC-C2 complete hook seed shape', () => {
     expect(hooks.PostToolUse[0].hooks[0].command).toContain('run-hook capture-question');
   });
 
-  it('Stop keeps the AC-C2 order: [capture-turn, memory-worker]', async () => {
+  it('Stop seeds capture-turn', async () => {
     const hooks = await loadHooks();
-    const commands = hooks.Stop.map((m) => m.hooks[0].command);
-    expect(commands[0]).toContain('run-hook capture-turn');
-    expect(commands[1]).toContain('run-hook memory-worker');
+    expect(hooks.Stop).toHaveLength(1);
+    expect(hooks.Stop[0].hooks[0].command).toContain('run-hook capture-turn');
   });
 
-  it('SessionStart keeps the AC-C2 order: [session-start-memory, session-start-context]', async () => {
+  it('SessionStart seeds session-start-context', async () => {
     const hooks = await loadHooks();
-    const commands = hooks.SessionStart.map((m) => m.hooks[0].command);
-    expect(commands).toHaveLength(2);
-    expect(commands[0]).toContain('run-hook session-start-memory');
-    expect(commands[1]).toContain('run-hook session-start-context');
-  });
-
-  it('PreCompact seeds pre-compact-memory', async () => {
-    const hooks = await loadHooks();
-    expect(hooks.PreCompact).toHaveLength(1);
-    expect(hooks.PreCompact[0].hooks[0].command).toContain('run-hook pre-compact-memory');
+    expect(hooks.SessionStart).toHaveLength(1);
+    expect(hooks.SessionStart[0].hooks[0].command).toContain('run-hook session-start-context');
   });
 });
 
@@ -800,7 +789,7 @@ describe('ensureDevflowGitignore — v6 carve-out (.claudeignore + retired polic
 
   // The comment word moved with the feature name. It is comment text, not a block
   // sentinel, so no stamp moves and a block written before the rename stays as it is.
-  const CURATION_COMMENT = '# Devflow runtime data — local by default (memory, curation, docs, locks).';
+  const CURATION_COMMENT = '# Devflow runtime data — local by default (curation, docs, locks).';
   const OLD_COMMENT = '# Devflow runtime data — local by default (memory, learning, docs, locks).';
 
   it('writes the curation comment as the first line of the block, in the same stamp (no marker bump)', async () => {
@@ -833,10 +822,10 @@ describe('ensureDevflowGitignore — v6 carve-out (.claudeignore + retired polic
     expect(await read(), 'a second run without the marker is still a byte no-op').toBe(seeded);
   });
 
-  it('this repository\'s own .gitignore carries the same comment line as the shipped block', async () => {
+  it('leaves this repository\'s existing carve-out block unchanged', async () => {
     const own = await fs.readFile(path.join(import.meta.dirname, '..', '.gitignore'), 'utf-8');
-    const comment = lines(own).filter(l => l.startsWith('# Devflow runtime data'));
-    expect(comment).toEqual([CURATION_COMMENT]);
+    expect(lines(own).filter(line => line === '.devflow/*')).toHaveLength(1);
+    expect(computeDevflowGitignore(own)).toBeNull();
   });
 });
 
@@ -2753,7 +2742,7 @@ describe('formatSafeDeleteStatus', () => {
     const status = source.indexOf(statusCall);
     expect(status).toBe(source.lastIndexOf(statusCall));
     expect(status).toBeGreaterThan(source.lastIndexOf('await installToProfile(profilePath, safeDeleteBlock)'));
-    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') return;"));
+    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') {"));
   });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path
@@ -3522,63 +3511,6 @@ describe('init.ts structural guard — init sweeps once, through the converge (T
 })
 
 /**
- * TP-25 (AC-21, D-AMBIENT-EXACT-HOOK): init's settings pass converges the ambient
- * hooks through `convergeAmbientHooks` — remove-then-add with ambient on, remove
- * with it off. A user's hook that merely contains the word "preamble", and every
- * sibling in its matcher group, must come through every init byte-identically.
- */
-describe('init ambient convergence keeps user hooks (TP-25)', () => {
-  const DEVFLOW = '/home/user/.devflow';
-  const USER_GROUP = {
-    hooks: [
-      { type: 'command', command: '~/bin/preamble-logger.sh', timeout: 3 },
-      { type: 'command', command: 'echo "preamble" >> /tmp/prompts.log' },
-      { type: 'command', command: '/usr/local/bin/notify-prompt' },
-    ],
-  };
-  const withUserGroup = (): string =>
-    JSON.stringify({ hooks: { UserPromptSubmit: [USER_GROUP] }, model: 'opus' }, null, 2) + '\n';
-  const promptGroups = (json: string): unknown[] =>
-    (JSON.parse(json).hooks?.UserPromptSubmit ?? []) as unknown[];
-
-  beforeEach(() => {
-    // The legacy commands-rule purge unlinks under the (setup-isolated) HOME; keep it off disk.
-    vi.spyOn(fs, 'unlink').mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('init --no-ambient leaves settings holding only the user group byte-identical', async () => {
-    const input = withUserGroup();
-    expect(await convergeAmbientHooks(input, false, DEVFLOW)).toBe(input);
-  });
-
-  it('init with ambient on registers devflow\'s preamble beside the byte-identical user group', async () => {
-    const out = await convergeAmbientHooks(withUserGroup(), true, DEVFLOW);
-    const groups = promptGroups(out);
-    expect(groups).toHaveLength(2);
-    expect(JSON.stringify(groups[0])).toBe(JSON.stringify(USER_GROUP));
-    expect(groups[1]).toEqual({ hooks: [{ type: 'command', command: `${DEVFLOW}/scripts/hooks/run-hook preamble`, timeout: 5 }] });
-  });
-
-  it('repeated inits, toggling ambient, never touch the user group and settle back byte-identical', async () => {
-    const on = await convergeAmbientHooks(withUserGroup(), true, DEVFLOW);
-    const reinit = await convergeAmbientHooks(on, true, DEVFLOW);
-    const off = await convergeAmbientHooks(reinit, false, DEVFLOW);
-
-    expect(reinit, 'a re-init with the same options changes nothing').toBe(on);
-    expect(off).toBe(withUserGroup());
-  });
-
-  it('init.ts routes its ambient step through convergeAmbientHooks', async () => {
-    const source = await fs.readFile(new URL('../src/cli/commands/init.ts', import.meta.url), 'utf-8');
-    expect(source).toContain('await convergeAmbientHooks(content, ambientEnabled, devflowDir)');
-  });
-});
-
-/**
  * TP-15 and TP-16 (AC-5): the removed dynamic plugin is an unknown plugin name. A list that holds
  * it, alone or beside a live plugin, exits 1 with the unknown-plugin error and no retire notice,
  * before init writes anything.
@@ -3614,7 +3546,7 @@ describe('init --plugin refuses the removed dynamic plugin (TP-15, TP-16)', () =
     await fs.mkdir(commandsDir, { recursive: true })
     await fs.writeFile(path.join(commandsDir, 'implement.md'), '# the shipped implement command\n')
     await writeManifest(path.join(home, '.devflow'), {
-      version: '2.0.0',
+      version: '2.0.0', installFormat: INSTALL_FORMAT,
       plugins: ['devflow-implement'],
       scope: 'user',
       knownPlugins: ['devflow-implement'],
@@ -3649,7 +3581,7 @@ describe('init --plugin refuses the removed dynamic plugin (TP-15, TP-16)', () =
   async function runInit(list: string): Promise<void> {
     (initCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {}
     await expect(
-      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'], { from: 'user' }),
+      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-knowledge', '--no-hud'], { from: 'user' }),
     ).rejects.toThrow('process.exit')
   }
 

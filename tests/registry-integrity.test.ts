@@ -422,12 +422,7 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
     ).toHaveLength(0);
   });
 
-  it('declares the Git and Track charter routes in ambient and retains Setup in core skills', () => {
-    const ambient = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-ambient');
-    const missingRoutes = (agents: readonly string[]): string[] =>
-      ['git', 'track'].filter(agent => !agents.includes(agent));
-    expect(missingRoutes(ambient?.agents ?? [])).toEqual([]);
-    expect(missingRoutes(ambient?.agents.filter(agent => agent !== 'track') ?? [])).toEqual(['track']);
+  it('retains Setup in core skills', () => {
     expect(DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-core-skills')?.agents).toContain('setup');
   });
 

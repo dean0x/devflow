@@ -634,7 +634,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
     return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
   }
   const init = (provider: string) =>
-    cli(['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', '--tracker', provider]);
+    cli(['init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules', '--tracker', provider]);
   const installed = (name: string): string => path.join(home, '.claude', 'agents', 'devflow', `${name}.md`);
   const agent = (name: string): Promise<string> => fs.readFile(installed(name), 'utf-8');
   const manifestTracker = async (): Promise<Record<string, unknown>> =>

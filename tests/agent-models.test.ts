@@ -17,7 +17,7 @@ import * as relayIdentity from '../src/core/relay-identity.js';
  *  - countExternalMappedAgents
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { assert, describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -180,28 +180,22 @@ describe('readAgentMapping', () => {
     expect(warnings[0]).toContain('code');
   });
 
-  it('drops fallback fields for the memory worker and keeps the effort', async () => {
-    const warnings: string[] = [];
-    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({
-      agents: { memory: { effort: 'low', fallback: ['sol'], triggers: ['limit'] } },
-    }));
-    expect(await readAgentMapping(dir, { onWarning: warning => warnings.push(warning) })).toEqual({
-      ok: true, value: { version: 1, agents: { memory: { effort: 'low' } } },
-    });
-    expect(warnings).toEqual([expect.stringContaining('memory')]);
-  });
-
-  it('keeps a qualified agent model and warns when the same name is used for memory', async () => {
+  it.each(['memory', 'refactor', 'code-edit'])('preserves the %s row on save without warning or counting it', async name => {
     const model = 'cursor:composer-2.5';
+    const row = { model, effort: 'low', fallback: ['sol'], triggers: ['limit'] };
     const warnings: string[] = [];
-    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({
-      version: 1, agents: { code: { model }, memory: { model, effort: 'low' } },
-    }));
+    const file = path.join(dir, 'agent-models.json');
+    await fs.writeFile(file, JSON.stringify({ version: 1, agents: { [name]: row } }));
 
-    const result = await readAgentMapping(dir, { onWarning: (warning) => warnings.push(warning) });
+    const result = await readAgentMapping(dir, { onWarning: warning => warnings.push(warning) });
 
-    expect(result.ok && result.value.agents).toEqual({ code: { model }, memory: {} });
-    expect(warnings).toEqual([expect.stringContaining('worker "memory"')]);
+    assert(result.ok);
+    expect(warnings).toEqual([]);
+    expect(countExternalMappedAgents(result.value)).toBe(0);
+    expect(countHeldAgents(result.value, { kind: 'absent' }, { known: false })).toBe(0);
+    const agents = { ...result.value.agents, curate: { model: 'sonnet' } };
+    expect(await saveAgentMapping(dir, { ...result.value, agents })).toEqual({ ok: true, value: undefined });
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).agents).toEqual({ [name]: row, curate: agents.curate });
   });
 
   it('returns error for bad JSON', async () => {
@@ -313,17 +307,17 @@ describe('saveAgentMapping', () => {
   });
 
   it.each([
-    ['a mismatched agent pair', 'code', 'opus'],
-    ['a mismatched worker pair', 'memory', 'sonnet'],
-    ['an agreeing external worker pair', 'memory', 'cursor:grok'],
-  ])('refuses %s and keeps the prior mapping bytes', async (_case, agent, model) => {
+    ['a mismatched agent pair', 'code', 'opus', 'Cannot save a new model and provider mismatch.'],
+    ['a new Claude choice for a retired row', 'memory', 'sonnet', 'Cannot change a retired agent mapping.'],
+    ['a new routed choice for a retired row', 'memory', 'cursor:grok', 'Cannot change a retired agent mapping.'],
+  ])('refuses %s and keeps the prior mapping bytes', async (_case, agent, model, error) => {
     const file = path.join(dir, 'agent-models.json');
     const prior = Buffer.from('{"agents": {"code": {"model": "haiku"}}, "version": 1}\n');
     await fs.writeFile(file, prior);
 
     const result = await saveAgentMapping(dir, { version: 1, agents: { [agent]: { model, provider: 'cursor' } } });
 
-    expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
+    expect(result).toEqual({ ok: false, error });
     expect(await fs.readFile(file)).toEqual(prior);
   });
 
@@ -1976,7 +1970,7 @@ describe('reapplyAgentMapping — unresolved shipped default is reported, not si
 // effort line from every installed agent that the mapping has no effort for —
 // including one that SHIPS an effort. These tests inject a source tree of their
 // own, so they hold whatever the shipped table says; the real shipped tree goes
-// through a reapply in tests/agent-models-worker.test.ts.
+// through a reapply in tests/agent-models-retired.test.ts.
 
 describe('reapplyAgentMapping — shipped effort survives', () => {
   let tmp: string;

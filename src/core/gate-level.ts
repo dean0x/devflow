@@ -37,11 +37,7 @@ export const DEFAULT_GATE_LEVEL: GateLevel = 'standard';
  */
 export const MALFORMED_GATE_LEVEL_READS_AS: GateLevel = 'full';
 
-/**
- * Largest manifest read, in bytes. Pinned by a parity test to the resolver
- * library's MAX_MANIFEST_BYTES, so the CLI and a prompt never disagree about a
- * manifest that is too large to read.
- */
+/** Byte limit for the gate reader, shared with the settings resolver by a parity test. */
 export const MAX_MANIFEST_BYTES = 1048576;
 
 const VALID_LEVELS_LIST = GATE_LEVELS.join(', ');
@@ -158,7 +154,6 @@ function startsWithBom(bytes: Uint8Array): boolean {
  * strips a leading BOM, and then parse as JSON, so the level is read past a BOM
  * as it is in the resolver. A file with a BOM is still `rejected`, because
  * readManifest() parses the text as read and refuses it.
- * A missing `memory` key also yields `rejected` here, but readManifest() heals it.
  */
 export async function readGateManifest(devflowDir: string): Promise<GateManifestRead> {
   const bytes = await readFileBytes(path.join(devflowDir, 'manifest.json'), MAX_MANIFEST_BYTES);

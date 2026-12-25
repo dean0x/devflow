@@ -115,8 +115,7 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
   });
 
   it('ships the entry and retains the archive folder across full init', () => {
-    const init = () => spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient',
-      '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], {
+    const init = () => spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules'], {
       cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     rmSync(join(devflow, 'scripts'), { recursive: true });
@@ -146,7 +145,7 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
 
     const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'init', '--archive',
-      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], {
+      '--no-curation', '--no-knowledge', '--no-rules'], {
       cwd: home, env: sandboxEnv(home, { TEST_ARCHIVE_MANIFEST: manifest }), encoding: 'utf8',
       timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });

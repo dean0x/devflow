@@ -112,16 +112,21 @@ describe('init --recommended in a terminal', () => {
     expect(runInTerminal().out).toContain(QUESTION);
   }, TEST_MS);
 
-  it('asks nothing and installs the defaults with the languages of the project', () => {
-    writeFileSync(path.join(repo, 'main.go'), 'package main\n');
-    const out = initInTerminal('--recommended');
+  it.each([{ flags: [] }, { flags: ['--no-memory', '--no-ambient'] }])(
+    'asks nothing and installs defaults for the project languages with flags $flags', ({ flags }) => {
+      writeFileSync(path.join(repo, 'main.go'), 'package main\n');
+      const out = initInTerminal('--recommended', ...flags);
 
-    expect(out).not.toContain(QUESTION);
-    expect(installed()).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
-    expect(installed()).not.toContain('devflow-python');
-    expect(out).toContain('Language plugins: go.');
-    expect(out).toContain('devflow init --advanced');
-  }, TEST_MS);
+      expect(out).not.toContain(QUESTION);
+      expect(installed()).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
+      expect(installed()).not.toContain('devflow-python');
+      expect(out).toContain('Language plugins: go.');
+      expect(out).toContain('devflow init --advanced');
+      for (const flag of flags) {
+        expect(out).toContain(`${flag} was removed in 4.0.0 and has no effect. init goes on.`);
+      }
+    }, TEST_MS,
+  );
 
   it('keeps the saved selection on a second run, and names a language that is not installed', () => {
     initInTerminal('--recommended', '--plugin=implement');

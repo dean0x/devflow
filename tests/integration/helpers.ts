@@ -5,7 +5,6 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { encodeProjectDir } from '../../scripts/token-audit/discover.js';
 import { removeCaptureHooks, countCaptureHooks } from '../../src/cli/commands/capture.js';
-import { countMemoryHooks } from '../../src/cli/commands/memory.js';
 import { ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { REDIRECT_ENV_VARS } from '../setup/home-isolation.js';
 
@@ -226,7 +225,7 @@ export const BEFORE_ALL_TIMEOUT_MS = 180_000;
 export const INIT_ARGS: readonly string[] = [
   'init',
   '--plugin', 'implement,code-review,resolve,plan,research,bug-analysis',
-  '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', '--no-proxy',
+  '--no-curation', '--no-knowledge', '--no-rules', '--no-proxy',
   '--security', 'user',
 ];
 
@@ -331,7 +330,7 @@ export function installDevflow(
   const settingsPath = path.join(ctx.home, '.claude', 'settings.json');
   const settings = removeCaptureHooks(readFileSync(settingsPath, 'utf-8'));
   writeFileSync(settingsPath, settings, 'utf-8');
-  if (countMemoryHooks(settings) !== 0) throw new Error('settings.json holds a memory hook');
+  if (/run-hook (?:memory-worker|session-start-memory|pre-compact-memory)/.test(settings)) throw new Error('settings.json holds a memory hook');
   if (countCaptureHooks(settings) !== 0) throw new Error('settings.json holds a capture hook');
 
   const changed = statusChange(statusBefore, initWrittenStatus(readStatus(env)));
@@ -617,7 +616,7 @@ const OUTPUT_TAIL_BYTES = 2048;
  * Session identity is deterministic: a UUID is generated before spawning and
  * passed via `--session-id <uuid>`. The subagents/ directory for this session
  * is then read by path rather than by directory-diff. This eliminates the race
- * where concurrent background Claude sessions (e.g., devflow memory worker)
+ * where concurrent background Claude sessions
  * create new UUID directories that the diff picks up instead of ours.
  *
  * The 3 s post-SIGTERM wait is retained: the spawned subagent runs independently

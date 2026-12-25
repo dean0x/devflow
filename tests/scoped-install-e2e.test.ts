@@ -67,7 +67,7 @@ function run(args: string[], cliPath = CLI_PATH): { status: number | null; stdou
 function init(extraArgs: string[] = [], cliPath = CLI_PATH) {
   return run([
     'init', '--recommended',
-    '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    '--no-curation', '--no-knowledge', '--no-rules',
     ...extraArgs,
   ], cliPath);
 }
@@ -319,7 +319,7 @@ describe('partial install and selective uninstall', () => {
 
     const partial = run([
       'init', '--recommended', '--plugin=devflow-typescript',
-      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      '--no-curation', '--no-knowledge', '--no-rules',
     ]);
     expect(partial.status, `--plugin install failed:\n${partial.stdout}\n${partial.stderr}`).toBe(0);
 
@@ -333,7 +333,6 @@ describe('partial install and selective uninstall', () => {
   it.each([
     { label: 'the same version', installedVersion: undefined, unreadableRunning: false, refresh: false },
     { label: 'an older version', installedVersion: '1.0.0', unreadableRunning: false, refresh: true },
-    { label: 'an unreadable installed version', installedVersion: null, unreadableRunning: false, refresh: true },
     { label: 'an empty running version', installedVersion: undefined, unreadableRunning: true, refresh: true },
   ])('--plugin refreshes other plugins only if needed: $label', async ({ installedVersion, unreadableRunning, refresh }) => {
     expect(init(['--plugin=devflow-self-review,devflow-explore']).status).toBe(0);
@@ -403,7 +402,7 @@ describe('partial install and selective uninstall', () => {
     const afterUninstall = await readManifest();
     expect(afterUninstall.plugins).toEqual(installed.plugins.filter(name => name !== 'devflow-explore'));
     expect(afterUninstall.futureKey).toEqual({ kept: true });
-    for (const key of ['version', 'scope', 'knownPlugins', 'features', 'installedAt']) {
+    for (const key of ['version', 'installFormat', 'scope', 'knownPlugins', 'features', 'installedAt']) {
       expect(afterUninstall[key], `${key} is carried verbatim`).toEqual(installed[key]);
     }
     await expect(fs.access(exploreCommand), 'the command went with the plugin').rejects.toThrow();

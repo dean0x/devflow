@@ -12,12 +12,9 @@
 // Operations:
 //   get-field <field> [default]           Read field from stdin JSON
 //   get-string-field <field>              Read field from stdin JSON only when it is a string
-//   array-length <field>                  Count of an array field in stdin JSON; `unknown` for any other type
 //   extract-cwd-field <field>             Extract cwd + arbitrary field, SOH-byte delimited
-//   extract-cwd-sid-field <field>         Extract cwd + typed session ID + field, SOH-byte delimited
+//   knowledge-enabled <project-root>     Print the effective session knowledge switch
 //   session-output <context> [message]    Build SessionStart output envelope (+ systemMessage)
-//   prompt-output <context>               Build UserPromptSubmit output envelope
-//   backup-construct                      Build pre-compact backup JSON from --arg pairs
 //   assign-anchor <decision|pitfall> <obs_id>
 //                                          Promote a v2 observation to the next ADR/PF number,
 //                                          skipping numbers tracked files cite; re-renders
@@ -46,8 +43,8 @@
 //                                          once; prints none | busy | busy claim |
 //                                          skipped tracked | skipped unknown | moved <mode>
 //                                          and its backup, cause and notes
-//   tracked-area <curation|memory|both> <root>
-//                                          Does git track files in the data folders of the area
+//   tracked-area curation <root>
+//                                          Does git track files in the curation data folders
 //                                          at the root? Prints tracked | untracked | unknown, and
 //                                          for unknown a second line `cause <word>`
 //
@@ -197,16 +194,6 @@ function getNestedField(obj, field) {
   return current;
 }
 
-function parseArgs(argList) {
-  const result = {};
-  for (let i = 0; i < argList.length; i++) {
-    if (argList[i] === '--arg' && i + 2 < argList.length) {
-      result[argList[i + 1]] = argList[i + 2];
-      i += 2;
-    }
-  }
-  return result;
-}
 
 // ---------------------------------------------------------------------------
 // Curation-op adapter
@@ -357,34 +344,23 @@ try {
       break;
     }
 
-    case 'array-length': {
-      // The count of an array field: digits for an array, the word `unknown` for an
-      // absent field or any other type, so a caller can tell none from not reported.
-      // jq's `length` on an array agrees (json-parse json_array_length_file).
-      const input = JSON.parse(readStdin());
-      const val = getNestedField(input, args[0]);
-      console.log(Array.isArray(val) ? String(val.length) : 'unknown');
-      break;
-    }
-
-    case 'extract-cwd-field':
-    case 'extract-cwd-sid-field': {
+    case 'extract-cwd-field': {
       const field = args[0];
       const input = JSON.parse(readStdin());
       const cwd = input.cwd || '';
-      const value = (field && input[field]) || '';
-      if (op === 'extract-cwd-field') {
-        process.stdout.write(cwd + '\x01' + value);
-        break;
-      }
-      // Cwd must fit before the first SOH. The value can contain SOH bytes.
       if (typeof cwd !== 'string' || cwd.includes('\0') || cwd.includes('\x01')) {
         process.exitCode = 1;
         break;
       }
-      const id = input.session_id;
-      const sid = typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
-      process.stdout.write(cwd + '\x01' + sid + '\x01' + value);
+      const value = (field && input[field]) || '';
+      process.stdout.write(cwd + '\x01' + value);
+      break;
+    }
+
+    case 'knowledge-enabled': {
+      if (args.length !== 1 || !args[0].startsWith('/')) exitWithUsage('knowledge-enabled <project-root>');
+      const { sessionKnowledgeOn } = require('../resolve-settings.cjs');
+      process.stdout.write(String(sessionKnowledgeOn(args[0])));
       break;
     }
 
@@ -404,32 +380,6 @@ try {
       }
       if (message !== '') envelope.systemMessage = message;
       console.log(JSON.stringify(envelope));
-      break;
-    }
-
-    case 'prompt-output': {
-      const ctx = args[0];
-      console.log(JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: 'UserPromptSubmit',
-          additionalContext: ctx,
-        },
-      }));
-      break;
-    }
-
-    case 'backup-construct': {
-      const data = parseArgs(args);
-      console.log(JSON.stringify({
-        timestamp: data.ts || '',
-        trigger: 'pre-compact',
-        git: {
-          branch: data.branch || '',
-          status: data.status || '',
-          log: data.log || '',
-          diff_stat: data.diff || '',
-        },
-      }, null, 2));
       break;
     }
 
@@ -657,8 +607,8 @@ try {
     }
 
     // -------------------------------------------------------------------------
-    // tracked-area <curation|memory|both> <root>
-    // Does git track files in the data folders of the area at the root
+    // tracked-area curation <root>
+    // Does git track files in the curation data folders at the root
     // (inspectTrackedAreaOnce, tracked-areas.cjs)? Not a curation op: it sends no
     // heartbeat and loads only the check. The root is an argument, so the shell gate
     // names the root it decided on; it stays one argv word, never a shell word. The
@@ -667,11 +617,10 @@ try {
     // `cause <word>` (one fixed word that says why git did not answer)
     // -------------------------------------------------------------------------
     case 'tracked-area': {
-      const { AREA_PATHSPECS, inspectTrackedAreaOnce } = trackedAreas();
-      if (args.length !== 2 || !Object.prototype.hasOwnProperty.call(AREA_PATHSPECS, args[0])) {
-        exitWithUsage('tracked-area <curation|memory|both> <root> (the root is an absolute path)');
+      if (args.length !== 2 || args[0] !== 'curation') {
+        exitWithUsage('tracked-area curation <root> (the root is an absolute path)');
       }
-      const { answer, cause } = inspectTrackedAreaOnce(args[1], args[0]);
+      const { answer, cause } = trackedAreas().inspectTrackedAreaOnce(args[1], 'curation');
       process.stdout.write(answer === 'unknown' ? `unknown\ncause ${cause}\n` : `${answer}\n`);
       break;
     }

@@ -677,7 +677,7 @@ describe('#561: the first principle of /implement keeps the main session to plum
 // ---------------------------------------------------------------------------
 
 const CODE_SPAWN = 'Agent(subagent_type="Code")'
-/** Every spawn of the Code family (D-CODE-VARIANTS): Code, Fix and Refactor. */
+/** Every spawn of the Code family (D-CODE-VARIANTS): Code and Fix. */
 const CODE_FAMILY_SPAWNS = CODE_AGENT_TYPES.map(type => `Agent(subagent_type="${type}")`)
 const TICKET_ASK = '**Ticket link, only when `ISSUE_REQUIRED` is `true`:**'
 const RECORD = '**Record the exception at once**'

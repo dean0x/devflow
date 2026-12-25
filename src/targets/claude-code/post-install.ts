@@ -77,7 +77,7 @@ const DEVFLOW_PROJECT_LINE = '!.devflow/project.json';
 
 /**
  * The shared .devflow/ gitignore block. Everything under .devflow/ is local
- * (memory, curation, docs, locks) EXCEPT:
+ * (curation, docs, locks) EXCEPT:
  * - Feature knowledge bases: index.md and every {slug}/KNOWLEDGE.md are tracked
  *   + committed (the Knowledge agent commits them at workflow end).
  * - conventions.md: naming-convention authority written by the Git learn-conventions
@@ -99,7 +99,7 @@ const DEVFLOW_PROJECT_LINE = '!.devflow/project.json';
  * so the init-time path and the always-on hook path produce the same file.
  */
 const DEVFLOW_GITIGNORE_BLOCK_LINES = [
-  '# Devflow runtime data — local by default (memory, curation, docs, locks).',
+  '# Devflow runtime data — local by default (curation, docs, locks).',
   '# Shared via git: feature knowledge bases under .devflow/features/ (index.md and',
   '# every {slug}/KNOWLEDGE.md), .devflow/conventions.md (naming authority),',
   '# .devflow/policy.json (retired; presence only) and .devflow/project.json (team settings).',
@@ -585,7 +585,7 @@ export function assertHistoricalDenySuperset(templateEntries: string[]): void {
 
 /**
  * Strip Devflow-managed deny entries from a user settings JSON string.
- * PURE + idempotent — mirror of removeMemoryHooks in shape.
+ * Pure and idempotent.
  *
  * - Parses the JSON; if permissions.deny is absent or not an array → returns input unchanged.
  * - Removes entries that are in historicalSet; preserves user-only entries.

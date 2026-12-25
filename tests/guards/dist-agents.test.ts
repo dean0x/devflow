@@ -423,11 +423,8 @@ function collectForbiddenConstructs(
  * not frontmatter), and MDS directives in an agent host, except for the named
  * imports below.
  *
- * D-CODE-VARIANTS narrows `@import` once more, for three named hosts and one line: the Code
- * variants share their text through `_partials/_code.mds`, so each of `code`, `fix` and
- * `refactor` carries exactly `CODE_PARTIAL_IMPORT` and nothing else. Every other host, and any
- * other directive in those three, stays forbidden. `@define` stays forbidden in every host: the
- * defines live in the partial.
+ * D-CODE-VARIANTS: the Code and Fix hosts share text through the Code partial.
+ * The imports below name each permitted host. Only partials may define directives.
  *
  * D-DESIGN-VARIANTS narrows it in the same way for two more named hosts: `design` and `architect`
  * share their text through `_partials/_design.mds`, so each carries exactly `DESIGN_PARTIAL_IMPORT`.
@@ -437,7 +434,7 @@ function collectForbiddenConstructs(
 const LEGALISED_IN_PHASE2: readonly string[] = ['expandVariants(', '(module, op)']
 
 /** D-CODE-VARIANTS: the Code variant hosts, and the one import line each carries. */
-const CODE_VARIANT_HOSTS: readonly string[] = ['code', 'fix', 'refactor']
+const CODE_VARIANT_HOSTS: readonly string[] = ['code', 'fix']
 const CODE_PARTIAL_IMPORT = '@import "./_partials/_code.mds" as code'
 /** D-DESIGN-VARIANTS: the Design variant hosts, and the one import line each carries. */
 const DESIGN_VARIANT_HOSTS: readonly string[] = ['design', 'architect']

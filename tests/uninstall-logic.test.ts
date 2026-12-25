@@ -7,7 +7,8 @@ import { fileURLToPath } from 'url';
 import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, formatDryRunPlan, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, removeAllDevFlow, removeSelectedPlugins, sweepDevflowNamespaces, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
 import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
-import { DEVFLOW_PLUGINS, getAllAgentNames, parsePluginSelection, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
+import { INSTALL_FORMAT } from '../src/cli/commands/retired-commands.js';
+import { DEVFLOW_PLUGINS, parsePluginSelection, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
@@ -208,12 +209,10 @@ describe('computeAssetsToRemove: the retained set comes from what is INSTALLED',
     expect(commands.length).toBeGreaterThan(0);
   });
 
-  it('retains review-methodology when code-review uninstalled (ambient declares it)', () => {
+  it('retains review-methodology when code-review is uninstalled and other owners stay', () => {
     const reviewPlugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-code-review')!;
     const { skills } = computeAssetsToRemove([reviewPlugin], DEVFLOW_PLUGINS);
-    // review-methodology is also declared by devflow-ambient, so it must NOT be removed
     expect(skills).not.toContain('review-methodology');
-    // security is also declared by devflow-ambient
     expect(skills).not.toContain('security');
   });
 
@@ -2034,18 +2033,19 @@ describe('removeSelectedPlugins — selective uninstall sweep (TEST-9b)', () => 
     const agentsDir = path.join(claudeDir, 'agents', 'devflow');
     await fs.mkdir(agentsDir, { recursive: true });
 
-    // A real registry agent — must survive (it belongs to some plugin still installed)
-    const realAgent = getAllAgentNames()[0];
-    expect(realAgent).toBeDefined(); // non-vacuous: registry is non-empty
+    const retained = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-core-skills');
+    const selected = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-bug-analysis');
+    if (retained === undefined || selected === undefined) throw new Error('Both test plugins must exist');
+    const realAgent = 'curate';
+    expect(retained.agents).toContain(realAgent);
+    expect(selected.agents).not.toContain(realAgent);
     await fs.writeFile(path.join(agentsDir, `${realAgent}.md`), 'real agent', 'utf-8');
 
     // An orphaned agent name that is NOT in any plugin — must be swept
     const orphanName = '__orphaned_test_agent_not_in_any_plugin__';
     await fs.writeFile(path.join(agentsDir, `${orphanName}.md`), 'orphaned', 'utf-8');
 
-    // Run selective uninstall with any plugin (the sweep covers ALL plugins' names)
-    const anyPlugin = DEVFLOW_PLUGINS[0];
-    await removeSelectedPlugins(claudeDir, [anyPlugin], false);
+    await removeSelectedPlugins(claudeDir, [selected], false, [retained, selected]);
 
     // Orphaned agent must be swept away
     await expect(
@@ -4650,7 +4650,9 @@ describe('uninstall --plugin refuses the removed dynamic plugin (TP-15, TP-16)',
     await fs.mkdir(commandsDir, { recursive: true });
     await fs.writeFile(path.join(commandsDir, 'implement.md'), '# the shipped implement command\n', 'utf-8');
     await fs.mkdir(path.join(home, '.devflow'), { recursive: true });
-    await fs.writeFile(path.join(home, '.devflow', 'manifest.json'), '{"plugins":["devflow-implement"]}\n', 'utf-8');
+    await fs.writeFile(path.join(home, '.devflow', 'manifest.json'), JSON.stringify({
+      version: '3.32.1', installFormat: INSTALL_FORMAT, plugins: ['devflow-implement'], features: {},
+    }), 'utf-8');
     vi.spyOn(clack.log, 'error').mockImplementation((msg: string) => { errors.push(String(msg)); });
     vi.spyOn(clack.log, 'info').mockImplementation((msg: string) => { infos.push(String(msg)); });
     vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {

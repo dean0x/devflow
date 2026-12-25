@@ -15,7 +15,6 @@ import type { SecurityMode } from '../../targets/claude-code/post-install.js';
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
-import type { GateManifestRead } from '../../core/gate-level.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
@@ -32,18 +31,10 @@ export function formatDefaultSwitchLines(input: {
   readonly reset: boolean;
   readonly manifestWritten: boolean;
   readonly saved: ManifestData['features'];
-  readonly rawKind: GateManifestRead['kind'] | null;
 }): SummaryLine[] {
   if (input.reset || !input.manifestWritten) return [];
 
   const lines: SummaryLine[] = [];
-  if (input.rawKind === 'rejected' || input.rawKind === 'corrupt') {
-    lines.push({
-      level: 'warn',
-      message: 'Could not read the saved settings, so init started from the defaults for new installs, ' +
-        'where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
-    });
-  }
   if (input.priorReadable) {
     for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
       if (input.saved[key]) {
@@ -95,8 +86,6 @@ export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
 }
 
 const UNSAVED_SWITCH_LABELS = {
-  ambient: 'Ambient mode',
-  memory: 'Working memory',
   hud: 'HUD',
   knowledge: 'Knowledge',
   curation: 'Curation',
@@ -141,7 +130,7 @@ export function unsavedManifestLines(input: {
   const message = changes.length === 0
     ? 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.'
     : `Settings were not saved, so these keep their old values until devflow init succeeds: ${changes.join(', ')}.`;
-  const capture = prior.memory || prior.curation ? ' Session capture stays on.' : '';
+  const capture = prior.curation ? ' Session capture stays on.' : '';
   return [{ level: 'warn', message: message + capture }];
 }
 

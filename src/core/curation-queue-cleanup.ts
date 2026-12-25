@@ -151,7 +151,7 @@ export function formatCurationNotDrained(
   drain: Exclude<CurationQueueDrain, { readonly drained: true }>,
   shown: MoveSkipReason | null = null,
 ): string {
-  if (!('skipped' in drain)) return formatRefusedDrain('curation', drain.linkedFolder);
+  if (!('skipped' in drain)) return formatRefusedDrain(drain.linkedFolder);
   const line = 'The curation queue was not drained.';
   return shown === drain.skipped ? line : `${line} ${AREA_PAUSE_NOTICE.curation[drain.skipped]}`;
 }

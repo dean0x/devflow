@@ -53,10 +53,6 @@ All generated documentation lives under `.devflow/docs/` at the checkout's tople
 ├── handoff-{branch-slug}.md            # Code agent phase handoff; deleted once the PR exists
 └── evidence-{branch-slug}.md           # /implement test plan and claims; stays after the PR
 
-.devflow/memory/
-├── WORKING-MEMORY.md                   # Note when working memory is on
-└── backup.json                         # Pre-compact git state snapshot
-
 .devflow/curation/
 ├── decisions.md                        # Architectural decisions (ADR-NNN format)
 └── pitfalls.md                         # Known pitfalls (PF-NNN format)
@@ -105,7 +101,7 @@ Make a run directory, or the `design/` folder, only with `node "$HOME/.devflow/s
 - **Research**: `/research` saves `{type}.md` and `research-summary.md` in `research/{topic-slug}/{timestamp}/`.
 - **Design**: `/plan` writes the design document. Its Skim and Design agents write `plan/{timestamp}/{agent}-{k}.md`.
 - **Handoff and evidence**: `/implement` writes `evidence-{branch-slug}.md`, which stays after the PR, and the handoff file, to which each Code agent appends one phase section and which is deleted once the PR exists.
-- **Memory and curation**: The worker updates `WORKING-MEMORY.md` when working memory is on (`devflow memory --enable`). `decisions.md` and `pitfalls.md` come from `decisions-ledger.jsonl` (full active entries; Inactive table).
+- **Curation**: `decisions.md` and `pitfalls.md` come from `decisions-ledger.jsonl` (full active entries; Inactive table).
 
 ### Agents That Don't Persist
 

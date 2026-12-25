@@ -1,7 +1,6 @@
 #!/bin/bash
 # Ensures .devflow/ and all subdirectories exist and the project root .gitignore
-# ignores .devflow/. Called from capture-prompt, capture-turn, capture-question,
-# memory-worker, and pre-compact-memory. Idempotent.
+# ignores .devflow/. The capture hooks can source this more than once.
 # Returns non-zero, having written nothing, outside a git project, at HOME, or when
 # .devflow is a symbolic link. Also non-zero when it is given no root, when the ledger
 # folder check fails (df_ledger_folder), and when the scaffold folders cannot be made.
@@ -23,13 +22,8 @@ _EDI_LEDGER="${DF_LEDGER_ROOT:-$_EDI_ROOT}"
 # nothing at a repository rooted at HOME. D-HOOKS-TOPLEVEL-ONLY (git-marker): nor
 # below a checkout's toplevel — when git refuses the cwd (dubious ownership,
 # GIT_CEILING_DIRECTORIES) the root above is that cwd, and a subdirectory holds no
-# `.git` of its own, so it is refused rather than scaffolded. This is the one gate every capture and
-# memory caller (capture-prompt, capture-turn, capture-question, memory-worker,
-# pre-compact-memory) passes through before it writes, and each of them treats a
-# non-zero return as "stop" (`|| exit 0`), so memory and curation stop together
-# in a non-git directory. ensure-root-gitignore itself stays ungated: it is a
-# pure writer its parity suite runs in plain directories, and both of
-# its callers now decide before reaching it. A helper that is missing is a
+# `.git` of its own, so it is refused rather than scaffolded. The capture hooks
+# treat a non-zero return as a stop. A helper that is missing is a
 # command not found — the refusing branch, so the failure mode writes nothing. Each
 # source is guarded by a builtin readability test: bash 3.2 under `set -e` ends the
 # shell at a `source` of a missing file, even inside `|| true`.
@@ -81,7 +75,7 @@ fi
 # The marker is the CURRENT carve-out version (D-GITIGNORE-V6), bumped with both
 # writers' stamps, so a v5-stamped project misses this once and gains the
 # `!.devflow/project.json` line.
-if [ -d "$_DEVFLOW_DIR/memory" ] && [ -d "$_DEVFLOW_DIR/docs" ] && \
+if [ -d "$_DEVFLOW_DIR/docs" ] && \
    { [ -z "$_EDI_CURATION" ] || [ -d "$_EDI_CURATION" ]; } && \
    [ -d "$_DEVFLOW_DIR/features" ] && \
    [ -f "$_DEVFLOW_DIR/.root-gitignore-configured-v6" ]; then
@@ -91,20 +85,17 @@ fi
 # Create all subdirectories. The ledger folder is made by its own guarded creator, never
 # by this mkdir: a probe that saw the old folder must not bring it back after a move.
 mkdir -p \
-  "$_DEVFLOW_DIR/memory" \
   "$_DEVFLOW_DIR/features" \
   "$_DEVFLOW_DIR/docs" \
   2>/dev/null || return 1
 
-# A ledger folder that could not be made leaves the memory scaffold as it is, and the
-# next event looks again. A link on its path makes the capture hooks refuse its queue;
+# If the ledger folder cannot be made, the next event tries again. A link on its path makes the capture hooks refuse its queue;
 # after a failed mkdir, the append makes the folder again, as its creator.
 if [ -n "$_EDI_CURATION" ]; then
   df_make_ledger_folder "$_EDI_ROOT" "$_DEVFLOW_DIR" "$DF_CM_OLD_FOLDER" "$DF_CM_NEW_FOLDER" || true
 fi
 
 # One-time root .gitignore setup — delegated to the sibling ensure-root-gitignore
-# helper (single source of truth) so the always-on, memory-independent
-# session-start-context hook applies the identical rule. _EDI_DIR and _EDI_ROOT
+# helper (single source of truth) so the session-start-context hook applies the identical rule. _EDI_DIR and _EDI_ROOT
 # were resolved at the top of this script.
 source "$_EDI_DIR/ensure-root-gitignore" "$_EDI_ROOT"

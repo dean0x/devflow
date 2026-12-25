@@ -356,7 +356,7 @@ describe('installViaFileCopy stamps the installed code-review from the effective
   });
 
   it('no other installed command carries the stamp line', async () => {
-    const everything = DEVFLOW_PLUGINS.filter(p => p.name !== 'devflow-ambient');
+    const everything = DEVFLOW_PLUGINS;
     await install({ plugins: everything, isPartialInstall: false });
 
     const dir = path.join(claudeDir, 'commands', 'devflow');

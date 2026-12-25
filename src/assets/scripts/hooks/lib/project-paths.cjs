@@ -54,7 +54,7 @@ const MOVE_JOURNAL_SUFFIX = '.journal';
 // Core directories
 // ---------------------------------------------------------------------------
 
-/** .devflow/memory/ — working memory root */
+/** .devflow/memory/ — legacy data checked at uninstall */
 function getMemoryDir(projectRoot) {
   return path.join(projectRoot, '.devflow', 'memory');
 }
@@ -162,35 +162,6 @@ function getDecisionsIndexPath(projectRoot) {
 }
 
 // ---------------------------------------------------------------------------
-// Memory / working-memory files
-// ---------------------------------------------------------------------------
-
-/** .devflow/memory/WORKING-MEMORY.md */
-function getWorkingMemoryPath(projectRoot) {
-  return path.join(projectRoot, '.devflow', 'memory', 'WORKING-MEMORY.md');
-}
-
-/** .devflow/memory/backup.json — pre-compact git state snapshot */
-function getBackupPath(projectRoot) {
-  return path.join(projectRoot, '.devflow', 'memory', 'backup.json');
-}
-
-/** .devflow/memory/.pending-turns.jsonl — queue of captured turns */
-function getPendingTurnsPath(projectRoot) {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.jsonl');
-}
-
-/** .devflow/memory/.pending-turns.processing — atomic handoff during processing */
-function getPendingTurnsProcessingPath(projectRoot) {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.processing');
-}
-
-/** .devflow/memory/.pending-turns.lock — mutex for queue operations */
-function getPendingTurnsLockDir(projectRoot) {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.lock');
-}
-
-// ---------------------------------------------------------------------------
 // Docs files
 // ---------------------------------------------------------------------------
 
@@ -275,12 +246,6 @@ module.exports = {
   getDecisionsHistoryPath,
   getDecisionsLockDir,
   getDecisionsIndexPath,
-  // Memory files
-  getWorkingMemoryPath,
-  getBackupPath,
-  getPendingTurnsPath,
-  getPendingTurnsProcessingPath,
-  getPendingTurnsLockDir,
   // Docs files
   getReviewsDir,
   getDesignDir,

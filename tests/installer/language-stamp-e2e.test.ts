@@ -37,7 +37,7 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 const SCENARIO_TIMEOUT_MS = 8 * SUBPROCESS_TIMEOUT_MS;
 
 /** Flags that keep every install down to the commands, skills and manifest this file is about. */
-const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+const QUIET = ['--no-knowledge', '--no-rules'] as const;
 
 const STAMP_PREFIX = 'Installed language focuses: ';
 

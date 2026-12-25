@@ -1,0 +1,284 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "<HOME>/.devflow/scripts/hud.sh"
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook preamble",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook memory-worker",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-orchestrator",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-memory",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-question",
+            "timeout": 10
+          }
+        ],
+        "matcher": "AskUserQuestion"
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook pre-compact-memory",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(rm -rf /*)",
+      "Bash(rm -rf ~*)",
+      "Bash(rm -rf .*)",
+      "Bash(* rm -rf /*)",
+      "Bash(rm -r /*)",
+      "Bash(rm -r ~*)",
+      "Bash(rm -r .*)",
+      "Bash(rm -fr /*)",
+      "Bash(rm -fr ~*)",
+      "Bash(rm -fr .*)",
+      "Bash(rm -f /*)",
+      "Bash(rm -f ~*)",
+      "Bash(rm -f .*)",
+      "Bash(dd if=*)",
+      "Bash(dd*of=/dev/*)",
+      "Bash(mkfs*)",
+      "Bash(fdisk*)",
+      "Bash(parted*)",
+      "Bash(shred*)",
+      "Bash(> /dev/sda*)",
+      "Bash(> /dev/nvme*)",
+      "Bash(sh -c *)",
+      "Bash(bash -c *)",
+      "Bash(zsh -c *)",
+      "Bash(bash)",
+      "Bash(sh)",
+      "Bash(zsh)",
+      "Bash(bash - *)",
+      "Bash(sh - *)",
+      "Bash(zsh - *)",
+      "Bash(bash -s *)",
+      "Bash(sh -s *)",
+      "Bash(zsh -s *)",
+      "Bash(eval *)",
+      "Bash(exec *)",
+      "Bash(sudo *)",
+      "Bash(su *)",
+      "Bash(doas *)",
+      "Bash(pkexec *)",
+      "Bash(passwd*)",
+      "Bash(useradd*)",
+      "Bash(userdel*)",
+      "Bash(usermod*)",
+      "Bash(groupadd*)",
+      "Bash(chmod*777*)",
+      "Bash(chmod*666*)",
+      "Bash(chmod -R 666*)",
+      "Bash(chmod a+w*)",
+      "Bash(chown*root*)",
+      "Bash(chgrp*root*)",
+      "Bash(kill -9 *)",
+      "Bash(kill -KILL *)",
+      "Bash(killall *)",
+      "Bash(pkill -9 *)",
+      "Bash(pkill *)",
+      "Bash(xkill*)",
+      "Bash(reboot*)",
+      "Bash(shutdown*)",
+      "Bash(halt*)",
+      "Bash(poweroff*)",
+      "Bash(init 0*)",
+      "Bash(init 6*)",
+      "Bash(systemctl*stop*)",
+      "Bash(systemctl*disable*)",
+      "Bash(systemctl*mask*)",
+      "Bash(service*stop*)",
+      "Bash(nc -l*)",
+      "Bash(nc -e*)",
+      "Bash(netcat -l*)",
+      "Bash(ncat -l*)",
+      "Bash(socat*)",
+      "Bash(telnet*)",
+      "Bash(python -c *)",
+      "Bash(python3 -c *)",
+      "Bash(php -r *)",
+      "Bash(perl -e *)",
+      "Bash(ruby -rsocket*)",
+      "Bash(nmap*)",
+      "Bash(masscan*)",
+      "Bash(ufw disable*)",
+      "Bash(iptables -F*)",
+      "Bash(iptables --flush*)",
+      "Bash(insmod*)",
+      "Bash(rmmod*)",
+      "Bash(modprobe*)",
+      "Bash(sysctl -w *)",
+      "Bash(docker run --privileged*)",
+      "Bash(docker run -v /:/host*)",
+      "Bash(docker run --pid=host*)",
+      "Bash(docker run --net=host*)",
+      "Bash(docker run*--privileged*)",
+      "Bash(docker run*-v /:/*)",
+      "Bash(docker run*--volume /:/*)",
+      "Bash(docker run*--volume=/:/*)",
+      "Bash(docker pull *)",
+      "Bash(docker image pull *)",
+      "Bash(docker rm *)",
+      "Bash(docker container rm *)",
+      "Bash(docker rmi *)",
+      "Bash(docker image rm *)",
+      "Bash(docker volume rm *)",
+      "Bash(docker*prune*)",
+      "Bash(orb *)",
+      "Bash(orbctl *)",
+      "Bash(open *OrbStack*)",
+      "Bash(nsenter*)",
+      "Bash(crontab*)",
+      "Bash(rm /var/log*)",
+      "Bash(rm -rf /var/log*)",
+      "Bash(rm -r /var/log*)",
+      "Bash(rm -f /var/log*)",
+      "Bash(rm -fr /var/log*)",
+      "Bash(> /var/log*)",
+      "Bash(truncate /var/log*)",
+      "Bash(history -c*)",
+      "Bash(history -w*)",
+      "Bash(rm ~/.bash_history*)",
+      "Bash(rm -f ~/.bash_history*)",
+      "Bash(rm ~/.zsh_history*)",
+      "Bash(rm -f ~/.zsh_history*)",
+      "Bash(unset HISTFILE*)",
+      "Bash(curl 169.254.169.254*)",
+      "Bash(wget 169.254.169.254*)",
+      "Bash(rsync --daemon*)",
+      "Bash(sftp *)",
+      "Bash(ssh -o *)",
+      "Bash(xmrig*)",
+      "Bash(cgminer*)",
+      "Bash(bfgminer*)",
+      "Bash(ethminer*)",
+      "Bash(minerd*)",
+      "Bash(npm install -g *)",
+      "Bash(npm i -g *)",
+      "Bash(pip install --system*)",
+      "Bash(pip3 install --system*)",
+      "Bash(apt*install*)",
+      "Bash(yum*install*)",
+      "Bash(brew*install*)",
+      "Bash(mount *)",
+      "Bash(umount *)",
+      "Bash(> /etc/*)",
+      "Bash(> /usr/*)",
+      "Bash(> /bin/*)",
+      "Bash(> /sys/*)",
+      "Bash(> /proc/*)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets/**)",
+      "Read(**/credentials/**)",
+      "Read(~/.ssh/id_*)",
+      "Read(~/.ssh/*.pem)",
+      "Read(~/.ssh/config)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.aws/config)",
+      "Read(~/.config/gcloud/**)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.pfx)",
+      "Read(**/*.p12)",
+      "Read(**/private.key)",
+      "Read(**/privkey.pem)",
+      "Read(**/id_rsa)",
+      "Read(**/id_ed25519)",
+      "Read(**/id_ecdsa)",
+      "Read(**/id_dsa)",
+      "Read(/etc/shadow)",
+      "Read(/etc/sudoers)",
+      "Read(/etc/passwd)"
+    ]
+  },
+  "tui": "fullscreen",
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true",
+    "ENABLE_LSP_TOOL": "true",
+    "ENABLE_PROMPT_CACHING_1H": "true",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "40"
+  },
+  "subagentPromptCacheTtl": "5m",
+  "showTurnDuration": true,
+  "showClearContextOnPlanAccept": true
+}

@@ -226,7 +226,7 @@ describe('the accepted line is SETTINGS_LINE_RE written out', () => {
   const body = defineBody(source(PARTIAL), 'settings_resolve')
 
   it('the template names the script\'s fields, in order, with the same closed value sets', () => {
-    expect(scriptFields(), 'no fields parsed from SETTINGS_LINE_RE — the comparison is vacuous').toHaveLength(11)
+    expect(scriptFields(), 'no fields parsed from SETTINGS_LINE_RE — the comparison is vacuous').toHaveLength(10)
     expect(collectGrammarDrift(template(body))).toEqual([])
   })
 
@@ -260,7 +260,7 @@ describe('the accepted line is SETTINGS_LINE_RE written out', () => {
       'the literal appears 0 times (expected 1)',
       'the final clause is not the literal fallback',
     ])
-    expect(collectFallbackDefects(body.replace(literal, literal.replace('MEMORY=off', 'MEMORY=on')))).toEqual([
+    expect(collectFallbackDefects(body.replace(literal, literal.replace('CURATION=off', 'CURATION=on')))).toEqual([
       'the literal appears 0 times (expected 1)',
       'the final clause is not the literal fallback',
     ])
@@ -282,7 +282,7 @@ describe('the accepted line is SETTINGS_LINE_RE written out', () => {
   it('known-bad probes: a dropped field, a reordered field and a narrowed value set are reported', () => {
     const t = template(body)
     expect(collectGrammarDrift(t.replace(' CURATION=<on|off>', ''))).toHaveLength(1)
-    expect(collectGrammarDrift(t.replace('MEMORY=<on|off> CURATION=<on|off>', 'CURATION=<on|off> MEMORY=<on|off>'))).toHaveLength(1)
+    expect(collectGrammarDrift(t.replace('CURATION=<on|off> KNOWLEDGE=<on|off>', 'KNOWLEDGE=<on|off> CURATION=<on|off>'))).toHaveLength(1)
     expect(collectGrammarDrift(t.replace('TRACKER_WARN=<none|mismatch|invalid>', 'TRACKER_WARN=<none|invalid>'))).toEqual([
       'TRACKER_WARN: <none|invalid> vs (none|mismatch|invalid)',
     ])
@@ -376,15 +376,14 @@ describe('the accept rule keeps its four strict clauses', () => {
 describe('the curation gate keeps its rationale out of the expanded prompt', () => {
   const DECISIONS = 'src/assets/commands/_partials/_decisions.mds'
 
-  it('an unresolvable settings line reads CURATION=off and MEMORY=off, so a failed resolution loads no decisions', () => {
+  it('an unresolvable settings line reads CURATION=off, so a failed resolution loads no decisions', () => {
     const fields = SETTINGS.SETTINGS_FAIL_CLOSED_LINE.split(' ')
     expect(fields).toContain('CURATION=off')
-    expect(fields).toContain('MEMORY=off')
   })
 
-  it('the prompt fallback names both switches off', () => {
+  it('the prompt fallback turns curation and knowledge off', () => {
     const body = defineBody(source(PARTIAL), 'settings_resolve')
-    expect(body).toContain('MEMORY=off CURATION=off KNOWLEDGE=off GATE_LEVEL=full` instead.')
+    expect(body).toContain('CURATION=off KNOWLEDGE=off GATE_LEVEL=full` instead.')
   })
 
   it('the _decisions.mds header, before its first define, holds the rationale', () => {

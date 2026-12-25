@@ -14,7 +14,7 @@ import { saveConfig } from '../src/hud/config.js';
 import { persistSessionCost } from '../src/hud/cost-history.js';
 import { seedRuleShadow } from '../src/cli/commands/rules.js';
 import { runSkillsAction } from '../src/cli/commands/skills.js';
-import { composeScripts } from '../src/targets/claude-code/installer.js';
+import { installScripts } from '../src/targets/claude-code/installer.js';
 import { makeManifest, sandboxEnv } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 
@@ -64,7 +64,7 @@ it.each([
   ['HUD costs', () => persistSessionCost('session', 1, home), 'costs/sessions/session.json'],
   ['rule shadow', () => seedRuleShadow('quality', join(root, 'rules', 'quality.md'), home, root), 'rules/quality.md'],
   ['skill shadow', () => runSkillsAction('shadow', 'rust'), 'skills/rust/SKILL.md'],
-  ['installer scripts', () => composeScripts(join(root, 'scripts')), 'scripts/package.json'],
+  ['installer scripts', () => installScripts({ devflowDir: root, scriptsTarget: join(root, 'scripts'), warn: () => undefined }), 'scripts/package.json'],
 ] as const)('creates a private machine folder for %s under umask 002', async (_name, write, output) => {
   await write();
 
@@ -135,8 +135,8 @@ it.each([
   const { initCommand } = await import('../src/cli/commands/init.js');
 
   await initCommand.parseAsync([
-    '--recommended', '--plugin', 'implement', '--security', 'user', '--no-compliance', '--no-ambient',
-    '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', '--no-hud', '--no-proxy',
+    '--recommended', '--plugin', 'implement', '--security', 'user', '--no-compliance',
+    '--no-curation', '--no-knowledge', '--no-rules', '--no-hud', '--no-proxy',
   ], { from: 'user' });
 
   expect(lstatSync(join(home, '.claude', 'settings.json')).isFile()).toBe(true);

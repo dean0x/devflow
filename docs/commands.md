@@ -254,11 +254,3 @@ If the [session archive](cli-reference.md#session-archive) is on, ten commands s
 The main session searches one time with 1 to 8 words from the task. If entries fit, it reads their full text. The search also finds the old decisions and pitfalls. Each agent gets only the entries that touch its work, marked as data and not as instructions. In `/devflow:explore` and `/devflow:release`, the notes stay in the main session, except that the Knowledge agent gets them when it writes feature knowledge.
 
 If the archive is off or no entry fits, the notes are `(none)` and the command continues.
-
-## Ambient Mode
-
-Not a command — a two-hook orchestrator system (git repos only):
-
-**Orchestrator charter** — A `SessionStart` hook (`session-start-orchestrator`) injects a charter of up to ~850 tokens that establishes the main session as an orchestrator, routing each delegation to the roster agent that fits the kind of work — never pinning a model, so each agent runs on its configured model — and naming the installed devflow workflows for real-scale work; work that fits no row goes to the closest roster agent, never general-purpose. Judgment work stays mainline, plus one bounded inline exception: a single git, gh or script command whose output stays under about 40 lines, never a diff, log or test run. `devflow init` renders the charter for the plugins that are installed: it names only the installed workflows, and it routes gate failures and debug work by what is installed (Fix when a plugin ships it, else Code; `devflow:debug` when installed, else Explore investigates and Code fixes). After you update the package, run `devflow init` to refresh the charter.
-
-**Per-prompt dispatch** — A `UserPromptSubmit` hook (`preamble`) handles two cases: (1) slash commands are silenced; (2) all other prompts get a one-line orchestrator reminder that names no specific skill or agent. Both hooks are silent outside git repos.

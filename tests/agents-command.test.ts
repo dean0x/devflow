@@ -22,7 +22,6 @@ import {
   validateSetArgs,
   applySetMapping,
   buildListRows,
-  buildWorkerListRows,
   formatListOutput,
   selectCatalog,
   mergeTuiRowsIntoMapping,
@@ -1518,7 +1517,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       dormantModel: null,
       installed: true,
       inRegistry: true,
-      worker: false,
     };
   }
 
@@ -1607,7 +1605,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       dormantModel: 'gpt-5.5',     // the saved GPT model
       installed: true,
       inRegistry: true,
-      worker: false,
     };
     const originalEntry = mapping.agents['code'];
     const result = mergeEditedRows([row], mapping);
@@ -1775,67 +1772,23 @@ describe('applySetMapping — effort inherit', () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-WORKER-AGENTS: --set memory
+// Retired agents
 // ---------------------------------------------------------------------------
 
-describe('validateSetArgs — worker agents (memory)', () => {
-  const MEMORY = 'memory';
-
-  it('accepts a Claude alias, a full claude- identifier and "default" for the model', () => {
-    for (const model of ['sonnet', 'haiku', 'default', 'claude-sonnet-4-6']) {
-      expect(validateSetArgs({ model }, { known: false }, MEMORY).ok, model).toBe(true);
-    }
+describe('validateSetArgs for retired agents', () => {
+  it.each(['memory', 'refactor', 'code-edit'])('refuses %s before it validates the model', name => {
+    expect(validateSetArgs({ model: 'invalid model' }, { known: false }, name)).toEqual({
+      ok: false, error: `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
+    });
   });
 
-  it('accepts a level and "default" for the effort', () => {
-    for (const effort of ['default', ...EFFORT_LEVELS]) {
-      expect(validateSetArgs({ effort }, { known: false }, MEMORY).ok, effort).toBe(true);
-    }
-  });
-
-  it('rejects an external model with a worker-specific error', () => {
-    const result = validateSetArgs({ model: 'gpt-5' }, { known: false }, MEMORY);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain('gpt-5');
-  });
-
-  it('rejects an external model even when the catalog lists it (no catalog lookup)', () => {
-    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
-    expect(validateSetArgs({ model: 'sol' }, catalog, MEMORY).ok).toBe(false);
-    expect(validateSetArgs({ model: 'gpt-5.6-sol' }, catalog, MEMORY).ok).toBe(false);
-  });
-
-  it('rejects inherit as a worker model and as a worker effort', () => {
-    expect(validateSetArgs({ model: 'inherit' }, { known: false }, MEMORY).ok).toBe(false);
-    expect(validateSetArgs({ effort: 'inherit' }, { known: false }, MEMORY).ok).toBe(false);
-  });
-
-  it('rejects a hostile model string before the worker domain', () => {
-    expect(validateSetArgs({ model: 'claude-x\ntools: [bash]' }, { known: false }, MEMORY).ok).toBe(false);
-  });
-
-  it('rejects the whole call when either value is out of domain', () => {
-    expect(validateSetArgs({ model: 'sonnet', effort: 'inherit' }, { known: false }, MEMORY).ok).toBe(false);
-  });
-
-  it('still requires at least one of --model or --effort', () => {
-    expect(validateSetArgs({}, { known: false }, MEMORY).ok).toBe(false);
-  });
-
-  it('leaves the ordinary-agent rules alone: an external model is fine for code', () => {
-    expect(validateSetArgs({ model: 'gpt-5' }, modelCatalog([modelRow('codex', 'gpt-5')]), 'code').ok).toBe(true);
-  });
-});
-
-describe('applySetMapping — a worker entry', () => {
-  it('persists agents.memory as {model, effort}', () => {
-    const result = applySetMapping({ version: 1, agents: {} }, 'memory', { model: 'sonnet', effort: 'medium' });
-    expect(result.agents['memory']).toEqual({ model: 'sonnet', effort: 'medium' });
+  it('still accepts a model for Curate', () => {
+    expect(validateSetArgs({ model: 'sonnet' }, { known: false }, 'curate').ok).toBe(true);
   });
 });
 
 // ---------------------------------------------------------------------------
-// Shared EFFORT display and the worker row (--list)
+// Shared EFFORT display (--list)
 // ---------------------------------------------------------------------------
 
 describe('buildListRows — shipped effort', () => {
@@ -1884,35 +1837,7 @@ describe('buildListRows — shipped effort', () => {
   });
 });
 
-describe('buildWorkerListRows', () => {
-  it('yields the memory row with the shipped worker defaults when no entry exists', () => {
-    expect(buildWorkerListRows({ version: 1, agents: {} })).toEqual([
-      {
-        name: 'memory',
-        defaultModel: 'claude-sonnet-5-5',
-        configured: 'default',
-        provider: 'claude',
-        effort: 'default',
-        shippedEffort: 'high',
-        state: 'worker',
-      },
-    ]);
-  });
-
-  it('shows the configured model and effort', () => {
-    const [row] = buildWorkerListRows({ version: 1, agents: { memory: { model: 'sonnet', effort: 'medium' } } });
-    expect(row.configured).toBe('sonnet');
-    expect(row.effort).toBe('medium');
-    expect(row.state).toBe('worker');
-  });
-
-  it('never consults the install directory: the worker row cannot be dormant or not installed', () => {
-    const [row] = buildWorkerListRows({ version: 1, agents: { memory: { model: 'sonnet' } } });
-    expect(row.state).toBe('worker');
-  });
-});
-
-describe('formatListOutput — EFFORT cell and the worker row', () => {
+describe('formatListOutput — EFFORT cell', () => {
   const strip = (s: string): string => stripAnsi(s);
   const agentRow = (overrides: Partial<ListRow> = {}): ListRow => ({
     name: 'code',
@@ -1920,16 +1845,6 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     configured: 'default',
     effort: 'default',
     state: 'active',
-    ...overrides,
-  });
-  const workerRow = (overrides: Partial<ListRow> = {}): ListRow => ({
-    name: 'memory',
-    defaultModel: 'claude-sonnet-5-5',
-    configured: 'default',
-    effort: 'default',
-    shippedEffort: 'high',
-    provider: 'claude',
-    state: 'worker',
     ...overrides,
   });
   const lineFor = (output: string, name: string): string => {
@@ -1968,34 +1883,29 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     }
   });
 
-  it('renders the worker row: DEFAULT claude-sonnet-5-5, EFFORT default (high), STATE worker', () => {
-    const line = lineFor(formatListOutput([agentRow(), workerRow()], false), 'memory');
-    expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
-  });
-
   it('widens DEFAULT to the longest shipped default: a full model identifier is not cut and every column stays aligned', () => {
-    const lines = strip(formatListOutput([agentRow(), workerRow()], false)).split('\n');
+    const lines = strip(formatListOutput([agentRow(), agentRow({ name: 'curate', defaultModel: 'claude-sonnet-5-5' })], false)).split('\n');
     const header = lines[0];
     const configuredAt = header.indexOf('MODEL');
     expect(configuredAt).toBeGreaterThan(0);
-    for (const name of ['code', 'memory']) {
+    for (const name of ['code', 'curate']) {
       const line = lines.find(l => l.startsWith(name));
       expect(line, name).toBeDefined();
       expect(line!.slice(configuredAt), name).toMatch(/^default\s/);
     }
-    expect(lines.find(l => l.startsWith('memory'))).toContain(' claude-sonnet-5-5 ');
+    expect(lines.find(l => l.startsWith('curate'))).toContain(' claude-sonnet-5-5 ');
   });
 
   it('widens MODEL to the longest configured model: a 17-character identifier is not cut and the EFFORT column stays aligned', () => {
     const lines = strip(formatListOutput(
-      [agentRow({ configured: 'claude-sonnet-4-6' }), workerRow({ configured: 'claude-opus-4-1-20250805' })],
+      [agentRow({ configured: 'claude-sonnet-4-6' }), agentRow({ name: 'curate', configured: 'claude-opus-4-1-20250805' })],
       false,
     )).split('\n');
     const effortAt = lines[0].indexOf('EFFORT');
     expect(effortAt).toBeGreaterThan(0);
     expect(lines.find(l => l.startsWith('code'))).toContain(' claude-sonnet-4-6 ');
-    expect(lines.find(l => l.startsWith('memory'))).toContain(' claude-opus-4-1-20250805 ');
-    for (const name of ['code', 'memory']) {
+    expect(lines.find(l => l.startsWith('curate'))).toContain(' claude-opus-4-1-20250805 ');
+    for (const name of ['code', 'curate']) {
       const line = lines.find(l => l.startsWith(name));
       expect(line!.slice(effortAt), name).toMatch(/^default/);
     }
@@ -2005,17 +1915,6 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     const lines = strip(formatListOutput([agentRow()], false)).split('\n');
     // AGENT 20 + 2, DEFAULT 10 + 2, PROVIDER 8 + 2, MODEL 16 + 2.
     expect(lines[0].indexOf('EFFORT')).toBe(62);
-  });
-
-  it('the footer counts agent rows only: totals are the same with and without a configured memory entry', () => {
-    const bare = strip(formatListOutput([agentRow(), workerRow()], false));
-    const configured = strip(formatListOutput(
-      [agentRow(), workerRow({ configured: 'sonnet', effort: 'medium' })],
-      false,
-    ));
-    const footerOf = (out: string): string => out.split('\n').filter(l => l.includes('installed')).at(-1) ?? '';
-    expect(footerOf(bare)).toContain('1/1 installed · 0 configured');
-    expect(footerOf(configured)).toBe(footerOf(bare));
   });
 
   it('an agent row configured to a shipped-effort-bearing default still counts as unconfigured', () => {
@@ -2031,10 +1930,10 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TUI save: inherit and the worker row
+// TUI save: inherit
 // ---------------------------------------------------------------------------
 
-describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
+describe('mergeTuiRowsIntoMapping — inherit', () => {
   const row = (overrides: Partial<import('../src/cli/agents-view/state.js').AgentRow>): import('../src/cli/agents-view/state.js').AgentRow => ({
     name: 'code',
     shippedDefault: 'sonnet',
@@ -2046,7 +1945,6 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
     dormantModel: null,
     installed: true,
     inRegistry: true,
-    worker: false,
     ...overrides,
   });
 
@@ -2066,22 +1964,4 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
     expect(result.agents['code']).toBeUndefined();
   });
 
-  it('a dirty worker row writes agents.memory and leaves agent entries alone', () => {
-    const result = mergeEditedRows(
-      [row({ name: 'memory', worker: true, shippedDefault: 'claude-sonnet-5-5', shippedEffort: 'high', installed: false, inRegistry: false,
-             configuredModel: 'sonnet', originalModel: 'default', configuredEffort: 'medium', originalEffort: 'default' })],
-      { version: 1, agents: { code: { model: 'opus' } } },
-    );
-    expect(result.agents['memory']).toEqual({ model: 'sonnet', effort: 'medium' });
-    expect(result.agents['code']).toEqual({ model: 'opus' });
-  });
-
-  it('an untouched worker row writes nothing', () => {
-    const mapping: AgentMappingFile = { version: 1, agents: { memory: { model: 'sonnet' } } };
-    const result = mergeEditedRows(
-      [row({ name: 'memory', worker: true, configuredModel: 'sonnet', originalModel: 'sonnet' })],
-      mapping,
-    );
-    expect(result.agents['memory']).toEqual({ model: 'sonnet' });
-  });
 });

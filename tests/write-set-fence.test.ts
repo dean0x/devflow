@@ -31,7 +31,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'child_process'
-import { readdirSync } from 'fs'
+import { readdirSync, readFileSync } from 'fs'
 import * as path from 'path'
 import type { Command } from 'commander'
 import { requireBuiltCli, ROOT } from './helpers.js'
@@ -49,8 +49,6 @@ import { generatedReferenceManifest, SKILL_REFS_SKILL_NAME } from '../src/core/m
 import { CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
 import { initCommand } from '../src/cli/commands/init.js'
 import { uninstallCommand } from '../src/cli/commands/uninstall.js'
-import { ambientCommand } from '../src/cli/commands/ambient.js'
-import { memoryCommand } from '../src/cli/commands/memory.js'
 import { skillsCommand } from '../src/cli/commands/skills.js'
 import { hudCommand } from '../src/cli/commands/hud.js'
 import { flagsCommand } from '../src/cli/commands/flags.js'
@@ -167,7 +165,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
 
 /** The command objects the CLI registers, for their option definitions. */
 const COMMANDS: readonly Command[] = [
-  initCommand, uninstallCommand, ambientCommand, memoryCommand, skillsCommand, hudCommand, flagsCommand,
+  initCommand, uninstallCommand, skillsCommand, hudCommand, flagsCommand,
   knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
   proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand, archiveCommand,
   createDesignCommand(ROOT),
@@ -335,7 +333,6 @@ describe('write-set fence coverage', () => {
     const section = /\nCommands:\n([\s\S]*?)(?:\n\n|\n?$)/.exec(r.stdout)?.[1] ?? ''
     const listed = [...section.matchAll(/^ {2}([a-z][a-z-]*) /gm)].map(m => m[1]).filter(name => name !== 'help')
     // Non-vacuity: the help really listed the commands.
-    expect(listed).toContain('memory')
     expect(listed.sort()).toEqual(COMMANDS.map(c => c.name()).sort())
     const fenced = new Set(FENCE_ROWS.map(row => row.args[0]))
     expect(listed.filter(name => !fenced.has(name) && !(name in UNFENCED_COMMANDS))).toEqual([])
@@ -375,7 +372,7 @@ describe('write-set fence coverage', () => {
   it('the table and its footprint stay registered in numeric-floors.json', () => {
     expect(FENCE_ROWS.length).toBeGreaterThanOrEqual(65)
     expect(new Set(FENCE_ROWS.map(row => row.args[0])).size).toBeGreaterThanOrEqual(16)
-    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(14)
+    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(13)
   })
 
   it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
@@ -404,11 +401,11 @@ describe('write-set fence coverage', () => {
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
     }
-    // One more entry takes the footprint to 15, above the ceiling.
+    // One more entry takes the footprint to 14, above the ceiling.
     const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json'], mustWrite: false }
     expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 1)
-    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(15)
-    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(14)).toThrow()
+    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(14)
+    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(13)).toThrow()
   })
 })
 
@@ -441,6 +438,10 @@ describe('write-set fence: every toggle writes only inside its allowlist', () =>
       const changed = [...added, ...modified, ...removed].map(fencePath)
       expect(fenceViolations(changed, row.allow), `${rowName(row)} wrote outside its allowlist`).toEqual([])
       if (row.mustWrite) expect(changed.length, `${rowName(row)} changed nothing`).toBeGreaterThan(0)
+      if (changed.includes(MANIFEST)) {
+        const manifest: unknown = JSON.parse(readFileSync(path.join(s.home, '.devflow', 'manifest.json'), 'utf-8'))
+        expect(manifest, `${rowName(row)} changed the install format`).toHaveProperty('installFormat', 1)
+      }
     }, SUBPROCESS_TIMEOUT_MS)
   }
 })

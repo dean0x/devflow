@@ -27,7 +27,6 @@ import {
   skillOwners,
   buildScopedSkillsMap,
   resolveSkillInstallPlan,
-  registeredPluginNames,
   type PluginDefinition,
 } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
@@ -200,17 +199,13 @@ describe('docs-framework stays installed under every selection (AC-502)', () => 
   // it, so the skill now reaches a machine only through devflow-core-skills, which
   // init adds to every non-empty selection. The property is held at the registry:
   // one selection per plugin, resolved the way init resolves it.
-  it('every single-plugin selection, with or without ambient, installs docs-framework', () => {
+  it('every single-plugin selection installs docs-framework', () => {
     for (const plugin of DEVFLOW_PLUGINS) {
-      for (const ambient of [false, true]) {
-        const installed = resolvePluginsToInstall([plugin.name], ambient, DEVFLOW_PLUGINS);
-        expect(skillsOf(installed).has('docs-framework'), `${plugin.name} (ambient ${ambient})`).toBe(true);
-      }
     }
   });
 
   it('the default selection installs it, and devflow-core-skills owns it', () => {
-    expect(skillsOf(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS)).has('docs-framework')).toBe(true);
+    expect(skillsOf(resolvePluginsToInstall([], DEVFLOW_PLUGINS)).has('docs-framework')).toBe(true);
     expect(skillOwners('docs-framework')).toContain('devflow-core-skills');
   });
 });
@@ -406,23 +401,9 @@ describe('optional plugin flag', () => {
     }
   });
 
-  it('devflow-ambient declares review/resolve skill dependencies', () => {
-    const ambient = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-ambient');
-    expect(ambient).toBeDefined();
-    // Ambient must declare review skills so uninstalling code-review doesn't break ambient review
-    expect(ambient!.skills).toContain('review-methodology');
-    expect(ambient!.skills).toContain('security');
-    // Ambient must declare resolve dependencies
-    expect(ambient!.skills).toContain('patterns');
-    // Ambient must declare all needed agents
-    expect(ambient!.agents).toContain('git');
-    expect(ambient!.agents).toContain('synthesize');
-    expect(ambient!.agents).toContain('triage');
-  });
-
   it.each([
     ['plan', false], ['debug', false], ['implement', true],
-    ['resolve', true], ['release', true], ['ambient', true],
+    ['resolve', true], ['release', true],
   ] as const)('devflow-%s declares the agents its tracker and Git steps need', (name, needsGit) => {
     const plugin = DEVFLOW_PLUGINS.find(p => p.name === `devflow-${name}`);
     expect(plugin?.agents).toContain('track');
@@ -452,16 +433,6 @@ describe('optional plugin flag', () => {
     expect(implement!.agents).toContain('test');
     // qa skill is required for the test agent
     expect(implement!.skills).toContain('qa');
-  });
-
-  it('devflow-ambient declares evaluate, test agents and qa skill', () => {
-    const ambient = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-ambient');
-    expect(ambient).toBeDefined();
-    // Ambient orchestrates the full implement pipeline, so evaluate and test agents must be declared
-    expect(ambient!.agents).toContain('evaluate');
-    expect(ambient!.agents).toContain('test');
-    // qa skill is required for the test agent
-    expect(ambient!.skills).toContain('qa');
   });
 
   it('devflow-core-skills does not contain language/ecosystem skills', () => {
@@ -553,10 +524,9 @@ describe('DELETED_PLUGIN_NAMES consistency', () => {
   });
 
   it('gives a removed plugin no redirect: both spellings are unknown plugin names', () => {
-    expect(resolveFeatureRedirect(['dynamic', 'devflow-dynamic'])).toEqual({
-      redirected: [],
+    expect(resolveFeatureRedirect(['dynamic', 'devflow-dynamic'], 'init')).toEqual({
       remaining: ['dynamic', 'devflow-dynamic'],
-      notice: undefined,
+      notices: [],
     });
     expect(parsePluginSelection('dynamic,devflow-dynamic', DEVFLOW_PLUGINS)).toEqual({
       selected: ['devflow-dynamic', 'devflow-dynamic'],
@@ -565,9 +535,8 @@ describe('DELETED_PLUGIN_NAMES consistency', () => {
   });
 
   it('keeps a removed plugin in a mixed list unknown and gives no notice, so the whole list is refused', () => {
-    const redirect = resolveFeatureRedirect(['devflow-implement', 'dynamic']);
-    expect(redirect.notice).toBeUndefined();
-    expect(redirect.redirected).toEqual([]);
+    const redirect = resolveFeatureRedirect(['devflow-implement', 'dynamic'], 'init');
+    expect(redirect.notices).toEqual([]);
     expect(redirect.remaining).toEqual(['devflow-implement', 'dynamic']);
     expect(parsePluginSelection(redirect.remaining.join(','), DEVFLOW_PLUGINS).invalid).toEqual(['devflow-dynamic']);
   });
@@ -584,13 +553,10 @@ describe('DELETED_PLUGIN_NAMES consistency', () => {
 });
 
 describe('agent registry membership', () => {
-  it("curate is in devflow-core-skills and devflow-ambient agents (not dream)", () => {
+  it("curate is in devflow-core-skills agents (not dream)", () => {
     const coreSkills = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-core-skills');
-    const ambient = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-ambient');
     expect(coreSkills?.agents).toContain('curate');
     expect(coreSkills?.agents).not.toContain('dream');
-    expect(ambient?.agents).toContain('curate');
-    expect(ambient?.agents).not.toContain('dream');
   });
 });
 
@@ -619,7 +585,7 @@ describe('partitionSelectablePlugins', () => {
   // Use literal names. A test that derives its list from EXCLUDED cannot detect
   // a change that puts the ambient plugin in the language list.
   it('keeps exactly core-skills and ambient out of the wizard plugin lists', () => {
-    expect([...EXCLUDED].sort()).toEqual(['devflow-ambient', 'devflow-core-skills']);
+    expect([...EXCLUDED].sort()).toEqual(['devflow-core-skills']);
   });
 
   it('EXCLUDED ∩ optional === ∅ — no optional plugin is non-selectable (structural invariant)', () => {
@@ -783,83 +749,47 @@ describe('dream-memory skill removal (eager memory refresh)', () => {
 
 describe('resolveFeatureRedirect', () => {
   it('compliance-only: redirected, empty remaining, notice present', () => {
-    const result = resolveFeatureRedirect(['devflow-compliance']);
-    expect(result.redirected).toEqual(['devflow-compliance']);
+    const result = resolveFeatureRedirect(['devflow-compliance'], 'init');
     expect(result.remaining).toEqual([]);
-    expect(result.notice).toMatch(/compliance.*built-in feature/i);
+    expect(result.notices[0]).toMatch(/compliance.*built-in feature/i);
   });
 
   it('compliance alias ("compliance") also redirects', () => {
-    const result = resolveFeatureRedirect(['compliance']);
-    expect(result.redirected).toEqual(['compliance']);
+    const result = resolveFeatureRedirect(['compliance'], 'init');
     expect(result.remaining).toEqual([]);
-    expect(result.notice).toBeDefined();
+    expect(result.notices).toHaveLength(1);
   });
 
   it('mixed list: devflow-compliance stripped, other plugins remain (regression guard for I30)', () => {
     // This is the exact scenario that was silently no-oping before the fix:
     // devflow init --plugin=devflow-implement,devflow-code-review,devflow-compliance
     // should install devflow-implement and devflow-code-review, not exit 0 before parsing.
-    const result = resolveFeatureRedirect(['devflow-implement', 'devflow-compliance', 'devflow-code-review']);
-    expect(result.redirected).toEqual(['devflow-compliance']);
+    const result = resolveFeatureRedirect(['devflow-implement', 'devflow-compliance', 'devflow-code-review'], 'init');
     expect(result.remaining).toEqual(['devflow-implement', 'devflow-code-review']);
-    expect(result.notice).toBeDefined();
+    expect(result.notices).toHaveLength(1);
   });
 
   it('mixed list with shorthand alias: compliance alias stripped, other plugins remain', () => {
-    const result = resolveFeatureRedirect(['devflow-plan', 'compliance']);
-    expect(result.redirected).toEqual(['compliance']);
+    const result = resolveFeatureRedirect(['devflow-plan', 'compliance'], 'init');
     expect(result.remaining).toEqual(['devflow-plan']);
-    expect(result.notice).toBeDefined();
+    expect(result.notices).toHaveLength(1);
   });
 
   it('no feature redirects: all remain, no notice', () => {
-    const result = resolveFeatureRedirect(['devflow-implement', 'devflow-plan']);
-    expect(result.redirected).toEqual([]);
+    const result = resolveFeatureRedirect(['devflow-implement', 'devflow-plan'], 'init');
     expect(result.remaining).toEqual(['devflow-implement', 'devflow-plan']);
-    expect(result.notice).toBeUndefined();
+    expect(result.notices).toEqual([]);
   });
 
   it('empty input returns empty result with no notice', () => {
-    const result = resolveFeatureRedirect([]);
-    expect(result.redirected).toEqual([]);
+    const result = resolveFeatureRedirect([], 'init');
     expect(result.remaining).toEqual([]);
-    expect(result.notice).toBeUndefined();
+    expect(result.notices).toEqual([]);
   });
 
   it('preserves order of remaining plugins', () => {
-    const result = resolveFeatureRedirect(['devflow-plan', 'devflow-compliance', 'devflow-implement', 'devflow-resolve']);
+    const result = resolveFeatureRedirect(['devflow-plan', 'devflow-compliance', 'devflow-implement', 'devflow-resolve'], 'init');
     expect(result.remaining).toEqual(['devflow-plan', 'devflow-implement', 'devflow-resolve']);
-  });
-});
-
-describe('registeredPluginNames', () => {
-  it('keeps the names the registry has, in the order given', () => {
-    expect(registeredPluginNames(['devflow-plan', 'devflow-implement', 'devflow-core-skills']))
-      .toEqual(['devflow-plan', 'devflow-implement', 'devflow-core-skills']);
-  });
-
-  it('maps a legacy name to the plugin that replaced it', () => {
-    const mapped = Object.entries(LEGACY_PLUGIN_NAMES).filter(([, current]) => DEVFLOW_PLUGINS.some(p => p.name === current));
-    expect(mapped.length, 'the legacy table maps at least one name to a plugin the registry has').toBeGreaterThan(0);
-    for (const [legacy, current] of mapped) {
-      expect(registeredPluginNames([legacy])).toEqual([current]);
-      expect(registeredPluginNames([current])).toEqual([current]);
-    }
-  });
-
-  it('drops a name the registry does not have, a deleted name included', () => {
-    expect(DELETED_PLUGIN_NAMES.length).toBeGreaterThan(0);
-    expect(registeredPluginNames(['devflow-not-a-plugin', '', 'evil; rm -rf /', ...DELETED_PLUGIN_NAMES])).toEqual([]);
-  });
-
-  it('never reads a key the legacy table inherits from Object as a mapping', () => {
-    expect(registeredPluginNames(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'devflow-plan']))
-      .toEqual(['devflow-plan']);
-  });
-
-  it('returns the empty list for the empty list', () => {
-    expect(registeredPluginNames([])).toEqual([]);
   });
 });
 

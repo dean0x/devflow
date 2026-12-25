@@ -664,9 +664,9 @@ export function commandReferenceSections(text: string): CommandReferenceSection[
 }
 
 /**
- * D-CODE-VARIANTS: the seven operating modes of the Code family (`OPERATION`), by the agent type that
+ * D-CODE-VARIANTS: the six operating modes of the Code family (`OPERATION`), by the agent type that
  * runs each. Code takes `implement` (the default when absent) and `issue-fix`; Fix takes the four
- * gate-failure fixes and has no default; Refactor takes `edit`. One map for the spawn-site guard
+ * gate-failure fixes and has no default. One map for the spawn-site guard
  * (tests/guards/code-operation.test.ts), the preload guard (tests/guards/code-preload.test.ts) and the
  * variant-shape guard (tests/guards/code-variants.test.ts), so the three cannot disagree about which
  * variant owns a mode. A key is the agent's `name:` (`capitalizeFirst` of its slug), the string a spawn
@@ -675,13 +675,12 @@ export function commandReferenceSections(text: string): CommandReferenceSection[
 export const CODE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   'Code': ['implement', 'issue-fix'],
   'Fix': ['validation-fix', 'alignment-fix', 'qa-fix', 'ci-fix'],
-  'Refactor': ['edit'],
 }
 
 /** The agent types of the Code family, in the order CODE_OPERATIONS lists them. */
 export const CODE_AGENT_TYPES: readonly string[] = Object.keys(CODE_OPERATIONS)
 
-/** Every mode the Code family runs, across the three variants. */
+/** Every mode the Code family runs, across both variants. */
 export const CODE_MODES: readonly string[] = Object.values(CODE_OPERATIONS).flat()
 
 /** The slug (`devflow agents` key and file basename) of a Code-family agent type: `Fix` is `fix`. */
@@ -713,8 +712,8 @@ export interface CodeSpawnSite {
  * Named collector: every spawn site of one agent type in a compiled command — the ONE collector,
  * shared by the compliance-lens test (tests/compliance-prompts.test.ts), the OPERATION guard
  * (tests/guards/code-operation.test.ts) and the decisions seam guard (tests/decisions/decisions-seam.test.ts),
- * so the three cannot disagree about what a spawn is. `agentType` defaults to the whole Code family (Code,
- * Fix and Refactor: D-CODE-VARIANTS), which is what the first two read; the seam guard asks for every
+ * so the three cannot disagree about what a spawn is. `agentType` defaults to the whole Code family (Code and
+ * Fix: D-CODE-VARIANTS), which is what the first two read; the seam guard asks for every
  * declared type (D-DECISIONS-DECLARED-ONLY). Five shapes, as the
  * command layer writes them: a fenced spawn (`Agent(subagent_type="<T>"):` then a quoted payload up to its
  * closing quote, indented or not; one fence may hold two spawns), a one-line prose spawn (Spawn

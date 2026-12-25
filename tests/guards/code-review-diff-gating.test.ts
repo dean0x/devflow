@@ -963,11 +963,6 @@ describe('the main thread never prints or reads diff contents (AC-320, AC-326)',
       .toEqual(['principle 1 does not name the PR body file and the prior resolutions file among the writes'])
   })
 
-  it('the orchestrator charter still carries its ad-hoc rule: the command states its own exceptions instead of amending it', () => {
-    const charter = readFileSync(path.join(ROOT, 'src/assets/scripts/hooks/assets/orchestrator-charter.md'), 'utf-8')
-    expect(charter).toMatch(/never a diff, log or test run/)
-    expect(charter).not.toMatch(/redirect|diff\.patch|paths\.txt/)
-  })
 })
 
 describe('moves across classes use both paths', () => {

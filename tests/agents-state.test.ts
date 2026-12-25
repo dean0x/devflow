@@ -56,7 +56,6 @@ function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
     dormantModel: null,
     installed: true,
     inRegistry: true,
-    worker: false,
     ...overrides,
   };
 }
@@ -379,10 +378,6 @@ describe('picker axes', () => {
     expect(picker.efforts.get('k2')).toEqual(['default', 'low', 'high', 'inherit']);
   });
 
-  it('moves focus to Model when Provider is active on entry to the worker row', () => {
-    const state = makeState({ cursor: 0, activeField: 'provider', rows: [makeRow(), makeRow({ worker: true })] });
-    expect(reduce(state, 'down').state.activeField).toBe('model');
-  });
 });
 
 describe('isDirtyModel / isDirtyEffort / unsavedCount', () => {
@@ -892,11 +887,6 @@ describe('T6: rowState', () => {
     expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
-  it('a worker row is "worker" whatever the proxy state, install flags and model', () => {
-    const row = makeRow({ name: 'memory', worker: true, installed: false, inRegistry: false, configuredModel: 'sonnet' });
-    expect(rowState(row, { proxyEnabled: false })).toBe('worker');
-    expect(rowState(row, { proxyEnabled: true })).toBe('worker');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -930,10 +920,10 @@ describe('EFFORT_CYCLE', () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-WORKER-AGENTS: the memory worker row
+// Shipped effort
 // ---------------------------------------------------------------------------
 
-describe('buildRow — shipped effort and the worker row', () => {
+describe('buildRow — shipped effort', () => {
   it('carries the shipped effort and a stored inherit', () => {
     const row = buildRow({
       name: 'code',
@@ -947,80 +937,8 @@ describe('buildRow — shipped effort and the worker row', () => {
     expect(row.shippedEffort).toBe('medium');
     expect(row.configuredEffort).toBe('inherit');
     expect(row.originalEffort).toBe('inherit');
-    expect(row.worker).toBe(false);
   });
 
-  it('builds a worker row with the worker defaults', () => {
-    const row = buildRow({
-      name: 'memory',
-      shippedDefault: 'haiku',
-      shippedEffort: 'high',
-      proxyEnabled: false,
-      installed: false,
-      inRegistry: false,
-      worker: true,
-    });
-    expect(row.worker).toBe(true);
-    expect(row.shippedDefault).toBe('haiku');
-    expect(row.shippedEffort).toBe('high');
-    expect(row.configuredModel).toBe('default');
-    expect(row.configuredEffort).toBe('default');
-  });
-
-  it('a worker row is never dormant, and keeps a full claude- identifier as saved', () => {
-    const row = buildRow({
-      name: 'memory',
-      shippedDefault: 'haiku',
-      savedModel: 'claude-sonnet-4-6',
-      proxyEnabled: false,
-      installed: false,
-      inRegistry: false,
-      worker: true,
-    });
-    expect(row.dormantModel).toBeNull();
-    expect(row.configuredModel).toBe('claude-sonnet-4-6');
-  });
-});
-
-describe('reduce — a worker row cycles only what a worker accepts', () => {
-  const workerRow = (overrides: Partial<AgentRow> = {}): AgentRow =>
-    makeRow({ name: 'memory', worker: true, shippedDefault: 'claude-sonnet-5-5', shippedEffort: 'high', installed: false, inRegistry: false, ...overrides });
-
-  it('the model cycle is default and the Claude aliases, even with an external catalog loaded', () => {
-    let s = makeState({ rows: [workerRow()], cursor: 0, proxyEnabled: true });
-    const seen: string[] = [s.rows[0].configuredModel];
-    for (let i = 0; i < 12; i++) {
-      s = reduce(s, 'right').state;
-      seen.push(s.rows[0].configuredModel);
-    }
-    expect(new Set(seen)).toEqual(new Set(['default', ...CLAUDE_MODEL_ALIASES]));
-  });
-
-  it('tabs from effort to model without a provider stop on a worker row', () => {
-    const state = makeState({ rows: [workerRow()], cursor: 0, activeField: 'effort' });
-
-    expect(reduce(state, 'tab').state.activeField).toBe('model');
-  });
-
-  it('the effort cycle excludes inherit', () => {
-    let s = makeState({ rows: [workerRow()], cursor: 0, activeField: 'effort' });
-    const seen: string[] = [s.rows[0].configuredEffort];
-    for (let i = 0; i < 10; i++) {
-      s = reduce(s, 'right').state;
-      seen.push(s.rows[0].configuredEffort);
-    }
-    expect(new Set(seen)).toEqual(new Set(['default', ...EFFORT_LEVELS]));
-  });
-
-  it('backward from default skips inherit: the last stop is max', () => {
-    const s = makeState({ rows: [workerRow()], cursor: 0, activeField: 'effort' });
-    expect(reduce(s, 'left').state.rows[0].configuredEffort).toBe('max');
-  });
-
-  it('an agent row still cycles inherit', () => {
-    const s = makeState({ rows: [makeRow()], cursor: 0, activeField: 'effort' });
-    expect(reduce(s, 'left').state.rows[0].configuredEffort).toBe('inherit');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1058,7 +976,6 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
     expect(lockedProviderFor(codexRow, claudeOnly)).toBe('codex');
     expect(lockedProviderFor(codexRow, buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY))).toBeUndefined();
     expect(lockedProviderFor(makeRow({ configuredModel: 'opus', originalModel: 'opus' }), claudeOnly)).toBeUndefined();
-    expect(lockedProviderFor({ ...codexRow, worker: true }, claudeOnly)).toBeUndefined();
   });
 
   it('names an old relay only when the relay proved its version, and the sign-in state otherwise', () => {

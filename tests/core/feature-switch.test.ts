@@ -1,7 +1,7 @@
 /**
  * The machine-wide feature switch (D-FEATURES-NARROW-ONLY).
  *
- * memory, curation and knowledge are switched for the whole machine by
+ * Curation, knowledge and TDD use machine switches in
  * `features.<x>` in ~/.devflow/manifest.json; a repository can only narrow that
  * (resolve-settings.cjs, queue_read_gates), never widen it. Only an explicit
  * boolean `false` switches a feature off — the same rule the shell hooks apply
@@ -23,19 +23,19 @@ describe('isMachineFeatureOn (pure)', () => {
   it('is off only for an explicit boolean false', () => {
     expect(isMachineFeatureOn({ features: { learning: false } }, 'curation')).toBe(false);
     expect(isMachineFeatureOn({ features: { knowledge: false } }, 'knowledge')).toBe(false);
-    expect(isMachineFeatureOn({ features: { memory: false } }, 'memory')).toBe(false);
+    expect(isMachineFeatureOn({ features: { tdd: false } }, 'tdd')).toBe(false);
   });
 
   it('is on for true, a missing key, or a non-boolean value', () => {
-    expect(isMachineFeatureOn({ features: { memory: true } }, 'memory')).toBe(true);
-    expect(isMachineFeatureOn({ features: {} }, 'memory')).toBe(true);
-    expect(isMachineFeatureOn({ features: { memory: 'false' } }, 'memory')).toBe(true);
+    expect(isMachineFeatureOn({ features: { tdd: true } }, 'tdd')).toBe(true);
+    expect(isMachineFeatureOn({ features: {} }, 'tdd')).toBe(true);
+    expect(isMachineFeatureOn({ features: { tdd: 'false' } }, 'tdd')).toBe(true);
     expect(isMachineFeatureOn({ features: { learning: 0 } }, 'curation')).toBe(true);
   });
 
   it('is on for anything that is not a manifest-shaped object (fail-open)', () => {
     for (const raw of [undefined, null, 42, 'x', [], { features: null }, { features: [false] }]) {
-      expect(isMachineFeatureOn(raw, 'memory')).toBe(true);
+      expect(isMachineFeatureOn(raw, 'tdd')).toBe(true);
     }
   });
 
@@ -50,7 +50,7 @@ describe('isMachineFeatureOn (pure)', () => {
     // A non-boolean decisions decides nothing.
     expect(isMachineFeatureOn({ features: { decisions: 'false' } }, 'curation')).toBe(true);
     // The legacy key belongs to the curation switch alone.
-    expect(isMachineFeatureOn({ features: { decisions: false } }, 'memory')).toBe(true);
+    expect(isMachineFeatureOn({ features: { decisions: false } }, 'tdd')).toBe(true);
     expect(isMachineFeatureOn({ features: { decisions: false } }, 'knowledge')).toBe(true);
   });
 
@@ -65,7 +65,7 @@ describe('isMachineFeatureOn (pure)', () => {
     // A non-boolean kb decides nothing.
     expect(isMachineFeatureOn({ features: { kb: 'false' } }, 'knowledge')).toBe(true);
     // The legacy key belongs to knowledge alone.
-    expect(isMachineFeatureOn({ features: { kb: false } }, 'memory')).toBe(true);
+    expect(isMachineFeatureOn({ features: { kb: false } }, 'tdd')).toBe(true);
     expect(isMachineFeatureOn({ features: { kb: false } }, 'curation')).toBe(true);
   });
 
@@ -73,7 +73,7 @@ describe('isMachineFeatureOn (pure)', () => {
     const raw = { features: { learning: false, knowledge: true } };
     expect(isMachineFeatureOn(raw, 'curation')).toBe(false);
     expect(isMachineFeatureOn(raw, 'knowledge')).toBe(true);
-    expect(isMachineFeatureOn(raw, 'memory')).toBe(true);
+    expect(isMachineFeatureOn(raw, 'tdd')).toBe(true);
   });
 
   describe('the curation key beside the legacy learning key: false wins (TP-10, readers half)', () => {
@@ -119,14 +119,14 @@ describe('isMachineFeatureOn (pure)', () => {
     });
 
     it('the curation key belongs to the curation switch alone', () => {
-      expect(isMachineFeatureOn({ features: { curation: false } }, 'memory')).toBe(true);
+      expect(isMachineFeatureOn({ features: { curation: false } }, 'tdd')).toBe(true);
       expect(isMachineFeatureOn({ features: { curation: false } }, 'knowledge')).toBe(true);
     });
 
-    it('knowledge and memory read exactly as before', () => {
+    it('knowledge and TDD read independently of curation', () => {
       expect(isMachineFeatureOn({ features: { knowledge: true, kb: false } }, 'knowledge')).toBe(true);
       expect(isMachineFeatureOn({ features: { kb: false } }, 'knowledge')).toBe(false);
-      expect(isMachineFeatureOn({ features: { memory: false } }, 'memory')).toBe(false);
+      expect(isMachineFeatureOn({ features: { tdd: false } }, 'tdd')).toBe(false);
     });
 
     it('anything that is not a manifest-shaped object still reads as on', () => {
@@ -142,17 +142,17 @@ describe('setMachineFeature (pure)', () => {
 
   it('sets only the one feature and updatedAt, carrying every other key verbatim', () => {
     const raw = { version: '3.0.0', plugins: ['a'], extra: { keep: 1 }, features: { ambient: true, tracker: { provider: 'jira' } } };
-    expect(setMachineFeature(raw, 'memory', false, NOW)).toEqual({
+    expect(setMachineFeature(raw, 'tdd', false, NOW)).toEqual({
       ...raw,
-      features: { ...raw.features, memory: false },
+      features: { ...raw.features, tdd: false },
       updatedAt: NOW,
     });
   });
 
   it('never heals an absent sibling key (an absent curation key stays absent, i.e. on)', () => {
-    const next = setMachineFeature({ features: { memory: true } }, 'memory', false, NOW);
+    const next = setMachineFeature({ features: { tdd: true } }, 'tdd', false, NOW);
     expect(next).not.toBeNull();
-    expect((next as { features: Record<string, unknown> }).features).toEqual({ memory: false });
+    expect((next as { features: Record<string, unknown> }).features).toEqual({ tdd: false });
     expect(isMachineFeatureOn(next, 'curation')).toBe(true);
   });
 
@@ -177,16 +177,16 @@ describe('setMachineFeature (pure)', () => {
       expect(isMachineFeatureOn(next, 'curation')).toBe(true);
     });
 
-    it('memory and knowledge still write one key', () => {
-      expect((setMachineFeature({ features: {} }, 'memory', false, NOW) as { features: unknown }).features).toEqual({ memory: false });
+    it('TDD and knowledge each write one key', () => {
+      expect((setMachineFeature({ features: {} }, 'tdd', false, NOW) as { features: unknown }).features).toEqual({ tdd: false });
       expect((setMachineFeature({ features: {} }, 'knowledge', false, NOW) as { features: unknown }).features).toEqual({ knowledge: false });
     });
   });
 
   it('never mutates its input', () => {
-    const raw = { features: { memory: true } };
+    const raw = { features: { tdd: true } };
     const snapshot = JSON.stringify(raw);
-    setMachineFeature(raw, 'memory', false, NOW);
+    setMachineFeature(raw, 'tdd', false, NOW);
     expect(JSON.stringify(raw)).toBe(snapshot);
   });
 
@@ -214,7 +214,7 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
     JSON.parse(await fs.readFile(manifestPath(), 'utf-8'));
 
   it('a missing manifest reads as on', async () => {
-    expect(await readMachineFeature(devflowDir, 'memory')).toBe(true);
+    expect(await readMachineFeature(devflowDir, 'tdd')).toBe(true);
   });
 
   it('a manifest holding only the legacy kb:false reads knowledge as off', async () => {
@@ -254,7 +254,7 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
 
   it('write round-trips through read, for every feature', async () => {
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true } }));
-    for (const feature of ['memory', 'curation', 'knowledge'] as const) {
+    for (const feature of ['tdd', 'curation', 'knowledge'] as const) {
       expect((await writeMachineFeature(devflowDir, feature, false)).ok).toBe(true);
       expect(await readMachineFeature(devflowDir, feature)).toBe(false);
       expect((await writeMachineFeature(devflowDir, feature, true)).ok).toBe(true);
@@ -274,12 +274,12 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
 
   it('a write touches only its own key and updatedAt', async () => {
     await writeManifest(JSON.stringify({
-      version: '1', plugins: ['p'], features: { ambient: false, memory: true, tracker: { provider: 'linear' } },
+      version: '1', plugins: ['p'], features: { ambient: false, memory: true, tdd: true, tracker: { provider: 'linear' } },
       updatedAt: 'old',
     }));
-    await writeMachineFeature(devflowDir, 'memory', false);
+    await writeMachineFeature(devflowDir, 'tdd', false);
     const after = await readRaw();
-    expect(after.features).toEqual({ ambient: false, memory: false, tracker: { provider: 'linear' } });
+    expect(after.features).toEqual({ ambient: false, memory: true, tdd: false, tracker: { provider: 'linear' } });
     expect(after.updatedAt).not.toBe('old');
     // An absent curation switch was not healed into an explicit false.
     expect('curation' in after.features).toBe(false);
@@ -292,7 +292,7 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
       JSON.stringify({ version: '1', plugins: ['p'], features, updatedAt: 'old' });
 
     it.each([
-      ['memory', true], ['memory', false],
+      ['tdd', true], ['tdd', false],
       ['curation', true], ['curation', false],
       ['knowledge', true], ['knowledge', false],
       ['design', true], ['design', false],
@@ -350,9 +350,9 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
     });
 
     it('a non-boolean value is not "already recorded": it is replaced by the boolean', async () => {
-      await writeManifest(recorded({ memory: 'true' }));
-      await writeMachineFeature(devflowDir, 'memory', true);
-      expect((await readRaw()).features).toEqual({ memory: true });
+      await writeManifest(recorded({ tdd: 'true' }));
+      await writeMachineFeature(devflowDir, 'tdd', true);
+      expect((await readRaw()).features).toEqual({ tdd: true });
     });
 
     it('still refuses with not-installed when the manifest is not manifest-shaped, whatever the value', async () => {
@@ -369,7 +369,7 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
 
   it('refuses with not-installed on a malformed manifest, leaving it byte-identical', async () => {
     await writeManifest('{ not json');
-    expect(await writeMachineFeature(devflowDir, 'memory', true)).toEqual({ ok: false, error: 'not-installed' });
+    expect(await writeMachineFeature(devflowDir, 'tdd', true)).toEqual({ ok: false, error: 'not-installed' });
     expect(await fs.readFile(manifestPath(), 'utf-8')).toBe('{ not json');
   });
 

@@ -1,35 +1,23 @@
-/**
- * tests/capture-hooks.test.ts
- *
- * Tests for the capture layer of the dream system: capture-prompt,
- * capture-turn, capture-question, and memory-worker. A dedicated file
- * (mirroring eager-memory-refresh.test.ts's precedent for a redesign-scoped
- * test file) rather than adding to the already-large shell-hooks.test.ts.
- *
- * Harness idioms follow eager-memory-refresh.test.ts: fake-claude PATH shim,
- * temp dirs, DEVFLOW_BG_WATCHDOG_SECS override, runHook + JSON stdin. Real
- * `claude` is never invoked from these tests.
- */
+/** Capture hooks append whole turns to the curation ledger. */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { createRequire } from 'module';
 import { PROJECT_PATHS } from './decisions/curation-fixtures.js';
-import { waitForWorkerToFinish } from './helpers/poll-for-terminal-line.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
-import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, answersVersion, resolveOnPath, runHook as runSharedHook, spawnWithStdin } from './shell-hooks-helpers.js';
+import { createSandbox, removeSandbox, runCliOk } from './install-snapshot-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, resolveOnPath, runHook as runSharedHook, spawnWithStdin } from './shell-hooks-helpers.js';
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 const CAPTURE_PROMPT = path.join(HOOKS_DIR, 'capture-prompt');
 const CAPTURE_TURN = path.join(HOOKS_DIR, 'capture-turn');
 const CAPTURE_QUESTION = path.join(HOOKS_DIR, 'capture-question');
-const MEMORY_WORKER = path.join(HOOKS_DIR, 'memory-worker');
 
 // ---------------------------------------------------------------------------
-// Harness helpers (mirrors eager-memory-refresh.test.ts)
+// Harness helpers
 // ---------------------------------------------------------------------------
 
 /**
@@ -46,48 +34,7 @@ function runHook(
   return runSharedHook(hookPath, input, homeDir, extraEnv);
 }
 
-function runHookWithPath(
-  hookPath: string,
-  input: object,
-  homeDir: string,
-  shimDir: string,
-  extraEnv: Record<string, string> = {},
-): { stdout: string; stderr: string; exitCode: number } {
-  const fakePath = `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`;
-  // The worker the hook spawns probes `claude --version` and may run it, so the fake
-  // must be what `claude` resolves to. The PATH is extended, never reduced.
-  expect(resolveOnPath('claude', fakePath), 'the fake claude resolves first on PATH').toBe(path.join(shimDir, 'claude'));
-  return runHook(hookPath, input, homeDir, {
-    PATH: fakePath,
-    ...extraEnv,
-  });
-}
-
-/**
- * Every fake claude here is a link to one warm dispatcher script (see warm-fake-executable.ts),
- * not a new executable per test: the worker runs the fake first as its bounded --version probe,
- * and on macOS the first exec of a new file can be held for seconds after a fork-heavy run.
- */
 const writeFakeExecutable = useWarmFakeExecutables();
-
-function createFakeClaudeShim(shimDir: string, memFile: string): void {
-  const bin = path.join(shimDir, 'claude');
-  const stagedFile = `${memFile}.new`;
-  writeFakeExecutable(
-    bin,
-    answersVersion(`#!/bin/bash
-# Writes to staged path; worker CAS-mv's it to the real path (D-MEMORY-STAGED-CAS)
-echo "<!-- memory-head: testsha branch: main -->" > "${stagedFile}"
-echo "## Now" >> "${stagedFile}"
-exit 0
-`),
-  );
-}
-
-function backdateMtime(filePath: string, secondsAgo: number): void {
-  const past = new Date(Date.now() - secondsAgo * 1000);
-  fs.utimesSync(filePath, past, past);
-}
 
 function readJsonl(file: string): Record<string, unknown>[] {
   if (!fs.existsSync(file)) return [];
@@ -95,7 +42,7 @@ function readJsonl(file: string): Record<string, unknown>[] {
 }
 
 /**
- * A per-repo .devflow/config.json. Its top-level memory/learning keys are RETIRED
+ * A per-repo .devflow/config.json. Its top-level feature keys are retired
  * (D-FEATURES-NARROW-ONLY): tests write them only to prove no gate reads them.
  * Only `features.<name>: false` narrows — see writeRepoFile.
  */
@@ -124,12 +71,7 @@ function writeMachineFeatures(homeDir: string, features: Record<string, unknown>
 }
 
 /**
- * A temp project that is a git repository. The capture and memory hooks scaffold
- * `.devflow/` only in a git project (D-HOOKS-GIT-ONLY, via ensure-devflow-init),
- * so every fixture that expects a write carries a `.git` entry, and the capture gate
- * asks git whether it tracks the queue folders (an empty `.git` folder is a repository
- * git can not answer from, which pauses both queues). The directory is the real path of
- * the temp folder, so it is also the toplevel git reports.
+ * A real temporary repository. Capture asks git about the queue folder before each write.
  */
 function makeGitProject(prefix: string): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -137,7 +79,7 @@ function makeGitProject(prefix: string): string {
   return dir;
 }
 
-function workerLogPath(projectDir: string, homeDir: string, hookName: string): string {
+function hookLogPath(projectDir: string, homeDir: string, hookName: string): string {
   const slug = projectDir.replace(/^\//, '').replace(/\//g, '-');
   return path.join(homeDir, '.devflow', 'logs', slug, `.${hookName}.log`);
 }
@@ -159,19 +101,22 @@ describe('capture-prompt', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('AC-F1: both features enabled (no config) -> one {role:"user"} row to BOTH queues', () => {
-    runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'hello world' }, homeDir);
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    const curationRows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
-    expect(mem).toEqual([{ role: 'user', content: 'hello world', ts: expect.any(Number) }]);
-    expect(curationRows).toEqual([{ role: 'user', content: 'hello world', ts: expect.any(Number) }]);
+  it('captures a prompt for curation without creating a memory folder when stored memory is on', () => {
+    writeMachineFeatures(homeDir, { memory: true, curation: true, learning: true });
+    const { exitCode } = runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'keep for curation' }, homeDir);
+
+    expect(exitCode).toBe(0);
+    expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toEqual([
+      { role: 'user', content: 'keep for curation', ts: expect.any(Number) },
+    ]);
+    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory'))).toBe(false);
   });
 
   it('AC-F1: long prompt passes through whole (no truncation)', () => {
     const longPrompt = 'x'.repeat(2500);
     runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: longPrompt }, homeDir);
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    expect((mem[0].content as string)).toBe(longPrompt);
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    expect((rows[0].content as string)).toBe(longPrompt);
   });
 
   it('empty prompt -> zero appends, no .devflow scaffolding', () => {
@@ -179,25 +124,10 @@ describe('capture-prompt', () => {
     expect(fs.existsSync(path.join(projectDir, '.devflow'))).toBe(false);
   });
 
-  it('AC-F4: memory switched off -> no memory-queue append (curation append unaffected)', () => {
-    writeMachineFeatures(homeDir, { memory: false });
-    runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'test' }, homeDir);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(false);
-    expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toHaveLength(1);
-  });
-
-  it('AC-F4: curation switched off -> no curation-queue append (memory unaffected)', () => {
+  it('AC-F4: curation switched off closes capture', () => {
     writeMachineFeatures(homeDir, { learning: false });
     runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'test' }, homeDir);
-    expect(readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toHaveLength(1);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(false);
-  });
-
-  it('both disabled -> zero appends, no scaffolding', () => {
-    writeMachineFeatures(homeDir, { memory: false, learning: false });
-    runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'test' }, homeDir);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(false);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, '.devflow'))).toBe(false);
   });
 
   it('AC-F14: DEVFLOW_BG_UPDATER=1 -> exit 0, zero filesystem writes', () => {
@@ -224,55 +154,20 @@ describe('capture-turn', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('AC-F2: last_assistant_message present -> one {role:"assistant"} row to both queues', () => {
-    runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'response text' }, homeDir);
-    expect(readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toEqual([
-      { role: 'assistant', content: 'response text', ts: expect.any(Number), session_id: 't' },
-    ]);
+  it('captures one assistant row without creating a memory folder when stored memory is on', () => {
+    writeMachineFeatures(homeDir, { memory: true, curation: true, learning: true });
+    const { exitCode } = runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'response text' }, homeDir);
+
+    expect(exitCode).toBe(0);
     expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toEqual([
       { role: 'assistant', content: 'response text', ts: expect.any(Number) },
     ]);
+    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory'))).toBe(false);
   });
 
   it('AC-F2: empty message -> zero appends', () => {
     runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: '' }, homeDir);
     expect(fs.existsSync(path.join(projectDir, '.devflow'))).toBe(false);
-  });
-
-  it('AC-F5: capture-turn NEVER spawns a process', () => {
-    // No claude shim on PATH at all, and no trigger/throttle files involved.
-    // If capture-turn tried to spawn anything, .working-memory.lock/ or a
-    // worker log line would appear; assert their total absence.
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'hi' }, homeDir, {
-      PATH: '/usr/bin:/bin', // deliberately excludes any claude shim
-    });
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.working-memory.lock'))).toBe(false);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger'))).toBe(false);
-    const logFile = workerLogPath(projectDir, homeDir, 'background-memory-update');
-    expect(fs.existsSync(logFile)).toBe(false);
-  });
-
-  it('capture-turn never spawns even with a stale trigger + populated queue + no claude shim', () => {
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600); // "throttle expired" — would matter for memory-worker, not capture-turn
-    const beforeMtime = fs.statSync(triggerFile).mtimeMs;
-
-    runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'hello' }, homeDir);
-
-    // capture-turn must not touch the trigger file (that's memory-worker's job)
-    expect(fs.statSync(triggerFile).mtimeMs).toBe(beforeMtime);
-    const logFile = workerLogPath(projectDir, homeDir, 'background-memory-update');
-    expect(fs.existsSync(logFile)).toBe(false);
-  });
-
-  it('AC-F4: gating independent per queue (memory:false, curation enabled)', () => {
-    writeMachineFeatures(homeDir, { memory: false });
-    runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'x' }, homeDir);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(false);
-    expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toHaveLength(1);
   });
 
   it('AC-F14: DEVFLOW_BG_UPDATER=1 -> exit 0, zero filesystem writes', () => {
@@ -289,8 +184,8 @@ describe('capture-turn', () => {
   it('long message passes through whole (no truncation)', () => {
     const longMessage = 'b'.repeat(5000);
     runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: longMessage }, homeDir);
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    expect((mem[0].content as string)).toBe(longMessage);
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    expect((rows[0].content as string)).toBe(longMessage);
   });
 
   it('ignores legacy response_text field — only last_assistant_message gates capture', () => {
@@ -302,7 +197,7 @@ describe('capture-turn', () => {
 
   it('creates its own log file tagged [capture-turn] on successful capture', () => {
     runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'hello' }, homeDir);
-    const logFile = workerLogPath(projectDir, homeDir, 'capture-turn');
+    const logFile = hookLogPath(projectDir, homeDir, 'capture-turn');
     expect(fs.existsSync(logFile)).toBe(true);
     expect(fs.readFileSync(logFile, 'utf-8')).toContain('[capture-turn]');
   });
@@ -369,7 +264,7 @@ describe('capture-question', () => {
       'InputValidationError: [\n  {\n    "expected": "array",\n    "code": "invalid_type",\n    "path": [\n      "questions"\n    ],\n    "message": "Invalid input: expected array, received undefined"\n  }\n]',
   };
 
-  it('adds the session ID to every PostToolUse question row only in memory', () => {
+  it('appends each answered question with one row build and no session ID', () => {
     const session_id = 'A_q-1';
     const jq = resolveOnPath('jq', process.env.PATH ?? '/usr/bin:/bin');
     expect(jq, 'the process count uses the jq backend').toBeDefined();
@@ -382,13 +277,11 @@ describe('capture-question', () => {
     expect(result.exitCode, result.stderr).toBe(0);
     expect(fs.readFileSync(calls, 'utf8')).toBe('jq\n'.repeat(4));
 
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    const curation = fs.readFileSync(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'), 'utf8');
-    expect(mem).toEqual([
-      { role: 'qa', content: 'Q: How should I handle the Phase 5 Harden review?\nA: Re-run, inert probes only', ts: expect.any(Number), session_id },
-      { role: 'qa', content: 'Q: Going forward, how do you want me to handle subagents?\nA: Flag before running', ts: expect.any(Number), session_id },
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    expect(rows).toEqual([
+      { role: 'qa', content: 'Q: How should I handle the Phase 5 Harden review?\nA: Re-run, inert probes only', ts: expect.any(Number) },
+      { role: 'qa', content: 'Q: Going forward, how do you want me to handle subagents?\nA: Flag before running', ts: expect.any(Number) },
     ]);
-    expect(curation).toBe(mem.map(({ role, content, ts }) => JSON.stringify({ role, content, ts }) + '\n').join(''));
   });
 
   it('writes nothing for a different tool even when the payload holds answers', () => {
@@ -425,8 +318,8 @@ describe('capture-question', () => {
       },
       homeDir,
     );
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    expect(mem[0].content).toBe('Q: Pick colors\nA: Red; Blue');
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    expect(rows[0].content).toBe('Q: Pick colors\nA: Red; Blue');
   });
 
   it('long Q and A pass through whole (no truncation)', () => {
@@ -442,8 +335,8 @@ describe('capture-question', () => {
       },
       homeDir,
     );
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    const content = mem[0].content as string;
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    const content = rows[0].content as string;
     const [qPart, aPart] = content.split('\nA: ');
     expect(qPart.replace('Q: ', '')).toBe(longQ);
     expect(aPart).toBe(longA);
@@ -461,15 +354,14 @@ describe('capture-question', () => {
       },
       homeDir,
     );
-    const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
-    expect(mem[0].content).toBe(`Q: proceed?\nA: ${hostileAnswer}`);
+    const rows = readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'));
+    expect(rows[0].content).toBe(`Q: proceed?\nA: ${hostileAnswer}`);
   });
 
-  it('AC-F4: gating independent per queue (curation disabled, memory enabled)', () => {
+  it('no question append when curation is off', () => {
     writeMachineFeatures(homeDir, { learning: false });
     runHook(CAPTURE_QUESTION, { ...REAL_MULTI_QUESTION_PAYLOAD, cwd: projectDir }, homeDir);
-    expect(readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toHaveLength(2);
-    expect(fs.existsSync(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, '.devflow'))).toBe(false);
   });
 
   it('AC-F14: DEVFLOW_BG_UPDATER=1 -> exit 0, zero writes', () => {
@@ -480,350 +372,7 @@ describe('capture-question', () => {
 });
 
 // =============================================================================
-// memory-worker
-// =============================================================================
-describe('memory-worker', () => {
-  let projectDir: string;
-  let homeDir: string;
-  let shimDir: string;
-
-  beforeEach(() => {
-    projectDir = makeGitProject('mem-worker-');
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-worker-home-'));
-    shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-worker-shim-'));
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'curation'), { recursive: true });
-  });
-
-  afterEach(() => {
-    fs.rmSync(projectDir, { recursive: true, force: true });
-    fs.rmSync(homeDir, { recursive: true, force: true });
-    fs.rmSync(shimDir, { recursive: true, force: true });
-  });
-
-  it('120s throttle honored: fresh trigger -> no spawn', () => {
-    // A fake on the PATH even though no spawn is expected: a regression that spawns
-    // must reach it, never the machine's own claude.
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    const beforeMtime = fs.statSync(triggerFile).mtimeMs;
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    expect(fs.statSync(triggerFile).mtimeMs).toBe(beforeMtime);
-  });
-
-  it('touch-before-spawn: stale trigger -> trigger touched, worker spawned', async () => {
-    const memFile = path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md');
-    createFakeClaudeShim(shimDir, memFile);
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    expect(fs.statSync(triggerFile).mtimeMs).toBeGreaterThan(Date.now() - 15000);
-    await waitForWorkerToFinish(workerLogPath(projectDir, homeDir, 'background-memory-update'));
-  }, 15000);
-
-  it('spawn happens: worker log shows Starting (fake claude shim on PATH)', async () => {
-    const memFile = path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md');
-    createFakeClaudeShim(shimDir, memFile);
-    fs.writeFileSync(
-      path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'),
-      JSON.stringify({ role: 'user', content: 'hi', ts: 1 }) + '\n' + JSON.stringify({ role: 'assistant', content: 'hey', ts: 2 }) + '\n',
-    );
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    // Wait for the detached worker's final log line, then check it also logged its start.
-    // Bounded: 4000ms per attempt, ≤3 attempts total, explicit 15000ms it-timeout.
-    const logFile = workerLogPath(projectDir, homeDir, 'background-memory-update');
-    await waitForWorkerToFinish(logFile);
-    expect(fs.readFileSync(logFile, 'utf-8')).toContain('Starting (CWD=');
-  }, 15000);
-
-  it('BG_UPDATER guard prevents spawn', () => {
-    const memFile = path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md');
-    createFakeClaudeShim(shimDir, memFile);
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir, { DEVFLOW_BG_UPDATER: '1' });
-    // Trigger must still be stale — guard fired before the throttle check even ran
-    const age = Date.now() - fs.statSync(triggerFile).mtimeMs;
-    expect(age).toBeGreaterThan(590 * 1000);
-  });
-
-  it('memory:false -> no spawn attempted, no trigger touch', () => {
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    writeMachineFeatures(homeDir, { memory: false });
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    const age = Date.now() - fs.statSync(triggerFile).mtimeMs;
-    expect(age).toBeGreaterThan(590 * 1000);
-  });
-
-  // ---------------------------------------------------------------------------
-  // D-FEATURES-NARROW-ONLY — the machine layer: features.memory in ~/.devflow/manifest.json
-  // ---------------------------------------------------------------------------
-
-  it('manifest memory:false -> no spawn attempted, no trigger touch, although the repo config says true', () => {
-    writeFeatureConfig(projectDir, { memory: true });
-    writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: false });
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    const age = Date.now() - fs.statSync(triggerFile).mtimeMs;
-    expect(age).toBeGreaterThan(590 * 1000);
-  });
-
-  it('a stale repo config memory:false does not switch the worker off', async () => {
-    writeFeatureConfig(projectDir, { memory: false });
-    writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: true });
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    expect(fs.statSync(triggerFile).mtimeMs).toBeGreaterThan(Date.now() - 15000);
-    await waitForWorkerToFinish(workerLogPath(projectDir, homeDir, 'background-memory-update'));
-  }, 15000);
-
-  it('a manifest without the memory key leaves the worker on (fail-open)', async () => {
-    writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: false });
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-    fs.writeFileSync(triggerFile, '');
-    backdateMtime(triggerFile, 600);
-
-    runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir);
-
-    expect(fs.statSync(triggerFile).mtimeMs).toBeGreaterThan(Date.now() - 15000);
-    await waitForWorkerToFinish(workerLogPath(projectDir, homeDir, 'background-memory-update'));
-  }, 15000);
-
-  it('hands the spawned worker the machine-root manifest, not one under the project .devflow or an exported DEVFLOW_DIR', async () => {
-    // The worker re-reads the switch after spawn against the manifest path it is
-    // handed ($HOME/.devflow, D-ONE-HOME). Decoy "off" manifests under the project
-    // .devflow and under an exported DEVFLOW_DIR prove it read neither.
-    const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-worker-override-'));
-    try {
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: true });
-      writeManifestFeatures(overrideDir, { memory: false });
-      writeManifestFeatures(path.join(projectDir, '.devflow'), { memory: false });
-      const invokedMarker = path.join(shimDir, 'claude-invoked');
-      writeFakeExecutable(path.join(shimDir, 'claude'), answersVersion(`#!/bin/bash\necho invoked >> "${invokedMarker}"\nexit 1\n`));
-      fs.writeFileSync(
-        path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'),
-        JSON.stringify({ role: 'user', content: 'hi', ts: 1 }) + '\n' + JSON.stringify({ role: 'assistant', content: 'hey', ts: 2 }) + '\n',
-      );
-
-      runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir, { DEVFLOW_DIR: overrideDir });
-
-      // One wait, bounded by the 15000ms it-timeout: the worker logs its outcome after claude
-      // exits, and it must finish before afterEach removes the project folder. The marker is
-      // written when claude runs, so it is on disk by then.
-      const logFile = workerLogPath(projectDir, homeDir, 'background-memory-update');
-      await waitForWorkerToFinish(logFile);
-      const log = fs.readFileSync(logFile, 'utf-8');
-      expect(fs.existsSync(invokedMarker), `the worker finished without running claude:\n${log}`).toBe(true);
-      expect(log).not.toContain('ABORT: memory disabled');
-    } finally {
-      fs.rmSync(overrideDir, { recursive: true, force: true });
-    }
-  }, 15000);
-});
-
-// =============================================================================
-// background-memory-update — the post-spawn re-check honours the switch too
-// =============================================================================
-const BG_UPDATER = path.join(HOOKS_DIR, 'background-memory-update');
-
-/** The watchdog these runs set (DEVFLOW_BG_WATCHDOG_SECS): claude is SIGTERMed after it. */
-const TEST_WATCHDOG_SECS = 2;
-
-/** The worker's SIGTERM→SIGKILL grace, read from the worker itself so the bound follows it. */
-const WORKER_KILL_GRACE_SECS = Number(
-  /^WATCHDOG_KILL_GRACE_SECS=(\d+)/m.exec(fs.readFileSync(BG_UPDATER, 'utf-8'))?.[1],
-);
-
-/**
- * Allowance for the worker's bounded shell work around the claude run (queue claim,
- * JSON parsing, git evidence, CAS) on a loaded machine. Everything else in the bound
- * is the worker's own contract, derived rather than guessed.
- */
-const WORKER_SHELL_BUDGET_MS = 20_000;
-
-/**
- * The longest one synchronous worker run can take: the claude child is killed no
- * later than watchdog + grace, and the rest is WORKER_SHELL_BUDGET_MS. A default 5 s
- * test timeout sat INSIDE that bound, so a loaded machine failed a correct worker.
- * The execSync carries the bound too, so a genuinely hung worker still fails fast
- * and names itself instead of hitting the test timeout.
- */
-const WORKER_RUN_BOUND_MS = (TEST_WATCHDOG_SECS + WORKER_KILL_GRACE_SECS) * 1000 + WORKER_SHELL_BUDGET_MS;
-
-describe('background-memory-update: the memory switch (D-FEATURES-NARROW-ONLY)', { timeout: WORKER_RUN_BOUND_MS + 5_000 }, () => {
-  let projectDir: string;
-  let homeDir: string;
-  let shimDir: string;
-  let invokedMarker: string;
-
-  beforeEach(() => {
-    projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-'));
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-home-'));
-    shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-shim-'));
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    fs.writeFileSync(
-      path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'),
-      JSON.stringify({ role: 'user', content: 'hi', ts: 1 }) + '\n' + JSON.stringify({ role: 'assistant', content: 'hey', ts: 2 }) + '\n',
-    );
-    writeFeatureConfig(projectDir, { memory: true });
-    // A claude stand-in, so a run that fails to abort can never reach the real one.
-    invokedMarker = path.join(shimDir, 'claude-invoked');
-    writeFakeExecutable(path.join(shimDir, 'claude'), answersVersion(`#!/bin/bash\ntouch "${invokedMarker}"\nexit 1\n`));
-  });
-
-  afterEach(() => {
-    for (const dir of [projectDir, homeDir, shimDir]) fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  /**
-   * The worker got past the machine-wide memory gate and launched claude.
-   *
-   * Asserted from the worker's OWN log, which it writes synchronously: `runWorker`
-   * is an execSync, and the worker `wait`s on the claude child before it logs the
-   * run's outcome, so every line below is on disk when the call returns — there is
-   * nothing to poll and no race to lose. The gate sits before `Spawning claude -p`,
-   * so that line proves the gate let the run through; the outcome line proves the
-   * spawn really happened, whichever way the stand-in ended.
-   *
-   * Not a marker the claude stand-in touches: that races the test watchdog. Under
-   * heavy load the watchdog can SIGTERM the stand-in's process group before its bash
-   * has started, so the marker is never written and a worker that passed the gate
-   * reads as one that did not — a measure of the stand-in's scheduling, not of the
-   * gate. A longer watchdog would only move that cliff; the worker's log has none.
-   */
-  function expectWorkerPassedTheGate(): void {
-    const log = fs.readFileSync(workerLogPath(projectDir, homeDir, 'background-memory-update'), 'utf-8');
-    expect(log).not.toContain('ABORT: memory disabled');
-    expect(log).toContain('Spawning claude -p');
-    // The stand-in exits 1 when it runs; the watchdog's kill is the loaded-machine arm.
-    expect(log).toMatch(new RegExp(`FAIL: claude -p (exited with code 1|killed by watchdog after ${TEST_WATCHDOG_SECS}s)`));
-  }
-
-  /** `retiredDevflowDir`, when given, is exported as DEVFLOW_DIR — which the worker must ignore. */
-  function runWorker(retiredDevflowDir?: string, manifestArg?: string): void {
-    const args = manifestArg === undefined ? `"${projectDir}"` : `"${projectDir}" "${manifestArg}"`;
-    const fakePath = `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`;
-    expect(resolveOnPath('claude', fakePath), 'the fake claude resolves first on PATH').toBe(path.join(shimDir, 'claude'));
-    execSync(`bash "${BG_UPDATER}" ${args}`, {
-      env: {
-        ...process.env,
-        HOME: homeDir,
-        ...(retiredDevflowDir === undefined ? {} : { DEVFLOW_DIR: retiredDevflowDir }),
-        PATH: fakePath,
-        // A run that gets past the gate reaches the claude watchdog: 2s, not 120s.
-        DEVFLOW_BG_WATCHDOG_SECS: String(TEST_WATCHDOG_SECS),
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: WORKER_RUN_BOUND_MS,
-    });
-  }
-
-  it('the run bound is derived from the worker (non-vacuity: the grace was found)', () => {
-    expect(Number.isInteger(WORKER_KILL_GRACE_SECS) && WORKER_KILL_GRACE_SECS > 0).toBe(true);
-  });
-
-  it('aborts before resolving claude when the manifest switches memory off, although the repo config says true', () => {
-    writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: false });
-
-    runWorker();
-
-    expect(fs.readFileSync(workerLogPath(projectDir, homeDir, 'background-memory-update'), 'utf-8'))
-      .toContain('ABORT: memory disabled');
-    expect(fs.existsSync(invokedMarker)).toBe(false);
-    // The queue is left for `devflow init --memory` to find, not consumed.
-    expect(readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toHaveLength(2);
-  });
-
-  it('a stale repo config memory:false does not abort the worker', () => {
-    writeFeatureConfig(projectDir, { memory: false });
-
-    runWorker();
-
-    expectWorkerPassedTheGate();
-  });
-
-  it('reads the manifest path it is handed as its second argument', () => {
-    const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-override-'));
-    try {
-      writeManifestFeatures(overrideDir, { memory: false });
-      // A decoy under $HOME that would say "on" if the argument were ignored.
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: true });
-
-      runWorker(undefined, path.join(overrideDir, 'manifest.json'));
-
-      expect(fs.readFileSync(workerLogPath(projectDir, homeDir, 'background-memory-update'), 'utf-8'))
-        .toContain('ABORT: memory disabled');
-      expect(fs.existsSync(invokedMarker)).toBe(false);
-    } finally {
-      fs.rmSync(overrideDir, { recursive: true, force: true });
-    }
-  });
-
-  it('without that argument, reads $HOME/.devflow and ignores an exported DEVFLOW_DIR (D-ONE-HOME, AC-10)', () => {
-    const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-override-'));
-    try {
-      writeManifestFeatures(overrideDir, { memory: false });
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: false });
-
-      runWorker(overrideDir);
-
-      // The machine root's "off" governs...
-      expect(fs.readFileSync(workerLogPath(projectDir, homeDir, 'background-memory-update'), 'utf-8'))
-        .toContain('ABORT: memory disabled');
-      expect(fs.existsSync(invokedMarker)).toBe(false);
-      // ...and the exported directory is never written to.
-      expect(fs.readdirSync(overrideDir).sort()).toEqual(['manifest.json']);
-    } finally {
-      fs.rmSync(overrideDir, { recursive: true, force: true });
-    }
-  });
-
-  it('an exported DEVFLOW_DIR whose manifest says off does not stop a worker the machine root allows', () => {
-    const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmu-switch-override-'));
-    try {
-      writeManifestFeatures(overrideDir, { memory: false });
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: true });
-
-      runWorker(overrideDir);
-
-      expectWorkerPassedTheGate();
-    } finally {
-      fs.rmSync(overrideDir, { recursive: true, force: true });
-    }
-  });
-});
-
-// =============================================================================
-// capture-prompt + capture-turn integration
+// Capture order and input boundaries
 // =============================================================================
 describe('capture-prompt + capture-turn integration', () => {
   let projectDir: string;
@@ -839,7 +388,7 @@ describe('capture-prompt + capture-turn integration', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('adds IDs in order only to memory, with one parse and one build per event', () => {
+  it('keeps turn order and field bytes with one parse and one build per event', () => {
     const jq = resolveOnPath('jq', process.env.PATH ?? '/usr/bin:/bin');
     expect(jq, 'the process count uses the jq backend').toBeDefined();
     const calls = path.join(homeDir, 'json-calls');
@@ -854,9 +403,6 @@ describe('capture-prompt + capture-turn integration', () => {
 
     const user = { role: 'user', content: prompt, ts: expect.any(Number) };
     const assistant = { role: 'assistant', content: 'done', ts: expect.any(Number) };
-    expect(readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toEqual([
-      { ...user, session_id: 'A_1' }, { ...assistant, session_id: 'B-2' },
-    ]);
     expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toEqual([user, assistant]);
   });
 
@@ -870,25 +416,7 @@ describe('capture-prompt + capture-turn integration', () => {
     expect(fs.existsSync(path.join(projectDir, '.devflow'))).toBe(false);
   });
 
-  it.each([
-    [CAPTURE_PROMPT, 'prompt', 'user', { unused: 'sample-id' }],
-    [CAPTURE_TURN, 'last_assistant_message', 'assistant', 'sample-id\n'],
-  ] as const)('logs the captured turn and a fixed message for an invalid ID in %s', (hook, field, role, session_id) => {
-    const result = runHook(hook, { cwd: projectDir, session_id, [field]: 'text' }, homeDir);
 
-    expect(result.exitCode, result.stderr).toBe(0);
-    for (const queue of ['memory', 'curation']) {
-      expect(readJsonl(path.join(projectDir, '.devflow', queue, '.pending-turns.jsonl'))).toEqual([
-        { role, content: 'text', ts: expect.any(Number) },
-      ]);
-    }
-    const log = fs.readFileSync(workerLogPath(projectDir, homeDir, path.basename(hook)), 'utf-8');
-    expect(log.split('\n').filter((line) => line.includes('Captured ') || line.includes('session_id'))).toEqual([
-      expect.stringContaining(`] Captured ${role} turn (4 chars)`),
-      expect.stringMatching(/\] Capture: no valid session_id$/),
-    ]);
-    expect(log).not.toContain('sample-id');
-  });
 });
 
 /**
@@ -904,17 +432,38 @@ describe('capture-prompt + capture-turn integration', () => {
  */
 const NARROWING_TEST_BUDGET_MS = HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS;
 
+it('captures turns only while curation is on and keeps both switch keys equal', () => {
+  const sb = createSandbox();
+  try {
+    runCliOk(sb, ['init', '--recommended', '--security', 'user', '--no-curation']);
+    const queue = path.join(sb.repo, '.devflow', 'curation', '.pending-turns.jsonl');
+    const manifest = path.join(sb.home, '.devflow', 'manifest.json');
+    const capture = (message: string) => runHook(CAPTURE_TURN, {
+      cwd: sb.repo, session_id: 'switch', last_assistant_message: message,
+    }, sb.home);
+    const checkSwitch = (enabled: boolean) => {
+      runCliOk(sb, ['curation', enabled ? '--enable' : '--disable']);
+      const saved: unknown = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
+      expect(saved).toMatchObject({ features: { curation: enabled, learning: enabled } });
+    };
+
+    checkSwitch(true);
+    expect(capture('first turn').exitCode).toBe(0);
+    expect(readJsonl(queue)).toEqual([{ role: 'assistant', content: 'first turn', ts: expect.any(Number) }]);
+
+    checkSwitch(false);
+    const before = readJsonl(queue);
+    expect(capture('second turn').exitCode).toBe(0);
+    expect(readJsonl(queue)).toEqual(before);
+  } finally {
+    removeSandbox(sb);
+  }
+}, 120_000);
+
 // =============================================================================
-// D-FEATURES-NARROW-ONLY — the machine layer, and the retired per-repo keys
+// The machine switch and retired repository keys
 // =============================================================================
-// `devflow init --no-curation` / `--no-memory` (and `devflow curation|memory
-// --disable`) record features.curation:false (with its pre-rename copy
-// features.learning) / features.memory:false in ~/.devflow/manifest.json. Every
-// capture hook must honour them in EVERY repo, and must ignore the retired
-// per-repo keys either way: a stale `true` an earlier init wrote cannot keep a
-// feature on, a stale `false` cannot turn it off. The fixtures below record the
-// switch under the pre-rename `learning` key alone, which a reader still honours.
-describe('capture hooks read the machine-wide memory and curation switches only', () => {
+describe('capture hooks honor the machine curation switch', () => {
   let projectDir: string;
   let homeDir: string;
 
@@ -931,7 +480,6 @@ describe('capture hooks read the machine-wide memory and curation switches only'
   // These assertions are about which manifest is read; HOME alone decides it.
   const ENV = {};
   const curationQueue = () => path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
-  const memoryQueue = () => path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl');
 
   /**
    * Manifests of a shape no writer produces. Each holds a `\u` escape, which sends
@@ -967,8 +515,6 @@ describe('capture hooks read the machine-wide memory and curation switches only'
       const { exitCode } = runHook(hook, input(), homeDir, ENV);
       expect(exitCode).toBe(0);
       expect(fs.existsSync(curationQueue())).toBe(false);
-      // Each switch clears only its own gate: memory keeps capturing.
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
     });
 
     it(`${name}: switched off machine-wide → no curation append in a repo with no config`, () => {
@@ -991,58 +537,21 @@ describe('capture hooks read the machine-wide memory and curation switches only'
 
       runHook(hook, input(), homeDir, ENV);
       expect(readJsonl(curationQueue())).toHaveLength(rows);
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
     });
 
-    // `devflow init --no-memory` removes the memory hooks and records
-    // features.memory:false, but these capture hooks stay registered — they must
-    // stop feeding a memory queue nothing will ever process.
-    it(`${name}: memory switched off machine-wide → no memory append although the repo config says true`, () => {
-      writeFeatureConfig(projectDir, { memory: true, learning: true });
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: false });
-
-      const { exitCode } = runHook(hook, input(), homeDir, ENV);
-      expect(exitCode).toBe(0);
-      expect(fs.existsSync(memoryQueue())).toBe(false);
-      // Each switch clears only its own gate: curation keeps capturing.
+    it(`${name}: no config and no manifest → curation captures (fail-open)`, () => {
+      runHook(hook, input(), homeDir, ENV);
       expect(readJsonl(curationQueue())).toHaveLength(rows);
     });
 
-    it(`${name}: memory switched off machine-wide → no memory append in a repo with no config`, () => {
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { memory: false });
-
-      runHook(hook, input(), homeDir, ENV);
-      expect(fs.existsSync(memoryQueue())).toBe(false);
-    });
-
-    it(`${name}: a manifest without the memory key leaves memory on (fail-open)`, () => {
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: true });
-
-      runHook(hook, input(), homeDir, ENV);
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
-    });
-
-    it(`${name}: no config and no manifest → both queues capture (fail-open)`, () => {
-      runHook(hook, input(), homeDir, ENV);
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
-      expect(readJsonl(curationQueue())).toHaveLength(rows);
-    });
-
-    // The gate folds the repository's files and the manifest through the settings
-    // resolver, whose fold now also computes the gate level. It must stay total for
-    // the odd manifest shapes below: a repository file that narrows memory forces that
-    // fold, so memory stays off (the fold ran, not the manifest-only fallback) and
-    // curation keeps capturing.
     for (const [label, manifestText] of ODD_MANIFESTS) {
-      it(`${name}: ${label} → the repository still narrows memory and curation keeps capturing`, () => {
-        writeRepoFile(projectDir, 'config.json', '{"features":{"memory":false}}');
+      it(`${name}: ${label} does not override a personal curation opt-out`, () => {
+        writeRepoFile(projectDir, 'config.json', '{"features":{"curation":false}}');
         fs.mkdirSync(path.join(homeDir, '.devflow'), { recursive: true });
         fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), manifestText);
 
-        const { exitCode } = runHook(hook, input(), homeDir, ENV);
-        expect(exitCode).toBe(0);
-        expect(fs.existsSync(memoryQueue())).toBe(false);
-        expect(readJsonl(curationQueue())).toHaveLength(rows);
+        expect(runHook(hook, input(), homeDir, ENV).exitCode).toBe(0);
+        expect(fs.existsSync(curationQueue())).toBe(false);
       }, NARROWING_TEST_BUDGET_MS);
     }
   }
@@ -1056,7 +565,6 @@ describe('capture hooks read the machine-wide memory and curation switches only'
 
       runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'hello' }, homeDir, { DEVFLOW_DIR: overrideDir });
       expect(readJsonl(curationQueue())).toHaveLength(1);
-      expect(readJsonl(memoryQueue())).toHaveLength(1);
       expect(fs.readdirSync(overrideDir).sort()).toEqual(['manifest.json']);
     } finally {
       fs.rmSync(overrideDir, { recursive: true, force: true });
@@ -1085,7 +593,6 @@ describe('capture hooks honour a repository narrowing (D-FEATURES-NARROW-ONLY)',
   });
 
   const curationQueue = () => path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
-  const memoryQueue = () => path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl');
 
   const HOOKS: ReadonlyArray<readonly [string, string, () => object]> = [
     ['capture-prompt', CAPTURE_PROMPT, () => ({ cwd: projectDir, prompt: 'we chose X over Y' })],
@@ -1103,19 +610,17 @@ describe('capture hooks honour a repository narrowing (D-FEATURES-NARROW-ONLY)',
   ];
 
   for (const [name, hook, input] of HOOKS) {
-    it(`${name}: the legacy project.json features.learning false silences curation capture; memory keeps capturing`, () => {
+    it(`${name}: the legacy project.json features.learning false silences curation capture`, () => {
       writeRepoFile(projectDir, 'project.json', '{"version":1,"features":{"learning":false}}');
 
       expect(runHook(hook, input(), homeDir).exitCode).toBe(0);
       expect(fs.existsSync(curationQueue())).toBe(false);
-      expect(readJsonl(memoryQueue())).toHaveLength(1);
     });
 
-    it(`${name}: config.json features.memory false silences memory capture; curation keeps capturing`, () => {
+    it(`${name}: a personal memory key does not affect curation`, () => {
       writeRepoFile(projectDir, 'config.json', '{"features":{"memory":false}}');
 
       expect(runHook(hook, input(), homeDir).exitCode).toBe(0);
-      expect(fs.existsSync(memoryQueue())).toBe(false);
       expect(readJsonl(curationQueue())).toHaveLength(1);
     });
 
@@ -1125,14 +630,12 @@ describe('capture hooks honour a repository narrowing (D-FEATURES-NARROW-ONLY)',
 
       runHook(hook, input(), homeDir);
       expect(fs.existsSync(curationQueue())).toBe(false);
-      expect(readJsonl(memoryQueue())).toHaveLength(1);
     });
 
     it(`${name}: the legacy top-level keys in project.json narrow nothing`, () => {
       writeRepoFile(projectDir, 'project.json', '{"memory":false,"learning":false,"decisions":false}');
 
       runHook(hook, input(), homeDir);
-      expect(readJsonl(memoryQueue())).toHaveLength(1);
       expect(readJsonl(curationQueue())).toHaveLength(1);
     });
   }
@@ -1149,7 +652,6 @@ describe('capture hooks honour a repository narrowing (D-FEATURES-NARROW-ONLY)',
 
       expect(runHook(CAPTURE_PROMPT, { cwd: sub, prompt: 'hello' }, homeDir).exitCode).toBe(0);
       expect(fs.existsSync(path.join(repo, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(false);
-      expect(readJsonl(path.join(repo, '.devflow', 'memory', '.pending-turns.jsonl'))).toHaveLength(1);
       expect(fs.existsSync(path.join(sub, '.devflow'))).toBe(false);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
@@ -1157,42 +659,6 @@ describe('capture hooks honour a repository narrowing (D-FEATURES-NARROW-ONLY)',
   });
 });
 
-describe('memory-worker: a repository narrowing stops the spawn (D-FEATURES-NARROW-ONLY)', { timeout: NARROWING_TEST_BUDGET_MS }, () => {
-  let projectDir: string;
-  let homeDir: string;
-  let shimDir: string;
-
-  beforeEach(() => {
-    projectDir = makeGitProject('mem-worker-narrow-');
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-worker-narrow-home-'));
-    shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-worker-narrow-shim-'));
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    writeMachineFeatures(homeDir, { memory: true });
-  });
-
-  afterEach(() => {
-    for (const dir of [projectDir, homeDir, shimDir]) fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  it('project.json features.memory false: no trigger touch, no spawn', () => {
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    writeRepoFile(projectDir, 'project.json', '{"features":{"memory":false}}');
-    const triggerFile = path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger');
-
-    expect(runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir).exitCode).toBe(0);
-    expect(fs.existsSync(triggerFile)).toBe(false);
-  });
-});
-
-// =============================================================================
-// D-HOOKS-NO-SYMLINK: no capture hook writes through a symbolic link
-// =============================================================================
-// A repository can commit a symbolic link anywhere in its own .devflow/. An
-// append (`>>`) and a `touch` follow one, and `mkdir -p` creates folders inside a
-// linked folder, so a linked queue or folder would put captured conversation text
-// into whatever file the link names. Each such write is skipped instead: the
-// link's target is left byte-identical, the refusal is logged once, and the hook
-// exits 0 as it does for any skipped capture.
 describe('capture hooks never write through a symbolic link under .devflow (D-HOOKS-NO-SYMLINK)', { timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS }, () => {
   const UNTOUCHED = 'a file outside the project, which no hook may write\n';
   let tmp: string;
@@ -1218,14 +684,13 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  const memoryQueue = (root = projectDir): string => path.join(root, '.devflow', 'memory', '.pending-turns.jsonl');
   const curationQueue = (root = projectDir): string => path.join(root, '.devflow', 'curation', '.pending-turns.jsonl');
   const isLink = (file: string): boolean => fs.lstatSync(file).isSymbolicLink();
   const modeOf = (file: string): string => (fs.statSync(file).mode & 0o777).toString(8);
 
   /** The lines of `hookName`'s own log for `cwd` that report a refused write. */
   const refusals = (hookName: string, cwd = projectDir): string[] => {
-    const log = workerLogPath(cwd, homeDir, hookName);
+    const log = hookLogPath(cwd, homeDir, hookName);
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n').filter((l) => l.includes('symbolic link')) : [];
   };
 
@@ -1245,19 +710,7 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
   ];
 
   for (const [name, hook, input] of HOOKS) {
-    it(`${name}: a link at the memory queue path leaves its target byte-identical; the curation queue still captures`, () => {
-      fs.mkdirSync(path.dirname(memoryQueue()), { recursive: true });
-      fs.symlinkSync(outsideFile, memoryQueue());
-
-      expect(runHook(hook, input(), homeDir).exitCode).toBe(0);
-
-      expect(fs.readFileSync(outsideFile, 'utf-8'), 'the link target is byte-identical').toBe(UNTOUCHED);
-      expect(isLink(memoryQueue()), 'the link is left as it was').toBe(true);
-      expect(readJsonl(curationQueue()), 'the other queue still captures').toHaveLength(1);
-      expect(refusals(name), 'the refusal is logged once').toHaveLength(1);
-    });
-
-    it(`${name}: a link at the curation queue path leaves its target byte-identical; the memory queue still captures`, () => {
+    it(`${name}: a link at the curation queue path leaves its target byte-identical`, () => {
       fs.mkdirSync(path.dirname(curationQueue()), { recursive: true });
       fs.symlinkSync(outsideFile, curationQueue());
 
@@ -1265,30 +718,18 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
 
       expect(fs.readFileSync(outsideFile, 'utf-8'), 'the link target is byte-identical').toBe(UNTOUCHED);
       expect(isLink(curationQueue()), 'the link is left as it was').toBe(true);
-      expect(readJsonl(memoryQueue()), 'the other queue still captures').toHaveLength(1);
       expect(refusals(name), 'the refusal is logged once').toHaveLength(1);
     });
 
-    it(`${name}: a linked .devflow/memory folder is refused the same way`, () => {
-      fs.mkdirSync(path.join(projectDir, '.devflow'));
-      fs.symlinkSync(outsideDir, path.join(projectDir, '.devflow', 'memory'));
-
-      expect(runHook(hook, input(), homeDir).exitCode).toBe(0);
-
-      expect(fs.readdirSync(outsideDir), 'nothing is created in the folder the link names').toEqual([]);
-      expect(readJsonl(curationQueue()), 'the other queue still captures').toHaveLength(1);
-      expect(refusals(name), 'the refusal is logged once').toHaveLength(1);
-    });
   }
 
-  it('a linked .devflow/curation folder is refused the same way; the memory queue still captures', () => {
+  it('a linked .devflow/curation folder is refused', () => {
     fs.mkdirSync(path.join(projectDir, '.devflow'));
     fs.symlinkSync(outsideDir, path.join(projectDir, '.devflow', 'curation'));
 
     expect(runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'we chose X over Y' }, homeDir).exitCode).toBe(0);
 
     expect(fs.readdirSync(outsideDir), 'nothing is created in the folder the link names').toEqual([]);
-    expect(readJsonl(memoryQueue())).toHaveLength(1);
     expect(refusals('capture-prompt')).toHaveLength(1);
   });
 
@@ -1301,17 +742,16 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
     expect(refusals('capture-prompt'), 'the refusal is logged once').toHaveLength(1);
   });
 
-  it('a normal path still appends, and each queue it creates is 0600 whatever the caller umask', () => {
+  it('a normal path still appends, and the queue it creates is 0600 whatever the caller umask', () => {
     const run = spawnWithStdin('bash', ['-c', 'umask 022 && exec bash "$0"', CAPTURE_PROMPT], {
       input: JSON.stringify({ cwd: projectDir, prompt: 'we chose X over Y' }),
       env: { ...process.env, HOME: homeDir },
     });
 
     expect(run.kind, run.stderr).toBe('clean');
-    for (const queue of [memoryQueue(), curationQueue()]) {
-      expect(readJsonl(queue), `${queue} captured the turn`).toEqual([{ role: 'user', content: 'we chose X over Y', ts: expect.any(Number) }]);
-      expect(modeOf(queue), `${queue} holds conversation text, so it is owner-only`).toBe('600');
-    }
+    const queue = curationQueue();
+    expect(readJsonl(queue), `${queue} captured the turn`).toEqual([{ role: 'user', content: 'we chose X over Y', ts: expect.any(Number) }]);
+    expect(modeOf(queue), 'the queue is owner-only').toBe('600');
     expect(refusals('capture-prompt'), 'nothing was refused').toEqual([]);
   });
 
@@ -1334,17 +774,16 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
       fs.symlinkSync(realParent, linkedParent);
     });
 
-    it('a checkout captures to both of its queues', () => {
+    it('a checkout captures to its curation queue', () => {
       const cwd = path.join(linkedParent, 'main');
 
       expect(runHook(CAPTURE_PROMPT, { cwd, prompt: 'we chose X over Y' }, homeDir).exitCode).toBe(0);
 
-      expect(readJsonl(memoryQueue(path.join(realParent, 'main')))).toHaveLength(1);
       expect(readJsonl(curationQueue(path.join(realParent, 'main')))).toHaveLength(1);
       expect(refusals('capture-prompt', cwd), 'nothing was refused').toEqual([]);
     });
 
-    it('a linked worktree captures memory to its own queue and curation to the main checkout\'s', () => {
+    it('a linked worktree captures to the main checkout queue', () => {
       const main = path.join(realParent, 'main');
       git(main, 'commit', '-q', '--allow-empty', '-m', 'init');
       fs.mkdirSync(path.join(main, '.devflow'));
@@ -1353,27 +792,12 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
 
       expect(runHook(CAPTURE_PROMPT, { cwd, prompt: 'we chose X over Y' }, homeDir).exitCode).toBe(0);
 
-      expect(readJsonl(memoryQueue(path.join(realParent, 'wt')))).toHaveLength(1);
       expect(readJsonl(curationQueue(main)), 'the ledger is the repository\'s: the main checkout\'s').toHaveLength(1);
       expect(fs.existsSync(curationQueue(path.join(realParent, 'wt'))), 'no curation queue in the worktree').toBe(false);
       expect(refusals('capture-prompt', cwd), 'nothing was refused').toEqual([]);
     });
   });
 
-  it('memory-worker: a link at the throttle file creates nothing where it points, and no worker is spawned', () => {
-    const shimDir = path.join(tmp, 'shim');
-    fs.mkdirSync(shimDir);
-    createFakeClaudeShim(shimDir, path.join(projectDir, '.devflow', 'memory', 'WORKING-MEMORY.md'));
-    fs.mkdirSync(path.join(projectDir, '.devflow', 'memory'), { recursive: true });
-    const created = path.join(tmp, 'created-through-the-link');
-    fs.symlinkSync(created, path.join(projectDir, '.devflow', 'memory', '.working-memory-last-trigger'));
-
-    expect(runHookWithPath(MEMORY_WORKER, { cwd: projectDir }, homeDir, shimDir).exitCode).toBe(0);
-
-    expect(fs.existsSync(created), 'touch never follows the link').toBe(false);
-    expect(refusals('memory-worker'), 'the refusal is logged once').toHaveLength(1);
-    expect(fs.readFileSync(workerLogPath(projectDir, homeDir, 'memory-worker'), 'utf-8')).not.toContain('Spawned background-memory-update');
-  });
 });
 
 // =============================================================================

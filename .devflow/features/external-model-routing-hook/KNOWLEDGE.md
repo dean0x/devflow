@@ -37,7 +37,7 @@ updated: 2026-12-06
 
 `src/assets/scripts/hooks/ensure-proxy` starts the relay on session start when `proxy.json` says external model routing is enabled, and warns the session (through `additionalContext`) when it cannot. The CLI's `devflow proxy --enable` is the other spawn site (`spawnRelayAndWaitForPort`); `devflow init` never spawns, so the first session's hook starts the relay after an init that enabled routing. Lifecycle, preflight and settings handling are in `.devflow/features/external-model-routing/KNOWLEDGE.md`.
 
-The hook is registered on **both** `SessionStart` and `UserPromptSubmit` with a 15-second timeout, by `addProxyHooks` (command `run-hook ensure-proxy`). One bash script serves both events. It sources `hook-bootstrap` and `json-parse`, and exits 0 first thing when `DEVFLOW_BG_UPDATER=1`, because background worker sessions (`claude -p` for memory and curation) fire hooks too. When `json-parse` fails to source it prints a named stderr diagnostic (`ensure-proxy: failed to source json-parse`) and exits 0; when `_JSON_AVAILABLE=false` it exits 0 before any later `json_field` use.
+The hook is registered on **both** `SessionStart` and `UserPromptSubmit` with a 15-second timeout, by `addProxyHooks` (command `run-hook ensure-proxy`). One bash script serves both events. It sources `hook-bootstrap` and `json-parse`, and exits 0 first thing when `DEVFLOW_BG_UPDATER=1`, to skip a version 3 worker session that can outlast an update. When `json-parse` fails to source it prints a named stderr diagnostic (`ensure-proxy: failed to source json-parse`) and exits 0; when `_JSON_AVAILABLE=false` it exits 0 before any later `json_field` use.
 
 ## Event Contract
 

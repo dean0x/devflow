@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { loadArchiveConsent } from '../src/core/archive-consent.js'
 import type { Sandbox } from './install-snapshot-helpers.js'
 
-export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--ambient', '--curation'] as const
+export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--curation'] as const
 
 /** One allowlist entry for the built prompt-variant roster. */
 export const PROMPT_VARIANT_SURFACE = '<PROMPT-VARIANT-SURFACE>'
@@ -38,7 +38,6 @@ const TRACKER_SENTINEL = '<HOME>/.devflow/.tracker.enabled'
 const SKILL_SHADOWS = '<HOME>/.devflow/skills/**'
 const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
 const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
-const REPO_MEMORY = '<REPO>/.devflow/memory/**'
 const REPO_CURATION = '<REPO>/.devflow/curation/**'
 const ARCHIVE_CONSENT = '<HOME>/.devflow/archive/consent.json'
 
@@ -49,9 +48,6 @@ function seedFile(sb: Sandbox, rel: string, content: string): void {
   mkdirSync(path.dirname(abs), { recursive: true })
   writeFileSync(abs, content)
 }
-
-const seedMemoryQueue = (sb: Sandbox): void =>
-  seedFile(sb, '.devflow/memory/.pending-turns.jsonl', `${JSON.stringify({ role: 'user', content: 'fence', ts: 1 })}\n`)
 
 const seedCurationState = (sb: Sandbox): void => {
   seedFile(sb, '.devflow/curation/decisions-log.jsonl', `${JSON.stringify({ id: 'obs_fence', type: 'decision' })}\n`)
@@ -120,10 +116,6 @@ const seedNoDenyList = (sb: Sandbox): void => {
  * leaves the install where it found it.
  */
 export const FENCE_ROWS: readonly FenceRow[] = [
-  { args: ['memory', '--enable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['memory', '--disable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['memory', '--clear'], allow: [REPO_MEMORY], mustWrite: true, seed: seedMemoryQueue },
-  { args: ['memory', '--status'], allow: NONE, mustWrite: false },
 
   { args: ['curation', '--disable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
   { args: ['curation', '--enable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
@@ -140,9 +132,6 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['knowledge', '--enable'], allow: [MANIFEST], mustWrite: true },
   { args: ['knowledge', '--status'], allow: NONE, mustWrite: false },
 
-  { args: ['ambient', '--disable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['ambient', '--enable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['ambient', '--status'], allow: NONE, mustWrite: false },
 
   { args: ['hud', '--disable'], allow: [SETTINGS, HUD_CONFIG, MANIFEST], mustWrite: true },
   { args: ['hud', '--enable'], allow: [SETTINGS, HUD_CONFIG, MANIFEST], mustWrite: true },

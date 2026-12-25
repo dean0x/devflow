@@ -3,12 +3,12 @@
  * D-CODE-VARIANTS — it names that mode on the variant that runs it.
  *
  * The Code family works in seven modes across three agents: Code (implement, issue-fix), Fix
- * (validation-fix, alignment-fix, qa-fix, ci-fix) and Refactor (edit). A spawn that leaves the mode out
+ * (validation-fix, alignment-fix, qa-fix, ci-fix). A spawn that leaves the mode out
  * falls back to the loosest protocol its agent has, with no regression-test rule and every mode skill judged
  * against a plan that is not there; a spawn that names a mode on the wrong variant reaches an agent that
  * carries neither the mode's section nor its skills. So the mode is not optional in practice: each spawn in
  * the compiled commands opens its prompt with `OPERATION: <mode>`, the mode belongs to the variant the spawn
- * names (AC-303), the orchestrator charter's direct delegation does the same (tests/agent-name-guards.test.ts),
+ * names (AC-303),
  * and this guard fails any compiled spawn that does not.
  *
  * The guard reads `dist/commands`, the text the Code agents actually receive, through the shared collector in
@@ -39,12 +39,10 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
 /**
  * Compiled commands that spawn each variant, and the spawn sites each carries today. Floors: may only rise.
- * Refactor is spawned by the orchestrator charter alone, so no compiled command carries a site for it.
  */
 const OPERATION_FLOORS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   'Code': { 'implement.md': 5, 'resolve.md': 1, 'debug.md': 1 },
   'Fix': { 'implement.md': 4, 'resolve.md': 2 },
-  'Refactor': {},
 }
 
 /** The variant that owns a mode. */
@@ -128,7 +126,7 @@ export function collectPinDefects(commands: ReadonlyArray<readonly [string, stri
 }
 
 /** The mode a variant runs when OPERATION is absent. Fix has none: a missing OPERATION returns BLOCKED. */
-const DEFAULT_MODE: Readonly<Record<string, string | null>> = { 'Code': 'implement', 'Fix': null, 'Refactor': 'edit' }
+const DEFAULT_MODE: Readonly<Record<string, string | null>> = { 'Code': 'implement', 'Fix': null }
 
 /** Named collector: how a variant's mode contract falls short of the modes it owns. */
 export function collectModeContractDefects(agentType: string, text: string): string[] {
@@ -179,7 +177,7 @@ describe('every compiled Code-family spawn opens with its OPERATION (D-CODE-OPER
     }
   })
 
-  it('each spawn names one of the seven modes on its first prompt line (or in its sentence), on the variant that owns it', () => {
+  it('each spawn names one of the six modes on its first prompt line (or in its sentence), on the variant that owns it', () => {
     expect(collectOperationDefects(compiled())).toEqual([])
   })
 
@@ -291,15 +289,14 @@ describe('each variant states the mode contract it owns (D-CODE-OPERATION-MODES,
 
   it('the OPERATION line lists exactly the variant\'s modes, its default or its absence, and the BLOCKED rule', () => {
     expect(CODE_AGENT_TYPES.flatMap(agentType => collectModeContractDefects(agentType, source(agentType)).map(d => `${agentType}: ${d}`))).toEqual([])
-    // Every one of the seven modes has exactly one owner.
-    expect(CODE_MODES.length).toBe(7)
-    expect(new Set(CODE_MODES).size).toBe(7)
+    // Every one of the six modes has exactly one owner.
+    expect(CODE_MODES.length).toBe(6)
+    expect(new Set(CODE_MODES).size).toBe(6)
   })
 
   it('known-bad probe: a lost mode, a lost default, a foreign section, a lost BLOCKED rule and a lost Protocol are each reported', () => {
     const code = source('Code')
     const fix = source('Fix')
-    const edit = source('Refactor')
     for (const agentType of CODE_AGENT_TYPES) {
       expect(collectModeContractDefects(agentType, source(agentType)), `${agentType}: the real contract is clean, so each seed fails for its own reason`).toEqual([])
     }
@@ -312,14 +309,14 @@ describe('each variant states the mode contract it owns (D-CODE-OPERATION-MODES,
     const gainedDefault = fix.replace('`validation-fix` | `alignment-fix`', '`validation-fix` (default when absent) | `alignment-fix`')
     expect(gainedDefault, 'the seed must land').not.toBe(fix)
     expect(collectModeContractDefects('Fix', gainedDefault)).toContain('the OPERATION line names a default, but the variant has none')
-    const foreign = `${edit}\n## Mode: qa-fix\n\n**Inputs:** x\n`
-    expect(collectModeContractDefects('Refactor', foreign)).toEqual(['carries "## Mode: qa-fix", a Fix mode'])
+    const foreign = `${code}\n## Mode: qa-fix\n\n**Inputs:** x\n`
+    expect(collectModeContractDefects('Code', foreign)).toEqual(['carries "## Mode: qa-fix", a Fix mode'])
     const lostBlocked = code.replace('returns BLOCKED', 'returns an error')
     expect(lostBlocked, 'the seed must land').not.toBe(code)
     expect(collectModeContractDefects('Code', lostBlocked)).toContain('the OPERATION line does not say a missing or other value returns BLOCKED')
-    const lostProtocol = edit.replace(/(## Mode: edit[\s\S]*?)\*\*Protocol:\*\*/, '$1**Steps:**')
-    expect(lostProtocol, 'the seed must land').not.toBe(edit)
-    expect(collectModeContractDefects('Refactor', lostProtocol)).toEqual(['## Mode: edit has no **Protocol:**'])
+    const lostProtocol = fix.replace(/(## Mode: qa-fix[\s\S]*?)\*\*Protocol:\*\*/, '$1**Steps:**')
+    expect(lostProtocol, 'the seed must land').not.toBe(fix)
+    expect(collectModeContractDefects('Fix', lostProtocol)).toEqual(['## Mode: qa-fix has no **Protocol:**'])
   })
 })
 
@@ -396,7 +393,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // commit step, one check of the staged diff of every committed file for secrets or tokens in debug output on
 // that line ahead of the security-scan block, and the block itself (D-SCAN-IN-CODE). The compiled body of each
 // variant is held under its ceiling, registered in tests/fixtures/numeric-floors.json as `code-body-max`,
-// `fix-body-max` and `refactor-body-max`: a value moves either way, and its entry there gives the old value, the new
+// `fix-body-max`: a value moves either way, and its entry there gives the old value, the new
 // value and the reason. Each ceiling counts the whole compiled file, frontmatter included. Only Code has TDD arms,
 // so its two tdd-off builds hold their own ceilings, `code-body-tdd-off-max` and `code-body-curation-tdd-off-max`.
 
@@ -406,13 +403,9 @@ const CODE_BODY_MAX_BYTES = 10_400
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
 const FIX_BODY_MAX_BYTES = 7_604
 
-/** The compiled Refactor agent body, in bytes. Registered as `refactor-body-max`. */
-const REFACTOR_BODY_MAX_BYTES = 6_037
-
 const BODY_CEILINGS: Readonly<Record<string, number>> = {
   'Code': CODE_BODY_MAX_BYTES,
   'Fix': FIX_BODY_MAX_BYTES,
-  'Refactor': REFACTOR_BODY_MAX_BYTES,
 }
 
 /** The compiled Code agent body of the tdd-off build, dist/tdd-off/agents/code.md, in bytes. Registered as `code-body-tdd-off-max`. */
@@ -421,7 +414,7 @@ const CODE_BODY_TDD_OFF_MAX_BYTES = 10_408
 /** The compiled Code agent body of the curation-tdd-off build, dist/curation-tdd-off/agents/code.md, in bytes. Registered as `code-body-curation-tdd-off-max`. */
 const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_056
 
-/** Each tdd-off build of the Code agent and the ceiling it is held under. Fix and Refactor have no TDD arm. */
+/** Each tdd-off build of the Code agent and the ceiling it is held under. Fix has no TDD arm. */
 const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off' | 'curation-tdd-off', ceiling: number]> = [
   ['tdd-off', CODE_BODY_TDD_OFF_MAX_BYTES],
   ['curation-tdd-off', CODE_BODY_CURATION_TDD_OFF_MAX_BYTES],
@@ -517,9 +510,8 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     expect(securityLine).toContain(DEBUG_OUTPUT_PHRASE)
   })
 
-  it('the variants are ordered by what their modes need: Refactor < Fix < Code', () => {
+  it('the variants are ordered by what their modes need: Fix < Code', () => {
     const size = (agentType: string): number => Buffer.byteLength(body(agentType))
-    expect(size('Refactor')).toBeLessThan(size('Fix'))
     expect(size('Fix')).toBeLessThan(size('Code'))
   })
 

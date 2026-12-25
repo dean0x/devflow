@@ -1,5 +1,5 @@
 /**
- * The six-agent rename (Code-fix→Fix, Code-edit→Refactor, Scrutinize→Harden,
+ * The agent rename (Code-fix→Fix, Scrutinize→Harden,
  * Simplify→Polish, Diagnose→Debug, Learning→Curate) as the config layer sees it:
  * the `canonicalise-agent-keys-v2` migration and `readAgentMapping`.
  *
@@ -24,18 +24,17 @@ import {
 const V1 = 'canonicalise-agent-keys-v1';
 const V2 = 'canonicalise-agent-keys-v2';
 
-/** The six agents renamed by this change: old slug, new slug. */
-const SIX_RENAMES: ReadonlyArray<readonly [string, string]> = [
+/** Legacy and canonical slugs for the renamed agents. */
+const AGENT_RENAMES: ReadonlyArray<readonly [string, string]> = [
   ['code-fix', 'fix'],
-  ['code-edit', 'refactor'],
   ['scrutinize', 'harden'],
   ['simplify', 'polish'],
   ['diagnose', 'debug'],
   ['learning', 'curate'],
 ];
 
-describe('the six renamed agents in the shipped LEGACY_AGENT_KEYS', () => {
-  it.each(SIX_RENAMES)('%s resolves to %s', (oldKey, newKey) => {
+describe('the renamed agents in the shipped LEGACY_AGENT_KEYS', () => {
+  it.each(AGENT_RENAMES)('%s resolves to %s', (oldKey, newKey) => {
     expect(Object.hasOwn(LEGACY_AGENT_KEYS, oldKey)).toBe(true);
     expect(LEGACY_AGENT_KEYS[oldKey]).toBe(newKey);
   });
@@ -49,7 +48,7 @@ describe('the six renamed agents in the shipped LEGACY_AGENT_KEYS', () => {
   });
 });
 
-describe('readAgentMapping canonicalises the six renamed agents', () => {
+describe('readAgentMapping canonicalises the renamed agents', () => {
   let dir: string;
 
   beforeEach(async () => {
@@ -66,21 +65,21 @@ describe('readAgentMapping canonicalises the six renamed agents', () => {
   }
 
   it('shows every old key under its new slug and none under the old one', async () => {
-    const models = ['opus', 'sonnet', 'haiku', 'opus', 'sonnet', 'haiku'];
-    const seeded = Object.fromEntries(SIX_RENAMES.map(([oldKey], i) => [oldKey, { model: models[i] }]));
+    const models = ['opus', 'sonnet', 'haiku', 'opus', 'sonnet'];
+    const seeded = Object.fromEntries(AGENT_RENAMES.map(([oldKey], i) => [oldKey, { model: models[i] }]));
 
     const result = await readFrom(seeded);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    for (const [i, [oldKey, newKey]] of SIX_RENAMES.entries()) {
+    for (const [i, [oldKey, newKey]] of AGENT_RENAMES.entries()) {
       expect(Object.hasOwn(result.value.agents, oldKey), `${oldKey} must be renamed away`).toBe(false);
       expect(result.value.agents[newKey]).toEqual({ model: models[i] });
     }
-    expect(Object.keys(result.value.agents).sort()).toEqual(SIX_RENAMES.map(([, n]) => n).sort());
+    expect(Object.keys(result.value.agents).sort()).toEqual(AGENT_RENAMES.map(([, n]) => n).sort());
   });
 
-  it.each(SIX_RENAMES)('the new key wins when a file holds both %s and %s', async (oldKey, newKey) => {
+  it.each(AGENT_RENAMES)('the new key wins when a file holds both %s and %s', async (oldKey, newKey) => {
     await fs.writeFile(
       path.join(dir, 'agent-models.json'),
       JSON.stringify({ version: 1, agents: { [oldKey]: { model: 'opus' }, [newKey]: { model: 'haiku' } } }),
@@ -160,20 +159,20 @@ describe(`${V2} migration`, () => {
     expect(migration(V2).scope).toBe('global');
   });
 
-  it('rewrites all six old keys to their new slugs and keeps the rest of the file', async () => {
-    const seeded = Object.fromEntries(SIX_RENAMES.map(([oldKey], i) => [oldKey, { model: ['opus', 'sonnet', 'haiku'][i % 3] }]));
+  it('rewrites all legacy keys to their new slugs and keeps the rest of the file', async () => {
+    const seeded = Object.fromEntries(AGENT_RENAMES.map(([oldKey], i) => [oldKey, { model: ['opus', 'sonnet', 'haiku'][i % 3] }]));
     await seed({ ...seeded, code: { model: 'sonnet' } }, { note: 'kept' });
 
     const result = await migration(V2).run(ctx());
 
     expect(result.warnings).toEqual([]);
     expect(result.infos).toHaveLength(1);
-    for (const [oldKey, newKey] of SIX_RENAMES) {
+    for (const [oldKey, newKey] of AGENT_RENAMES) {
       expect(result.infos[0]).toContain(`'${oldKey}' → '${newKey}'`);
     }
     const after = await onDisk();
     expect(after['note']).toBe('kept');
-    expect(Object.keys(after.agents).sort()).toEqual(['code', ...SIX_RENAMES.map(([, n]) => n)].sort());
+    expect(Object.keys(after.agents).sort()).toEqual(['code', ...AGENT_RENAMES.map(([, n]) => n)].sort());
     expect(after.agents['fix']).toEqual({ model: 'opus' });
     expect(after.agents['code']).toEqual({ model: 'sonnet' });
   });

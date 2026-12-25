@@ -2,20 +2,7 @@
  * tests/evidence-policy/settings-tracked-area.test.ts
  *
  * The settings line and the folders git tracks. `resolve-settings.cjs` prints
- * CURATION=off while git tracks (or does not answer for) the curation folders at the
- * ledger root, and MEMORY=off while git tracks (or does not answer for) the memory
- * folder at the checkout's toplevel. The area answers only narrow: a switch the machine
- * or the repository turned off stays off.
- *
- *   - the matrix of entry kinds and spellings, on real git;
- *   - machine switches and every other field unchanged;
- *   - linked worktrees: curation at the main checkout, memory at the checkout;
- *   - the ledger root against the hooks' df_resolve_roots, on real git and on a scripted
- *     git that echoes the unknown flag back (git before 2.31);
- *   - a failed repository lookup: a redirecting variable, a refusal for ownership, a
- *     directory with no `.git` entry (no call, no change);
- *   - an unreadable project settings file keeps the machine switches;
- *   - the personal config.json tracking check runs without redirecting variables.
+ * CURATION=off while git tracks the ledger folders or does not answer.
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -41,7 +28,7 @@ type SwitchSource = 'machine' | 'project' | 'personal';
 
 interface Settings {
   readonly ok: boolean;
-  readonly switches: Record<'memory' | 'curation' | 'knowledge', { readonly on: boolean; readonly source: SwitchSource }>;
+  readonly switches: Record<'curation' | 'knowledge', { readonly on: boolean; readonly source: SwitchSource }>;
   readonly unreadable: 'project' | 'personal' | null;
 }
 
@@ -71,11 +58,11 @@ const FL = '\u{FB02}';
 
 const UNCHANGED =
   'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=none SITE=none KEY=none '
-  + 'REVIEW_PUBLICATION=auto COMPLIANCE=off MEMORY=on CURATION=on KNOWLEDGE=on GATE_LEVEL=standard';
+  + 'REVIEW_PUBLICATION=auto COMPLIANCE=off CURATION=on KNOWLEDGE=on GATE_LEVEL=standard';
 
 /** The line with only its two switches changed. */
-const withSwitches = (memory: 'on' | 'off', curation: 'on' | 'off'): string =>
-  UNCHANGED.replace('MEMORY=on CURATION=on', `MEMORY=${memory} CURATION=${curation}`);
+const withSwitches = (curation: 'on' | 'off'): string =>
+  UNCHANGED.replace('CURATION=on', `CURATION=${curation}`);
 
 /** The area call the leaf describes, written out: the argv a scripted git is asked to answer. */
 const areaArgv = (area: 'curation' | 'memory' | 'both'): string[] =>
@@ -164,59 +151,57 @@ function resolve(dir: string, extraEnv: Readonly<Record<string, string>> = {}): 
 describe('the settings line narrows by the tracked area (real git)', () => {
   const BACKUP = `${PATHS.LEGACY_NAMES.backupPrefix}20260101T000000Z-abc123`;
 
-  const ROWS: ReadonlyArray<readonly [string, Record<string, string>, RepoOptions, 'on' | 'off', 'on' | 'off']> = [
-    ['nothing tracked', {}, {}, 'on', 'on'],
-    ['a tracked .devflow file that is no data folder (project.json)', { '.devflow/project.json': '{"version":1}\n' }, {}, 'on', 'on'],
-    ['the curation folder tracked', { '.devflow/curation/decisions.md': 'x\n' }, {}, 'on', 'off'],
-    ['the legacy learning folder tracked', { [`.devflow/${PATHS.LEGACY_NAMES.folder}/decisions.md`]: 'x\n' }, {}, 'on', 'off'],
-    ['a backup folder tracked', { [`.devflow/${BACKUP}/queue.jsonl`]: 'x\n' }, {}, 'on', 'off'],
-    ['the memory folder tracked', { '.devflow/memory/WORKING-MEMORY.md': 'x\n' }, {}, 'off', 'on'],
-    ['both folders tracked', { '.devflow/memory/a': 'x\n', '.devflow/curation/b': 'x\n' }, {}, 'off', 'off'],
-    ['an upper-case spelling of the curation folder', { '.DEVFLOW/CURATION/x': 'x\n' }, {}, 'on', 'off'],
-    ['the fl-ligature spelling of the memory folder', { [`.dev${FL}ow/memory/a`]: 'x\n' }, {}, 'off', 'on'],
-    ['a tracked file named .devflow', { '.devflow': 'file\n' }, {}, 'off', 'off'],
-    ['a curation entry that is only staged', { '.devflow/curation/decisions.md': 'x\n' }, { commit: false }, 'on', 'off'],
-    ['a memory entry deleted from the work tree', { '.devflow/memory/a': 'x\n' }, { removeFromTree: true }, 'off', 'on'],
+  const ROWS: ReadonlyArray<readonly [string, Record<string, string>, RepoOptions, 'on' | 'off']> = [
+    ['nothing tracked', {}, {}, 'on'],
+    ['a tracked .devflow file that is no data folder (project.json)', { '.devflow/project.json': '{"version":1}\n' }, {}, 'on'],
+    ['the curation folder tracked', { '.devflow/curation/decisions.md': 'x\n' }, {}, 'off'],
+    ['the legacy learning folder tracked', { [`.devflow/${PATHS.LEGACY_NAMES.folder}/decisions.md`]: 'x\n' }, {}, 'off'],
+    ['a backup folder tracked', { [`.devflow/${BACKUP}/queue.jsonl`]: 'x\n' }, {}, 'off'],
+    ['the retired memory folder does not narrow curation', { '.devflow/memory/WORKING-MEMORY.md': 'x\n' }, {}, 'on'],
+    ['both folders tracked', { '.devflow/memory/a': 'x\n', '.devflow/curation/b': 'x\n' }, {}, 'off'],
+    ['an upper-case spelling of the curation folder', { '.DEVFLOW/CURATION/x': 'x\n' }, {}, 'off'],
+    ['the fl-ligature spelling of the curation folder', { [`.dev${FL}ow/curation/a`]: 'x\n' }, {}, 'off'],
+    ['a tracked file named .devflow', { '.devflow': 'file\n' }, {}, 'off'],
+    ['a curation entry that is only staged', { '.devflow/curation/decisions.md': 'x\n' }, { commit: false }, 'off'],
+    ['a curation entry deleted from the work tree', { '.devflow/curation/a': 'x\n' }, { removeFromTree: true }, 'off'],
   ];
 
-  it.each(ROWS)('%s', (_name, files, opts, memory, curation) => {
+  it.each(ROWS)('%s', (_name, files, opts, curation) => {
     const run = resolve(makeRepo(files, opts));
     expect(run.status).toBe(0);
-    expect(run.line).toBe(withSwitches(memory, curation));
+    expect(run.line).toBe(withSwitches(curation));
   });
 
-  it('a tracked .devflow symlink turns both off', () => {
+  it('a tracked .devflow symlink turns curation off', () => {
     const dir = freshDir('repo');
     realGit(dir, home, ['init', '-q', '-b', 'main']);
     writeFiles(dir, { 'vendor/df/keep': 'x\n' });
     fs.symlinkSync(path.join('vendor', 'df'), path.join(dir, '.devflow'));
     realGit(dir, home, ['add', '-f', '--', '.']);
-    expect(resolve(dir).line).toBe(withSwitches('off', 'off'));
+    expect(resolve(dir).line).toBe(withSwitches('off'));
   });
 
   it('every other field is unchanged when an area is tracked', () => {
     const tracked = resolve(makeRepo({ '.devflow/curation/decisions.md': 'x\n', '.devflow/memory/a': 'x\n' })).line;
-    expect(tracked.replace('MEMORY=off CURATION=off', 'MEMORY=on CURATION=on')).toBe(UNCHANGED);
+    expect(tracked.replace('CURATION=off', 'CURATION=on')).toBe(UNCHANGED);
   });
 
   it('a redirecting variable does not change the answer (the call runs without it)', () => {
     const dir = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
-    expect(resolve(dir, { GIT_INDEX_FILE: path.join(base, 'no-such-index') }).line).toBe(withSwitches('on', 'off'));
+    expect(resolve(dir, { GIT_INDEX_FILE: path.join(base, 'no-such-index') }).line).toBe(withSwitches('off'));
   });
 
   it('a switch the machine turned off stays off whatever the areas say', () => {
     writeManifest({ curation: false });
-    expect(resolve(makeRepo({})).line).toBe(withSwitches('on', 'off'));
-    writeManifest({ memory: false });
-    expect(resolve(makeRepo({})).line).toBe(withSwitches('off', 'on'));
+    expect(resolve(makeRepo({})).line).toBe(withSwitches('off'));
     writeManifest({ memory: false, curation: false });
-    expect(resolve(makeRepo({ '.devflow/curation/a': 'x\n' })).line).toBe(withSwitches('off', 'off'));
+    expect(resolve(makeRepo({ '.devflow/curation/a': 'x\n' })).line).toBe(withSwitches('off'));
   });
 
   it('a switch the repository turned off stays off', () => {
     const dir = makeRepo({});
-    writeFiles(dir, { '.devflow/project.json': '{"version":1,"features":{"memory":false}}\n' });
-    expect(resolve(dir).line).toBe(withSwitches('off', 'on'));
+    writeFiles(dir, { '.devflow/project.json': '{"version":1,"features":{"curation":false}}\n' });
+    expect(resolve(dir).line).toBe(withSwitches('off'));
   });
 });
 
@@ -241,34 +226,24 @@ describe('which git calls the settings resolution makes for the areas (scripted)
     return { settings, line: SETTINGS.formatSettingsLine(settings), recorded };
   }
 
-  it('equal roots and nothing listed: one union call, and no per-area call', () => {
+  it('an untracked ledger costs one curation call', () => {
     const dir = scriptedRepo();
-    const { line, recorded } = resolveWith(dir, [TOP(dir), AREA('both')]);
+    const { line, recorded } = resolveWith(dir, [TOP(dir), AREA('curation')]);
     expect(line).toBe(UNCHANGED);
-    expect(areaCalls(recorded)).toEqual([areaArgv('both').join(' ')]);
+    expect(areaCalls(recorded)).toEqual([areaArgv('curation').join(' ')]);
   });
 
-  it('equal roots and a listing: one call per area tells them apart', () => {
-    const dir = scriptedRepo();
-    const { line, recorded } = resolveWith(dir, [TOP(dir), AREA('both', '.devflow/memory/a\0'), AREA('curation'), AREA('memory', '.devflow/memory/a\0')]);
-    expect(line).toBe(withSwitches('off', 'on'));
-    expect(areaCalls(recorded)).toEqual([areaArgv('both'), areaArgv('curation'), areaArgv('memory')].map(a => a.join(' ')));
-  });
-
-  it('a union call that git does not answer reads both areas as unknown, with no further call', () => {
+  it('an unanswered curation call pauses curation', () => {
     const dir = scriptedRepo();
     const { line, recorded } = resolveWith(dir, [TOP(dir)]);
-    expect(line).toBe(withSwitches('off', 'off'));
-    expect(areaCalls(recorded)).toEqual([areaArgv('both').join(' ')]);
+    expect(line).toBe(withSwitches('off'));
+    expect(areaCalls(recorded)).toEqual([areaArgv('curation').join(' ')]);
   });
 
   it('an area switch already off is not asked about', () => {
     const dir = scriptedRepo();
-    const only = resolveWith(dir, [TOP(dir), AREA('memory')], { features: { curation: false } });
-    expect(only.line).toBe(withSwitches('on', 'off'));
-    expect(areaCalls(only.recorded)).toEqual([areaArgv('memory').join(' ')]);
     const none = resolveWith(dir, [TOP(dir)], { features: { curation: false, memory: false } });
-    expect(none.line).toBe(withSwitches('off', 'off'));
+    expect(none.line).toBe(withSwitches('off'));
     expect(areaCalls(none.recorded)).toEqual([]);
   });
 
@@ -283,7 +258,7 @@ describe('which git calls the settings resolution makes for the areas (scripted)
     const dir = scriptedRepo();
     vi.stubEnv('GIT_DIR', '/nonexistent');
     vi.stubEnv('GIT_WORK_TREE', '/nonexistent');
-    const { recorded } = resolveWith(dir, [TOP(dir), AREA('both')]);
+    const { recorded } = resolveWith(dir, [TOP(dir), AREA('curation')]);
     const call = recorded.find(c => c.args.includes('ls-files') && c.args.some(a => a.includes('devflow')));
     expect(call?.opts.cwd).toBe(dir);
     const env = call?.opts.env as NodeJS.ProcessEnv;
@@ -304,18 +279,18 @@ describe('the repository lookup fails (the none branch)', () => {
     const dir = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
     const run = resolve(dir, { GIT_DIR: '/nonexistent' });
     expect(run.status).toBe(0);
-    expect(run.line).toBe(withSwitches('on', 'off'));
+    expect(run.line).toBe(withSwitches('off'));
   });
 
   it('GIT_DIR naming a missing directory, nothing tracked: no change', () => {
     expect(resolve(makeRepo({}), { GIT_DIR: '/nonexistent' }).line).toBe(UNCHANGED);
   });
 
-  it('a refusal for ownership reads as unknown: both off, also when nothing is tracked', () => {
+  it('a refusal for ownership reads as unknown: curation off, also when nothing is tracked', () => {
     const tracked = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
-    expect(resolve(tracked, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).line).toBe(withSwitches('off', 'off'));
+    expect(resolve(tracked, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).line).toBe(withSwitches('off'));
     const clean = makeRepo({});
-    expect(resolve(clean, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).line).toBe(withSwitches('off', 'off'));
+    expect(resolve(clean, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).line).toBe(withSwitches('off'));
   });
 
   it('a directory with no .git entry: no area call, no change', () => {
@@ -328,56 +303,55 @@ describe('the repository lookup fails (the none branch)', () => {
     expect(resolve(dir).line).toBe(UNCHANGED);
   });
 
-  it('a .git entry and a git that does not answer: unknown, both off', () => {
+  it('a .git entry and a git that does not answer: unknown, curation off', () => {
     const dir = fs.realpathSync(freshDir('entry'));
     fs.mkdirSync(path.join(dir, '.git'));
     const { exec } = scriptedExec([NOT_A_REPO]);
     const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
-    expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('off', 'off'));
+    expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('off'));
   });
 
   it('a .git entry and an empty listing: no change', () => {
     const dir = fs.realpathSync(freshDir('entry'));
     fs.mkdirSync(path.join(dir, '.git'));
-    const { exec } = scriptedExec([NOT_A_REPO, AREA('both')]);
+    const { exec } = scriptedExec([NOT_A_REPO, AREA('curation')]);
     const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
     expect(SETTINGS.formatSettingsLine(settings)).toBe(UNCHANGED);
   });
 
-  it('a .git entry and a listing: the per-area calls say which area is tracked', () => {
+  it('a .git entry and a listing: the listing pauses curation', () => {
     const dir = fs.realpathSync(freshDir('entry'));
     fs.mkdirSync(path.join(dir, '.git'));
-    const { exec } = scriptedExec([NOT_A_REPO, AREA('both', 'x\0'), AREA('curation', 'x\0'), AREA('memory')]);
+    const { exec } = scriptedExec([NOT_A_REPO, AREA('curation', 'x\0')]);
     const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
-    expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('on', 'off'));
+    expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('off'));
   });
 
-  it('a git that cannot be run at all for the toplevel fails closed: both off', () => {
+  it('a git that cannot be run at all for the toplevel fails closed: curation off', () => {
     const dir = fs.realpathSync(freshDir('spawn'));
     const { exec } = scriptedExec([{ tool: 'git', args: ARGV.toplevel, spawnError: 'ENOENT' }]);
     const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
     expect(settings.ok).toBe(false);
-    expect(settings.switches.memory.on).toBe(false);
     expect(settings.switches.curation.on).toBe(false);
-    expect(SETTINGS.SETTINGS_FAIL_CLOSED_LINE).toContain('MEMORY=off CURATION=off');
+    expect(SETTINGS.SETTINGS_FAIL_CLOSED_LINE).toContain('CURATION=off');
   });
 });
 
 // ---------------------------------------------------------------------------
 
-describe('an unreadable project or personal settings file keeps the machine switches', () => {
-  const closedFields = (line: string): string => line.replace(/ MEMORY=\w+ CURATION=\w+/, ' MEMORY=* CURATION=*');
+describe('unreadable repository settings keep the machine curation switch', () => {
+  const closedFields = (line: string): string => line.replace(/ CURATION=\w+/, ' CURATION=*');
   const FAIL_CLOSED_FIELDS = closedFields(
     'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=invalid SITE=none KEY=none '
-    + 'REVIEW_PUBLICATION=off COMPLIANCE=generic MEMORY=on CURATION=on KNOWLEDGE=off GATE_LEVEL=full',
+    + 'REVIEW_PUBLICATION=off COMPLIANCE=generic CURATION=on KNOWLEDGE=off GATE_LEVEL=full',
   );
 
-  it('unreadable project.json, machine on: the two switches stay on, the other fields close', () => {
+  it('unreadable project.json, machine on: curation stays on, the other fields close', () => {
     const dir = makeRepo({});
     writeFiles(dir, { '.devflow/project.json': '{ this is not json' });
     const run = resolve(dir);
     expect(run.status).toBe(0);
-    expect(run.line).toMatch(/ MEMORY=on CURATION=on /);
+    expect(run.line).toMatch(/ CURATION=on /);
     expect(closedFields(run.line)).toBe(FAIL_CLOSED_FIELDS);
   });
 
@@ -385,23 +359,21 @@ describe('an unreadable project or personal settings file keeps the machine swit
     const dir = makeRepo({});
     writeFiles(dir, { '.devflow/project.json': '{ this is not json' });
     writeManifest({ curation: false });
-    expect(resolve(dir).line).toMatch(/ MEMORY=on CURATION=off /);
-    writeManifest({ memory: false });
-    expect(resolve(dir).line).toMatch(/ MEMORY=off CURATION=on /);
+    expect(resolve(dir).line).toMatch(/ CURATION=off /);
   });
 
-  it('unreadable project.json and a tracked curation folder: CURATION=off, MEMORY=on', () => {
+  it('unreadable project.json and a tracked curation folder: CURATION=off', () => {
     const dir = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
     writeFiles(dir, { '.devflow/project.json': '{ this is not json' });
-    expect(resolve(dir).line).toMatch(/ MEMORY=on CURATION=off /);
+    expect(resolve(dir).line).toMatch(/ CURATION=off /);
   });
 
-  it('unreadable personal config.json and a tracked memory folder: MEMORY=off, CURATION=on', () => {
+  it('unreadable personal config.json and a tracked memory folder: CURATION=on', () => {
     const dir = makeRepo({ '.devflow/memory/a': 'x\n' });
     writeFiles(dir, { '.devflow/config.json': '{ this is not json' });
     const run = resolve(dir);
     expect(run.status).toBe(0);
-    expect(run.line).toMatch(/ MEMORY=off CURATION=on /);
+    expect(run.line).toMatch(/ CURATION=on /);
   });
 
   it('the unreadable resolution reports the file and keeps the area narrowing as machine-sourced', () => {
@@ -411,7 +383,6 @@ describe('an unreadable project or personal settings file keeps the machine swit
     expect(settings.ok).toBe(false);
     expect(settings.unreadable).toBe('project');
     expect(settings.switches.curation).toEqual({ on: false, source: 'machine' });
-    expect(settings.switches.memory).toEqual({ on: true, source: 'machine' });
     expect(settings.switches.knowledge.on).toBe(false);
   });
 });
@@ -429,13 +400,13 @@ describe('the personal config.json tracking check runs without redirecting varia
   it('an untracked config.json narrows as before', () => {
     const dir = makeRepo({});
     writeFiles(dir, { '.devflow/config.json': '{"features":{"memory":false}}\n' });
-    expect(resolve(dir).line).toBe(withSwitches('off', 'on'));
+    expect(resolve(dir).line).toBe(withSwitches('on'));
   });
 });
 
 // ---------------------------------------------------------------------------
 
-describe('linked worktrees: curation at the main checkout, memory at the checkout', () => {
+describe('linked worktrees: curation at the ledger root', () => {
   /** A main checkout on `main` and a linked worktree on `side`, branched before `mainFiles` land on main. */
   function worktrees(mainFiles: Record<string, string>, sideFiles: Record<string, string> = {}): { main: string; wt: string } {
     const main = makeRepo({});
@@ -456,7 +427,7 @@ describe('linked worktrees: curation at the main checkout, memory at the checkou
 
   it('curation tracked in the main checkout (which holds .devflow) pauses curation in the worktree only', () => {
     const { wt } = worktrees({ '.devflow/curation/decisions.md': 'x\n' });
-    expect(resolve(wt).line).toBe(withSwitches('on', 'off'));
+    expect(resolve(wt).line).toBe(withSwitches('off'));
   });
 
   it('memory tracked in the main checkout does not pause memory in the worktree', () => {
@@ -464,14 +435,14 @@ describe('linked worktrees: curation at the main checkout, memory at the checkou
     expect(resolve(wt).line).toBe(UNCHANGED);
   });
 
-  it('memory tracked in the worktree pauses memory there, not curation', () => {
+  it('memory files in the worktree do not pause curation', () => {
     const { wt } = worktrees({}, { '.devflow/memory/a': 'x\n' });
-    expect(resolve(wt).line).toBe(withSwitches('off', 'on'));
+    expect(resolve(wt).line).toBe(withSwitches('on'));
   });
 
   it('a main checkout without .devflow: curation is decided at the worktree', () => {
     const { wt } = worktrees({}, { '.devflow/curation/decisions.md': 'x\n' });
-    expect(resolve(wt).line).toBe(withSwitches('on', 'off'));
+    expect(resolve(wt).line).toBe(withSwitches('off'));
   });
 
   it('a main checkout at HOME is not the ledger root: curation is decided at the worktree', () => {
@@ -483,7 +454,7 @@ describe('linked worktrees: curation at the main checkout, memory at the checkou
   it('the main checkout and a subdirectory of it are decided at the main checkout', () => {
     const main = makeRepo({ '.devflow/curation/decisions.md': 'x\n' });
     fs.mkdirSync(path.join(main, 'packages', 'app'), { recursive: true });
-    expect(resolve(path.join(main, 'packages', 'app')).line).toBe(withSwitches('on', 'off'));
+    expect(resolve(path.join(main, 'packages', 'app')).line).toBe(withSwitches('off'));
   });
 });
 
@@ -630,19 +601,18 @@ describe('the ledger root equals df_resolve_roots', () => {
       }
     });
 
-    it('an unknown ledger root pauses curation and still asks about memory at the toplevel', () => {
+    it('an unknown ledger root pauses curation', () => {
       const dir = linked();
       const calls: ScriptedCall[] = [
         { tool: 'git', args: ARGV.toplevel, stdout: `${dir}\n` },
         COMMON('', 128),
-        { tool: 'git', args: areaArgv('memory'), stdout: '' },
       ];
       const { exec } = scriptedExec(calls);
       const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
-      expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('on', 'off'));
+      expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('off'));
     });
 
-    it('different roots: one call per root', () => {
+    it('different roots: one call at the ledger root', () => {
       const dir = linked();
       const mainDir = fs.realpathSync(freshDir('main'));
       fs.mkdirSync(path.join(mainDir, '.git'));
@@ -652,13 +622,12 @@ describe('the ledger root equals df_resolve_roots', () => {
         { tool: 'git', args: ARGV.toplevel, stdout: `${dir}\n` },
         COMMON(`${mainDir}/.git\n`),
         { tool: 'git', args: areaArgv('curation'), stdout: '.devflow/curation/a\0' },
-        { tool: 'git', args: areaArgv('memory'), stdout: '' },
       ];
       const { exec, recorded } = scriptedExec(calls);
       const settings = SETTINGS.resolveSettings({ dir, manifest: { features: {} } }, { exec });
-      expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('on', 'off'));
+      expect(SETTINGS.formatSettingsLine(settings)).toBe(withSwitches('off'));
       const cwds = recorded.filter(c => c.args.includes('ls-files')).map(c => c.opts.cwd);
-      expect(cwds).toEqual([mainDir, dir]);
+      expect(cwds).toEqual([mainDir]);
     });
   });
 });

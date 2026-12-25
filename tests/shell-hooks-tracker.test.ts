@@ -1291,7 +1291,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * An ADDITIVE symlink farm with every tool the hook needs EXCEPT jq, so
    * `command -v jq` fails deterministically on macOS and Linux and json-parse
    * takes the node fallback (_HAS_JQ=false). Mirrors buildToolFarm in
-   * tests/eager-memory-refresh.test.ts — never subtract from PATH. `git` links to the
+   * the tool-farm pattern — never subtract from PATH. `git` links to the
    * run's own git when `runGitForFarm` gives one, else like the other tools.
    */
   function buildNoJqPath(base: string): string {
@@ -1526,7 +1526,9 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     // tests answers with no subprocess at all.
     const sectionAt = HOOK_SOURCE.indexOf('# --- Section 3:');
     expect(sectionAt, 'Section 3 not found in the hook source').toBeGreaterThan(-1);
-    const section = HOOK_SOURCE.slice(sectionAt);
+    const nextSectionAt = HOOK_SOURCE.indexOf('# --- Section 4:', sectionAt);
+    expect(nextSectionAt, 'Section 4 not found after Section 3').toBeGreaterThan(sectionAt);
+    const section = HOOK_SOURCE.slice(sectionAt, nextSectionAt);
     expect(section).toContain('df_has_git_marker "$PROJECT_ROOT"');
     expect(section).not.toMatch(/\bgit\s+(-C|rev-parse|status)\b/);
   });

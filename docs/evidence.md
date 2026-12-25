@@ -66,4 +66,3 @@ Only the first two count as verified, and the block ticks exactly those lines. `
 If a blocking scenario is skipped and none fail or are blocked, the Test agent reports the status `INCOMPLETE`, not a pass.
 
 The evidence comment is a counts-only **STUB** unless `reviewPublication` is `full`. **FULL** adds the scenario table, with links to the CI runs, and the reasons for any self-attested exception, and falls back to the STUB above 55,000 characters. `off` posts no evidence comment, except under a `required` policy, where it becomes the STUB. A self-attested exception — no tracker issue, or no test plan — is recorded in the PR body under `## Evidence Exceptions`, with who attested it and when.
-

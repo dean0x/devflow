@@ -1,10 +1,10 @@
 /**
  * tests/queue-append.test.ts
  *
- * Tests for src/assets/scripts/hooks/queue-append — the shared dual-queue-append helper
- * used by capture-prompt, capture-turn, and capture-question.
+ * Tests for src/assets/scripts/hooks/queue-append, the curation queue helper
+ * for capture-prompt, capture-turn, and capture-question.
  *
- * Harness note: queue_append_row/queue_append_both/queue_read_gates are bash
+ * Harness note: queue_append_row/queue_read_gates are bash
  * functions (sourced, not standalone executables), so each test sources
  * json-parse -> get-mtime -> curation-lock -> queue-append and then calls the
  * function(s) under test via a small inline bash script executed with `bash -c`.
@@ -32,6 +32,7 @@ import {
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 const QUEUE_APPEND = path.join(HOOKS_DIR, 'queue-append');
+const QUEUE_RUN_TIMEOUT_MS = HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS;
 
 /** A bash script that sources the full dependency chain queue-append needs, then runs `script`. */
 function withQueueAppend(script: string, hooksDir = HOOKS_DIR): string {
@@ -51,7 +52,9 @@ ${script}
 function runWithQueueAppend(script: string, env?: NodeJS.ProcessEnv): { stdout: string; stderr: string; exitCode: number } {
   const full = withQueueAppend(script);
   try {
-    const result = execSync(`bash -c '${full.replace(/'/g, "'\\''")}'`, { stdio: ['pipe', 'pipe', 'pipe'], env: env ?? process.env });
+    const result = execSync(`bash -c '${full.replace(/'/g, "'\\''")}'`, {
+      stdio: ['pipe', 'pipe', 'pipe'], env: env ?? process.env, timeout: QUEUE_RUN_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
     return { stdout: result.toString(), stderr: '', exitCode: 0 };
   } catch (e: unknown) {
     const err = e as { stdout?: Buffer; stderr?: Buffer; status?: number };
@@ -244,29 +247,28 @@ describe('queue_append_row', () => {
       expect(readJsonl(q)).toHaveLength(201);
     });
 
-    it('keeps the memory and the curation queue at mode 0600 through the trim, whatever the caller umask', () => {
+    it('keeps the queue at mode 0600 through the trim, whatever the caller umask', () => {
       // A queue holds captured conversation text, so it is created 0600. The trim
       // replaces it with a renamed copy, and from then on the file has the copy's
-      // mode. Both queues take this path (queue_append_both -> queue_append_row),
-      // and a hook runs under its parent's umask, typically 022.
-      const mem = path.join(tmpDir, 'mem.jsonl');
+      // mode. A hook runs under its parent's umask, typically 022.
       const curation = path.join(tmpDir, 'curation.jsonl');
       const modeOf = (file: string): string => (fs.statSync(file).mode & 0o777).toString(8);
       const rowsOf = (file: string): number => readJsonl(file).length;
       const append = (content: string, ts: number): void => {
         const { exitCode, stderr } = runWithQueueAppend(`
           umask 022
-          queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "true" "true" "user" "${content}" "${ts}"
+          queue_append_row "${tmpDir}" "${curation}" "user" "${content}" "${ts}"
         `);
         expect(exitCode, stderr).toBe(0);
       };
 
-      // The helper creates both files; rows 2..200 are appended directly, which
+      // The helper creates the file; rows 2..200 are appended directly, which
       // keeps the mode, so the precondition is a helper-made 0600 file at the cap.
       append('row-1', 1);
       const rest = Array.from({ length: 199 }, (_, i) =>
         JSON.stringify({ role: 'user', content: `row-${i + 2}`, ts: i + 2 }) + '\n').join('');
-      for (const q of [mem, curation]) {
+      {
+        const q = curation;
         fs.appendFileSync(q, rest);
         expect(rowsOf(q), `${path.basename(q)} must sit at the cap before the trim`).toBe(200);
         expect(modeOf(q), `${path.basename(q)} must start at 0600`).toBe('600');
@@ -274,13 +276,14 @@ describe('queue_append_row', () => {
 
       append('row-201', 201);
 
-      for (const q of [mem, curation]) {
+      {
+        const q = curation;
         const rows = readJsonl(q);
         expect(rows, `${path.basename(q)} must have been trimmed`).toHaveLength(100);
         expect(rows[rows.length - 1].content).toBe('row-201');
         expect(modeOf(q), `${path.basename(q)} must keep 0600 after the trim`).toBe('600');
       }
-      expect(fs.readdirSync(tmpDir).sort(), 'no temporary copy or lock is left behind').toEqual(['curation.jsonl', 'mem.jsonl']);
+      expect(fs.readdirSync(tmpDir).sort(), 'no temporary copy or lock is left behind').toEqual(['curation.jsonl']);
     });
   });
 
@@ -400,206 +403,6 @@ queue_append_row "$1" "$2" "user" "race-$3" "$3"
   });
 });
 
-describe('queue_append_both', () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-append-both-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it('writes to both queues when both flags are true', () => {
-    const mem = path.join(tmpDir, 'mem.jsonl');
-    const curation = path.join(tmpDir, 'curation.jsonl');
-    runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "true" "true" "user" "hi" "1"`);
-    expect(readJsonl(mem)).toHaveLength(1);
-    expect(readJsonl(curation)).toHaveLength(1);
-  });
-
-  it('writes only to the memory queue when curation_enabled is false', () => {
-    const mem = path.join(tmpDir, 'mem.jsonl');
-    const curation = path.join(tmpDir, 'curation.jsonl');
-    runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "true" "false" "user" "hi" "1"`);
-    expect(readJsonl(mem)).toHaveLength(1);
-    expect(fs.existsSync(curation)).toBe(false);
-  });
-
-  it('writes only to the curation queue when memory_enabled is false', () => {
-    const mem = path.join(tmpDir, 'mem.jsonl');
-    const curation = path.join(tmpDir, 'curation.jsonl');
-    runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "false" "true" "user" "hi" "1"`);
-    expect(fs.existsSync(mem)).toBe(false);
-    expect(readJsonl(curation)).toHaveLength(1);
-  });
-
-  it('writes to neither queue when both flags are false', () => {
-    const mem = path.join(tmpDir, 'mem.jsonl');
-    const curation = path.join(tmpDir, 'curation.jsonl');
-    runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "false" "false" "user" "hi" "1"`);
-    expect(fs.existsSync(mem)).toBe(false);
-    expect(fs.existsSync(curation)).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// One capture hook makes both appends in one process. The queue files are 0600
-// whatever the caller umask, and that umask is not changed for the rest of the
-// hook, so a folder the second append makes has the mode the caller's umask gives.
-// The row is built once, however many queues take it.
-// ---------------------------------------------------------------------------
-
-describe('queue_append_both: one row build, and the caller umask kept', () => {
-  const writeFakeExecutable = useWarmFakeExecutables();
-  let tmpDir: string;
-  let root: string;
-  let memory: string;
-  let curation: string;
-  let forkLog: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-append-umask-'));
-    root = path.join(tmpDir, 'repo');
-    memory = path.join(root, '.devflow', 'memory', '.pending-turns.jsonl');
-    curation = path.join(root, '.devflow', 'curation', '.pending-turns.jsonl');
-    forkLog = path.join(tmpDir, 'forks.log');
-    const shimDir = path.join(tmpDir, 'shim');
-    fs.mkdirSync(root);
-    fs.mkdirSync(shimDir);
-    for (const name of ['node', 'jq']) {
-      const real = resolveOnPath(name, process.env.PATH ?? '/usr/bin:/bin');
-      if (real === undefined) continue;
-      writeFakeExecutable(path.join(shimDir, name), `#!/bin/bash\necho ${name} >> "${forkLog}"\nexec "${real}" "$@"\n`);
-    }
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const shimEnv = (): NodeJS.ProcessEnv => ({
-    ...process.env,
-    PATH: `${path.join(tmpDir, 'shim')}:${process.env.PATH ?? '/usr/bin:/bin'}`,
-  });
-  const forks = (): string[] => (fs.existsSync(forkLog) ? fs.readFileSync(forkLog, 'utf-8').trim().split('\n').filter(Boolean) : []);
-  const modeOf = (file: string): string => (fs.statSync(file).mode & 0o777).toString(8);
-  /** Both appends in one process, then the umask the process ends with. */
-  const both = (setup: string, flags = '"true" "true"', env?: NodeJS.ProcessEnv, sid = ''): { stdout: string; stderr: string; exitCode: number } =>
-    runWithQueueAppend(
-      `${setup}\nqueue_append_both "${root}" "${memory}" "${root}" "${curation}" ${flags} "user" "we chose X over Y" "5" "$QUEUE_TEST_SID"\numask`,
-      { ...(env ?? process.env), QUEUE_TEST_SID: sid },
-    );
-
-  it('memory then curation in one process: the curation folder gets the mode of a mkdir under the caller umask, and both queues are 0600', () => {
-    const { exitCode, stderr } = both('umask 022');
-
-    expect(exitCode, stderr).toBe(0);
-    expect(modeOf(path.join(root, '.devflow', 'curation')), 'the curation folder').toBe('755');
-    expect(modeOf(path.join(root, '.devflow', 'memory')), 'the memory folder').toBe('755');
-    expect(modeOf(memory)).toBe('600');
-    expect(modeOf(curation)).toBe('600');
-  });
-
-  it('a stricter caller umask is the one the folders take, and the queues stay 0600', () => {
-    const { exitCode, stderr } = both('umask 027');
-
-    expect(exitCode, stderr).toBe(0);
-    expect(modeOf(path.join(root, '.devflow', 'curation'))).toBe('750');
-    expect(modeOf(memory)).toBe('600');
-    expect(modeOf(curation)).toBe('600');
-  });
-
-  it('the caller umask is back when the call returns', () => {
-    for (const mask of ['022', '027']) {
-      const { exitCode, stderr, stdout } = both(`umask ${mask}`);
-
-      expect(exitCode, stderr).toBe(0);
-      expect(stdout.trim(), `umask ${mask}`).toBe(`0${mask}`);
-      fs.rmSync(path.join(root, '.devflow'), { recursive: true, force: true });
-    }
-  });
-
-  it('two single appends keep the caller umask too: the second folder is made under it', () => {
-    const { exitCode, stderr, stdout } = runWithQueueAppend(`
-      umask 022
-      queue_append_row "${root}" "${memory}" "user" "one" "1"
-      queue_append_row "${root}" "${curation}" "user" "two" "2"
-      umask
-    `);
-
-    expect(exitCode, stderr).toBe(0);
-    expect(stdout.trim()).toBe('0022');
-    expect(modeOf(path.join(root, '.devflow', 'curation'))).toBe('755');
-    expect(modeOf(curation)).toBe('600');
-  });
-
-  it.each(['{}\n', '\n{}\n', '{}\n\n', '{}\n{}\n{}\n', '{}\n{}\n\n'])('writes neither row with build output %j', (output) => {
-    const { exitCode, stderr } = both(
-      '_HAS_JQ=true; jq() { printf "%s" "$QUEUE_TEST_ROWS"; }',
-      '"true" "true"',
-      { ...process.env, QUEUE_TEST_ROWS: output },
-      'session',
-    );
-
-    expect(exitCode, stderr).toBe(0);
-    expect(fs.existsSync(memory)).toBe(false);
-    expect(fs.existsSync(curation)).toBe(false);
-  });
-
-  for (const backend of [{ name: 'jq', noJq: false, tool: 'jq' }, { name: 'node fallback', noJq: true, tool: 'node' }]) {
-    describe(`${backend.name} backend`, () => {
-      const setup = backend.noJq ? '_HAS_JQ=false' : '';
-
-      const row = { role: 'user', content: 'we chose X over Y', ts: 5 };
-      const sid = `A-z_09${'a'.repeat(58)}`;
-
-      it('builds both rows in one process and adds the ID only to memory', () => {
-        const { exitCode, stderr } = both(setup, '"true" "true"', shimEnv(), sid);
-
-        expect(exitCode, stderr).toBe(0);
-        expect(readJsonl(memory)).toEqual([{ ...row, session_id: sid }]);
-        expect(fs.readFileSync(curation, 'utf-8')).toBe(JSON.stringify(row) + '\n');
-        expect(forks()).toEqual([backend.tool]);
-      });
-
-      it('builds a memory-only row with the ID in one process', () => {
-        expect(both(setup, '"true" "false"', shimEnv(), sid).exitCode).toBe(0);
-        expect(forks()).toEqual([backend.tool]);
-        expect(readJsonl(memory)).toEqual([{ ...row, session_id: sid }]);
-        expect(fs.existsSync(curation)).toBe(false);
-      });
-
-      it.each(['', 'a\n', 'a\t', 'a\x01b', '../a', 'a'.repeat(65)])('uses the same row for both queues with ID %j', (id) => {
-        expect(both(setup, '"true" "true"', shimEnv(), id).exitCode).toBe(0);
-        for (const file of [memory, curation]) {
-          expect(fs.readFileSync(file, 'utf-8')).toBe(JSON.stringify(row) + '\n');
-        }
-        expect(forks()).toEqual([backend.tool]);
-      });
-
-      it('builds only the original row for curation, and skips the build with neither queue on', () => {
-        expect(both(setup, '"false" "true"', shimEnv(), sid).exitCode).toBe(0);
-        expect(forks()).toEqual([backend.tool]);
-        expect(fs.existsSync(memory)).toBe(false);
-        expect(fs.readFileSync(curation, 'utf-8')).toBe(JSON.stringify(row) + '\n');
-
-        fs.rmSync(forkLog, { force: true });
-        fs.rmSync(curation);
-        expect(both(setup, '"false" "false"', shimEnv(), sid).exitCode).toBe(0);
-        expect(forks()).toEqual([]);
-        expect(fs.existsSync(curation)).toBe(false);
-      });
-    });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// D-HOOKS-NO-SYMLINK (git-marker): a queue under a project's .devflow/ is
-// appended only when neither it nor a folder between its root and it is a link.
-// ---------------------------------------------------------------------------
-
 describe('queue_append_row never writes through a symbolic link (D-HOOKS-NO-SYMLINK)', () => {
   const UNTOUCHED = 'a file outside the project, which no append may write\n';
   let tmpDir: string;
@@ -611,7 +414,7 @@ describe('queue_append_row never writes through a symbolic link (D-HOOKS-NO-SYML
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-append-nolink-'));
     root = path.join(tmpDir, 'repo');
-    queue = path.join(root, '.devflow', 'memory', '.pending-turns.jsonl');
+    queue = path.join(root, '.devflow', 'curation', '.pending-turns.jsonl');
     outsideFile = path.join(tmpDir, 'outside.txt');
     outsideDir = path.join(tmpDir, 'outside');
     fs.mkdirSync(root);
@@ -649,7 +452,7 @@ describe('queue_append_row never writes through a symbolic link (D-HOOKS-NO-SYML
 
   it('a linked folder between the root and the queue: nothing is created in the folder it names', () => {
     fs.mkdirSync(path.join(root, '.devflow'));
-    fs.symlinkSync(outsideDir, path.join(root, '.devflow', 'memory'));
+    fs.symlinkSync(outsideDir, path.join(root, '.devflow', 'curation'));
 
     expect(append().exitCode).toBe(0);
 
@@ -675,7 +478,7 @@ describe('queue_append_row never writes through a symbolic link (D-HOOKS-NO-SYML
     const linkedParent = path.join(tmpDir, 'linked-parent');
     fs.symlinkSync(tmpDir, linkedParent);
     const linkedRoot = path.join(linkedParent, 'repo');
-    const viaLink = path.join(linkedRoot, '.devflow', 'memory', '.pending-turns.jsonl');
+    const viaLink = path.join(linkedRoot, '.devflow', 'curation', '.pending-turns.jsonl');
 
     const { exitCode, stderr } = runWithQueueAppend(`queue_append_row "${linkedRoot}" "${viaLink}" "user" "x" "1"`);
 
@@ -795,6 +598,16 @@ describe('queue_append_row: the write rule (TP-41)', () => {
       });
     });
   }
+
+  it.each(['', '{}\n{}\n', '{}\n\n'])('writes no row when a successful builder prints %j', output => {
+    const { exitCode, stderr } = append(
+      '_HAS_JQ=true; jq() { printf "%s" "$QUEUE_TEST_ROWS"; }',
+      sandboxEnv(os.homedir(), { QUEUE_TEST_ROWS: output }),
+    );
+
+    expect(exitCode, stderr).toBe(0);
+    expect(fs.existsSync(queue)).toBe(false);
+  }, QUEUE_RUN_TIMEOUT_MS);
 
   it('a row that builds is written as exactly one newline-terminated line per call', () => {
     expect(append().exitCode).toBe(0);
@@ -948,16 +761,6 @@ describe('queue_append_row: the ledger folder follows the creator rule', () => {
     expect((fs.statSync(newQueue).mode & 0o777).toString(8)).toBe('600');
   });
 
-  it('the memory queue is not redirected, whichever ledger folder exists', () => {
-    const memoryQueue = path.join(devflow, 'memory', '.pending-turns.jsonl');
-    fs.mkdirSync(path.join(devflow, 'learning'), { recursive: true });
-
-    const { exitCode, stderr } = runWithQueueAppend(`queue_append_row "${root}" "${memoryQueue}" "user" "we chose X over Y" "1"`);
-
-    expect(exitCode, stderr).toBe(0);
-    expect(readJsonl(memoryQueue)).toEqual([row]);
-    expect(fs.existsSync(oldQueue)).toBe(false);
-  });
 });
 
 /**
@@ -987,17 +790,15 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
   // contents (not objects) so malformed JSON is expressible.
   type Raw = string | null;
 
-  function readGates(manifest: Raw, opts: { noJq?: boolean } = {}): { memory: string; curation: string; exitCode: number } {
+  function readGates(manifest: Raw, opts: { noJq?: boolean } = {}): { curation: string; exitCode: number } {
     const manifestPath = path.join(tmpDir, 'manifest.json');
     if (manifest !== null) fs.writeFileSync(manifestPath, manifest);
     const { stdout, exitCode } = runWithQueueAppend(`
       ${opts.noJq ? '_HAS_JQ=false' : ''}
       queue_read_gates "${manifestPath}"
-      echo "MEMORY=$_QG_MEMORY"
       echo "CURATION=$_QG_CURATION"
     `);
     return {
-      memory: stdout.match(/MEMORY=(\S*)/)?.[1] ?? '',
       curation: stdout.match(/CURATION=(\S*)/)?.[1] ?? '',
       exitCode,
     };
@@ -1010,42 +811,27 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     describe(`${backend.name} backend`, () => {
       const gates = (manifest: Raw) => readGates(manifest, { noJq: backend.noJq });
 
-      it('reads both switches in one pass', () => {
-        expect(gates(manifestWith({ memory: true, learning: false }))).toMatchObject({
-          memory: 'true', curation: 'false', exitCode: 0,
-        });
-        expect(gates(manifestWith({ memory: false, learning: true }))).toMatchObject({
-          memory: 'false', curation: 'true', exitCode: 0,
-        });
+      it('no manifest file → curation on (fail-open)', () => {
+        expect(gates(null)).toMatchObject({ curation: 'true', exitCode: 0 });
       });
 
-      it('each switch clears only its own gate', () => {
-        expect(gates(manifestWith({ memory: false, learning: false }))).toMatchObject({ memory: 'false', curation: 'false' });
-        expect(gates(manifestWith({ learning: false }))).toMatchObject({ memory: 'true', curation: 'false' });
-        expect(gates(manifestWith({ memory: false }))).toMatchObject({ memory: 'false', curation: 'true' });
-      });
-
-      it('no manifest file → both on (fail-open)', () => {
-        expect(gates(null)).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
-      });
-
-      it('a manifest without the keys → both on (fail-open)', () => {
-        expect(gates(manifestWith({ ambient: true }))).toMatchObject({ memory: 'true', curation: 'true' });
+      it('a manifest without the keys → curation on (fail-open)', () => {
+        expect(gates(manifestWith({ ambient: true }))).toMatchObject({ curation: 'true' });
       });
 
       it('a malformed manifest fails open', () => {
         for (const raw of ['{ not json', '[1, 2]', JSON.stringify({ features: 'nope' }), JSON.stringify({ features: [false] })]) {
-          expect(gates(raw), raw).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(gates(raw), raw).toMatchObject({ curation: 'true', exitCode: 0 });
         }
       });
 
       it('only an explicit boolean false is the switch (a string "false" is not)', () => {
-        expect(gates(manifestWith({ memory: 'false', learning: 0 }))).toMatchObject({ memory: 'true', curation: 'true' });
+        expect(gates(manifestWith({ learning: 0 }))).toMatchObject({ curation: 'true' });
       });
 
       it('the curation gate falls back to the legacy decisions key, mirroring readManifest (D-LEARNING-LEGACY-DECISIONS)', () => {
-        expect(gates(manifestWith({ memory: true, decisions: false }))).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
-        expect(gates(manifestWith({ decisions: true }))).toMatchObject({ memory: 'true', curation: 'true' });
+        expect(gates(manifestWith({ memory: true, decisions: false }))).toMatchObject({ curation: 'false', exitCode: 0 });
+        expect(gates(manifestWith({ decisions: true }))).toMatchObject({ curation: 'true' });
         // An explicit boolean `learning` key wins over the legacy `decisions` key, either way.
         expect(gates(manifestWith({ decisions: false, learning: true }))).toMatchObject({ curation: 'true' });
         expect(gates(manifestWith({ decisions: true, learning: false }))).toMatchObject({ curation: 'false' });
@@ -1056,7 +842,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
       }, 15000);
 
       it('the curation gate is read under `curation` and the legacy learning key: a false in either is off, a disagreeing pair resolves off (TP-10)', () => {
-        expect(gates(manifestWith({ memory: true, curation: false }))).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
+        expect(gates(manifestWith({ memory: true, curation: false }))).toMatchObject({ curation: 'false', exitCode: 0 });
         expect(gates(manifestWith({ curation: true, learning: false }))).toMatchObject({ curation: 'false' });
         expect(gates(manifestWith({ curation: false, learning: true }))).toMatchObject({ curation: 'false' });
         expect(gates(manifestWith({ curation: true, learning: true }))).toMatchObject({ curation: 'true' });
@@ -1067,21 +853,11 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         // A non-boolean value is ignored for that key only.
         expect(gates(manifestWith({ curation: 'false' }))).toMatchObject({ curation: 'true' });
         expect(gates(manifestWith({ curation: 'true', learning: false }))).toMatchObject({ curation: 'false' });
-        // The curation key belongs to the curation gate alone.
-        expect(gates(manifestWith({ curation: false }))).toMatchObject({ memory: 'true' });
       }, 30000);
 
       it('an escaped curation key still switches curation off', () => {
-        expect(gates('{"features":{"cur\\u0061tion":false}}')).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
+        expect(gates('{"features":{"cur\\u0061tion":false}}')).toMatchObject({ curation: 'false', exitCode: 0 });
         expect(gates('{"features":{"curation":true,"le\\u0061rning":false}}')).toMatchObject({ curation: 'false' });
-      });
-
-      it('an escaped key still switches off (a \\u escape always takes the full parse)', () => {
-        // JSON.parse and jq decode "memory" to "memory"; the builtin fast
-        // path cannot see through an escape, so it must never decide such a file.
-        const raw = '{"features":{"m\\u0065mory":false,"le\\u0061rning":false}}';
-        expect(gates(raw)).toMatchObject({ memory: 'false', curation: 'false', exitCode: 0 });
-        expect(gates('{"features":{"d\\u0065cisions":false}}')).toMatchObject({ memory: 'true', curation: 'false' });
       });
 
       it('forks no parser when no switch can be off, and exactly one when one can (D-GATES-FAST-PATH)', () => {
@@ -1099,7 +875,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
             ${backend.noJq ? '_HAS_JQ=false' : ''}
             ${parser}() { echo fork >> "${forkLog}"; command ${parser} "$@"; }
             queue_read_gates "${manifestPath}"
-            echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
+            echo "CURATION=$_QG_CURATION"
           `);
           const forks = fs.existsSync(forkLog) ? fs.readFileSync(forkLog, 'utf-8').trim().split('\n').length : 0;
           return { stdout, exitCode, forks };
@@ -1112,16 +888,16 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
           features: { ambient: true, memory: true, curation: true, learning: true, proxy: false, compliance: { enabled: false } },
         }, null, 2));
         expect(on).toMatchObject({ exitCode: 0, forks: 0 });
-        expect(on.stdout).toContain('MEMORY=true CURATION=true');
+        expect(on.stdout).toContain('CURATION=true');
 
         const off = probe(JSON.stringify({ features: { memory: false } }, null, 2));
-        expect(off).toMatchObject({ exitCode: 0, forks: 1 });
-        expect(off.stdout).toContain('MEMORY=false CURATION=true');
+        expect(off).toMatchObject({ exitCode: 0, forks: 0 });
+        expect(off.stdout).toContain('CURATION=true');
 
         // The curation key is a switch too: one fork, and curation reads off.
         const curationOff = probe(JSON.stringify({ features: { memory: true, curation: false } }, null, 2));
         expect(curationOff).toMatchObject({ exitCode: 0, forks: 1 });
-        expect(curationOff.stdout).toContain('MEMORY=true CURATION=false');
+        expect(curationOff.stdout).toContain('CURATION=false');
       });
     });
   }
@@ -1134,9 +910,9 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     fs.writeFileSync(configPath, JSON.stringify({ memory: false, learning: false }));
     const { stdout } = runWithQueueAppend(`
       queue_read_gates "${path.join(tmpDir, 'manifest.json')}"
-      echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
+      echo "CURATION=$_QG_CURATION"
     `);
-    expect(stdout).toContain('MEMORY=true CURATION=true');
+    expect(stdout).toContain('CURATION=true');
   });
 
   it('never exits non-zero (set -e safety)', () => {
@@ -1160,7 +936,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
 
 describe('queue_read_gates without jq: the manifest read is the resolver machine rule', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
   interface Resolver {
-    machineSwitchOn(manifest: unknown, feature: 'memory' | 'curation' | 'knowledge'): boolean;
+    machineSwitchOn(manifest: unknown, feature: 'curation' | 'knowledge'): boolean;
   }
   const resolver = createRequire(import.meta.url)(path.join(HOOKS_DIR, '..', 'resolve-settings.cjs')) as Resolver;
   let tmpDir: string;
@@ -1176,17 +952,16 @@ describe('queue_read_gates without jq: the manifest read is the resolver machine
   });
 
   /** `queue_read_gates <manifest>` with jq hidden and no root, from the copy of the hooks folder at `hooksDir`. */
-  function gatesFrom(hooksDir: string): { memory: string; curation: string } {
+  function gatesFrom(hooksDir: string): { curation: string } {
     const script = [
       'set -e', 'log() { :; }', 'dbg() { :; }', '_HAS_JQ=false',
       `source "${path.join(hooksDir, 'queue-append')}"`,
       `queue_read_gates "${manifestPath}"`,
-      'echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"',
+      'echo "CURATION=$_QG_CURATION"',
     ].join('\n');
     const run = spawnSync('bash', ['-c', script], { encoding: 'utf-8' });
     expect(run.status, run.stderr).toBe(0);
     return {
-      memory: run.stdout.match(/MEMORY=(\S*)/)?.[1] ?? '',
       curation: run.stdout.match(/CURATION=(\S*)/)?.[1] ?? '',
     };
   }
@@ -1195,25 +970,23 @@ describe('queue_read_gates without jq: the manifest read is the resolver machine
     if (row.manifest !== undefined) fs.writeFileSync(manifestPath, JSON.stringify(row.manifest));
 
     expect(gatesFrom(HOOKS_DIR)).toEqual({
-      memory: String(resolver.machineSwitchOn(row.manifest, 'memory')),
       curation: String(resolver.machineSwitchOn(row.manifest, 'curation')),
     });
   });
 
   it('the answer comes from the resolver the hook finds beside it, not from a copy of the rule', () => {
-    // A hooks folder and a resolver of its own: the resolver answers memory on and
-    // curation off whatever the manifest says. The hook must report exactly that.
+    // A hooks folder and a resolver of its own: the resolver answers curation off whatever the manifest says. The hook must report exactly that.
     const scripts = path.join(tmpDir, 'scripts');
     const hooks = path.join(scripts, 'hooks');
     fs.mkdirSync(hooks, { recursive: true });
     for (const name of ['queue-append', 'git-marker', 'curation-move']) fs.copyFileSync(path.join(HOOKS_DIR, name), path.join(hooks, name));
     fs.writeFileSync(
       path.join(scripts, 'resolve-settings.cjs'),
-      "module.exports = { machineSwitchOn: (manifest, feature) => feature === 'memory' };\n",
+      "module.exports = { machineSwitchOn: () => false };\n",
     );
-    fs.writeFileSync(manifestPath, JSON.stringify({ features: { memory: false, curation: true } }));
+    fs.writeFileSync(manifestPath, JSON.stringify({ features: { curation: true, decisions: false } }));
 
-    expect(gatesFrom(hooks)).toEqual({ memory: 'true', curation: 'false' });
+    expect(gatesFrom(hooks)).toEqual({ curation: 'false' });
   });
 });
 
@@ -1241,22 +1014,22 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     });
     git('init', '-q');
     const config = path.join(ledger, '.devflow', 'config.json');
-    fs.writeFileSync(config, '{"features":{"curation":false,"memory":false}}');
+    fs.writeFileSync(config, '{"features":{"curation":false}}');
     const script = withQueueAppend(`
       DF_LEDGER_ROOT="$2"
       queue_read_gates "$3" "$4"
-      echo "$_QG_MEMORY $_QG_CURATION"
+      echo "$_QG_CURATION"
     `, '$1');
     const read = () => spawnSync('bash', ['-c', script, 'read-gates', HOOKS_DIR, ledger, manifestPath, root], {
       encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
     });
-    expect(read().stdout.trim()).toBe('true false');
+    expect(read().stdout.trim()).toBe('false');
     git('add', '--', '.devflow/config.json');
-    expect(read().stdout.trim()).toBe('true true');
+    expect(read().stdout.trim()).toBe('true');
     git('rm', '--cached', '--', '.devflow/config.json');
     fs.writeFileSync(manifestPath, '{"features":{"curation":false}}');
     fs.writeFileSync(config, '{"features":{"curation":true}}');
-    expect(read().stdout.trim()).toBe('true false');
+    expect(read().stdout.trim()).toBe('false');
   });
 
   it('does not queue from a linked worktree when curation is off in the main checkout', () => {
@@ -1296,15 +1069,13 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     if (row.personal !== null) fs.writeFileSync(path.join(root, '.devflow', 'config.json'), row.personal);
   }
 
-  function gatesAt(opts: { noJq?: boolean; env?: NodeJS.ProcessEnv } = {}): { memory: string; curation: string; exitCode: number } {
+  function gatesAt(opts: { noJq?: boolean; env?: NodeJS.ProcessEnv } = {}): { curation: string; exitCode: number } {
     const { stdout, exitCode } = runWithQueueAppend(`
       ${opts.noJq ? '_HAS_JQ=false' : ''}
       queue_read_gates "${manifestPath}" "${root}"
-      echo "MEMORY=$_QG_MEMORY"
       echo "CURATION=$_QG_CURATION"
     `, opts.env);
     return {
-      memory: stdout.match(/MEMORY=(\S*)/)?.[1] ?? '',
       curation: stdout.match(/CURATION=(\S*)/)?.[1] ?? '',
       exitCode,
     };
@@ -1318,7 +1089,6 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
       it.each(SETTINGS_SWITCH_TABLE.map((r) => [r.name, r] as const))('%s', (_name, row) => {
         writeLayers(row);
         expect(gatesAt({ noJq: backend.noJq })).toEqual({
-          memory: String(row.expect.memory),
           curation: String(row.expect.curation),
           exitCode: 0,
         });
@@ -1330,27 +1100,27 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     const target = path.join(tmpDir, 'elsewhere.json');
     fs.writeFileSync(target, '{"features":{"memory":false,"learning":false}}');
     fs.symlinkSync(target, path.join(root, '.devflow', 'project.json'));
-    expect(gatesAt()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+    expect(gatesAt()).toEqual({ curation: 'true', exitCode: 0 });
   });
 
   it('a directory or FIFO where a file belongs is skipped without blocking', () => {
     fs.mkdirSync(path.join(root, '.devflow', 'project.json'));
     execSync(`mkfifo "${path.join(root, '.devflow', 'config.json')}"`);
-    expect(gatesAt()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+    expect(gatesAt()).toEqual({ curation: 'true', exitCode: 0 });
   });
 
   it('an empty <root> reads no repository file', () => {
     writeLayers({ manifest: undefined, project: '{"features":{"memory":false}}', personal: null });
     const { stdout } = runWithQueueAppend(`
       queue_read_gates "${manifestPath}" ""
-      echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
+      echo "CURATION=$_QG_CURATION"
     `);
-    expect(stdout).toContain('MEMORY=true CURATION=true');
+    expect(stdout).toContain('CURATION=true');
   });
 
   it('never exits non-zero with a narrowing file (set -e safety)', () => {
     writeLayers({ manifest: undefined, project: '{"features":{"memory":false,"learning":false}}', personal: null });
-    expect(gatesAt()).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+    expect(gatesAt()).toEqual({ curation: 'false', exitCode: 0 });
   });
 
   // TP-34 (AC-30): the fork budget. Every capture hook and session start pays
@@ -1386,7 +1156,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
 
         it('no repository files: zero forks', () => {
           writeLayers({ manifest: MANIFEST, project: null, personal: null });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
@@ -1400,11 +1170,11 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             }, null, 2),
             personal: '{"reviewPublication":"full","tracker":"github"}',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
-        it('a false that is not a memory or curation switch: zero forks', () => {
+        it('a false that does not narrow curation: zero forks', () => {
           // The legacy top-level keys sit before `features`, and knowledge and
           // decisions have no shell gate: none of them can narrow a queue.
           writeLayers({
@@ -1412,25 +1182,25 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             project: '{"memory":false,"curation":false,"learning":false,"decisions":false,"features":{"knowledge":false,"decisions":false}}',
             personal: '{"memory":false,"features":{"knowledge":false}}',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
         it('the legacy project.json features.learning false: exactly one fork, curation off', () => {
           writeLayers({ manifest: MANIFEST, project: '{"version":1,"features":{"learning":false}}', personal: null });
-          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'false', exitCode: 0 });
           expect(forks()).toEqual(['node']);
         });
 
         it('project.json features.curation false: exactly one fork, curation off (TP-33)', () => {
           writeLayers({ manifest: MANIFEST, project: '{"version":1,"features":{"curation":false}}', personal: null });
-          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'false', exitCode: 0 });
           expect(forks()).toEqual(['node']);
         });
 
         it('config.json features.curation false: exactly one fork, curation off', () => {
           writeLayers({ manifest: MANIFEST, project: null, personal: '{"features":{"curation":false}}' });
-          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'false', exitCode: 0 });
           expect(forks()).toEqual(['node']);
         });
 
@@ -1442,14 +1212,14 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
           ]) {
             fs.rmSync(forkLog, { force: true });
             writeLayers({ manifest: MANIFEST, project: `{"version":1,"features":${features}}`, personal: null });
-            expect(probe(), features).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
+            expect(probe(), features).toEqual({ curation: 'false', exitCode: 0 });
             expect(forks(), features).toEqual(['node']);
           }
         });
 
         it('a repository file with both keys true: zero forks', () => {
           writeLayers({ manifest: MANIFEST, project: '{"version":1,"features":{"curation":true,"learning":true}}', personal: null });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
@@ -1459,17 +1229,17 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             project: '{"features":{"curation":false,"learning":false}}',
             personal: '{"features":{"curation":false}}',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'false', exitCode: 0 });
           expect(forks()).toEqual(['node']);
         });
 
-        it('a false in the manifest and in both repository files: still exactly one fork', () => {
+        it('a curation opt-out in each layer: still exactly one fork', () => {
           writeLayers({
-            manifest: { features: { memory: false, learning: true } },
+            manifest: { features: { curation: false } },
             project: '{"features":{"learning":false}}',
-            personal: '{"features":{"memory":false}}',
+            personal: '{"features":{"curation":false}}',
           });
-          expect(probe()).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'false', exitCode: 0 });
           expect(forks()).toEqual(['node']);
         });
 
@@ -1479,7 +1249,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             project: '{"features":{"memory":false},"pad":"' + 'x'.repeat(5000) + '"}',
             personal: '{"features":{"learning":false}}\u0000',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
       });
@@ -1492,11 +1262,10 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
 // decided before the row is built, with the git calls counted.
 // ---------------------------------------------------------------------------
 
-describe('queue_append_both and queue_append_row: the tracked-area gate', () => {
+describe('queue_append_row: the tracked-area gate', () => {
   const writeFakeExecutable = useWarmFakeExecutables();
   let tmpDir: string;
   let root: string;
-  let memory: string;
   let curation: string;
   let forkLog: string;
   let gitLog: string;
@@ -1508,7 +1277,6 @@ describe('queue_append_both and queue_append_row: the tracked-area gate', () => 
   beforeEach(() => {
     tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'queue-append-gate-')));
     root = path.join(tmpDir, 'repo');
-    memory = path.join(root, '.devflow', 'memory', '.pending-turns.jsonl');
     curation = path.join(root, '.devflow', 'curation', '.pending-turns.jsonl');
     forkLog = path.join(tmpDir, 'forks.log');
     gitLog = path.join(tmpDir, 'git.log');
@@ -1535,17 +1303,12 @@ describe('queue_append_both and queue_append_row: the tracked-area gate', () => 
   const forks = (): string[] => (fs.existsSync(forkLog) ? fs.readFileSync(forkLog, 'utf-8').trim().split('\n').filter(Boolean) : []);
   /** The `git ls-files` calls the gate made. */
   const listCalls = (): string[] => (fs.existsSync(gitLog) ? fs.readFileSync(gitLog, 'utf-8').split('\n').filter((l) => l.includes(' ls-files ')) : []);
-  const reset = (): void => {
-    fs.rmSync(forkLog, { force: true });
-    fs.rmSync(gitLog, { force: true });
-  };
   /** Run `script` with the dependency chain sourced and `log` echoing to stdout. */
   const run = (script: string): { stdout: string; exitCode: number } => {
     const res = spawnSync('bash', ['-c', withQueueAppend(`log() { echo "LOG: $*"; }\n${script}`)], { env: shimEnv(), encoding: 'utf-8' });
     return { stdout: res.stdout, exitCode: res.status ?? 1 };
   };
-  const both = (flags = '"true" "true"', memoryRoot = root, curationRoot = root): { stdout: string; exitCode: number } =>
-    run(`queue_append_both "${memoryRoot}" "${memory}" "${curationRoot}" "${curation}" ${flags} "user" "we chose X over Y" "5"`);
+  const append = () => run(`queue_append_row "${root}" "${curation}" "user" "we chose X over Y" "5"`);
   const track = (...rels: string[]): void => {
     for (const rel of rels) {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -1555,118 +1318,57 @@ describe('queue_append_both and queue_append_row: the tracked-area gate', () => 
   };
   const rowCount = (file: string): number => (fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').split('\n').filter(Boolean).length : 0);
 
-  it('an untracked project costs one git call when both roots are equal, and the row is still built once', () => {
-    const { exitCode } = both();
+  it('an untracked project costs one git call and one row build', () => {
+    const { exitCode } = append();
 
     expect(exitCode).toBe(0);
     expect(listCalls()).toHaveLength(1);
-    expect(rowCount(memory)).toBe(1);
     expect(rowCount(curation)).toBe(1);
     expect(forks().filter((f) => f === 'jq' || f === 'node')).toHaveLength(1);
   });
 
-  it('roots that differ cost one call each, and one queue on costs one call', () => {
-    const other = path.join(tmpDir, 'main-checkout');
-    fs.mkdirSync(other);
-    execFileSync('git', ['init', '-q'], { cwd: other, stdio: 'pipe' });
-    reset();
-
-    expect(both('"true" "true"', root, other).exitCode).toBe(0);
-    expect(listCalls()).toHaveLength(2);
-
-    reset();
-    expect(both('"false" "true"').exitCode).toBe(0);
-    expect(listCalls()).toHaveLength(1);
-
-    reset();
-    expect(both('"false" "false"').exitCode).toBe(0);
-    expect(listCalls(), 'neither queue on: nothing asked').toHaveLength(0);
-    expect(forks()).toEqual([]);
-  });
-
   it('the same root and area are asked once per process', () => {
     const { exitCode } = run(`
-      queue_append_both "${root}" "${memory}" "${root}" "${curation}" "true" "true" "user" "one" "1"
-      queue_append_both "${root}" "${memory}" "${root}" "${curation}" "true" "true" "user" "two" "2"
-      queue_append_row "${root}" "${memory}" "user" "three" "3"
+      queue_append_row "${root}" "${curation}" "user" "one" "1"
+      queue_append_row "${root}" "${curation}" "user" "two" "2"
+      queue_append_row "${root}" "${curation}" "user" "three" "3"
     `);
 
     expect(exitCode).toBe(0);
     expect(listCalls()).toHaveLength(1);
-    expect(rowCount(memory)).toBe(3);
-    expect(rowCount(curation)).toBe(2);
+    expect(rowCount(curation)).toBe(3);
   });
 
   it('a root with no .git entry makes no git call and appends as before', () => {
     fs.rmSync(path.join(root, '.git'), { recursive: true, force: true });
 
-    expect(both().exitCode).toBe(0);
+    expect(append().exitCode).toBe(0);
 
     expect(listCalls()).toHaveLength(0);
-    expect(rowCount(memory)).toBe(1);
     expect(rowCount(curation)).toBe(1);
   });
 
-  it('a tracked curation queue reads as off for the call: the row is built once, memory takes it, curation is left alone with one log line', () => {
+  it('a tracked curation queue is unchanged and no row is built', () => {
     track('.devflow/curation/.pending-turns.jsonl');
     const before = fs.readFileSync(curation, 'utf-8');
 
-    const { exitCode, stdout } = both();
+    const { exitCode, stdout } = append();
 
     expect(exitCode).toBe(0);
     expect(fs.readFileSync(curation, 'utf-8')).toBe(before);
-    expect(rowCount(memory)).toBe(1);
     expect(stdout.match(/LOG: Queue skipped: the curation area is paused/g)).toHaveLength(1);
-    expect(stdout).not.toContain('the memory area is paused');
-    expect(listCalls(), 'one union call, then one call per area').toHaveLength(3);
-    expect(forks().filter((f) => f === 'jq' || f === 'node')).toHaveLength(1);
-  });
-
-  it('a tracked memory queue reads as off for the call: curation takes the row', () => {
-    track('.devflow/memory/.pending-turns.jsonl');
-
-    const { stdout } = both();
-
-    expect(rowCount(memory), 'the tracked queue holds its own row only').toBe(1);
-    expect(fs.readFileSync(memory, 'utf-8')).toBe('content of the repository\n');
-    expect(rowCount(curation)).toBe(1);
-    expect(stdout).toContain('LOG: Queue skipped: the memory area is paused');
-  });
-
-  it('both areas paused: nothing is built, so no jq or node process runs, and no file is made', () => {
-    track('.devflow/memory/.pending-turns.jsonl', '.devflow/curation/.pending-turns.jsonl');
-    reset();
-
-    const { exitCode, stdout } = both();
-
-    expect(exitCode).toBe(0);
+    expect(listCalls()).toHaveLength(1);
     expect(forks()).toEqual([]);
-    expect(stdout.match(/LOG: Queue skipped/g)).toHaveLength(2);
-    expect(fs.readFileSync(curation, 'utf-8')).toBe('content of the repository\n');
   });
 
-  it('git that fails reads as unknown: both queues are paused and no folder is made', () => {
+  it('git that fails reads as unknown: the queue is paused and no folder is made', () => {
     fs.rmSync(path.join(root, '.git', 'HEAD'));
     fs.rmSync(path.join(root, '.devflow'), { recursive: true, force: true });
 
-    const { exitCode } = both();
+    const { exitCode } = append();
 
     expect(exitCode).toBe(0);
     expect(fs.existsSync(path.join(root, '.devflow'))).toBe(false);
-  });
-
-  it('queue_append_row asks for the area of its queue: a tracked memory queue is skipped, the curation queue is not', () => {
-    track('.devflow/memory/.pending-turns.jsonl');
-
-    const { exitCode, stdout } = run(`
-      queue_append_row "${root}" "${memory}" "user" "memory row" "1"
-      queue_append_row "${root}" "${curation}" "user" "curation row" "2"
-    `);
-
-    expect(exitCode).toBe(0);
-    expect(fs.readFileSync(memory, 'utf-8')).toBe('content of the repository\n');
-    expect(rowCount(curation)).toBe(1);
-    expect(stdout.match(/LOG: Queue skipped: the memory area is paused/g)).toHaveLength(1);
   });
 
   it('queue_append_row for the old ledger folder asks the curation area', () => {
@@ -1680,38 +1382,29 @@ describe('queue_append_both and queue_append_row: the tracked-area gate', () => 
     expect(stdout).toContain('LOG: Queue skipped: the curation area is paused');
   });
 
-  it('queue_append_row for a queue in neither area is paused when either area is', () => {
-    track('.devflow/memory/note.txt');
-    const elsewhere = path.join(root, 'elsewhere', '.pending-turns.jsonl');
-
-    expect(run(`queue_append_row "${root}" "${elsewhere}" "user" "row" "1"`).exitCode).toBe(0);
-
-    expect(fs.existsSync(elsewhere)).toBe(false);
-  });
-
   it('is not ended under set -e by an untracked, tracked or unanswered area', () => {
     const broken = path.join(tmpDir, 'broken');
     fs.mkdirSync(path.join(broken, '.git'), { recursive: true });
 
     const { exitCode, stdout } = run(`
-      queue_tracked_area "${root}" both git
+      queue_tracked_area "${root}" curation git
       echo "after-untracked"
-      mkdir -p "${root}/.devflow/memory" && echo x > "${root}/.devflow/memory/n.txt" && git -C "${root}" add -f .devflow/memory/n.txt
-      _QTA_ASKED_CURATION=""; _QTA_ASKED_MEMORY=""
-      queue_tracked_area "${root}" both git
-      echo "after-tracked cur=$DF_TRACKED_AREA_CURATION mem=$DF_TRACKED_AREA_MEMORY"
-      queue_tracked_area "/no/such/root" memory git
-      echo "after-no-git mem=$DF_TRACKED_AREA_MEMORY"
-      queue_tracked_area "${broken}" memory git
-      echo "after-unknown mem=$DF_TRACKED_AREA_MEMORY"
+      mkdir -p "${root}/.devflow/curation" && echo x > "${root}/.devflow/curation/n.txt" && git -C "${root}" add -f .devflow/curation/n.txt
+      _QTA_ASKED_CURATION=""
+      queue_tracked_area "${root}" curation git
+      echo "after-tracked cur=$DF_TRACKED_AREA_CURATION"
+      queue_tracked_area "/no/such/root" curation git
+      echo "after-no-git cur=$DF_TRACKED_AREA_CURATION"
+      queue_tracked_area "${broken}" curation git
+      echo "after-unknown cur=$DF_TRACKED_AREA_CURATION"
     `);
 
     expect(exitCode).toBe(0);
     expect(stdout.trim().split('\n')).toEqual([
       'after-untracked',
-      'after-tracked cur=untracked mem=tracked',
-      'after-no-git mem=untracked',
-      'after-unknown mem=unknown',
+      'after-tracked cur=tracked',
+      'after-no-git cur=untracked',
+      'after-unknown cur=unknown',
     ]);
   });
 });
@@ -1720,8 +1413,7 @@ describe('every gate caller hands queue_read_gates its checkout root', () => {
   // D-FEATURES-NARROW-ONLY: a caller that omits <root> would silently ignore the
   // repository's narrowing, so the call shape is pinned across all of them.
   const CALLERS = [
-    'capture-prompt', 'capture-turn', 'capture-question', 'memory-worker',
-    'pre-compact-memory', 'session-start-memory', 'background-memory-update', 'session-start-context',
+    'capture-prompt', 'capture-turn', 'capture-question', 'session-start-context',
   ];
 
   it('the caller list is every hook that calls the gate', () => {

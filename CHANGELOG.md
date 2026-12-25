@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Version 4 upgrade.** before: Working Memory (`devflow memory`, `--memory`, `--no-memory`), Ambient Mode (`devflow ambient`, `--ambient`, `--no-ambient`) and the Refactor agent were available. After: Finish open Devflow commands. If you installed plugins, run `devflow init` without `--plugin` or `--hud-only`. If you installed only the HUD, run `devflow init --hud-only`. Run this update before you install or uninstall a specific plugin. Init removes the retired install files and keeps your project data and user hooks. Start workflows with their slash commands. Remove the retired commands and flags from your scripts. Your old data stays in `.devflow/memory/`; copy or back it up if you still need it.
+
+- **Session archive for version 4.**
+  To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and its older folder, if you have them.
+  To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
+
 ---
 
 ## [3.33.0] - 2026-12-25

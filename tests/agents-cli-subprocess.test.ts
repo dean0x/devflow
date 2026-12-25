@@ -4,7 +4,7 @@
  * tests/agents-set-e2e.test.ts drives the same command in process. This file
  * adds what only the built binary can show: the real argument parsing and exit
  * codes, and `devflow init`'s reapply with an agents.memory entry on disk
- * (D-WORKER-AGENTS), plus the installed bytes at shipped defaults
+ * plus the installed bytes at shipped defaults
  * (D-SHIPPED-EFFORT): no agent gains an `effort:` line, and a Validate entry
  * beside a memory entry changes nothing for any other agent.
  *
@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
+import { CURATION_GATED_AGENTS, getAllAgentNames } from '../src/core/plugins.js';
 import { requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -57,7 +57,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
   };
 
   const init = (home: string): Run =>
-    cli(home, 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules');
+    cli(home, 'init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules');
 
   const mappingFile = (home: string): string => path.join(home, '.devflow', 'agent-models.json');
   const installedAgentsDir = (home: string): string => path.join(home, '.claude', 'agents', 'devflow');
@@ -101,43 +101,21 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       expect(cli(home, 'proxy', '--help').stdout).not.toContain('Select the model provider');
     });
 
-    it('--list prints the memory worker row after the agents', () => {
-      const result = cli(home, 'agents', '--list');
-
-      expect(result.status, result.stderr).toBe(0);
-      const lines = result.stdout.split('\n');
-      const memoryAt = lines.findIndex(l => l.startsWith('memory'));
-      expect(memoryAt).toBeGreaterThan(0);
-      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
-      expect(lines.slice(memoryAt + 1).filter(l => l.startsWith('memory'))).toEqual([]);
-    });
-
-    it('--set memory --model sonnet --effort medium persists, and --reset --yes removes it', async () => {
-      expect(cli(home, 'agents', '--set', 'memory', '--model', 'sonnet', '--effort', 'medium').status).toBe(0);
-      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents.memory).toEqual({
-        model: 'sonnet',
-        effort: 'medium',
-      });
-
-      expect(cli(home, 'agents', '--reset', '--yes').status).toBe(0);
-      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents.memory).toBeUndefined();
-    });
-
-    it.each([
-      ['an external model', ['--model', 'gpt-5']],
-      ['inherit as the effort', ['--effort', 'inherit']],
-    ])('--set memory with %s exits 1 and leaves agent-models.json byte-identical', async (_label, flags) => {
+    it('--list hides the retired memory row', async () => {
       await writeMapping(home, { memory: { model: 'haiku' } });
-      const before = await fs.readFile(mappingFile(home), 'utf-8');
-
-      const result = cli(home, 'agents', '--set', 'memory', ...flags);
-
-      expect(result.status).toBe(1);
-      expect(await fs.readFile(mappingFile(home), 'utf-8')).toBe(before);
+      const result = cli(home, 'agents', '--list');
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).not.toMatch(/^memory\s/m);
     });
 
-    it('--set memory --model claude-sonnet-4-6 is accepted', async () => {
-      expect(cli(home, 'agents', '--set', 'memory', '--model', 'claude-sonnet-4-6').status).toBe(0);
+    it('sets a live agent and resets live rows without changing the retired memory row', async () => {
+      const memory = { model: 'haiku', effort: 'high' };
+      await writeMapping(home, { memory });
+
+      expect(cli(home, 'agents', '--set', 'curate', '--model', 'sonnet').status).toBe(0);
+      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory, curate: { model: 'sonnet' } });
+      expect(cli(home, 'agents', '--reset', '--yes').status).toBe(0);
+      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory });
     });
   });
 
@@ -155,15 +133,11 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       expect(bareRun.status, bareRun.stdout + bareRun.stderr).toBe(0);
       expect(mappedRun.status, mappedRun.stdout + mappedRun.stderr).toBe(0);
 
-      // D-AMBIENT-FOLLOWS-SWITCH: init runs with --no-ambient here, so an agent only the ambient plugin
-      // declares (Refactor, which the orchestrator charter routes mechanical edits to) is not installed.
-      const ambientOnly = getAllAgentNames().filter(name => !DEVFLOW_PLUGINS.some(p => p.name !== 'devflow-ambient' && p.agents.includes(name)));
-      expect(ambientOnly, 'the agents only ambient mode installs').toEqual(['refactor']);
-      const gated = new Set([...ambientOnly, ...CURATION_GATED_AGENTS]);
+      const gated: ReadonlySet<string> = new Set(CURATION_GATED_AGENTS);
       for (const home of [bare, mapped]) {
         const installed = await fs.readdir(installedAgentsDir(home));
         for (const name of gated) {
-          expect(installed, `${name} is not installed with ambient mode and curation off`).not.toContain(`${name}.md`);
+          expect(installed, `${name} is not installed with curation off`).not.toContain(`${name}.md`);
         }
       }
 

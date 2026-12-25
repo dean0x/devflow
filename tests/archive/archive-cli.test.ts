@@ -255,6 +255,18 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls().at(-1)?.args).toEqual(args);
   });
 
+  it('keeps the install manifest and its mark when the switch changes', () => {
+    const manifest = join(devflow, 'manifest.json');
+    const installed = JSON.stringify({ version: '3.33.0', installFormat: 1, plugins: ['devflow-plan'], scope: 'user', features: {} });
+    writeFileSync(manifest, installed);
+
+    for (const [flags, all] of [[['--enable'], true], [['--disable'], false], [yes, false], [no, false]] as const) {
+      ok(archive(...flags));
+      expect(stored().all).toBe(all);
+      expect(readFileSync(manifest, 'utf8'), flags.join(' ')).toBe(installed);
+    }
+  });
+
   it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
     mkdirSync(join(devflow, 'archive'), { mode: 0o700 });
     writeFileSync(consentFile, '{}', { mode: 0o600 });
@@ -589,7 +601,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
 
-  const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+  const init = ['init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules'];
 
   it.each(CLAUDE_CASES)('reports the Claude Code condition for $mode in enable, init and status', ({ mode, initStatus, message, doctor }) => {
     mkdirSync(join(home, '.claude'));
@@ -640,6 +652,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
     ]);
     const before = readFileSync(consentFile, 'utf8');
+    ok(run(init));
+    expect(readFileSync(consentFile, 'utf8')).toBe(before);
     ok(run([...init, '--archive']));
     expect(readFileSync(consentFile, 'utf8')).toBe(before);
     const off = run([...init, '--no-archive']);

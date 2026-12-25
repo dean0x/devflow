@@ -3,9 +3,7 @@
  *
  * The capture hooks (capture-prompt, capture-turn, capture-question) write nothing into a
  * folder that git tracks, and nothing when a `.git` entry stands and git did not answer.
- * The memory queue and the curation queue are asked apart: a paused queue gets no row and
- * no file, and the other queue goes on. The check runs before every write, whether or not
- * the queue's folder exists. Every test runs the real hook against a real repository.
+ * A paused queue gets no row. These cases use the actual hooks in test repositories.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -55,7 +53,7 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
     fs.rmSync(base, { recursive: true, force: true });
   });
 
-  const queueOf = (dir: string, area: 'curation' | 'memory'): string => path.join(dir, '.devflow', area, QUEUE);
+  const queueOf = (dir: string): string => path.join(dir, '.devflow', 'curation', QUEUE);
   const rowsOf = (file: string): string[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
   const SEED = '{"role":"user","content":"a row the repository holds","ts":1}\n';
 
@@ -101,15 +99,14 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
     expect({ exitCode: res.exitCode, stderr: res.stderr }).toEqual({ exitCode: 0, stderr: '' });
   }
 
-  it.each(HOOKS)('%s: an untracked project takes a row in both queues', (hook) => {
+  it.each(HOOKS)('%s: an untracked project takes a curation row', (hook) => {
     capture(hook);
 
-    expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
-    expect(rowsOf(queueOf(project, 'curation'))).toHaveLength(1);
+    expect(rowsOf(queueOf(project))).toHaveLength(1);
   });
 
   describe.each(HOOKS)('%s', (hook) => {
-    it('git tracks the curation queue: it keeps its bytes, mode and mtime, and the untracked memory queue takes the row', () => {
+    it('git tracks the curation queue: it keeps its bytes, mode and mtime', () => {
       const tracked = trackQueue(project, 'curation');
       const before = snapshotTree(path.dirname(tracked), { stat: true });
 
@@ -117,54 +114,42 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
 
       expect(snapshotTree(path.dirname(tracked), { stat: true })).toEqual(before);
       expect(rowsOf(tracked)).toEqual([SEED.trim()]);
-      expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
       expect(hookLogs()).toContain('Queue skipped: the curation area is paused');
     });
 
-    it('git tracks the memory queue: it keeps its bytes, and the untracked curation queue takes the row', () => {
+    it('a tracked memory queue stays unchanged and does not pause curation', () => {
       const tracked = trackQueue(project, 'memory');
       const before = snapshotTree(path.dirname(tracked), { stat: true });
 
       capture(hook);
 
       expect(snapshotTree(path.dirname(tracked), { stat: true })).toEqual(before);
-      expect(rowsOf(queueOf(project, 'curation'))).toHaveLength(1);
-      expect(hookLogs()).toContain('Queue skipped: the memory area is paused');
+      expect(rowsOf(queueOf(project))).toHaveLength(1);
     });
 
-    it('git tracks both queues: no row is written and no queue file is made', () => {
-      const curation = trackQueue(project, 'curation');
-      const memory = trackQueue(project, 'memory');
-
-      capture(hook);
-
-      expect(rowsOf(curation)).toEqual([SEED.trim()]);
-      expect(rowsOf(memory)).toEqual([SEED.trim()]);
-      expect(queueFiles(project)).toEqual([path.relative(project, curation), path.relative(project, memory)].sort());
-    });
-
-    it('a tracked queue deleted from the work tree is not made again, and a paused area with no folder gets none', () => {
+    it('a tracked queue deleted from the work tree is not made again', () => {
       trackQueue(project, 'curation');
       fs.rmSync(path.join(project, '.devflow', 'curation'), { recursive: true });
 
       capture(hook);
 
-      expect(fs.existsSync(queueOf(project, 'curation')), 'the tracked queue is not written back').toBe(false);
-      expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
+      expect(fs.existsSync(queueOf(project)), 'the tracked queue is not written back').toBe(false);
     });
 
-    it('an entry that is only in the index pauses the area before any folder exists', () => {
-      const sha = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: SEED, encoding: 'utf8' }).stdout.trim();
-      git(project, ['update-index', '--add', '--cacheinfo', `100644,${sha},.devflow/memory/${QUEUE}`]);
-      expect(fs.existsSync(path.join(project, '.devflow', 'memory'))).toBe(false);
+    it('a curation queue that exists only in the index stays absent on disk', () => {
+      const sha = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+        cwd: project, input: SEED, encoding: 'utf8', timeout: 30_000,
+      }).stdout.trim();
+      git(project, ['update-index', '--add', '--cacheinfo', `100644,${sha},.devflow/curation/${QUEUE}`]);
+      const queue = queueOf(project);
+      expect(fs.existsSync(queue)).toBe(false);
 
       capture(hook);
 
-      expect(fs.existsSync(queueOf(project, 'memory'))).toBe(false);
-      expect(rowsOf(queueOf(project, 'curation'))).toHaveLength(1);
+      expect(fs.existsSync(queue)).toBe(false);
     });
 
-    it('git tracks the old ledger folder: curation is paused, memory is not', () => {
+    it('git tracks the old ledger folder: curation is paused', () => {
       const legacy = path.join(project, '.devflow', 'learning', 'notes.txt');
       fs.mkdirSync(path.dirname(legacy), { recursive: true });
       fs.writeFileSync(legacy, 'kept\n');
@@ -173,10 +158,9 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
       capture(hook);
 
       expect(queueFiles(project).filter(file => file.includes('learning') || file.includes('curation'))).toEqual([]);
-      expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
     });
 
-    it('git tracks a backup folder of the move: curation is paused, memory is not', () => {
+    it('git tracks a backup folder of the move: curation is paused', () => {
       const backup = path.join(project, '.devflow', 'learning.backup-20261001T000001Z-00000001', 'notes.txt');
       fs.mkdirSync(path.dirname(backup), { recursive: true });
       fs.writeFileSync(backup, 'kept\n');
@@ -184,21 +168,19 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
 
       capture(hook);
 
-      expect(fs.existsSync(queueOf(project, 'curation'))).toBe(false);
-      expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
+      expect(fs.existsSync(queueOf(project))).toBe(false);
     });
 
-    it('git did not answer: neither queue takes a row', () => {
+    it('git did not answer: no row is captured', () => {
       const failing = pathWithFailingGit(base);
 
       capture(hook, project, { PATH: `${failing}:${process.env.PATH ?? '/usr/bin:/bin'}` });
 
       expect(queueFiles(project)).toEqual([]);
-      expect(hookLogs()).toContain('Queue skipped: the memory area is paused');
       expect(hookLogs()).toContain('Queue skipped: the curation area is paused');
     });
 
-    it('an empty .git entry (git has no repository to answer from): neither queue takes a row', () => {
+    it('an empty .git entry (git has no repository to answer from): no row is captured', () => {
       const bare = path.join(base, 'bare');
       fs.mkdirSync(path.join(bare, '.git'), { recursive: true });
 
@@ -214,8 +196,7 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
 
       capture(hook);
 
-      expect(rowsOf(queueOf(project, 'memory'))).toHaveLength(1);
-      expect(rowsOf(queueOf(project, 'curation'))).toHaveLength(1);
+      expect(rowsOf(queueOf(project))).toHaveLength(1);
     });
   });
 
@@ -228,7 +209,7 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
       return worktree;
     }
 
-    it.each(HOOKS)('%s: the main checkout tracks curation, so a session in the worktree pauses curation and not its own memory', (hook) => {
+    it.each(HOOKS)('%s: the main checkout tracks curation, so a session in the worktree pauses curation', (hook) => {
       const tracked = trackQueue(project, 'curation');
       const before = snapshotTree(path.dirname(tracked), { stat: true });
       const worktree = linkedWorktree();
@@ -236,10 +217,9 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
       capture(hook, worktree);
 
       expect(snapshotTree(path.dirname(tracked), { stat: true }), 'the main checkout is untouched').toEqual(before);
-      expect(rowsOf(queueOf(worktree, 'memory'))).toHaveLength(1);
     });
 
-    it.each(HOOKS)('%s: a worktree that tracks its own memory pauses memory only there; the main checkout takes the curation row', (hook) => {
+    it.each(HOOKS)('%s: a worktree with a tracked memory file still sends curation to the main checkout', (hook) => {
       const worktree = linkedWorktree();
       const tracked = path.join(worktree, '.devflow', 'memory', QUEUE);
       fs.mkdirSync(path.dirname(tracked), { recursive: true });
@@ -249,8 +229,8 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
       capture(hook, worktree);
 
       expect(rowsOf(tracked)).toEqual([SEED.trim()]);
-      expect(rowsOf(queueOf(project, 'curation')), 'the ledger of the main checkout takes the row').toHaveLength(1);
-      expect(fs.existsSync(queueOf(worktree, 'curation')), 'no ledger beside the worktree').toBe(false);
+      expect(rowsOf(queueOf(project)), 'the ledger of the main checkout takes the row').toHaveLength(1);
+      expect(fs.existsSync(queueOf(worktree)), 'no ledger beside the worktree').toBe(false);
     });
   });
 

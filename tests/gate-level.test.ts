@@ -439,8 +439,8 @@ describe('hasRequiredManifestFields', () => {
     ['no features', without('features'), false],
     ['features that is null', { ...validManifest(), features: null }, false],
     ['features that is a string', { ...validManifest(), features: 'x' }, false],
-    ['no features.ambient', withoutFeature('ambient'), false],
-    ['features.memory that is a string', validManifest({ memory: 'on' }), false],
+    ['no features.ambient', withoutFeature('ambient'), true],
+    ['features.memory that is a string', validManifest({ memory: 'on' }), true],
     ['features without the optional keys', { ...validManifest(), features: { ambient: true, memory: false } }, true],
   ];
 

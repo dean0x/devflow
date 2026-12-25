@@ -343,7 +343,7 @@ describe('the name lists only grow', () => {
 
   it('keeps each retired list at or above its floor', () => {
     expect(RETIRED_SHIPPED.commands.length).toBeGreaterThanOrEqual(19);
-    expect(RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(36);
+    expect(RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(37);
     expect(RETIRED_SHIPPED.skills.length).toBeGreaterThanOrEqual(189);
     expect(retiredSkillFileCount).toBeGreaterThanOrEqual(5);
   });

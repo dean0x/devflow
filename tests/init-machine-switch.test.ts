@@ -28,6 +28,7 @@ const NOW = '2026-09-26T00:00:00.000Z';
 function fullInstall(): ManifestData {
   return {
     version: '3.1.0',
+    installFormat: 1,
     plugins: ['devflow-implement', 'devflow-code-review'],
     scope: 'user',
     knownPlugins: ['devflow-implement', 'devflow-code-review'],
@@ -64,6 +65,7 @@ describe('buildHudOnlyManifest', () => {
     const result = buildHudOnlyManifest(null, '9.9.9', NOW);
     expect(result).toMatchObject({
       version: '9.9.9',
+      installFormat: 1,
       plugins: [],
       scope: 'user',
       installedAt: NOW,
@@ -96,27 +98,6 @@ describe('buildHudOnlyManifest keeps the machine gate level', () => {
   it('a fresh record holds no key', () => {
     const result = buildHudOnlyManifest(null, '9.9.9', NOW);
     expect(Object.hasOwn(result.features, 'gateLevel')).toBe(false);
-  });
-
-  it.each([
-    ['a valid level', 'lean'],
-    ['a malformed level', 'Lean'],
-    ['null', null],
-  ])('a fresh record keeps %s read raw from a manifest readManifest refused', (_label, value) => {
-    const result = buildHudOnlyManifest(null, '9.9.9', NOW, value);
-    expect(Object.hasOwn(result.features, 'gateLevel')).toBe(true);
-    expect(result.features.gateLevel).toBe(value);
-  });
-
-  it('a fresh record holds no key when the refused manifest stored none', () => {
-    const result = buildHudOnlyManifest(null, '9.9.9', NOW, undefined);
-    expect(Object.hasOwn(result.features, 'gateLevel')).toBe(false);
-  });
-
-  it('over a prior install the prior level wins over a level read from a refused manifest', () => {
-    const prior = fullInstall();
-    prior.features.gateLevel = 'lean';
-    expect(buildHudOnlyManifest(prior, '9.9.9', NOW, 'full').features.gateLevel).toBe('lean');
   });
 });
 
@@ -177,39 +158,35 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
     return {
       calls,
       io: {
-        drainMemoryQueue: async (r) => { calls.push(`memory:${r}`); return { drained: true }; },
         drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: true }; },
       },
     };
   }
 
-  it('drains the queue of every feature switched off once the switch is persisted, with nothing to report', async () => {
+  it('drains the curation queue once the off switch is saved, with nothing to report', async () => {
     const { calls, io } = recorder();
-    const refused = await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`memory:${ROOT}`, `curation:${ROOT}`]);
+    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
+    expect(calls).toEqual([`curation:${ROOT}`]);
     expect(refused).toEqual([]);
   });
 
   it('returns one warning per drain refused at a linked folder, naming the queue and the link (D-CLI-NO-SYMLINK)', async () => {
     const io: DisabledQueueDrainIO = {
-      drainMemoryQueue: async (r) => ({ drained: false, linkedFolder: `${r}/.devflow/memory` }),
       drainCurationQueue: async (r) => ({ drained: false, linkedFolder: `${r}/.devflow` }),
     };
-    const refused = await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
+    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
     expect(refused).toEqual([
-      expect.stringMatching(/memory queue.*\/repo\/\.devflow\/memory is a symbolic link/),
       expect.stringMatching(/curation queue.*\/repo\/\.devflow is a symbolic link/),
     ]);
   });
 
-  it('returns the warning of a curation drain that could not list the backups, and still drains memory first', async () => {
+  it('returns the warning of a curation drain that could not list the backups', async () => {
     const calls: string[] = [];
     const io: DisabledQueueDrainIO = {
-      drainMemoryQueue: async (r) => { calls.push(`memory:${r}`); return { drained: true }; },
       drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: true, warning: 'The queue files of the backup folders were not drained: EACCES' }; },
     };
-    const refused = await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`memory:${ROOT}`, `curation:${ROOT}`]);
+    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
+    expect(calls).toEqual([`curation:${ROOT}`]);
     expect(refused).toEqual(['The queue files of the backup folders were not drained: EACCES']);
   });
 
@@ -226,7 +203,7 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
       await fs.writeFile(live, '{"role":"user"}\n');
       await fs.chmod(backup, 0o000);
 
-      const refused = await drainDisabledFeatureQueues({ gitRoot: repo, ledgerRoot: repo, memoryEnabled: true, curationEnabled: false, manifestWritten: true });
+      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
 
       expect(refused).toHaveLength(1);
       expect(refused[0]).toMatch(/backup folders were not drained/);
@@ -238,7 +215,7 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
     }
   });
 
-  it('with the real drains: linked memory and curation folders lose nothing, and both refusals are returned (D-CLI-NO-SYMLINK)', async () => {
+  it('with the real drains: a linked curation folder loses nothing and init warns (D-CLI-NO-SYMLINK)', async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-linked-'));
     vi.stubEnv('HOME', path.join(tmp, 'home'));
     try {
@@ -248,15 +225,13 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
       await fs.mkdir(path.join(repo, '.devflow'), { recursive: true });
       await fs.mkdir(outside);
       await fs.writeFile(queue, 'a file outside the project\n');
-      await fs.symlink(outside, path.join(repo, '.devflow', 'memory'));
       await fs.symlink(outside, path.join(repo, '.devflow', 'curation'));
 
-      const refused = await drainDisabledFeatureQueues({ gitRoot: repo, ledgerRoot: repo, memoryEnabled: false, curationEnabled: false, manifestWritten: true });
+      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
 
-      expect(await fs.readFile(queue, 'utf-8'), 'nothing is deleted through either link').toBe('a file outside the project\n');
-      expect(refused).toHaveLength(2);
-      expect(refused[0]).toContain(`${path.join(repo, '.devflow', 'memory')} is a symbolic link`);
-      expect(refused[1]).toContain(`${path.join(repo, '.devflow', 'curation')} is a symbolic link`);
+      expect(await fs.readFile(queue, 'utf-8'), 'nothing is deleted through the link').toBe('a file outside the project\n');
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toContain(`${path.join(repo, '.devflow', 'curation')} is a symbolic link`);
     } finally {
       vi.unstubAllEnvs();
       await fs.rm(tmp, { recursive: true, force: true });
@@ -273,7 +248,7 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
       const pending = ['.pending-turns.jsonl', '.pending-turns.jsonl.overflow-20261017T020304Z-00000001'];
       for (const file of [...pending, 'decisions-ledger.jsonl']) await fs.writeFile(path.join(backup, file), '{"role":"user"}\n');
 
-      const refused = await drainDisabledFeatureQueues({ gitRoot: repo, ledgerRoot: repo, memoryEnabled: true, curationEnabled: false, manifestWritten: true });
+      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
 
       expect(refused).toEqual([]);
       expect(await fs.readdir(backup)).toEqual(['decisions-ledger.jsonl']);
@@ -283,24 +258,22 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
     }
   });
 
-  it('returns the fixed notice of a curation drain that left the project alone, and still drains memory first', async () => {
+  it('returns the fixed notice of a curation drain that left the project alone', async () => {
     const calls: string[] = [];
     const io: DisabledQueueDrainIO = {
-      drainMemoryQueue: async (r) => { calls.push(`memory:${r}`); return { drained: true }; },
       drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: false, skipped: 'tracked' }; },
     };
-    const refused = await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`memory:${ROOT}`, `curation:${ROOT}`]);
+    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
+    expect(calls).toEqual([`curation:${ROOT}`]);
     expect(refused).toEqual([expect.stringContaining(AREA_PAUSE_NOTICE.curation.tracked)]);
   });
 
   it.each(['tracked', 'unknown'] as const)('prints only the short sentence when the move step has just printed the %s notice', async (reason) => {
     const io: DisabledQueueDrainIO = {
-      drainMemoryQueue: async () => ({ drained: true }),
       drainCurationQueue: async () => ({ drained: false, skipped: reason }),
     };
     const refused = await drainDisabledFeatureQueues(
-      { gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true, shownSkip: reason },
+      { ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true, shownSkip: reason },
       io,
     );
     expect(refused).toEqual(['The curation queue was not drained.']);
@@ -308,18 +281,17 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
 
   it('prints the whole notice when the move step printed the notice of another reason', async () => {
     const io: DisabledQueueDrainIO = {
-      drainMemoryQueue: async () => ({ drained: true }),
       drainCurationQueue: async () => ({ drained: false, skipped: 'tracked' }),
     };
     const refused = await drainDisabledFeatureQueues(
-      { gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: true, shownSkip: 'unknown' },
+      { ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true, shownSkip: 'unknown' },
       io,
     );
     expect(refused).toEqual([`The curation queue was not drained. ${AREA_PAUSE_NOTICE.curation.tracked}`]);
   });
 
   describe.each(['tracked', 'unknown'] as const)('with the real drains: the tracked-folder check answers %s', (reason) => {
-    it('curation off deletes no curation file and returns the fixed notice; the memory queue drains unless git did not answer for it either', async () => {
+    it('curation off deletes no curation file and returns the fixed notice', async () => {
       const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-skip-'));
       vi.stubEnv('HOME', path.join(tmp, 'home'));
       try {
@@ -327,7 +299,7 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
         await fs.mkdir(repo);
         initGitRepo(repo);
         const queue = '.pending-turns.jsonl';
-        for (const dir of ['learning', 'curation', 'memory']) {
+        for (const dir of ['learning', 'curation']) {
           await fs.mkdir(path.join(repo, '.devflow', dir), { recursive: true });
           await fs.writeFile(path.join(repo, '.devflow', dir, queue), '{"role":"user"}\n');
         }
@@ -339,20 +311,10 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
         ]);
         const before = curationFolders();
 
-        const refused = await drainDisabledFeatureQueues({ gitRoot: repo, ledgerRoot: repo, memoryEnabled: false, curationEnabled: false, manifestWritten: true });
+        const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
 
         expect(curationFolders()).toEqual(before);
-        const memoryQueue = fs.lstat(path.join(repo, '.devflow', 'memory', queue));
-        if (reason === 'tracked') {
-          expect(refused).toEqual([expect.stringContaining(AREA_PAUSE_NOTICE.curation[reason])]);
-          await expect(memoryQueue, 'the memory queue is drained').rejects.toThrow(/ENOENT/);
-        } else {
-          expect(refused).toEqual([
-            `The memory queue was not drained. ${AREA_PAUSE_NOTICE.memory.unknown}`,
-            expect.stringContaining(AREA_PAUSE_NOTICE.curation[reason]),
-          ]);
-          await expect(memoryQueue, 'git did not answer for the memory folder either, so its queue stays').resolves.toBeDefined();
-        }
+        expect(refused).toEqual([expect.stringContaining(AREA_PAUSE_NOTICE.curation[reason])]);
       } finally {
         vi.unstubAllEnvs();
         await fs.rm(tmp, { recursive: true, force: true });
@@ -360,33 +322,31 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
     });
   });
 
-  it('drains only the features that are off', async () => {
-    const memOff = recorder();
-    await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: true, manifestWritten: true }, memOff.io);
-    expect(memOff.calls).toEqual([`memory:${ROOT}`]);
+  it('drains only when curation is off', async () => {
+    const curationOn = recorder();
+    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: true, manifestWritten: true }, curationOn.io);
+    expect(curationOn.calls).toEqual([]);
 
     const curationOff = recorder();
-    await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: true, curationEnabled: false, manifestWritten: true }, curationOff.io);
+    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, curationOff.io);
     expect(curationOff.calls).toEqual([`curation:${ROOT}`]);
   });
 
-  it('drains curation at the ledger root and memory at this checkout (D-LEDGER-MAIN-WORKTREE)', async () => {
-    // In a linked worktree the hooks queue curation turns into the main
-    // checkout's ledger, while working memory stays per checkout.
+  it('drains curation at the ledger root (D-LEDGER-MAIN-WORKTREE)', async () => {
     const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ gitRoot: '/repo-wt', ledgerRoot: '/repo', memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual(['memory:/repo-wt', 'curation:/repo']);
+    await drainDisabledFeatureQueues({ ledgerRoot: '/repo', curationEnabled: false, manifestWritten: true }, io);
+    expect(calls).toEqual(['curation:/repo']);
   });
 
   it('drains nothing when the manifest was not written — the switch is still on, so the turns are live', async () => {
     const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ gitRoot: ROOT, ledgerRoot: ROOT, memoryEnabled: false, curationEnabled: false, manifestWritten: false }, io);
+    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: false }, io);
     expect(calls).toEqual([]);
   });
 
   it('drains nothing outside a git repository', async () => {
     const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ gitRoot: null, ledgerRoot: null, memoryEnabled: false, curationEnabled: false, manifestWritten: true }, io);
+    await drainDisabledFeatureQueues({ ledgerRoot: null, curationEnabled: false, manifestWritten: true }, io);
     expect(calls).toEqual([]);
   });
 

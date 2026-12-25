@@ -164,7 +164,7 @@ export const securityCommand = new Command('security')
 
     const detected = detectDenyState(userSettingsJson, managedExists, managedContentJson);
 
-    // Default (no flag) → show Usage note (mirrors memory.ts:242-253 incumbent pattern)
+    // With no flag, show usage.
     if (!options.enable && !options.disable && !options.status) {
       p.note(
         `${color.cyan('devflow security --status')}           Show current deny list state\n` +

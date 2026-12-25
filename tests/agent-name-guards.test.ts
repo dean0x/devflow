@@ -15,7 +15,6 @@
  *
  * GAP-1  Form A ↔ Form B — slug (filename) vs frontmatter name:
  * GAP-2  Exact-case subagent_type closure over dist and hook scripts
- * GAP-3  Orchestrator charter — byte-size cap + no retired agent names
  * GAP-5  Retired-name sweep (dist-gated) — no retired names in any shipped
  *        artifact, with context-scoped allowlisting
  */
@@ -26,12 +25,6 @@ import * as path from 'path'
 import { getAllAgentNames } from '../src/core/plugins.js'
 import { LEGACY_AGENT_KEYS, canonicaliseAgentKeys } from '../src/core/agent-models.js'
 import { BUILT_IN_SPAWN_TYPES, requireDistFiles, resolveAllAgents } from './helpers.js'
-import {
-  REPORT_CAP,
-  collectCharterContentViolations,
-  collectCharterKnowledgeDefects,
-  collectCharterRoutingViolations,
-} from './helpers/charter-guards.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const ASSETS_DIR = path.join(ROOT, 'src', 'assets')
@@ -43,7 +36,6 @@ const DOCS_DIR = path.join(ROOT, 'docs')
 const ROOT_DOC_FILES = ['README.md', 'CLAUDE.md', 'CONTRIBUTING.md'].map(f => path.join(ROOT, f))
 const FEATURES_DIR = path.join(ROOT, '.devflow', 'features')
 const SCRIPTS_DIR = path.join(ASSETS_DIR, 'scripts')
-const CHARTER_PATH = path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md')
 
 // ---------------------------------------------------------------------------
 // GAP-1 exception map — slug → expected form B name
@@ -153,7 +145,7 @@ const RETIRED_AGENT_FORM_B: readonly RetiredForm[] = [
   // six agents renamed to state their job (#466). Scrutinize, Simplify and Diagnose are also
   // ordinary verbs, so only the shapes that name the agent are retired.
   looseForm('Code-fix'),     // → Fix
-  looseForm('Code-edit'),    // → Refactor
+  looseForm('Code-edit'),    // Retired
   verbForm('Scrutinize'),    // → Harden
   verbForm('Simplify'),      // → Polish
   verbForm('Diagnose'),      // → Debug
@@ -222,7 +214,7 @@ const RETIRED_AGENT_FORM_B: readonly RetiredForm[] = [
 ]
 
 /**
- * Named collector for GAP-5 and the charter check: every retired spelling `content` still holds.
+ * Named collector for GAP-5: every retired spelling `content` still holds.
  *
  * A hit is waived only by an allowlist entry for this path and name. The entry's contexts are
  * stripped and the text re-tested, so a stray reference beside a waived one still fails. The sweep
@@ -561,7 +553,7 @@ function collectFiles(dir: string, exts: string[]): string[] {
 /**
  * Recursively collect the extensionless shell/CJS hook scripts under
  * src/assets/scripts. Excludes .md/.mds files — those are already covered by
- * the assets corpus scan (e.g. hooks/assets/orchestrator-charter.md).
+ * the assets corpus scan (e.g. rules).
  * Returns [] when the directory does not exist.
  */
 function collectScriptFiles(dir: string): string[] {
@@ -734,136 +726,6 @@ describe('GAP-2: subagent_type literals ↔ live form-B names', () => {
     // A built-in type that devflow ships no agent file for is reported: with no Plan agent, Plan is such a type.
     const withoutPlan = new Set(['Explore', 'Synthesize', 'Design'])
     expect(collectSpawnLiteralDefects('probe.md', 'Agent(subagent_type="Plan"):', withoutPlan)).toEqual([defect('Plan')])
-  })
-})
-
-// ---------------------------------------------------------------------------
-// GAP-3: Orchestrator charter
-// ---------------------------------------------------------------------------
-
-describe('GAP-3: orchestrator charter integrity', () => {
-  /**
-   * The hook cap is 4,096 characters (shell ${#CHARTER}).
-   * session-start-orchestrator fails OPEN AND SILENT past that cap —
-   * the charter is simply not injected, with no error (hook line ~49).
-   * The ceiling is the byte size of the full-install source charter: 3,376 bytes, which is
-   * 82.4% of the cap. A rendered charter is never larger than the source. The founder
-   * authorised a ceiling of 3,384 on 2026-10-23, up from 3,072: the routing now names every
-   * roster agent and the installed workflows. #733 lowered it to 3,376 when the routing named
-   * Architect. The ceiling row in tests/fixtures/numeric-floors.json
-   * pins the literal below.
-   */
-  const CHARTER_CAP = 4096
-  const MAX_CHARTER_BYTES = 3342
-
-  it('charter byte size stays within its ceiling, below the 4096-character injection cap', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    // The hook measures characters (shell ${#CHARTER}), the file is measured in bytes. They agree
-    // only for pure ASCII, so the byte ceiling holds the character cap only while both are equal.
-    const byteCount = Buffer.byteLength(charter)
-    expect(
-      byteCount,
-      `Orchestrator charter is ${byteCount} bytes but ${charter.length} chars — it must be pure ASCII so the hook's character count equals its byte size.`,
-    ).toBe(charter.length)
-    expect(
-      byteCount,
-      `Orchestrator charter is ${byteCount} bytes — exceeds its ceiling of ${MAX_CHARTER_BYTES} bytes (hook cap: ${CHARTER_CAP}).\n` +
-      `The hook at src/assets/scripts/hooks/session-start-orchestrator (~line 49) fails OPEN past the cap.`,
-    ).toBeLessThanOrEqual(MAX_CHARTER_BYTES)
-  })
-
-  // The bounded-inline exception, the report cap and the Code routing line are
-  // held by collectCharterContentViolations (tests/helpers/charter-guards.ts), which any rendering
-  // of the charter can run too.
-
-  it('charter carries the bounded-inline exception, a token-figure report cap and a Code routing line that names OPERATION', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    const violations = collectCharterContentViolations(charter)
-    expect(violations, `Orchestrator charter content violations:\n  ${violations.join('\n  ')}`).toEqual([])
-  })
-
-  it('charter carries no plan-handoff routing: no line names the handoff prefix or a plan handoff', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    expect(charter).not.toContain('Implement the following plan:')
-    expect(charter).not.toMatch(/plan handoff/i)
-  })
-
-  it('routing ends with a roster-only fallback that names no model', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    expect(charter).toContain('Git (git, PRs), Track (issues).')
-    expect(charter).toContain('A deliverable drawn from the conversation needs')
-    expect(collectCharterRoutingViolations(charter)).toEqual([])
-  })
-
-  it('known-bad probe: a missing routing list, a different last routing line and a named model are each reported', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    expect(collectCharterRoutingViolations(charter)).toEqual([])
-
-    const noRouting = charter.replace('Routing (Agent tool)', 'Dispatch')
-    expect(noRouting, 'the seed must land').not.toBe(charter)
-    expect(collectCharterRoutingViolations(noRouting)).toEqual(['no "Routing (Agent tool)" line'])
-
-    const openEnded = charter.replace('the closest roster agent, never general-purpose.', 'any agent you like.')
-    expect(openEnded, 'the seed must land').not.toBe(charter)
-    expect(collectCharterRoutingViolations(openEnded)).toHaveLength(1)
-
-    const namesModel = charter.replace('- Search and listing: Explore.', '- Search and listing: Explore (haiku).')
-    expect(namesModel, 'the seed must land').not.toBe(charter)
-    expect(collectCharterRoutingViolations(namesModel)).toEqual(['the routing lines name a model'])
-
-    const trackModel = charter.replace('Track (issues).', 'Track (issues; model=haiku).')
-    expect(trackModel, 'the Track seed must land').not.toBe(charter)
-    expect(collectCharterRoutingViolations(trackModel)).toEqual(['the routing lines name a model'])
-  })
-
-  it('known-bad probe: a charter without the bounds, without a report figure, or without OPERATION on the Code line is reported', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    // Non-vacuity: the real charter is clean, so each seed below fails for its own reason.
-    expect(collectCharterContentViolations(charter)).toEqual([])
-
-    const unbounded = charter.replace('40 lines', 'any length')
-    expect(unbounded, 'the seed must land').not.toBe(charter)
-    expect(collectCharterContentViolations(unbounded).some(v => v.startsWith('no single sentence holds all of'))).toBe(true)
-
-    const uncapped = charter.replace(REPORT_CAP, 'a short report')
-    expect(uncapped, 'the seed must land').not.toBe(charter)
-    expect(collectCharterContentViolations(uncapped)).toContain(
-      'no delegation report cap carries a token figure ("at most about N tokens")',
-    )
-
-    const noOperation = charter.replace('`OPERATION: <mode>`', 'a mode')
-    expect(noOperation, 'the seed must land').not.toBe(charter)
-    expect(collectCharterContentViolations(noOperation)).toContain(
-      'the Code routing line does not tell a direct Code delegation to open with OPERATION: <mode>',
-    )
-
-    // D-CODE-VARIANTS: the edit route must name the Refactor variant, and Code must not keep it.
-    const noEditVariant = charter.replace('Refactor (', 'Code (')
-    expect(noEditVariant, 'the seed must land').not.toBe(charter)
-    expect(collectCharterContentViolations(noEditVariant)).toContain(
-      'the Code routing line does not route `OPERATION: edit` to Refactor',
-    )
-    const editOnCode = charter.replace(': `issue-fix` for', ': `edit` for mechanical changes, `issue-fix` for')
-    expect(editOnCode, 'the seed must land').not.toBe(charter)
-    expect(collectCharterContentViolations(editOnCode)).toContain('the Code routing line still routes edit to Code')
-  })
-
-  it('known-bad probe: bound words scattered over several sentences do not count as one bounded sentence', () => {
-    const scattered = [
-      'The main thread may run a single command.',
-      'It is git or gh only, and its output stays under about 40 lines.',
-      'Never a diff, a log or a test run.',
-      'Ask for a report of at most about 1,500 tokens.',
-    ].join('\n')
-    const violations = collectCharterContentViolations(scattered)
-    expect(violations.some(v => v.startsWith('no single sentence holds all of'))).toBe(true)
-  })
-
-  it('charter contains no retired agent names', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    // The charter has no allowlist: any retired spelling in it is a defect.
-    const violations = collectRetiredNameViolations('orchestrator-charter.md', charter, RETIRED_AGENT_FORM_B, [])
-    expect(violations, violations.join('\n')).toHaveLength(0)
   })
 })
 
@@ -1107,8 +969,8 @@ describe('GAP-5: no retired agent names in any shipped artifact (fail-loud when 
 
 /**
  * The rename map exactly as it must ship: the 2.0.0 action-verb rename, the 1.x names
- * retargeted to their final slug, and the rename of six agents (code-fix, code-edit, scrutinize,
- * simplify, diagnose, learning).
+ * retargeted to their final slug, and the later renames of Fix, Harden, Polish, Debug,
+ * Curate and Setup.
  *
  * WHY THIS IS PINNED HERE AND NOT IN agent-models.test.ts: the
  * `canonicaliseAgentKeys` suite in that file deletes every key from the
@@ -1139,7 +1001,6 @@ const EXPECTED_LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.free
   'validator': 'validate',
   // rename of six agents
   'code-fix': 'fix',
-  'code-edit': 'refactor',
   'scrutinize': 'harden',
   'simplify': 'polish',
   'diagnose': 'debug',
@@ -1154,7 +1015,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
     expect(Object.keys(LEGACY_AGENT_KEYS).length).toBeGreaterThan(0)
   })
 
-  it('pins the exact 20 old→new pairs', () => {
+  it('pins the exact 19 old→new pairs', () => {
     // Sorted plain-object comparison: catches additions, removals, and retargets.
     const actual = Object.fromEntries(
       Object.keys(LEGACY_AGENT_KEYS).sort().map(k => [k, LEGACY_AGENT_KEYS[k]]),
@@ -1163,7 +1024,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       Object.keys(EXPECTED_LEGACY_AGENT_KEYS).sort().map(k => [k, EXPECTED_LEGACY_AGENT_KEYS[k]]),
     )
     expect(actual).toEqual(expected)
-    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(20)
+    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(19)
   })
 
   it('no legacy key collides with a live registry agent', () => {
@@ -1215,35 +1076,8 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       expect(Object.hasOwn(agents, newKey), `'${newKey}' should exist after migration`).toBe(true)
       expect(agents[newKey]).toEqual({ model: 'opus' })
     }
-    // 20 old keys land on 17 slugs: scrutinizer/scrutinize, simplifier/simplify and
+    // 19 old keys land on 16 slugs: scrutinizer/scrutinize, simplifier/simplify and
     // bug-analyzer/diagnose each meet at one.
-    expect(Object.keys(agents)).toHaveLength(17)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// D-KB-DELIVERY-TIERS (#427): the charter's Feature knowledge bullet
-// ---------------------------------------------------------------------------
-
-describe('charter Feature knowledge bullet (D-KB-DELIVERY-TIERS)', () => {
-  it('passes Rules bullets with IDs, the path and the heading index, and keeps its three limits', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    expect(charter.length, 'nothing read').toBeGreaterThan(1000)
-    expect(collectCharterKnowledgeDefects(charter)).toEqual([])
-  })
-
-  it('known-bad probe: the whole-file wording, a lost limit and a lost element are each reported', () => {
-    const charter = readFileSync(CHARTER_PATH, 'utf-8')
-    expect(collectCharterKnowledgeDefects(charter)).toEqual([])
-    const whole = charter.replace(/pass each matching KB's one to three.*?as FEATURE_KNOWLEDGE/, 'pass matching KNOWLEDGE.md content as FEATURE_KNOWLEDGE')
-    expect(whole, 'the seed must land').not.toBe(charter)
-    const defects = collectCharterKnowledgeDefects(whole)
-    expect(defects).toContain('the bullet still passes whole KNOWLEDGE.md content')
-    expect(defects).toContain('the bullet does not state: the one to three Rules bullets')
-    const noLimit = charter.replace('direct delegations only', 'every delegation')
-    expect(collectCharterKnowledgeDefects(noLimit)).toEqual(['the bullet does not state: direct delegations only'])
-    const noKnowledge = charter.replace('spawn Knowledge to refresh that KB', 'do nothing')
-    expect(collectCharterKnowledgeDefects(noKnowledge)).toEqual(['the bullet does not state: a covered change spawns Knowledge afterwards'])
-    expect(collectCharterKnowledgeDefects('no bullet')).toEqual(['no "- Feature knowledge" bullet'])
+    expect(Object.keys(agents)).toHaveLength(16)
   })
 })

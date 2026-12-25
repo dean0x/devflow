@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { removeLegacyHookFiles } from '../../src/cli/commands/legacy-hooks.js';
 import { runHook } from '../shell-hooks-helpers.js';
 import { ROOT, JSON_HELPER, initGitRepo, makeV2LogRow, runJsonHelper, seedCurationTree } from './curation-fixtures.js';
 
@@ -33,12 +34,10 @@ describe('the usage scanner is not shipped', () => {
     expect(scanners).toEqual([]);
   });
 
-  it('init sweeps the scanner an older install left in the hooks directory', () => {
-    const initSource = fs.readFileSync(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf8');
-    const legacy = /const LEGACY_HOOK_FILES\s*=\s*\[([\s\S]*?)\];/.exec(initSource);
-    expect(legacy, 'LEGACY_HOOK_FILES keeps its literal array shape').not.toBeNull();
-    const entries = [...legacy![1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-    expect(entries).toContain('decisions-usage-scan.cjs');
+  it('init sweeps the scanner an older install left in the hooks directory', async () => {
+    const removed: string[] = [];
+    await removeLegacyHookFiles('/devflow', async file => { removed.push(file); });
+    expect(removed).toContain(path.join('/devflow', 'scripts', 'hooks', 'decisions-usage-scan.cjs'));
   });
 });
 

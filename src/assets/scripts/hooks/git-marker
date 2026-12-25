@@ -21,9 +21,7 @@ df_has_git_marker() {
 #
 # D-HOOKS-GIT-ONLY: the hooks that scaffold `.devflow/` and the root `.gitignore`
 # carve-out — session-start-context and ensure-devflow-init, which every capture
-# and memory hook reaches — run only for a git project. Outside one there is no
-# repository for the carve-out to protect and no branch for memory to describe,
-# and scaffolding there would leave `.devflow/` and a `.gitignore` block in `~`,
+# hook reaches — run only for a git project. Outside one, scaffolding would leave `.devflow/` and a `.gitignore` block in `~`,
 # Downloads or a folder of repos — wherever Claude Code happened to start.
 # A repository rooted at HOME (a dotfiles repo) is refused too: its `.devflow` IS
 # the machine root, so per-project data would land inside `~/.devflow` and its
@@ -71,15 +69,14 @@ df_is_project_root() {
 # under `set -e`.
 #
 # D-HOOKS-NO-SYMLINK: a hook writes under a project's `.devflow/`, and reads a file
-# there into the session context, a backup, a prompt or an agent directive, only
+# there into the session context, a prompt or an agent directive, only
 # where nothing on the way down from the root is a symbolic link. A repository can
 # commit a link anywhere in its own `.devflow/`, and the hooks' shell commands follow
 # one. `>>` and `touch` write through a linked file and `mkdir -p` creates folders
 # inside a linked folder, so a linked queue or folder would put captured
 # conversation text into whatever file the link names. `head`, `sed`, `read` and
-# `jq` read through one, so a linked working memory, backup or decisions file would
-# put whatever file the link names into the session, the memory refresh's prompt or
-# the backup the next session restores, with no one choosing to read it. Each hook
+# `jq` read through one, so a linked decisions file would
+# put whatever file the link names into the session without a user request. Each hook
 # checks every path this rule covers: a refused write is skipped and a refused
 # read is treated as an absent file (df_file_below below), each logged once. A
 # rename's target is one of those paths: `mv` moves a file into the folder a link
@@ -161,7 +158,7 @@ df_ledger_folder() {
 # df_ledger_queue <queue_file> <old> [<new>] — sets DF_LEDGER_QUEUE to the queue file
 # a creator may append to. A queue file whose folder is named <old> or <new> is
 # answered under the folder df_ledger_folder picks for that folder's parent; a queue
-# in any other folder (the memory queue) and a path with fewer than two parts come
+# in any other folder and a path with fewer than two parts come
 # back unchanged. <new> defaults to <old>. Creates nothing; zero forks; returns 0.
 df_ledger_queue() {
   local _file="$1" _old="$2" _new="${3:-$2}" _folder="" _parent="" _name=""

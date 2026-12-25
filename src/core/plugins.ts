@@ -144,7 +144,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // Phase 10 (D-EXPLORE-OVERRIDE and D-EXPLORE-NO-CLOBBER, targets/claude-code/agent-type-owner.ts).
     agents: ['track', 'skim', 'synthesize', 'design', 'architect', 'explore', 'plan'],
     skills: ['gap-analysis', 'design-review', 'patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
-    // D-CHARTER-BOUNDED-INLINE: /plan's main thread orchestrates and loads no
+    // D-COMMAND-ORCHESTRATION: /plan's main thread orchestrates and loads no
     // companion skills, so `requires:` lists only skills this plugin's command,
     // agents and skills reference. `software-design` and `test-driven-development`
     // have no reader here; the closure guard's reverse arm rejects an unread entry.
@@ -191,7 +191,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     commands: ['/code-review'],
     agents: ['git', 'review', 'synthesize'],
     skills: ['architecture', 'complexity', 'consistency', 'database', 'dependencies', 'documentation', 'performance', 'regression', 'reliability', 'review-methodology', 'security', 'testing', 'worktree-support', 'apply-feature-knowledge'],
-    // D-CHARTER-BOUNDED-INLINE: /code-review's main thread orchestrates and loads
+    // D-COMMAND-ORCHESTRATION: /code-review's main thread orchestrates and loads
     // no companion skills, so `requires:` lists only skills this plugin's command,
     // agents and skills reference. `quality-gates` and `software-design` have no
     // reader here; the closure guard's reverse arm rejects an unread entry.
@@ -332,46 +332,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     rules: [],
   },
   {
-    name: 'devflow-ambient',
-    description: 'Orchestrator ambient mode — session charter, per-prompt reminder',
-    commands: [],
-    agents: ['code', 'refactor', 'validate', 'polish', 'harden', 'evaluate', 'test', 'skim', 'review', 'git', 'track', 'synthesize', 'triage', 'design', 'architect', 'knowledge', 'research', 'curate', 'explore'],
-    skills: [
-      'review-methodology',
-      'security',
-      'architecture',
-      'performance',
-      'complexity',
-      'consistency',
-      'reliability',
-      'regression',
-      'testing',
-      'database',
-      'dependencies',
-      'documentation',
-      'patterns',
-      'qa',
-      'worktree-support',
-      'gap-analysis',
-      'design-review',
-      'feature-knowledge',
-      'apply-feature-knowledge',
-    ],
-    requires: [
-      'apply-decisions',
-      'git',
-      'quality-gates',
-      'research-codebase',
-      'research-competitor',
-      'research-external',
-      'research-market',
-      'research-technology',
-      'software-design',
-      'test-driven-development',
-    ],
-    rules: [],
-  },
-  {
     name: 'devflow-typescript',
     description: 'TypeScript language patterns - type safety, generics, utility types, type guards',
     commands: [],
@@ -463,25 +423,13 @@ export const LEGACY_PLUGIN_NAMES: Record<string, string> = {
 };
 
 /**
- * The registered plugins that `names` select: each legacy name mapped to its current plugin, and every name
- * the registry does not have dropped. Order and repeats are kept.
- *
- * `names` is often file content (a manifest record), so only a name that LEGACY_PLUGIN_NAMES owns maps; a
- * key the table inherits from Object, such as `constructor`, is an unknown name like any other.
- */
-export function registeredPluginNames(names: readonly string[]): string[] {
-  return names
-    .map(name => (Object.hasOwn(LEGACY_PLUGIN_NAMES, name) ? LEGACY_PLUGIN_NAMES[name] : name))
-    .filter(name => DEVFLOW_PLUGINS.some(plugin => plugin.name === name));
-}
-
-/**
  * Plugin names that have been deleted from the registry.
  * Used during init to prune stale entries from users' manifests on partial
  * reinstalls — the full-reinstall path writes installedPluginNames directly
  * and cannot carry a deleted name. Entries can be removed after 2 major versions.
  */
 export const DELETED_PLUGIN_NAMES: readonly string[] = [
+  'devflow-ambient',
   'devflow-audit-claude',
   'devflow-compliance', // D-B2: converted to built-in feature (devflow compliance); skill/rule assets stay in src/assets/ under feature system management
   'devflow-dynamic',
@@ -555,8 +503,7 @@ export const CURATION_GATED_SKILLS = ['apply-decisions'] as const satisfies read
  * Agents a curation-off machine does not install.
  *
  * The session-start curation directive is the only caller of Curate. The directive
- * is off when curation is off. Curate stays in `devflow-core-skills` and
- * `devflow-ambient` in the registry. The machine switch gates it after plugin selection.
+ * is off when curation is off. The machine switch gates Curate after plugin selection.
  */
 export const CURATION_GATED_AGENTS = ['curate'] as const satisfies readonly string[];
 
@@ -674,46 +621,35 @@ export const TEMPLATE_SKILL_REFS: readonly TemplateSkillRef[] = [
 
 // ── Feature redirect ──────────────────────────────────────────────────────────
 
-/**
- * Plugin names (and aliases) that have been converted to built-in features.
- * These names are no longer valid plugin selections; the corresponding feature
- * is now managed via `devflow compliance` (or similar) instead.
- */
-const FEATURE_REDIRECTED_NAMES: ReadonlySet<string> = new Set([
-  'devflow-compliance', // B2: converted to built-in feature; manage via `devflow compliance`
-  'compliance',         // shorthand alias users may type
+/** A notice for each retired plugin, in the order the user requested them. */
+const FEATURE_REDIRECTED_NAMES: ReadonlyMap<string, 'ambient' | 'compliance'> = new Map([
+  ['ambient', 'ambient'],
+  ['devflow-ambient', 'ambient'],
+  ['compliance', 'compliance'],
+  ['devflow-compliance', 'compliance'],
 ]);
 
-/**
- * Resolve feature redirects from a requested plugin list.
- *
- * Identifies retired plugin names (converted to built-in features), strips them
- * from the list, and returns the remaining plugins along with a notice when any
- * were found. Callers should:
- *   1. Print `notice` when present.
- *   2. Continue with `remaining` (pass to parsePluginSelection).
- *   3. Exit only when `remaining` is empty (nothing else to install/uninstall).
- *
- * This prevents a mixed --plugin list like `devflow-implement,devflow-compliance`
- * from silently no-oping: the compliance redirect fires, the notice is emitted,
- * and devflow-implement is still installed/uninstalled correctly.
- */
 export function resolveFeatureRedirect(
-  requested: string[],
-): { redirected: string[]; remaining: string[]; notice?: string } {
-  const redirected: string[] = [];
+  requested: readonly string[],
+  command: 'init' | 'uninstall',
+): { remaining: string[]; notices: string[] } {
   const remaining: string[] = [];
+  const notices = new Set<string>();
   for (const name of requested) {
-    if (FEATURE_REDIRECTED_NAMES.has(name)) {
-      redirected.push(name);
-    } else {
-      remaining.push(name);
+    switch (FEATURE_REDIRECTED_NAMES.get(name)) {
+      case 'ambient':
+        notices.add(command === 'init'
+          ? 'The ambient plugin was removed in 4.0.0. init goes on with the other plugins.'
+          : 'The ambient plugin was removed in 4.0.0. devflow init already removed its files.');
+        break;
+      case 'compliance':
+        notices.add('compliance is now a built-in feature — manage it with `devflow compliance`');
+        break;
+      default:
+        remaining.push(name);
     }
   }
-  const notice = redirected.length > 0
-    ? 'compliance is now a built-in feature — manage it with `devflow compliance`'
-    : undefined;
-  return { redirected, remaining, notice };
+  return { remaining, notices: [...notices] };
 }
 
 /**
@@ -1101,20 +1037,18 @@ export const WORKFLOW_ORDER: readonly string[] = [
 /**
  * Plugin names excluded from the init multiselect buckets.
  * Init adds `devflow-core-skills` to every non-empty selection.
- * It adds `devflow-ambient` when ambient mode is on. An explicit
- * `--plugin=ambient` selects the plugin even when the mode is off.
  *
  * Invariant: EXCLUDED ∩ optional === ∅ — no optional plugin may be excluded from
  * the init UI without a re-init carry mechanism to preserve it across full reinstalls.
  * Guarded by the structural invariant test in tests/plugins.test.ts.
  */
-export const EXCLUDED: ReadonlySet<string> = new Set(['devflow-core-skills', 'devflow-ambient']);
+export const EXCLUDED: ReadonlySet<string> = new Set(['devflow-core-skills']);
 
 /**
  * Partition the selectable plugins into workflow (command-bearing) and language
  * (command-less, optional language/ecosystem) buckets for the two-step init UI.
  *
- * {@link EXCLUDED} keeps the core and ambient plugins out of both wizard lists.
+ * {@link EXCLUDED} keeps the core plugin out of both wizard lists.
  *
  * Pure function — does not mutate the input array; preserves DEVFLOW_PLUGINS
  * ordering within each bucket; deterministic; no I/O.

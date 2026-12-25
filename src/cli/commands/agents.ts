@@ -14,10 +14,6 @@
  *   devflow agents --set <agent> --model <m> --effort <e>
  *   devflow agents --reset [--yes]
  *
- * D-WORKER-AGENTS: `memory` is a background worker, not an agent, and is
- * settable here as `--set memory` and as a row after the agents in `--list` and
- * the TUI. Its state is always 'worker'; its values are held to the worker
- * domain (Claude models and effort levels only) by validateWorkerValue.
  */
 
 import { promises as fs } from 'node:fs';
@@ -36,6 +32,7 @@ import {
   type DeriveFallbackRulesInput, type FallbackRuleState, type FallbackTrigger,
 } from '../../core/fallback-rules.js';
 import { Command, Option } from 'commander';
+import { RETIRED_COMMAND_LINES } from './retired-commands.js';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -43,11 +40,10 @@ import {
   EFFORT_INHERIT,
   EFFORT_LEVELS,
   LEGACY_AGENT_KEYS,
-  WORKER_AGENTS,
   agentOnlyMapping,
   countHeldAgents,
   isEffortLevel,
-  isWorkerAgent,
+  isRetiredAgent,
   readAgentMapping,
   saveAgentMapping,
   reapplyAgentMappingLocked,
@@ -56,7 +52,6 @@ import {
   readInstalledAgentNames,
   readInstalledFallbackUses,
   readAgentRelayProof,
-  validateWorkerValue,
   type AgentMappingFile,
   type AgentMapping,
   type EffortLevel,
@@ -213,7 +208,7 @@ function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalo
 }
 
 /** D-MODEL-PROVIDER-PAIR: Resolve the input once. Persist only the catalog's exact line. */
-function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
+function normalizeSetModel({ model, provider }: SetArgs,
   catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
   if (model === undefined) {
     return provider === undefined ? Ok({}) : Err('Use --model with --provider.');
@@ -227,16 +222,11 @@ function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
     if (qualified.error.kind === 'invalid-id') {
       return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
     }
-    const scoped = provider !== undefined && provider !== 'claude' && !worker;
+    const scoped = provider !== undefined && provider !== 'claude';
     if (scoped && !QUALIFIED_MODEL_ID_RE.test(model)) return Err('Invalid provider model name. Use a valid ID of up to 128 characters.');
     if (!scoped && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
   }
 
-  if (worker) {
-    if (provider !== undefined && provider !== 'claude') return Err('The memory worker only supports the claude provider.');
-    const check = validateWorkerValue('model', model);
-    return check.ok ? Ok({ model }) : check;
-  }
   const claude = !qualified.ok && isClaudeModelName(model) && model !== 'inherit' && model !== 'claude-';
   if (provider === 'claude' && !claude) return Err('Set a Claude model with --provider claude.');
   if (model === 'default' || claude && (provider === undefined || provider === 'claude')) return Ok({ model });
@@ -263,7 +253,6 @@ function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
 /**
  * Validate --set without discovery. An external edit requires a cached row.
  *
- * D-WORKER-AGENTS: Check workers against the worker domain, not the catalog.
  * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
  * clears the override and restores the shipped effort.
  */
@@ -273,36 +262,26 @@ export function validateSetArgs(
   agentName?: string,
   context?: SetContext,
 ): Result<ParsedSetArgs> {
+  if (agentName !== undefined && isRetiredAgent(agentName)) return Err(RETIRED_COMMAND_LINES.agent(agentName));
   const { model, provider, effort, fallback, triggers } = args;
   if (model === undefined && provider === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
     return Err('Specify at least one of --model, --effort, --fallback or --triggers');
   }
 
-  const worker = agentName !== undefined && isWorkerAgent(agentName);
-  if (worker && (fallback !== undefined || triggers !== undefined)) return Err('The memory worker does not support fallbacks or triggers.');
   const relayVersion = context?.relayVersion === undefined
     ? (catalog.known ? catalog.subswitchVersion : null) : context.relayVersion;
-  const selection = normalizeSetModel(args, worker, catalog, relayVersion);
+  const selection = normalizeSetModel(args, catalog, relayVersion);
   if (!selection.ok) return selection;
   const parsed = parseSetFallback(args, selection.value, context, catalog, relayVersion);
   if (!parsed.ok) return parsed;
 
   if (effort !== undefined) {
-    if (worker) {
-      const check = validateWorkerValue('effort', effort);
-      if (!check.ok) return Err(check.error);
-    } else {
-      const valid: string[] = ['default', ...EFFORT_LEVELS, EFFORT_INHERIT];
-      if (!valid.includes(effort)) {
-        return Err(
-          `Unknown effort "${effort}". Valid: ${valid.join(', ')}`
-        );
-      }
-    }
+    const valid: string[] = ['default', ...EFFORT_LEVELS, EFFORT_INHERIT];
+    if (!valid.includes(effort)) return Err(`Unknown effort "${effort}". Valid: ${valid.join(', ')}`);
   }
 
   const entry = model === undefined ? context?.entry : selection.value;
-  if (!worker && effort !== undefined && isEffortLevel(effort) && catalog.known && entry?.model !== undefined) {
+  if (effort !== undefined && isEffortLevel(effort) && catalog.known && entry?.model !== undefined) {
     const owner = providerOfEntry(catalog, entry, relayVersion);
     if (owner.kind === 'agreed' || owner.kind === 'legacy') {
       const row = buildModelChoices(catalog, 'routable').find(choice => choice.modelLine === entry.model && choice.provider === owner.provider);
@@ -473,50 +452,11 @@ export async function buildListRows(
   return rows;
 }
 
-/**
- * Build the list rows of the background workers (D-WORKER-AGENTS), which follow
- * the agent rows in `--list`.
- *
- * A worker has no installed agent file, so its row never consults the install
- * directory: its state is always 'worker', never classified (it can be neither
- * not installed nor dormant — validateSetArgs rejects an external model for a
- * worker). DEFAULT is the model WORKER_AGENTS ships and EFFORT shows the shipped
- * effort while unconfigured, the same convention as an agent row.
- *
- * Pure function, no I/O.
- */
-export function buildWorkerListRows(mapping: AgentMappingFile): ListRow[] {
-  return Object.entries(WORKER_AGENTS).map(([name, shipped]): ListRow => {
-    const entry = mapping.agents[name];
-    return {
-      name,
-      defaultModel: shipped.model,
-      configured: entry?.model ?? 'default',
-      provider: 'claude',
-      effort: entry?.effort ?? 'default',
-      shippedEffort: shipped.effort,
-      state: 'worker',
-    };
-  });
-}
-
-// ---------------------------------------------------------------------------
-// --list output formatting
-// ---------------------------------------------------------------------------
-
-/**
- * Width of the EFFORT column: the longest `default (<level>)` an unconfigured row
- * can show, derived from EFFORT_LEVELS so a new level cannot truncate the cell.
- */
 const EFFORT_COLUMN_WIDTH = Math.max(
   ...EFFORT_LEVELS.map(level => formatEffortDisplay('default', level).length),
   EFFORT_INHERIT.length,
 );
-
-/** Narrowest the DEFAULT column of `--list` renders; it widens to fit a longer shipped default. */
 const DEFAULT_COLUMN_MIN_WIDTH = 10;
-
-/** Narrowest the MODEL column of `--list` renders; it widens to fit a longer model. */
 const MODEL_COLUMN_MIN_WIDTH = 16;
 const PROVIDER_COLUMN_WIDTH = Math.max('PROVIDER'.length, ...Object.values(ROUTING_PROVIDERS).map(({ label }) => label.length));
 
@@ -535,9 +475,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
   const lines: string[] = [];
   const AGENT_W = 20;
   // DEFAULT and MODEL grow to the longest value in their column, so a full
-  // model identifier (the memory worker ships claude-sonnet-5-5; a user maps
-  // claude-sonnet-4-6) is shown whole, not cut to a fixed width and read as a
-  // different model.
+  // model name is not cut to a fixed width and read as a different model.
   const DEFAULT_W = Math.max(
     DEFAULT_COLUMN_MIN_WIDTH,
     ...rows.map(row => stripAnsi(row.defaultModel).length),
@@ -578,9 +516,6 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       case 'unknown':
         stateStr = color.dim(AGENT_STATE_LABELS['unknown']);
         break;
-      case 'worker':
-        stateStr = color.dim(AGENT_STATE_LABELS['worker']);
-        break;
       default: {
         const _: never = row.state;
         void _;
@@ -602,15 +537,12 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     );
   }
 
-  // The footer counts agent rows only: a worker row is neither installed nor
-  // not installed, and configuring it changes no agent (D-WORKER-AGENTS).
-  const agentRows = rows.filter(r => r.state !== 'worker');
-  const installed = agentRows.filter(r => r.state !== 'not-installed').length;
-  const configured = agentRows.filter(r => r.configured !== 'default' || r.effort !== 'default').length;
+  const installed = rows.filter(r => r.state !== 'not-installed').length;
+  const configured = rows.filter(r => r.configured !== 'default' || r.effort !== 'default').length;
   const proxyLabel = proxyEnabled ? color.green('enabled') : color.yellow('disabled');
   lines.push('');
   lines.push(
-    `${installed}/${agentRows.length} installed · ${configured} configured · proxy: ${proxyLabel}`
+    `${installed}/${rows.length} installed · ${configured} configured · proxy: ${proxyLabel}`
   );
 
   const fallbacks = rows.flatMap(({ name, fallback, triggers, fallbackState }) => {
@@ -688,27 +620,8 @@ async function buildTuiState(
     });
   });
 
-  // Worker rows (D-WORKER-AGENTS) follow the agents. A worker has no installed
-  // file and takes only the worker value domain, so it is built with its own
-  // shipped defaults and never classified as an orphan (state 'unknown').
-  for (const [workerName, shipped] of Object.entries(WORKER_AGENTS)) {
-    const entry = mapping.agents[workerName];
-    rows.push(buildRow({
-      name: workerName,
-      shippedDefault: shipped.model,
-      shippedEffort: shipped.effort,
-      savedModel: entry?.model,
-      savedEffort: entry?.effort,
-      proxyEnabled,
-      installed: false,
-      inRegistry: false,
-      worker: true,
-    }));
-  }
-
   // Orphan rows: agent keys in agent-models.json not present in the registry.
   // Appended at the end so they are visually separated from known agents.
-  // agentOnlyMapping leaves out the worker keys, which have their own rows above.
   const agentEntries = agentOnlyMapping(mapping);
   for (const orphanKey of Object.keys(agentEntries)) {
     if (registrySet.has(orphanKey)) continue;
@@ -1042,6 +955,11 @@ export const agentsCommand = new Command('agents')
   .option('--reset', 'Clear all agent customisations and restore defaults')
   .option('--yes', 'Skip confirmation prompt (use with --reset)')
   .action(async (options: AgentsOptions) => {
+    if (options.set !== undefined && isRetiredAgent(options.set)) {
+      console.error(RETIRED_COMMAND_LINES.agent(options.set));
+      process.exitCode = 1;
+      return;
+    }
     const setProvider = checkSetProvider(options);
     if (!setProvider.ok) {
       p.log.error(setProvider.error);
@@ -1087,7 +1005,10 @@ export const agentsCommand = new Command('agents')
         return;
       }
 
-      const result = await withAgentUpdate(devflowDir, claudeDir, update => saveAndReapply(update, installDir, { version: 1, agents: {} }));
+      const result = await withAgentUpdate(devflowDir, claudeDir, update => {
+        const agents = Object.fromEntries(Object.entries(update.mapping.agents).filter(([name]) => isRetiredAgent(name)));
+        return saveAndReapply(update, installDir, { version: 1, agents });
+      });
       reportUpdate(result, true);
       return;
     }
@@ -1105,16 +1026,15 @@ export const agentsCommand = new Command('agents')
 
       const result = await withAgentUpdate(devflowDir, claudeDir, async update => {
         const { mapping, catalog, view } = update;
-        const allKnown = new Set([...update.agentNames, ...Object.keys(WORKER_AGENTS), ...Object.keys(mapping.agents)]);
+        const allKnown = new Set([...update.agentNames, ...Object.keys(agentOnlyMapping(mapping))]);
         if (!allKnown.has(agentName)) {
           return Err(`Unknown agent "${stripAnsi(agentName)}". Valid: ${[...allKnown].sort().join(', ')}`);
         }
         const entry = mapping.agents[agentName];
-        const worker = isWorkerAgent(agentName);
-        const fallback = !worker && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
+        const fallback = (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
           ? await update.getFallbackContext() : undefined;
         let relayVersion = update.listener?.version ?? null;
-        if (relayVersion === null && catalog.known && !worker
+        if (relayVersion === null && catalog.known
           && (options.model !== undefined || options.effort !== undefined && entry?.model !== undefined)) {
           // Without a listener, compare against the installed relay. This reads package metadata only.
           const runtime = await resolveProxyBin();
@@ -1129,7 +1049,7 @@ export const agentsCommand = new Command('agents')
         if (!saved.ok) return saved;
         const { model, warnings } = validation.value;
         for (const warning of warnings ?? []) p.log.warn(warning);
-        if (model !== undefined && !isWorkerAgent(agentName)) {
+        if (model !== undefined) {
           for (const warning of buildSetWarnings(validation.value, catalog, view, relayVersion)) p.log.warn(warning);
           /** D-BILLING-MARK: Do not use a stale price or block a save. */
           if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog, 'routable'), model)) {
@@ -1175,7 +1095,7 @@ export const agentsCommand = new Command('agents')
         providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
         catalog, relayVersion, fallbackStates,
       });
-      process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
+      process.stdout.write(formatListOutput(rows, proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
       if (options.list) return;
       process.stderr.write(

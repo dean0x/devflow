@@ -64,7 +64,7 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 - **KB-AP-4** A global marker path would mark every project configured after the first init and prevent the block from being written to others.
 - **KB-AP-5** A superseded marker version left unlisted is orphaned rather than cleaned up.
-- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` with a mutant that removes it; the failure is silent and breaks every sourcing hook (capture-prompt, capture-turn, capture-question, memory-worker, pre-compact-memory) on both the fast path and the stamping path.
+- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` with a mutant that removes it; the failure is silent and breaks every sourcing hook (capture-prompt, capture-turn, capture-question) on both the fast path and the stamping path.
 - **`createMode` only governs creation.** `writeFileAtomicExclusive(path, text, createMode)` applies the mode (masked by the umask) to the sibling temp file; an existing target's mode still wins across the rename, so an older stamp keeps whatever mode it had.
 - **Parity tables assert bytes, not structure** (content-anchored fixtures; equality baselines, not floors): a structural assertion would pass a block that differed in a comment line.
 
@@ -83,7 +83,6 @@ Two small init-time side artifacts share this KB because both are written by ini
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub: install pipeline overview
 - `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — init's other behaviours (no repository writes at HOME, atomic settings)
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — the project-data step that keeps `DEVFLOW_TRACKED_PATHS` and the artifact entries for the audit stamp
-- `.devflow/features/ambient-orchestrator/KNOWLEDGE.md` — the SessionStart hook (`session-start-context`) that reads and refreshes the audit stamp init writes; this KB covers only init's after-install call, the stamp's creation mode and the uninstall artifact entries
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md` — the Knowledge agent writes to `.devflow/features/`, tracked in git through this same carve-out
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the residue test that motivated the `.claudeignore` line, and the parity-table conventions
 - `.devflow/features/curation-capture-system/KNOWLEDGE.md` — link rules under `.devflow/`

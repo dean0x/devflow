@@ -49,7 +49,6 @@ const BASE_SETTINGS: RepoSettings = {
   reviewPublication: 'auto',
   compliance: { enabled: false, frameworks: [] },
   switches: {
-    memory: { on: true, source: 'machine' },
     curation: { on: true, source: 'machine' },
     knowledge: { on: true, source: 'machine' },
   },
@@ -217,10 +216,10 @@ describe('renderGateStatus', () => {
     ]);
   });
 
-  it('warns that devflow gates cannot read an unreadable manifest, that init keeps its level only if init can read it, and says how to set it again', () => {
+  it('warns that devflow gates cannot read an unreadable manifest, that init keeps its level when readable, and that init stops otherwise', () => {
     const unreadable: GateStatus = { kind: 'resolved', manifest: 'unreadable', manifestPath: MANIFEST_PATH, level: 'standard', source: 'default', invalid: false, machine: null, trackedWarning: null };
     expect(renderGateStatus(unreadable).warnings).toEqual([
-      `Manifest at ${MANIFEST_PATH} cannot be read by devflow gates; devflow init will replace this file. Init keeps a gate level stored in it only if init can read the file. If init reports that it could not read the level, set it again with devflow gates --set <level>.`,
+      `Manifest at ${MANIFEST_PATH} cannot be read by devflow gates. If devflow init can read the file, it keeps any stored gate level unless you choose another level or use --reset. If init cannot read the file, it stops. Restore a backup or use devflow init --reset.`,
     ]);
   });
 
@@ -629,8 +628,8 @@ describe('devflow gates --status', () => {
     const run = runCli(['gates', '--status']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('Effective: standard (default)');
-    expect(run.out).toContain(`Manifest at ${manifestPath()} cannot be read by devflow gates; devflow init will replace this file.`);
-    expect(run.out).toContain('devflow gates --set <level>');
+    expect(run.out).toContain(`Manifest at ${manifestPath()} cannot be read by devflow gates.`);
+    expect(run.out.replace(/\s+/g, ' ')).toContain('If init cannot read the file, it stops. Restore a backup or use devflow init --reset.');
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('warns for a directory at the manifest path', async () => {
@@ -638,7 +637,8 @@ describe('devflow gates --status', () => {
     const run = runCli(['gates', '--status']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('Effective: standard (default)');
-    expect(run.out).toContain('cannot be read by devflow gates; devflow init will replace this file.');
+    expect(run.out).toContain('cannot be read by devflow gates.');
+    expect(run.out.replace(/\s+/g, ' ')).toContain('If init cannot read the file, it stops. Restore a backup or use devflow init --reset.');
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('warns for a valid manifest over 1 MiB, reads it as the default, and does not say init loses its level', async () => {
@@ -648,8 +648,8 @@ describe('devflow gates --status', () => {
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('Effective: standard (default)');
     const flat = run.out.replace(/\s+/g, ' ');
-    expect(flat).toContain('cannot be read by devflow gates; devflow init will replace this file.');
-    expect(flat).toContain('Init keeps a gate level stored in it only if init can read the file.');
+    expect(flat).toContain('cannot be read by devflow gates.');
+    expect(flat).toContain('If devflow init can read the file, it keeps any stored gate level unless you choose another level or use --reset.');
     expect(flat).not.toContain('cannot keep');
   }, SUBPROCESS_TIMEOUT_MS);
 

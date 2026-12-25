@@ -29,8 +29,7 @@
  * it is NOT an external model and is NOT subject to proxy dormancy.
  *
  * D-BEST-DIVERGENCE: Runtime 0.12.0 passes both 'fable' and 'best' through.
- * Claude Code support for 'best' in subagent models is unconfirmed. Keep the
- * worker literals equal and leave 'best' dormant when the proxy is off.
+ * Leave 'best' dormant when the proxy is off.
  */
 export const CLAUDE_MODEL_ALIASES = ['haiku', 'sonnet', 'opus', 'fable'] as const;
 

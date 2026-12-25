@@ -2,27 +2,17 @@
  * no-permission-skip-in-hooks — no hook script passes a permission-skip flag, the
  * skip-all permission mode or an allow-list flag.
  *
- * The memory worker's write is limited to its staged file. `background-memory-update`
- * runs `claude -p` under `--permission-mode dontAsk` with user settings only, and passes
- * an Edit allow rule for the staged file and an Edit deny rule for every path under it
- * through `--settings`. A flag that skips the permission check, selects the skip-all
- * mode or pre-approves tools without limiting a path would widen that limit, so no file
- * under `src/assets/scripts/hooks/` spells one.
- *
  * What it asserts
  * ---------------
  * Every file under `src/assets/scripts/hooks/`, any depth and any extension (the hook
  * scripts are extensionless), holds none of the spellings in FORBIDDEN_ARGV
- * (tests/fixtures/forbidden-argv.ts). The same array backs the argv check in
- * tests/eager-memory-refresh.test.ts, so what the spawn passes and what the source
- * spells are held to one list. The scan is by substring and reads comments as well as
+ * (tests/fixtures/forbidden-argv.ts). The scan is by substring and reads comments as well as
  * code: prose that names a flag is one edit from becoming the flag.
  *
  * Scope: the hook scripts, where the spawn lives. Other trees (the integration test
  * helpers, docs on what the platform offers) may spell these words.
  *
- * Non-vacuity: the scan must read a real corpus, including the two files that build the
- * spawn, and a literal planted in a throwaway copy of a hooks tree is reported by the
+ * Non-vacuity: the scan must read a real corpus, including the capture and session-start hooks, and a literal planted in a throwaway copy of a hooks tree is reported by the
  * same collector while a clean file beside it is not. No committed file is touched.
  */
 
@@ -66,22 +56,20 @@ describe('no hook script passes a permission-skip, skip-all mode or allow-list f
     }
   });
 
-  it('the scan reads the hooks tree, the worker and the helper that builds its settings included', () => {
+  it('the scan reads the hooks tree, including the capture and session-start hooks', () => {
     expect(
       scan.filesScanned.length,
       'src/assets/scripts/hooks/ produced too few files — the guard would pass by reading nothing',
     ).toBeGreaterThan(20);
-    expect(scan.filesScanned).toContain('background-memory-update');
-    expect(scan.filesScanned).toContain('memory-permission');
+    expect(scan.filesScanned).toContain('session-start-context');
+    expect(scan.filesScanned).toContain('capture-turn');
   });
 
   it('no file under src/assets/scripts/hooks/ spells one', () => {
     const found = scan.hits.map(h => `${h.file}: ${h.literal}`);
     expect(
       found,
-      'a hook script spells a permission-skip flag, the skip-all mode or an allow-list flag; ' +
-      'the memory worker\'s write is limited to its staged file by `--permission-mode dontAsk`, ' +
-      'user settings only, an Edit allow rule and an Edit deny rule:\n  ' + found.join('\n  '),
+      'a hook script spells a permission-skip flag, the skip-all mode or an allow-list flag:\n  ' + found.join('\n  '),
     ).toEqual([]);
   });
 

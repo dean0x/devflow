@@ -80,7 +80,6 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   code: ['`## Verification` block'],
   // D-CODE-VARIANTS: the variants share Code's Output section from one partial, so they name the same exempt fields.
   fix: ['`## Verification` block'],
-  refactor: ['`## Verification` block'],
   validate: ['`HEAD:` line', '`Passed alone:` line', '| Command | Status | Exit | Duration |', '`Lint pack:` line', '30 lines per failing command'],
   // `### Blockers` carries the cause and log path that /implement reports when the Test agent reports BLOCKED.
   test: ['Deferred TPs:', '### Test Plan Evidence', '| ID | TP | Type |', '### Blockers', '### Evidence Log'],
@@ -250,7 +249,7 @@ const roster = rosterOf(DEVFLOW_PLUGINS)
 
 describe('D-REPORT-CAP: the report cap on the roster', () => {
   it('derives a roster of at least 21 agents from DEVFLOW_PLUGINS', () => {
-    expect(roster.length).toBeGreaterThanOrEqual(21)
+    expect(roster.length).toBeGreaterThanOrEqual(20)
     expect(Object.keys(EXEMPT_MARKERS).sort(), 'every roster agent has an exempt-field record').toEqual([...roster].sort())
   })
 

@@ -152,7 +152,7 @@ it('reports the npx cache warning from the HUD script install', async () => {
   const cachedBin = await setNpxPackageBin();
   const warnings: string[] = [];
 
-  await installScripts({ devflowDir: dir, scriptsTarget: join(dir, 'scripts'), plugins: [], warn: m => warnings.push(m) });
+  await installScripts({ devflowDir: dir, scriptsTarget: join(dir, 'scripts'), warn: m => warnings.push(m) });
 
   expect(warnings).toEqual(['Codex usage can stop if the npx cache clears. Run devflow init again.']);
   expect(readTokenmeterBin(dir)).toBe(cachedBin);

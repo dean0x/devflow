@@ -19,7 +19,7 @@ import { initCommand } from '../../src/cli/commands/init.js';
 import { uninstallCommand } from '../../src/cli/commands/uninstall.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from '../setup/home-isolation.js';
 
-const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'];
+const INIT_ARGS = ['--recommended', '--no-knowledge', '--no-hud'];
 const PLUGIN = 'devflow-bug-analysis';
 const PARTIAL_PLUGIN = 'devflow-typescript';
 const MULTI_RUN_TIMEOUT_MS = 120_000;
@@ -149,6 +149,7 @@ describe('the user\'s own data through init and a selective uninstall', () => {
   });
 
   it('a partial init removes a retired dynamic command and keeps the data byte-identical', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
+    await run(initCommand, INIT_ARGS);
     await plantRetiredCommands([RETIRED_DYNAMIC_COMMANDS[1]]);
 
     await run(initCommand, ['--plugin', PARTIAL_PLUGIN, ...INIT_ARGS]);

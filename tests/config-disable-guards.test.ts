@@ -1,15 +1,16 @@
 /**
- * Tests for the disable guards across memory and decisions hooks,
+ * Tests for the disable guards for curation,
  * the session-start-context hook and hook registration utilities.
  *
  * Test order follows TDD RED-GREEN-REFACTOR.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { removeRetiredHooks } from '../src/cli/commands/legacy-hooks.js';
 import { execSync } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { execHook, HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, seedSetupAgent } from './shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, seedSetupAgent } from './shell-hooks-helpers.js';
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 
@@ -23,12 +24,11 @@ const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hoo
  */
 function mkTmpDir(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-config-disable-guards-test-')));
-  execSync('git init -q', { cwd: dir, stdio: 'pipe' });
+  execSync('git init -q', { cwd: dir, stdio: 'pipe', timeout: HOOK_RUN_ALLOWANCE_MS });
   return dir;
 }
 
-function mkMemoryDir(base: string): void {
-  fs.mkdirSync(path.join(base, '.devflow', 'memory'), { recursive: true });
+function mkCurationDir(base: string): void {
   fs.mkdirSync(path.join(base, '.devflow', 'curation'), { recursive: true });
 }
 
@@ -59,7 +59,7 @@ function mkTmpHome(): string {
 }
 
 /**
- * A user-scope manifest holding `features` — where memory, curation and
+ * A user-scope manifest holding `features` — where curation and
  * knowledge are switched for the machine (D-FEATURES-NARROW-ONLY).
  */
 function writeManifest(home: string, features: Record<string, unknown>): void {
@@ -81,7 +81,7 @@ function writeRepoConfig(base: string, fields: Record<string, unknown>): void {
 
 /** A user-scope manifest naming `provider` at features.tracker.provider. */
 function seedTrackerProvider(home: string, provider: string, features: Record<string, unknown> = {}): void {
-  writeManifest(home, { ambient: true, memory: true, tracker: { provider }, ...features });
+  writeManifest(home, { tracker: { provider }, ...features });
   // The sentinel devflow writes whenever the machine provider is not github —
   // the provider's NAME, which is what Section 3 reads; without it Section 3
   // stops at a shell builtin and the fixture would be inert.
@@ -112,92 +112,6 @@ function parseHookOutput(rawOutput: string): string {
   return hookOutput.additionalContext as string;
 }
 
-describe('config guard: pre-compact-memory', () => {
-  const HOOK = path.join(HOOKS_DIR, 'pre-compact-memory');
-  let tmpDir: string;
-  let tmpHome: string;
-
-  beforeEach(() => { tmpDir = mkTmpDir(); tmpHome = mkTmpHome(); });
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(tmpHome, { recursive: true, force: true });
-  });
-
-  it('exits cleanly when memory is switched off machine-wide, although the repo config says true', () => {
-    mkMemoryDir(tmpDir);
-    writeRepoConfig(tmpDir, { memory: true });
-    writeManifest(tmpHome, { memory: false });
-    const input = sessionInput(tmpDir);
-    expect(() => {
-      execSync(`bash "${HOOK}"`, { input, env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] });
-    }).not.toThrow();
-    // backup.json must NOT be written when disabled
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory', 'backup.json'))).toBe(false);
-  });
-
-  it('a stale repo config memory:false does not switch it off', () => {
-    mkMemoryDir(tmpDir);
-    writeRepoConfig(tmpDir, { memory: false });
-    writeManifest(tmpHome, { memory: true });
-    execSync(`bash "${HOOK}"`, { input: sessionInput(tmpDir), env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] });
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory', 'backup.json'))).toBe(true);
-  });
-
-  it('writes backup.json when disable guard absent', () => {
-    mkMemoryDir(tmpDir);
-    const input = sessionInput(tmpDir);
-    expect(() => {
-      execSync(`bash "${HOOK}"`, { input, env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] });
-    }).not.toThrow();
-    // pre-compact-memory creates backup.json
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory', 'backup.json'))).toBe(true);
-  });
-});
-
-describe('config guard: session-start-memory', () => {
-  const HOOK = path.join(HOOKS_DIR, 'session-start-memory');
-  let tmpDir: string;
-  let tmpHome: string;
-
-  beforeEach(() => { tmpDir = mkTmpDir(); tmpHome = mkTmpHome(); });
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(tmpHome, { recursive: true, force: true });
-  });
-
-  it('outputs nothing when memory is switched off machine-wide (even with WORKING-MEMORY.md and a repo config saying true)', () => {
-    mkMemoryDir(tmpDir);
-    writeRepoConfig(tmpDir, { memory: true });
-    writeManifest(tmpHome, { memory: false });
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'memory', 'WORKING-MEMORY.md'), '## Now\n- testing');
-    const input = sessionInput(tmpDir);
-    const output = execSync(`bash "${HOOK}"`, { input, env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
-    expect(output).toBe('');
-  });
-
-  it('a stale repo config memory:false does not silence it', () => {
-    mkMemoryDir(tmpDir);
-    writeRepoConfig(tmpDir, { memory: false });
-    writeManifest(tmpHome, { memory: true });
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'memory', 'WORKING-MEMORY.md'), '## Now\n- testing');
-    const output = execSync(`bash "${HOOK}"`, { input: sessionInput(tmpDir), env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
-    expect(parseHookOutput(output)).toContain('WORKING MEMORY');
-  });
-
-  it('outputs context when disable guard absent and WORKING-MEMORY.md exists', () => {
-    mkMemoryDir(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'memory', 'WORKING-MEMORY.md'), '## Now\n- testing');
-    const input = sessionInput(tmpDir);
-    const output = execSync(`bash "${HOOK}"`, { input, env: hookEnv(tmpHome), stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
-    // Should output the session JSON envelope
-    expect(output.length).toBeGreaterThan(0);
-    const additionalContext = parseHookOutput(output);
-    expect(additionalContext).toContain('WORKING MEMORY');
-  });
-});
-
-// ─── Part A: session-start-context hook ──────────────────────────────────────
-
 describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS }, () => {
   const HOOK = path.join(HOOKS_DIR, 'session-start-context');
   let tmpDir: string;
@@ -215,7 +129,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
       input,
       // Never the inherited cwd (the developer's repo): the empty-CWD row relies on
       // the hook's guard alone, and a regression there would resolve this directory.
-      cwd: tmpDir,
+      cwd: tmpDir, timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS,
       env: { ...hookEnv(home), CLAUDE_CONFIG_DIR: '' },
       stdio: ['pipe', 'pipe', 'pipe'],
     }).toString().trim();
@@ -224,7 +138,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
   it('script exists and passes bash -n', () => {
     expect(fs.existsSync(HOOK)).toBe(true);
     expect(() => {
-      execSync(`bash -n "${HOOK}"`, { stdio: 'pipe' });
+      execSync(`bash -n "${HOOK}"`, { stdio: 'pipe', timeout: HOOK_RUN_ALLOWANCE_MS });
     }).not.toThrow();
   });
 
@@ -239,18 +153,24 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     expect(runContextHook(input)).toBe('');
   });
 
-  it('outputs decisions TL;DR when curation is enabled and decisions.md exists', () => {
-    mkMemoryDir(tmpDir);
-    const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
-    const output = runContextHook(sessionInput(tmpDir));
-    expect(output.length).toBeGreaterThan(0);
-    const additionalContext = parseHookOutput(output);
-    expect(additionalContext).toContain('PROJECT DECISIONS');
+  it('starts context with the decisions and pitfalls summaries when only the rendered ledger exists', () => {
+    mkCurationDir(tmpDir);
+    const ledgerDir = path.join(tmpDir, '.devflow', 'curation');
+    fs.writeFileSync(path.join(ledgerDir, 'decisions.md'), '<!-- TL;DR: 2 decisions -->\n# Decisions\n');
+    fs.writeFileSync(path.join(ledgerDir, 'pitfalls.md'), '<!-- TL;DR: 1 pitfall -->\n# Pitfalls\n');
+
+    const additionalContext = parseHookOutput(runContextHook(sessionInput(tmpDir)));
+
+    expect(additionalContext).toMatch(/^--- PROJECT DECISIONS \(TL;DR\) ---\n2 decisions\n1 pitfall/);
+  });
+
+  it('omits the decisions section when the ledger folder is empty', () => {
+    mkCurationDir(tmpDir);
+    expect(runContextHook(sessionInput(tmpDir))).not.toContain('PROJECT DECISIONS');
   });
 
   it('skips decisions TL;DR when curation is switched off machine-wide', () => {
-    mkMemoryDir(tmpDir);
+    mkCurationDir(tmpDir);
     const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
     fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
     writeManifest(tmpHome, { learning: false });
@@ -259,7 +179,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
   });
 
   it('a stale repo config with the legacy learning key false does not skip the decisions TL;DR', () => {
-    mkMemoryDir(tmpDir);
+    mkCurationDir(tmpDir);
     fs.writeFileSync(
       path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
       '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n',
@@ -284,7 +204,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     // The curation switch rides in the same manifest (here as its pre-rename
     // `learning` key) — it is the machine-wide switch.
     seedTrackerProvider(tmpHome, 'jira', { learning: false });
-    mkMemoryDir(tmpDir);
+    mkCurationDir(tmpDir);
     fs.writeFileSync(
       path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
       '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n',
@@ -300,7 +220,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     try {
       seedTrackerProvider(tmpHome, 'jira');
       seedSetupAgent(path.join(tmpHome, '.claude'));
-      mkMemoryDir(tmpDir);
+      mkCurationDir(tmpDir);
       // Section 3 is gated on the project root being inside a repository: the
       // `.git` marker mkTmpDir() seeds satisfies df_has_git_marker's `-e` walk
       // without being a repository to `git rev-parse`.
@@ -325,7 +245,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
 
   it('session-start-context does not output LEARNED BEHAVIORS (the old pipeline is removed)', () => {
     // Section 1.75 removed — LEARNED BEHAVIORS must never appear
-    mkMemoryDir(tmpDir);
+    mkCurationDir(tmpDir);
     // Create an old learning log that would have triggered the old section
     const curationDir = path.join(tmpDir, '.devflow', 'curation');
     fs.mkdirSync(curationDir, { recursive: true });
@@ -344,25 +264,6 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     // Empty output is also acceptable — hook correctly skips section
   });
 
-  it('session-start-memory no longer outputs decisions TL;DR', () => {
-    const SESSION_START_MEMORY = path.join(HOOKS_DIR, 'session-start-memory');
-    mkMemoryDir(tmpDir);
-    const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'memory', 'WORKING-MEMORY.md'), '## Now\n- testing');
-    const input = sessionInput(tmpDir);
-    const output = execSync(`bash "${SESSION_START_MEMORY}"`, {
-      input,
-      env: hookEnv(tmpHome),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).toString().trim();
-    // WORKING-MEMORY.md exists so the hook always produces output here.
-    expect(output.length).toBeGreaterThan(0);
-    const additionalContext = parseHookOutput(output);
-    // session-start-memory must not include PROJECT DECISIONS (moved to session-start-context)
-    expect(additionalContext).not.toContain('PROJECT DECISIONS');
-    expect(additionalContext).toContain('WORKING MEMORY');
-  });
 });
 
 // ─── Part A: Hook registration utilities ────────────────────────────────────
@@ -557,34 +458,34 @@ describe('context and dream hook ownership is exact (#391)', () => {
 
 // ─── Part F: DEVFLOW_BG_UPDATER re-entrancy guards (AC-F14) ─────────────────
 //
-// The memory worker's own nested claude -p session fires SessionStart and
-// PreCompact hooks too — session-start-context, session-start-memory, and
-// pre-compact-memory must all bail out before any read or write.
-// capture-prompt, capture-turn, and capture-question carry the equivalent
-// guard and are covered in tests/capture-hooks.test.ts.
-//
-// session-start-memory and pre-compact-memory exit on the guard BEFORE reading
-// stdin, so they run through execHook: plain execSync throws EPIPE whenever that
-// exit beats the write of `input` (see D-STDIN-EPIPE in shell-hooks-helpers.ts).
-// session-start-context drains stdin as its first I/O, so execSync is race-free.
-
-/** The inherited environment with the re-entrancy guard raised. */
-const BG_UPDATER_ENV: NodeJS.ProcessEnv = { ...process.env, DEVFLOW_BG_UPDATER: '1' };
+// A background session gets no context or project scaffold. The capture hooks
+// have equivalent guards. Session start drains stdin before it exits.
 
 describe('re-entrancy guard: session-start-context DEVFLOW_BG_UPDATER', () => {
   const HOOK = path.join(HOOKS_DIR, 'session-start-context');
   let tmpDir: string;
 
-  beforeEach(() => { tmpDir = mkTmpDir(); });
-  afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
+  let home: string;
+  beforeEach(() => { tmpDir = mkTmpDir(); home = mkTmpHome(); });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  function backgroundContext(input: string): string {
+    return execSync(`bash "${HOOK}"`, {
+      cwd: tmpDir, env: { ...hookEnv(home), DEVFLOW_BG_UPDATER: '1' }, input,
+      timeout: HOOK_RUN_ALLOWANCE_MS, stdio: ['pipe', 'pipe', 'pipe'],
+    }).toString().trim();
+  }
 
   it('outputs nothing when DEVFLOW_BG_UPDATER=1, even with a decisions TL;DR present', () => {
-    mkMemoryDir(tmpDir);
+    mkCurationDir(tmpDir);
     const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
     fs.mkdirSync(decisionsDir, { recursive: true });
     fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
     const input = sessionInput(tmpDir);
-    const output = execSync(`DEVFLOW_BG_UPDATER=1 bash "${HOOK}"`, { input, stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
+    const output = backgroundContext(input);
     expect(output).toBe('');
   });
 
@@ -592,53 +493,39 @@ describe('re-entrancy guard: session-start-context DEVFLOW_BG_UPDATER', () => {
     // A fresh tmpDir with no .devflow/ at all — the guard must fire before
     // ensure-root-gitignore or any other write-side-effect runs.
     const input = sessionInput(tmpDir);
-    execSync(`DEVFLOW_BG_UPDATER=1 bash "${HOOK}"`, { input, stdio: ['pipe', 'pipe', 'pipe'] });
+    backgroundContext(input);
     expect(fs.existsSync(path.join(tmpDir, '.devflow'))).toBe(false);
   });
 });
 
-describe('re-entrancy guard: session-start-memory DEVFLOW_BG_UPDATER', () => {
-  const HOOK = path.join(HOOKS_DIR, 'session-start-memory');
-  let tmpDir: string;
 
-  beforeEach(() => { tmpDir = mkTmpDir(); });
-  afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
+describe('retired hook registrations', () => {
+  const cases = [
+    ['UserPromptSubmit', ['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt']],
+    ['Stop', ['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture']],
+    ['SessionStart', ['session-start-memory', 'session-start-orchestrator', 'session-start-classification']],
+    ['PreCompact', ['pre-compact-memory']],
+    ['SessionEnd', ['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']],
+  ] as const;
+  const hook = (command: string) => ({ type: 'command', command });
 
-  it('outputs nothing when DEVFLOW_BG_UPDATER=1, even with WORKING-MEMORY.md present', () => {
-    mkMemoryDir(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'memory', 'WORKING-MEMORY.md'), '## Now\n- testing');
-    const input = sessionInput(tmpDir);
-    const output = execHook(HOOK, input, { env: BG_UPDATER_ENV }).trim();
-    expect(output).toBe('');
+  it.each(cases)('%s drops exact markers and keeps user hooks in order', (event, markers) => {
+    const user = markers.map(marker => hook(`echo ${marker}`));
+    const live = hook('/custom/scripts/hooks/run-hook capture-turn');
+    const retired = markers.map(marker => hook(`/custom/scripts/hooks/run-hook ${marker}`));
+    const settings = { env: { USER_OPTION: 'on' }, hooks: {
+      [event]: [{ matcher: '*', hooks: [live, ...retired, ...user] }],
+    } };
+    const cleaned = removeRetiredHooks(JSON.stringify(settings));
+    expect(JSON.parse(cleaned)).toEqual({ ...settings, hooks: {
+      [event]: [{ matcher: '*', hooks: [live, ...user] }],
+    } });
+    expect(removeRetiredHooks(cleaned)).toBe(cleaned);
+    expect(JSON.parse(removeRetiredHooks(JSON.stringify({ hooks: { [event]: [{ hooks: retired }] } })))).toEqual({});
   });
 
-  it('DEVFLOW_BG_UPDATER=1 does not recover a stale .pending-turns.processing (guard fires before the cold-path check)', () => {
-    mkMemoryDir(tmpDir);
-    const proc = path.join(tmpDir, '.devflow', 'memory', '.pending-turns.processing');
-    fs.writeFileSync(proc, JSON.stringify({ role: 'user', content: 'x', ts: 1 }) + '\n');
-    const old = new Date(Date.now() - 600 * 1000);
-    fs.utimesSync(proc, old, old);
-    const input = sessionInput(tmpDir);
-    execHook(HOOK, input, { env: BG_UPDATER_ENV });
-    expect(fs.existsSync(proc)).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(false);
-  });
-});
-
-describe('re-entrancy guard: pre-compact-memory DEVFLOW_BG_UPDATER', () => {
-  const HOOK = path.join(HOOKS_DIR, 'pre-compact-memory');
-  let tmpDir: string;
-
-  beforeEach(() => { tmpDir = mkTmpDir(); });
-  afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
-
-  it('does not write backup.json when DEVFLOW_BG_UPDATER=1', () => {
-    mkMemoryDir(tmpDir);
-    const input = sessionInput(tmpDir);
-    expect(() => {
-      execHook(HOOK, input, { env: BG_UPDATER_ENV });
-    }).not.toThrow();
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'memory', 'backup.json'))).toBe(false);
+  it('leaves a user-only file byte-identical', () => {
+    const original = JSON.stringify({ hooks: { Stop: [{ hooks: [hook('/opt/tools/run-hook memory-worker')] }] } });
+    expect(removeRetiredHooks(original)).toBe(original);
   });
 });
-

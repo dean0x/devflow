@@ -8,9 +8,9 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  * repository may only narrow.
  *
  * D-FEATURES-NARROW-ONLY (#392, superseding the machine-only rule of #378):
- * `features.memory`, `features.curation` and `features.knowledge` in
+ * `features.curation` and `features.knowledge` in
  * `~/.devflow/manifest.json` are the MACHINE switch — `devflow init` and
- * `devflow memory|curation|knowledge --enable/--disable` write that one value,
+ * `devflow curation|knowledge --enable/--disable` write that one value,
  * and {@link readMachineFeature} reads it. The curation switch is stored under
  * TWO current keys, `features.curation` and its pre-rename copy `features.learning`
  * (a 3.7.0 CLI still reads only the copy): every write sets both to the same value,
@@ -28,7 +28,7 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  * narrows nothing.) The team-committed `.devflow/project.json` and the
  * personal `.devflow/config.json` are both parsed by the shared
  * lib/project-config.cjs, and the fold lives in
- * resolve-settings.cjs (`MEMORY=`/`CURATION=`/`KNOWLEDGE=` on its settings
+ * resolve-settings.cjs (`CURATION=` and `KNOWLEDGE=` on its settings
  * line); the CLI's `--status` prints the effective state only when a repo layer
  * narrows it, or an unreadable repo file closes it. No repo layer can
  * re-enable what the machine turned off, so the #378 split — a repo that kept a
@@ -44,14 +44,14 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  * and which skill this machine installs, and nothing reads it at run time. It reads an
  * absent key as ON, like the others (every install predates it).
  */
-export type MachineFeature = 'memory' | 'curation' | 'knowledge' | 'tdd';
+export type MachineFeature = 'curation' | 'knowledge' | 'tdd';
 
 /**
  * Machine switches that are OPT-IN: off until the user turns them on.
  *
  * D-BEHAVIOR-OPT-IN: `features.behavior` in `~/.devflow/manifest.json` is the machine
  * switch for the behavior rule. It lives beside the {@link MachineFeature} switches and
- * shares their one write point, but it reads the opposite way: the four switches above
+ * shares their one write point, but it reads the opposite way: the three switches above
  * read an absent key as ON (every install predates them, and each gates a running
  * feature), while this one reads an absent key as OFF (no install has the rule until
  * `devflow init --behavior` or `devflow behavior --enable` asks for it). Only an
@@ -84,7 +84,6 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * one current key.
  */
 const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readonly string[]>> = {
-  memory: ['memory'],
   curation: ['curation', 'learning'],
   knowledge: ['knowledge'],
   tdd: ['tdd'],
@@ -96,7 +95,6 @@ const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readon
  * The pre-rename key each machine feature was stored under, where one exists:
  * `curation` was `decisions` and `knowledge` was `kb`. A manifest no
  * command has rewritten since the rename can still hold only the legacy key.
- * `memory` was never renamed.
  */
 const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
   curation: 'decisions',
@@ -254,7 +252,7 @@ export async function readOptInFeature(devflowDir: string, feature: OptInMachine
  * D-NOOP-TOGGLE: a toggle to the value the manifest already records writes
  * nothing. The only bytes such a write could change are `updatedAt`, and that
  * field means "the manifest's content last changed", so a no-op must not move
- * it. This is the one write point of `devflow memory|curation|knowledge|behavior|tdd|design
+ * it. This is the one write point of `devflow curation|knowledge|behavior|tdd|design
  * --enable/--disable`.
  *
  * The read and the write run under the manifest lock (manifest-lock.ts), so the

@@ -48,7 +48,7 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
 
 /** Flags that keep every install down to the prompts, skills and manifest this file is about. */
-const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+const QUIET = ['--no-knowledge', '--no-rules'] as const;
 
 type Kind = 'commands' | 'agents';
 type Variant = 'on' | 'off' | 'other' | 'missing';
@@ -200,14 +200,6 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
     expect(await exists(skillDir()), 'the skill has no reader on a curation-off machine').toBe(false);
     expect(await installedTree()).not.toContain('agents/curate.md');
     expect(await manifestCuration()).toBe(false);
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('init --ambient --no-curation installs Refactor but not Curate', async () => {
-    init('--recommended', '--ambient', '--no-curation');
-
-    const tree = await installedTree();
-    expect(tree).toContain('agents/refactor.md');
-    expect(tree).not.toContain('agents/curate.md');
   }, SCENARIO_TIMEOUT_MS);
 
   it('init --curation restores Curate on a machine with curation off', async () => {

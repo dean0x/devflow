@@ -16,8 +16,8 @@ import { promises as fs } from 'fs';
  * `devflow init` stamps its carve-out marker, removes the legacy markers and
  * writes `.devflow/config.json` only then, `devflow curation --configure` writes
  * the project's `curation.json` only then, and the queue drains (`devflow curation
- * --clear|--disable`, `devflow memory --disable|--clear` and `devflow init
- * --no-curation|--no-memory`) delete nothing when `.devflow` or the queue's folder
+ * --clear|--disable` and `devflow init --no-curation`) delete nothing when
+ * `.devflow` or the queue's folder
  * is one. `devflow uninstall`, removing a legacy local install, deletes or rewrites
  * nothing under the project's `.devflow` or `.claude` where either, or anything
  * below it on the way to what it removes, is one (legacyLocalChangeGuard in

@@ -1,13 +1,6 @@
 // tests/tracked-area-cli.test.ts
 //
-// `devflow curation` and `devflow memory` where git tracks files in the area's folder, or a
-// `.git` entry stands and git does not answer. The area is paused: `--status` prints the
-// fixed notice and exits 0; every other curation command that reads or writes the folder
-// prints the fixed notice, exits 1 and changes nothing, and a clear or a reset refuses
-// before its confirm prompt. The memory queue drains (`memory --clear`, `memory --disable`
-// and `init --no-memory`) delete no queue file and print the notice. A project that tracks
-// nothing in the folder is served as before, and a root with no `.git` entry makes no git
-// call.
+// The curation commands refuse file access when git tracks the area or cannot answer.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
@@ -56,14 +49,10 @@ import { getGitRoot } from '../src/core/git.js';
 import { probeTrackedArea } from '../src/core/tracked-areas.js';
 import { AREA_PAUSE_NOTICE, type PauseReason } from '../src/core/area-pause-notice.js';
 import { curationCommand } from '../src/cli/commands/curation.js';
-import { cleanQueueFiles, memoryCommand } from '../src/cli/commands/memory.js';
-import { drainDisabledFeatureQueues } from '../src/cli/commands/init.js';
 import {
   getCurationClaimOwnerPath,
   getCurationPendingTurnsPath,
   getCurationPendingTurnsProcessingPath,
-  getPendingTurnsPath,
-  getPendingTurnsProcessingPath,
 } from '../src/core/project-paths.js';
 import {
   initGitRepo,
@@ -135,7 +124,6 @@ async function runCommand(command: Command, args: readonly string[]): Promise<Ru
 }
 
 const runCuration = (args: readonly string[]): Promise<Run> => runCommand(curationCommand, args);
-const runMemory = (args: readonly string[]): Promise<Run> => runCommand(memoryCommand, args);
 
 /** Every entry under the project (git's own folder aside) and the machine and Claude folders, with mode and mtime. */
 function everything(): Map<string, string> {
@@ -387,135 +375,5 @@ describe('curation commands where the area is not paused', () => {
       if (originalIsTTY === undefined) delete (process.stdin as { isTTY?: boolean }).isTTY;
       else Object.defineProperty(process.stdin, 'isTTY', originalIsTTY);
     }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// The memory area
-// ---------------------------------------------------------------------------
-
-const MEMORY_FILES = ['.pending-turns.jsonl', '.pending-turns.processing'] as const;
-
-/** A memory folder with working memory and a queue. */
-function seedMemory(dir: string = root): void {
-  const memory = path.join(dir, '.devflow', 'memory');
-  fs.mkdirSync(memory, { recursive: true });
-  fs.writeFileSync(path.join(memory, 'WORKING-MEMORY.md'), '## Now\nsome notes\n');
-  fs.writeFileSync(getPendingTurnsPath(dir), '{"role":"user"}\n');
-  fs.writeFileSync(getPendingTurnsProcessingPath(dir), '{"role":"user"}\n');
-}
-
-function memoryQueuePresent(dir: string = root): boolean[] {
-  return MEMORY_FILES.map(file => fs.existsSync(path.join(dir, '.devflow', 'memory', file)));
-}
-
-/** The ways a memory area is paused. */
-const MEMORY_PAUSES: ReadonlyArray<{ name: string; reason: PauseReason; arrange: () => void }> = [
-  { name: 'git tracks a file of the memory folder', reason: 'tracked', arrange: () => trackInGit(root, '.devflow/memory/WORKING-MEMORY.md') },
-  { name: 'git tracks a queue file of the memory folder', reason: 'tracked', arrange: () => trackInGit(root, '.devflow/memory/.pending-turns.jsonl') },
-  {
-    name: 'a .git entry stands and git does not answer',
-    reason: 'unknown',
-    arrange: () => {
-      initGitRepo(root);
-      vi.stubEnv('PATH', pathWithFailingGit(tmp));
-    },
-  },
-];
-
-describe.each(MEMORY_PAUSES)('memory commands where $name', ({ reason, arrange }) => {
-  const notice = AREA_PAUSE_NOTICE.memory[reason];
-
-  beforeEach(() => {
-    arrange();
-    seedMemory();
-  });
-
-  it('--status prints the fixed notice, exits 0 and changes nothing', async () => {
-    const before = everything();
-
-    const run = await runMemory(['--status']);
-
-    expect(run.info).toContain(notice);
-    expect(run.exitCode).toBe(0);
-    expect(run.error).toBe('');
-    expect(everything()).toEqual(before);
-  });
-
-  it('--clear deletes no queue file and prints the notice', async () => {
-    const before = everything();
-
-    const run = await runMemory(['--clear']);
-
-    expect(run.warn).toContain(notice);
-    expect(run.warn).toContain(root);
-    expect(run.success).toBe('No queue files found to clean');
-    expect(memoryQueuePresent()).toEqual([true, true]);
-    expect(everything()).toEqual(before);
-  });
-
-  it('--disable records the switch, deletes no queue file and prints the notice', async () => {
-    const run = await runMemory(['--disable']);
-
-    expect(run.warn).toContain(`The memory queue was not drained. ${notice}`);
-    expect(run.success).toBe('Working memory disabled in every project');
-    expect(run.exitCode).toBe(0);
-    expect(memoryQueuePresent()).toEqual([true, true]);
-    expect((JSON.parse(fs.readFileSync(path.join(devflowDir, 'manifest.json'), 'utf-8')) as { features: { memory: boolean } }).features.memory).toBe(false);
-    expect(fs.readFileSync(path.join(root, '.devflow', 'memory', 'WORKING-MEMORY.md'), 'utf-8')).toBe('## Now\nsome notes\n');
-  });
-
-  it('the drain init runs for --no-memory deletes no queue file and returns the notice', async () => {
-    const warnings = await drainDisabledFeatureQueues({
-      gitRoot: root, ledgerRoot: null, memoryEnabled: false, curationEnabled: true, manifestWritten: true,
-    });
-
-    expect(warnings).toEqual([`The memory queue was not drained. ${notice}`]);
-    expect(memoryQueuePresent()).toEqual([true, true]);
-  });
-
-  it('cleanQueueFiles leaves the project alone and names it with the reason', async () => {
-    expect(await cleanQueueFiles([root])).toEqual({
-      cleaned: 0, projects: [], refused: [], paused: [{ project: root, reason }],
-    });
-    expect(memoryQueuePresent()).toEqual([true, true]);
-  });
-});
-
-describe('memory commands where the area is not paused', () => {
-  it('a repository that tracks nothing in the memory folder is served as before', async () => {
-    initGitRepo(root, { 'README.md': 'content of the repository\n' });
-    seedMemory();
-
-    const status = await runMemory(['--status']);
-    expect(status.info).not.toContain('paused');
-
-    const clear = await runMemory(['--clear']);
-    expect(clear.success).toBe('Cleaned queue files from 1 project');
-    expect(memoryQueuePresent()).toEqual([false, false]);
-  });
-
-  it('a project with no .git entry makes no git call and drains as usual', async () => {
-    seedMemory();
-    vi.stubEnv('PATH', pathWithFailingGit(tmp));
-
-    const run = await runMemory(['--disable']);
-
-    expect(run.warn).toBe('');
-    expect(memoryQueuePresent()).toEqual([false, false]);
-  });
-
-  it('cleanQueueFiles cleans the projects that git does not pause and names the ones it does', async () => {
-    const paused = path.join(tmp, 'paused');
-    fs.mkdirSync(paused);
-    seedMemory(paused);
-    trackInGit(paused, '.devflow/memory/WORKING-MEMORY.md');
-    seedMemory();
-
-    const result = await cleanQueueFiles([paused, root]);
-
-    expect(result).toEqual({ cleaned: 1, projects: [root], refused: [], paused: [{ project: paused, reason: 'tracked' }] });
-    expect(memoryQueuePresent(paused)).toEqual([true, true]);
-    expect(memoryQueuePresent(root)).toEqual([false, false]);
   });
 });

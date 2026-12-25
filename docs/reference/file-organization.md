@@ -9,7 +9,7 @@ devflow/
 ├── src/
 │   ├── cli.ts                        # CLI entry point
 │   ├── cli/                          # CLI command modules
-│   │   ├── commands/                 # init.ts, init-seed.ts, curation-move-step.ts, curation-move-io.ts, memory.ts, curation.ts, ambient.ts,
+│   │   ├── commands/                 # init.ts, init-seed.ts, curation-move-step.ts, curation-move-io.ts, curation.ts,
 │   │   │                             #   flags.ts, rules.ts, skills.ts, context.ts, hud.ts,
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
 │   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,
@@ -37,7 +37,7 @@ devflow/
 │   │   ├── curation-move.ts          # Typed seam onto hooks/lib/curation-move.cjs, the one-time move of the old ledger folder
 │   │   ├── curation-move-notice.ts   # The pointer, refused and skipped lines for a project still on the old ledger folder, and the shim's marker paths; the HUD and `devflow curation` share it
 │   │   ├── curation-move-skip.ts     # The fixed notice of a skipped move (git tracks files in a data folder, or git did not answer)
-│   │   ├── tracked-areas.ts          # Typed seam onto hooks/lib/tracked-areas.cjs: the bounded answer (`probeTrackedArea`) that the CLI, the HUD and uninstall read for a data area, curation or memory
+│   │   ├── tracked-areas.ts          # Checks whether git tracks the curation area or legacy memory data. Only uninstall checks legacy memory data.
 │   │   ├── area-pause-notice.ts      # The fixed notice of a paused data area (git tracks files in its folders, or git did not answer), one text for each area and reason
 │   │   ├── compliance-off-files.ts   # COMPLIANCE_OFF_REMOVED_SKILL_FILES: the one list of skill files a compliance-off install removes by exact name
 │   │   └── ...                       # feature-config.ts, curate-tuning-config.ts, …
@@ -67,11 +67,11 @@ devflow/
 │       │   │   └── references/       # synthesize/, curate/, validate/, triage/, commands/ (rare command branches)
 │       │   ├── software-design/
 │       │   └── ...
-│       ├── agents/                   # 23 agents: .md files and .mds generator hosts
+│       ├── agents/                   # 22 agents: .md files and .mds generator hosts
 │       │   ├── git.mds                 # Branches, PRs and releases
 │       │   ├── track.mds               # Issue tracker operations
 │       │   ├── setup.md                # Background tracker conventions
-│       │   ├── code.mds                # Code host; fix.mds and refactor.mds are the other variants
+│       │   ├── code.mds                # Code host; fix.mds is the other variant
 │       │   ├── _partials/_code.mds     # Partial the three Code hosts import (no output-dir:, never compiled directly)
 │       │   ├── synthesize.md
 │       │   └── ...
@@ -98,7 +98,7 @@ devflow/
 │       │   ├── git/_ops_pr.mds         # Partial: the contracts of the PR-host operations (no output-dir:, never compiled directly)
 │       │   ├── git/_ops_steps.mds      # Partial: the steps the tracker operations run under every provider (no output-dir:, never compiled directly)
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
-│       └── scripts/                  # Installed verbatim to ~/.devflow/scripts/, except hooks/assets/orchestrator-charter.md, which devflow init writes
+│       └── scripts/                  # Installed to ~/.devflow/scripts/ with the compiled HUD files
 │           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
 │           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
@@ -120,21 +120,14 @@ devflow/
 │           ├── lib/archive-setup.cjs # Checks committed project settings and runs archive setup or cleanup
 │           ├── lib/knowledge-format.cjs # Shared format module. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. KB frontmatter is authoritative.
 │           ├── lib/project-config.cjs # The one parser of .devflow/project.json and .devflow/config.json (installed beside its two callers)
-│           └── hooks/                # Capture + memory + curation + ambient hooks
-│               ├── capture-prompt        # UserPromptSubmit hook: appends user turn to memory + curation queues (independently gated)
-│               ├── capture-turn          # Stop hook: appends assistant turn to memory + curation queues; never spawns
-│               ├── capture-question      # PostToolUse hook (matcher: AskUserQuestion): appends answered questions to both queues
-│               ├── queue-append          # Shared helper: queue_append_row / queue_append_both / queue_read_gates, and queue_tracked_area, the shell twin of the tracked-areas leaf that gates each append
-│               ├── memory-permission     # Sourced helper: the memory worker's staged-path check, allow and deny rule settings JSON, guarded removal at the staged path, result line and one-time notice
-│               ├── memory-worker         # Stop hook (runs in parallel with capture-turn): 120s throttle, spawns background-memory-update
-│               ├── background-memory-update # Detached worker: claims a batch and installs the checked note (8,192 bytes max)
+│           └── hooks/                # Capture and session hooks
+│               ├── capture-prompt        # UserPromptSubmit hook: appends user turn to the curation queue when enabled
+│               ├── capture-turn          # Stop hook: appends assistant turn to the curation queue; never spawns
+│               ├── capture-question      # PostToolUse hook (matcher: AskUserQuestion): appends answered questions to the curation queue
+│               ├── queue-append          # Shared helper: queue_append_row / queue_read_gates, and queue_tracked_area, the shell twin of the tracked-areas leaf that gates each append
 │               ├── curation-lock         # Shared helper: mkdir-based locking
 │               ├── curation-move         # Sourced helper: df_curation_move — the one-time move of the old ledger folder, run by session-start-context and ensure-devflow-init before any folder is created
-│               ├── session-start-memory  # SessionStart hook: injects memory + git state; recovers orphaned .pending-turns.processing itself
 │               ├── session-start-context # SessionStart hook: when curation is on, adds decision counts and the index path; requests Curate when work is due
-│               ├── session-start-orchestrator # SessionStart hook (ambient, presence-gated): injects orchestrator charter (git repos only)
-│               ├── pre-compact-memory    # PreCompact hook: saves Git state; creates a stamped note with two sections if there is a HEAD commit and no note
-│               ├── preamble              # UserPromptSubmit hook (ambient, presence-gated): slash skip + orchestrator reminder (git repos only)
 │               ├── git-marker            # Sourced helper: df_has_git_marker — bounded upward walk to detect git repos (no subprocess)
 │               ├── get-mtime             # Shared helper: portable mtime (BSD/GNU stat)
 │               ├── hook-bootstrap        # Shared helper: sources debug-trace + common setup
@@ -146,8 +139,6 @@ devflow/
 │               ├── ensure-root-gitignore # Maintains the root .gitignore devflow carve-out block
 │               ├── json-helper.cjs       # Node.js jq-equivalent operations
 │               ├── json-parse            # Shell wrapper: jq with node fallback
-│               ├── assets/               # Static prose assets shipped with hooks
-│               │   └── orchestrator-charter.md  # Charter source (the full text): devflow init installs a copy rendered for the installed plugins; session-start-orchestrator injects that copy
 │               └── lib/                  # Node.js helper modules
 │                   ├── decisions-format.cjs # Entry body, Inactive table and index line formatters
 │                   ├── curation-store.cjs  # The curation store: validation, projection, history, the lock; every curation read and write
@@ -156,7 +147,7 @@ devflow/
 │                   ├── project-paths.cjs   # Project slug + path resolution
 │                   ├── render-decisions.cjs # Renders decisions.md, pitfalls.md and index.md from the ledger (render / --check CLI)
 │                   ├── safe-path.cjs       # Path safety validation
-│                   └── tracked-areas.cjs   # Leaf: does git track any entry under the data folders of an area (curation: `.devflow/learning/`, `.devflow/curation/` and the backup folders; memory: `.devflow/memory/`) or at `.devflow` itself? One bounded `git ls-files` call for each area; the store ops, the capture gate, the session start hooks, the memory worker, the settings resolver, the CLI, the HUD and uninstall ask it first
+│                   └── tracked-areas.cjs   # Checks each data area with one bounded `git ls-files` call. Uninstall also checks `.devflow/memory/`.
 ├── scripts/                          # Dev tooling
 │   ├── build-mds.ts                  # MDS compiler: command hosts → dist/commands/*.md, agent generator hosts → dist/agents/*.md, reference modules → dist/skills/git/references/**, the off-variant trees and dist/variant-axes.json (see Variant build)
 │   ├── bump-version.ts               # Version bump script
@@ -213,7 +204,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
 | Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
-| Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
+| Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; capture and session hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
 An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
@@ -292,13 +283,13 @@ The markers are interim. Native conditionals in the MDS compiler replace them la
 
 ### Agents
 
-All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `test`, `validate`, `curate`, `setup`, `explore`, `plan`) are hand-authored `.md` files. The other fifteen (`git`, `track`, `code`, `fix`, `refactor`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The three Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
+All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `test`, `validate`, `curate`, `setup`, `explore`, `plan`) are hand-authored `.md` files. The other fourteen (`git`, `track`, `code`, `fix`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The two Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
 
 The installer resolves each declared agent over `agentSourceDirs()` in `src/core/assets.ts` — `dist/agents/`, then `src/assets/agents/` — and copies the first hit, so a compiled artifact supersedes a hand-authored file of the same name. When neither directory has the agent, the install throws naming both candidate paths and `npm run build:mds` rather than silently skipping it. `npm run build:cli` alone (TypeScript) does not produce installable agents; `npm run build` runs both steps.
 
 The curation, compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the four switch commands use `convergeVariantAxes`. The switch commands update the installed prompt variants without adding prompts for unrelated plugins. A repository can narrow curation at run time but cannot change the installed files.
 
-With the machine's curation switch off, init omits Curate and `devflow:apply-decisions`. This applies with ambient mode on or off. With curation on, Devflow installs Curate if a selected plugin owns it. `devflow curation --enable` and `devflow init --curation` restore it and apply any saved Curate model choice again. The Curate removal step affects only `agents/devflow/curate.md` in the Claude Code config directory. It removes a link at that path without following it. It refuses a linked `agents/devflow` folder and leaves user agents elsewhere alone.
+With the machine's curation switch off, init omits Curate and `devflow:apply-decisions`. With curation on, Devflow installs Curate if a selected plugin owns it. `devflow curation --enable` and `devflow init --curation` restore it and apply any saved Curate model choice again. The Curate removal step affects only `agents/devflow/curate.md` in the Claude Code config directory. It removes a link at that path without following it. It refuses a linked `agents/devflow` folder and leaves user agents elsewhere alone.
 
 The manifest records `installedVariants` (`{ curation, compliance, tdd, design }`) only after a clean update. If the Curate step fails, that run skips its path in every model update pass. The failure does not stop model updates for other agents. See [Architecture](architecture.md) for the update and status rules.
 
@@ -308,42 +299,24 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
-- `hooks` - Capture + Curation hooks (UserPromptSubmit, PostToolUse, Stop, SessionStart, PreCompact)
+- `hooks` - Capture and session start hooks (UserPromptSubmit, PostToolUse, Stop, SessionStart)
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)
 - `permissions.deny` - Security deny list: 170 entries (145 blocked `Bash` operations + 25 sensitive-file `Read` patterns)
 
-## Capture + Curation Hooks
+## Capture and Session Hooks
 
-After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. At run time, the capture hooks treat a missing manifest or switch as on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
+The capture hooks stay registered after init. They add rows only when curation is on. The checkout settings can turn it off, but cannot turn it on. Devflow uses the ledger root for the queue and the checkout root for feature knowledge.
 
-Working memory and curation are off on new installs and after `devflow init --reset` without feature overrides. When both are off, the capture hooks run but add no queue rows. With working memory on and curation off, the hooks can still add memory rows. Use `devflow memory --enable/--disable/--status` or `devflow init --memory/--no-memory` for memory. Use `devflow curation --enable/--disable/--status` or `devflow init --curation/--no-curation` for curation.
+| Hook | Event | Purpose |
+|---|---|---|
+| `capture-prompt` | UserPromptSubmit | Adds the user turn to the curation queue. |
+| `capture-turn` | Stop | Adds the assistant turn to the curation queue. |
+| `capture-question` | PostToolUse (`AskUserQuestion`) | Adds each answered question to the curation queue. |
+| `session-start-context` | SessionStart | Adds curation context and can ask for Curate. It supplies the feature-knowledge rule when knowledge is on and the index is available. |
 
-| Hook / Worker | Event | Purpose |
-|---------------|-------|---------|
-| `capture-prompt` | UserPromptSubmit | Appends the user turn to `.devflow/memory/.pending-turns.jsonl` and `.devflow/curation/.pending-turns.jsonl` (each gated independently); emits no directive |
-| `capture-turn` | Stop | Appends the assistant turn to both queues; never spawns anything |
-| `capture-question` | PostToolUse (matcher: `AskUserQuestion`) | Appends each answered question as a `{role:"qa"}` row to both queues |
-| `memory-worker` | Stop (runs in parallel with `capture-turn`; the worker leaves a queue holding only user rows for its next run) | After the 120s throttle (keyed by `.working-memory-last-trigger` mtime), spawns `background-memory-update` as a detached `nohup` worker, a `claude -p` run on `agents.memory` (default `claude-sonnet-5-5`, high effort; `devflow agents` overrides it) |
-| `background-memory-update` | Detached worker (started by `memory-worker`) | Claims a batch under the queue lock and pairs turns by session. Runs `claude -p` on `agents.memory` (default `claude-sonnet-5-5`, high effort). The model writes to `WORKING-MEMORY.md.new`. The worker stamps a copy and checks its sections and its 8,192-byte limit. It swaps the copy into place only if the current note checksum still matches. |
-| `session-start-memory` | SessionStart | Loads the note as `additionalContext` with a Git state header. Skips notes above 8,192 bytes. The header shows a mark for four hours after the last batch that mixes sessions, in the batch or with the session ID in the note stamp. It advises one worktree for each parallel session. Recovers orphaned batches. Shows each worker notice (`path`, `denied`, or `note`) once as `systemMessage`, even if there is no note. |
-| `session-start-context` | SessionStart | When curation is on in the checkout, adds decision counts and the path of `index.md`. With pending work and no fresh claim, adds the `--- CURATION MAINTENANCE ---` directive to start Curate in the background without a message to the user. See [model selection](hooks.md#curation-pipeline). |
-| `pre-compact-memory` | PreCompact | Saves Git state to `backup.json`. If there is a HEAD commit and no note, creates a stamped note with `## Now` and `## Progress`. For a detached HEAD, the stamp uses `branch: (detached)`. |
-| `session-start-orchestrator` | SessionStart (ambient, presence-gated) | Injects the installed orchestrator charter (rendered for the installed plugins by `devflow init`) as `additionalContext`; silent outside git repos |
-| `preamble` | UserPromptSubmit (ambient, presence-gated) | Slash skip and orchestrator reminder; silent outside git repos |
-
-**Memory flow:** When memory is on, the capture hooks add events to the checkout's memory queue. The worker uses this queue to update `WORKING-MEMORY.md`. SessionStart loads the current note. See [Working Memory](../working-memory.md).
-
-**Curation flow:** Only when curation is on in the checkout can `session-start-context` ask the main model to start Curate. Devflow installs Curate only when the machine's curation switch is on and a selected plugin owns the agent. When the main model starts Curate, the agent claims the queue. It updates entries through the curation ops, releases the claim, and gives a short report.
-
-`devflow memory --disable` writes `features.memory: false` to `~/.devflow/manifest.json`, removes the three memory hooks and drains the current repo's memory queue; the always-on capture hooks stay registered (shared with curation) and stop appending to the memory queue. Use `devflow memory --clear` to clean up pending memory queue files across all projects, or `devflow curation --clear`/`--reset` for the curation queue and curation state.
-
-Hooks auto-create `.devflow/` on first run — no manual setup needed per project.
-
-**Data folders that git tracks.** A folder that git tracks holds the repository's own content, not devflow's data. While git tracks a file in `.devflow/memory/` (the memory area), or in the curation, old ledger or backup folders at the ledger root (the curation area), or a `.git` entry stands and git does not answer, devflow reads and writes no file in that area's folders. `unknown` pauses like `tracked`. Each area is judged on its own, at each event. The settings line reads `MEMORY=off` or `CURATION=off`; the capture hooks append no row to the queue of the area; the curation store ops, the memory hooks and the memory worker leave the folders alone; the session start hooks send one fixed notice; `devflow curation` and `devflow memory` print the same notice and change nothing; the HUD shows no curation counts; and `devflow uninstall` keeps the folders. The notice tells the user to run `git ls-files .devflow` to find the files and `git rm --cached <file>` to untrack them. The pause leaves no marker, so untracking the files ends it at the next event. The rules are in the Tracked data folders paragraph of `docs/reference/architecture.md`.
-
-Before 3.8 the folder was `.devflow/learning/`. A project that still has it moves it to `.devflow/curation/` at the next `devflow init` or session start, and a move that finds both folders keeps the loser as `.devflow/learning.backup-<stamp>-<8 hex>` (see the Curation Pipeline section of `docs/reference/hooks.md`). No devflow command deletes a backup, except `devflow uninstall`. It removes the backup with the project data, after you confirm. `devflow curation --reset` and `devflow curation --clear` leave the backup in place. `devflow curation --status` prints its pending rows, and you delete it by hand when it shows none.
+Hooks create the project data folders when needed. When Git tracks a curation data folder or cannot answer, Devflow leaves that folder alone. See [Hooks](hooks.md) for the gates and model choice.
 
 ## Project Knowledge
 
@@ -462,9 +435,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 3. Remove individual files for each asset (agents, commands, skills, rules) belonging to the selected plugins.
 4. Run `sweepDevflowNamespaces` for a registry-diff sweep across all three namespaces — catches any orphaned files whose names left the registry regardless of this uninstall run.
 5. Re-stamp the installed `/code-review` command's language-focus line from the plugins that remain (`restampInstalledCommands`), so a removed language plugin's focus leaves the line with its skill.
-6. Re-render the installed orchestrator charter from the manifest record minus the removed plugins (skipped with no record); an uninstall never creates the file.
-7. Drop the selected plugins from `manifest.plugins` via `removeManifestPlugins`, so the next `devflow init` does not reinstall them — `knownPlugins` and every other key stay.
-8. If `devflow-ambient` was selected, remove its hook from `settings.json`.
+6. Drop the selected plugins from `manifest.plugins` via `removeManifestPlugins`, so the next `devflow init` does not reinstall them — `knownPlugins` and every other key stay.
 
 ### Install Artifacts Removed on Uninstall
 

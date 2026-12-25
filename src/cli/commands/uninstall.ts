@@ -5,19 +5,18 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
-import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { getInstallTarget, isDevFlowInstalled, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
 import { machineSwitches } from '../../core/curation-variants.js';
-import { readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, removeManifestPlugins } from '../../core/manifest.js';
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import { removeAmbientHook } from './ambient.js';
-import { removeMemoryHooks } from './memory.js';
 import { removeCaptureHooks } from './capture.js';
-import { removeDreamHook } from './legacy-hooks.js';
+import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles } from './legacy-hooks.js';
 import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
 import { applyProxyTeardownToSettings } from './proxy.js';
@@ -67,7 +66,6 @@ import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifes
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
 import { probeTrackedArea, type TrackedAreasAnswer } from '../../core/tracked-areas.js';
 import { restampInstalledCommands } from '../../targets/claude-code/language-stamp.js';
-import { installRenderedCharter } from '../../targets/claude-code/charter-render.js';
 import { installCommandsAndAgents } from '../../targets/claude-code/installer.js';
 import { BACKUP_ROOT_NAME, escapeName } from '../../targets/claude-code/install-backup.js';
 import { isUnrealFolder, newLinkReport, refuseUnrealFolder, refusedFolderStatement, type LinkReport } from '../../targets/claude-code/linked-folder.js';
@@ -330,32 +328,11 @@ function scopeChangeGuard(scope: UninstallScope, folders: ScopeInstallPaths, lin
  * arithmetic needs, and there is none for a deleted plugin.
  */
 export async function resolveInstalledPlugins(devflowDir: string): Promise<PluginDefinition[]> {
-  const manifest = await readManifest(devflowDir).catch(() => null);
+  const manifest = await readManifest(devflowDir, { heal: false });
   const names = new Set(manifest?.plugins ?? []);
   if (names.size === 0) return DEVFLOW_PLUGINS;
   const resolved = DEVFLOW_PLUGINS.filter(plugin => names.has(plugin.name));
   return resolved.length === 0 ? DEVFLOW_PLUGINS : resolved;
-}
-
-/**
- * The plugin names the orchestrator charter is re-rendered for after `uninstall --plugin`, or null when there
- * is no manifest record to render from. Pure.
- *
- * D-CHARTER-INSTALL-RENDER: the set is the manifest record (`readManifestPlugins`) minus the plugins being
- * removed, with a legacy name mapped and only names this registry has kept ({@link registeredPluginNames}).
- * It is deliberately NOT {@link resolveInstalledPlugins}: that falls back to the whole registry when the
- * manifest is missing or names nothing, which is the safe direction for retaining assets, and the wrong one
- * here. The registry would render a charter that routes to every workflow on a machine that installed none
- * of them. With no record the caller leaves the installed charter as it is.
- * A record that lists no plugin is a record of nothing installed, so it yields the empty set rather than null.
- */
-export function charterPluginsAfterRemoval(
-  recordedPlugins: readonly string[] | null,
-  removedPluginNames: readonly string[],
-): string[] | null {
-  if (recordedPlugins === null) return null;
-  const removed = new Set(removedPluginNames);
-  return registeredPluginNames(recordedPlugins).filter(name => !removed.has(name));
 }
 
 /**
@@ -1190,35 +1167,7 @@ export async function removeDevFlowInstallArtifacts(
   }
 }
 
-/**
- * Check if Devflow is installed at the given claudeDir by detecting any
- * owned namespace: commands/devflow/, agents/devflow/, or any skill dir
- * whose name starts with the devflow: namespace prefix.
- *
- * Keying off commands/devflow/ alone misses installs where the user selected
- * a commandless plugin set — agents and skills may still be present.
- */
-export async function isDevFlowInstalled(claudeDir: string): Promise<boolean> {
-  // Check commands namespace
-  try {
-    await fs.access(path.join(claudeDir, 'commands', 'devflow'));
-    return true;
-  } catch { /* not present */ }
-
-  // Check agents namespace
-  try {
-    await fs.access(path.join(claudeDir, 'agents', 'devflow'));
-    return true;
-  } catch { /* not present */ }
-
-  // Check for any installed skill under the devflow: namespace
-  try {
-    const entries = await fs.readdir(path.join(claudeDir, 'skills'));
-    if (entries.some(e => e.startsWith(SKILL_NAMESPACE))) return true;
-  } catch { /* skills dir absent or unreadable */ }
-
-  return false;
-}
+export { isDevFlowInstalled };
 
 /** Why a bare legacy skill folder stays: its `SKILL.md` is a file that no release of devflow installed. */
 const KEPT_NOT_MADE = 'devflow did not make this folder';
@@ -1530,33 +1479,8 @@ export async function refreshRetainedCommandsAndAgents(opts: {
 }
 
 /**
- * Re-render the installed orchestrator charter for the plugins that stay after a selective removal, so it
- * stops routing to a workflow whose skill was just removed.
- *
- * D-CHARTER-INSTALL-RENDER: the set comes from the MANIFEST record, read without a heal so the file stays
- * byte-identical, which still lists the removed plugins until the caller drops the record, never from the
- * registry fallback of {@link resolveInstalledPlugins}. The record is read only where the change guard lets
- * a change through. With no usable record there is nothing to render from and the installed charter stays
- * as it is. An uninstall never creates a file, so a machine whose charter is not installed gets none. A failure is a warning,
- * never a failure of the uninstall.
- */
-async function rerenderCharterAfterRemoval(
-  devflowDir: string,
-  removedPluginNames: readonly string[],
-  mayChange: ChangeGuard,
-): Promise<void> {
-  const scriptsDir = path.join(devflowDir, 'scripts');
-  const warn = (msg: string): void => p.log.warn(msg);
-  const recorded = (await mayChange(path.join(devflowDir, 'manifest.json'))) ? await readManifestPlugins(devflowDir) : null;
-  const retained = charterPluginsAfterRemoval(recorded, removedPluginNames);
-  if (retained === null) return;
-  await installRenderedCharter({ scriptsDir, plugins: retained, warn, mayChange, mode: 'uninstall' });
-}
-
-/**
  * SELECTIVE PHASE (per scope): revert agent model overrides, remove the
- * selected plugins' assets, and clean up the ambient hook if the ambient
- * plugin is being removed.
+ * selected plugins' assets, and clean up retired hooks and files.
  *
  * @param opts.claudeDir   - Target Claude Code directory for this scope.
  * @param opts.devflowDir  - Devflow data directory for this scope.
@@ -1652,9 +1576,18 @@ export async function runSelectivePhaseForScope(opts: {
     });
   }
 
-  // D-CHARTER-INSTALL-RENDER: the charter stops routing to the removed workflows. It reads the manifest
-  // record, so it runs before the record is dropped below.
-  await rerenderCharterAfterRemoval(devflowDir, selectedPlugins.map(sp => sp.name), mayChange);
+  const mayRemoveRetiredFile = scope === 'local' ? mayChange
+    : legacyLocalChangeGuard({ claudeDir, devflowDir }, 'Retired file not removed');
+  await removeRetiredAmbientFiles(claudeDir, devflowDir, async file => {
+    if (!await mayChange(file) || (scope === 'user' && !await mayRemoveRetiredFile(file))) return;
+    try {
+      await fs.unlink(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        p.log.warn(`Could not remove ${escapeName(file)}: ${error}`);
+      }
+    }
+  });
 
   // D-UNINSTALL-DROPS-PLUGIN: the manifest is the install record `devflow init` seeds its plugin
   // selection from (a re-init keeps the prior selection), so a plugin removed here but still listed
@@ -1673,19 +1606,18 @@ export async function runSelectivePhaseForScope(opts: {
     }
   }
 
-  // Clean up ambient hook if ambient plugin is being removed
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    try {
-      const settings = await fs.readFile(settingsPath, 'utf-8');
-      const updated = await removeAmbientHook(settings, { purgeLegacyRule: scope === 'user' });
-      if (updated !== settings && await mayChange(settingsPath)) {
-        await writeSettingsFileAtomic(settingsPath, updated);
-        if (verbose) {
-          p.log.success('Ambient mode hooks removed from settings.json');
-        }
-      }
-    } catch { /* settings.json may not exist */ }
+  const { settingsPath } = getInstallTarget(claudeDir);
+  try {
+    const original = await fs.readFile(settingsPath, 'utf-8');
+    const content = removeRetiredHooks(original);
+    if (content !== original && await mayChange(settingsPath)) {
+      await writeTargetSettings(settingsPath, content);
+      if (verbose) p.log.success('Devflow hooks removed from settings.json');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      p.log.warn('Could not update settings.json. Run devflow init to clean up old hook registrations.');
+    }
   }
 
   logLinkReport(links);
@@ -1711,8 +1643,7 @@ async function removeScopeSettings(
     return false;
   }
   try {
-    let content = await removeAmbientHook(original, { purgeLegacyRule: scope === 'user' });
-    content = removeMemoryHooks(content);
+    let content = removeRetiredHooks(original);
     content = removeCaptureHooks(content);
     content = removeDreamHook(content);
     content = removeHudStatusLine(content);
@@ -2520,18 +2451,31 @@ export const uninstallCommand = new Command('uninstall')
 
     const verbose = options.verbose ?? false;
 
+    const gitRoot = await getGitRoot();
+    const requestedScope = options.scope?.toLowerCase();
+    if (options.plugin !== undefined) {
+      for (const scope of ['user', 'local'] as const) {
+        if (requestedScope && requestedScope !== scope) continue;
+        const paths = await scopeInstallPaths(scope, gitRoot);
+        if (paths === null) continue;
+        const state = await inspectInstallUpdate(paths, await readInstallManifest(paths.devflowDir));
+        const refusal = partialInstallRefusal('uninstall', ['--plugin'], {
+          ...state, hudOnly: scope === 'user' && state.hudOnly,
+        });
+        if (refusal !== null) {
+          p.log.error(refusal);
+          if (scope === 'local') p.log.info(RETIRED_COMMAND_LINES.partialUninstallLocal);
+          process.exit(1);
+        }
+      }
+    }
+
     // Parse plugin selection
     let selectedPluginNames: string[] = [];
-    if (options.plugin) {
-      // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
-      // Strip retired names, emit the notice, and continue with the remaining plugins so that a
-      // mixed list like `devflow-implement,devflow-compliance` still uninstalls devflow-implement.
-      // Exit 0 only when nothing non-retired remains (compliance-only invocation).
+    if (options.plugin !== undefined) {
       const rawNames = options.plugin.split(',').map((s: string) => s.trim());
-      const redirect = resolveFeatureRedirect(rawNames);
-      if (redirect.notice) {
-        p.log.info(redirect.notice);
-      }
+      const redirect = resolveFeatureRedirect(rawNames, 'uninstall');
+      for (const notice of redirect.notices) console.log(notice);
       if (redirect.remaining.length === 0) {
         process.exit(0);
       }
@@ -2551,7 +2495,6 @@ export const uninstallCommand = new Command('uninstall')
 
     // Determine which scopes to uninstall
     let scopesToUninstall: UninstallScope[] = [];
-    const gitRoot = await getGitRoot();
 
     if (options.scope) {
       scopesToUninstall = [options.scope.toLowerCase() as UninstallScope];

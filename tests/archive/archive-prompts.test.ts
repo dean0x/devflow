@@ -39,7 +39,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     mode?: string; runtime?: string; flags?: string[]; answer?: 'yes' | 'no' | '';
   } = {}) {
     const result = spawnSync(process.execPath, [
-      '--import', PRELOAD, requireBuiltCli(), 'init', '--no-ambient', '--no-memory',
+      '--import', PRELOAD, requireBuiltCli(), 'init',
       '--no-curation', '--no-knowledge', '--no-hud', '--no-proxy', '--no-rules', '--security', 'user', ...flags,
     ], {
       cwd: home,

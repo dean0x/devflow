@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { readManifest, readManifestPlugins, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
 import { writeMachineFeature } from '../src/core/feature-switch.js';
-import { readGateManifest } from '../src/core/gate-level.js';
+import * as files from '../src/core/read-file-bytes.js';
 import { getManifestLockPath } from '../src/core/manifest-lock.js';
 import { makeManifest } from './helpers.js';
 
@@ -24,6 +24,28 @@ describe('readManifest', () => {
     expect(result).toBeNull();
   });
 
+  it('reports a dangling manifest link as unreadable, not absent', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    await fs.symlink('missing.json', file);
+    expect(await readInstallManifest(tmpDir)).toEqual({ ok: false, error: file });
+    expect(await fs.readlink(file)).toBe('missing.json');
+  });
+
+  it('reads and heals a valid manifest larger than the gate reader limit', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const data = makeManifest({ installFormat: 1 });
+    const before = JSON.stringify({ ...data, pad: 'x'.repeat(1_048_576) });
+    await fs.writeFile(file, before);
+
+    expect(await readInstallManifest(tmpDir)).toMatchObject({
+      ok: true, recovered: false, value: { installFormat: 1, plugins: data.plugins },
+    });
+    expect((await fs.readFile(file, 'utf-8')) === before, 'install snapshot preserves the bytes').toBe(true);
+    expect(await readManifest(tmpDir)).toMatchObject({ installFormat: 1, plugins: data.plugins });
+    const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
+    expect(healed.features.learning).toBe(data.features.curation);
+  });
+
   it('returns null for corrupt JSON', async () => {
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), 'not-json{{{', 'utf-8');
     const result = await readManifest(tmpDir);
@@ -37,20 +59,30 @@ describe('readManifest', () => {
   });
 
   it.each([
-    { label: 'null', versionField: { version: null }, defaultVersion: null },
-    { label: 'empty', versionField: { version: '' }, defaultVersion: null },
-    { label: 'absent', versionField: {}, defaultVersion: null },
-    { label: 'numeric', versionField: { version: 3 }, defaultVersion: 3 },
-  ])('keeps plugins with allowUnknownVersion for a $label version', async ({ versionField, defaultVersion }) => {
+    { label: 'null', versionField: { version: null } },
+    { label: 'empty', versionField: { version: '' } },
+    { label: 'absent', versionField: {} },
+    { label: 'numeric', versionField: { version: 3 } },
+  ])('recovers plugins without writing a $label version', async ({ versionField }) => {
     const plugins = ['devflow-implement', 'devflow-code-review'];
     const { version: _version, features, ...data } = makeManifest({ plugins });
     const onDisk = { ...data, features: { ...features, learning: features.curation }, ...versionField };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(onDisk), 'utf-8');
 
-    expect(await readManifest(tmpDir, { allowUnknownVersion: true })).toMatchObject({ version: 'unknown', plugins });
-    expect(await readManifest(tmpDir)).toEqual(defaultVersion === null
-      ? null
-      : expect.objectContaining({ version: defaultVersion, plugins }));
+    expect(await readInstallManifest(tmpDir)).toMatchObject({ ok: true, recovered: true, value: { version: '', plugins } });
+    expect(await readManifest(tmpDir)).toBeNull();
+    expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(JSON.stringify(onDisk));
+  });
+
+  it.each([undefined, 1, 2])('does not change a manifest format of %s when it heals', async installFormat => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const data = makeManifest({ installFormat });
+    await fs.writeFile(file, JSON.stringify(data));
+
+    expect((await readManifest(tmpDir))?.installFormat).toBe(installFormat);
+    const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
+    expect(healed.installFormat).toBe(installFormat);
+    expect(healed.features.learning).toBe(data.features.curation);
   });
 
   it('returns null when features object is missing', async () => {
@@ -79,64 +111,40 @@ describe('readManifest', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null when features has wrong types', async () => {
+  it.each([undefined, 'yes'])("uses false when the stored ambient value is %s", async ambient => {
     const partial = {
       version: '1.4.0',
       plugins: ['devflow-core-skills'],
       scope: 'user',
-      features: { ambient: 'yes', memory: true },
+      features: { ambient, memory: true },
       installedAt: '2026-03-13T00:00:00.000Z',
       updatedAt: '2026-03-13T00:00:00.000Z',
     };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(partial), 'utf-8');
     const result = await readManifest(tmpDir);
-    expect(result).toBeNull();
+    expect(result?.features.ambient).toBe(false);
   });
 
-  it('records an absent memory switch as on and does not write on the next read', async () => {
-    const file = path.join(tmpDir, 'manifest.json');
+  it('keeps an absent memory key absent through a curation heal', async () => {
     const { features: { memory, ...features }, ...data } = makeManifest();
-    const raw = JSON.stringify({ ...data, features: { ...features, learning: features.curation } });
-    await fs.writeFile(file, raw);
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    await fs.writeFile(manifestPath, JSON.stringify({ ...data, features }));
 
-    expect((await readManifest(tmpDir))?.features.memory).toBe(true);
-    const healed = await fs.readFile(file, 'utf-8');
-    expect(JSON.parse(healed)).toMatchObject({ features: { memory: true } });
-
-    const before = await fs.stat(file);
-    expect((await readManifest(tmpDir))?.features.memory).toBe(true);
-    expect((await fs.stat(file)).ino).toBe(before.ino);
-    expect(await fs.readFile(file, 'utf-8')).toBe(healed);
+    expect((await readManifest(tmpDir))?.features).not.toHaveProperty('memory');
+    const healed = await fs.readFile(manifestPath, 'utf-8');
+    expect(JSON.parse(healed).features).not.toHaveProperty('memory');
+    expect(JSON.parse(healed).features).toMatchObject({ curation: features.curation, learning: features.curation });
+    expect((await readManifest(tmpDir))?.features).not.toHaveProperty('memory');
+    expect(await fs.readFile(manifestPath, 'utf-8')).toBe(healed);
   });
 
-  it.each([false, true])('keeps an explicit memory value of %s without a heal', async (memory) => {
+  it.each([false, true, null, 'false'])('keeps a stored memory value of %s without a heal', async (memory) => {
     const file = path.join(tmpDir, 'manifest.json');
     const data = makeManifest();
     const raw = JSON.stringify({ ...data, features: { ...data.features, learning: data.features.curation, memory } });
     await fs.writeFile(file, raw);
 
     expect((await readManifest(tmpDir))?.features.memory).toBe(memory);
-    expect(await fs.readFile(file, 'utf-8')).toBe(raw);
-  });
-
-  it.each([null, 'false'])('rejects a non-boolean memory value of %j without a heal', async (memory) => {
-    const file = path.join(tmpDir, 'manifest.json');
-    const data = makeManifest();
-    const raw = JSON.stringify({ ...data, features: { ...data.features, memory } });
-    await fs.writeFile(file, raw);
-
-    expect(await readManifest(tmpDir)).toBeNull();
-    expect(await fs.readFile(file, 'utf-8')).toBe(raw);
-  });
-
-  it.each([{}, { memory: 'false' }])('strict manifest readers reject %j in place of a memory boolean', async (memoryField) => {
-    const file = path.join(tmpDir, 'manifest.json');
-    const { features: { memory, ...features }, ...data } = makeManifest();
-    const raw = JSON.stringify({ ...data, features: { ...features, ...memoryField } });
-    await fs.writeFile(file, raw);
-
-    expect(await readManifestPlugins(tmpDir)).toBeNull();
-    expect((await readGateManifest(tmpDir)).kind).toBe('rejected');
     expect(await fs.readFile(file, 'utf-8')).toBe(raw);
   });
 
@@ -362,22 +370,23 @@ describe('readManifest', () => {
 
     describe('the heal and a toggle share one lock (no lost update)', () => {
       const manifestFile = (): string => path.join(tmpDir, 'manifest.json');
+      afterEach(() => { vi.restoreAllMocks(); });
 
       it('a --disable that lands between the heal\'s read and its write survives, both keys false', async () => {
         await fs.writeFile(manifestFile(), rawOf({ curation: true, learning: true, decisions: true }), 'utf-8');
 
         // The first read of the manifest is the heal's parse. Land the disable right
         // after it, so the heal holds the snapshot from before the disable.
-        const realReadFile = fs.readFile.bind(fs);
+        const realReadFile = files.readFileBytes;
         let injected = false;
-        vi.spyOn(fs, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
           const content = await realReadFile(...args);
           if (!injected && String(args[0]) === manifestFile()) {
             injected = true;
             expect((await writeMachineFeature(tmpDir, 'curation', false)).ok).toBe(true);
           }
           return content;
-        }) as typeof fs.readFile);
+        });
 
         await readManifest(tmpDir);
 
@@ -395,9 +404,9 @@ describe('readManifest', () => {
         // The first read is the heal's parse; the second is its check under the lock.
         // After the second, another caller takes the path: a new directory is made
         // before the heal's own is moved away, so the two never share an inode.
-        const realReadFile = fs.readFile.bind(fs);
+        const realReadFile = files.readFileBytes;
         let reads = 0;
-        vi.spyOn(fs, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
           const content = await realReadFile(...args);
           if (String(args[0]) === manifestFile() && ++reads === 2) {
             await fs.mkdir(`${lockDir}.other`);
@@ -406,7 +415,7 @@ describe('readManifest', () => {
             await fs.rm(`${lockDir}.gone`, { recursive: true });
           }
           return content;
-        }) as typeof fs.readFile);
+        });
 
         expect((await readManifest(tmpDir))!.features.curation, 'the read still answers the resolved switch').toBe(false);
         expect(reads).toBe(2);
@@ -764,6 +773,27 @@ describe('writeManifest', () => {
 
     const result = await readManifest(tmpDir);
     expect(result?.version).toBe('1.4.0');
+  });
+
+  it.each(['600', '644'])('keeps mode %s when it replaces a manifest', async mode => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const permissions = Number.parseInt(mode, 8);
+    await fs.writeFile(file, '{}');
+    await fs.chmod(file, permissions);
+
+    await writeManifest(tmpDir, makeManifest());
+
+    expect((await fs.stat(file)).mode & 0o777).toBe(permissions);
+  });
+
+  it('gives the owner read and write access when it replaces a mode 000 manifest', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    await fs.writeFile(file, '{}');
+    await fs.chmod(file, 0o000);
+
+    await writeManifest(tmpDir, makeManifest());
+
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
   });
 
   it('creates parent directory if needed', async () => {
@@ -1282,18 +1312,18 @@ describe('syncManifestFeature', () => {
     expect(updated!.plugins).toEqual(['devflow-core-skills']);
   });
 
-  it('can update the security field in a manifest that has it', async () => {
+  it.each(['user', 'none'] as const)('sets security to %s and keeps the install format', async security => {
     const withSecurity: ManifestData = {
       ...baseManifest,
-      features: { ...baseManifest.features, security: 'none' },
+      installFormat: 1,
+      features: { ...baseManifest.features, security: security === 'none' ? 'user' : 'none' },
     };
     await writeManifest(tmpDir, withSecurity);
 
-    await syncManifestFeature(tmpDir, 'security', 'user');
+    await syncManifestFeature(tmpDir, 'security', security);
 
-    const updated = await readManifest(tmpDir);
-    expect(updated).not.toBeNull();
-    expect(updated!.features.security).toBe('user');
+    const updated: unknown = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'));
+    expect(updated).toMatchObject({ installFormat: 1, features: { security } });
   });
 });
 
@@ -1383,20 +1413,20 @@ describe('proxy feature field', () => {
     expect(result!.features.proxy).toBe(true);
   });
 
-  it('syncManifestFeature can toggle proxy', async () => {
+  it.each([true, false])('sets proxy to %s and keeps the install format', async proxy => {
     const data: ManifestData = {
       version: '2.0.0',
+      installFormat: 1,
       plugins: ['devflow-core-skills'],
       scope: 'user',
-      features: { ambient: true, memory: true, hud: false, knowledge: false, learning: false, rules: true, flags: [], proxy: false },
+      features: { ambient: true, memory: true, hud: false, knowledge: false, learning: false, rules: true, flags: [], proxy: !proxy },
       installedAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
     await writeManifest(tmpDir, data);
-    await syncManifestFeature(tmpDir, 'proxy', true);
-    const result = await readManifest(tmpDir);
-    expect(result).not.toBeNull();
-    expect(result!.features.proxy).toBe(true);
+    await syncManifestFeature(tmpDir, 'proxy', proxy);
+    const updated: unknown = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'));
+    expect(updated).toMatchObject({ installFormat: 1, features: { proxy } });
   });
 });
 

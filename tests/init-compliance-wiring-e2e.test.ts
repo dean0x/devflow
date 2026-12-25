@@ -22,7 +22,7 @@ const SUBPROCESS_TIMEOUT_MS = 60_000;
 
 /** `--security user` keeps the deny list in the temporary home. */
 const INIT_ARGS = [
-  'init', '--recommended', '--no-ambient', '--no-memory', '--no-knowledge',
+  'init', '--recommended', '--no-knowledge',
   '--no-rules', '--no-hud', '--no-proxy', '--security', 'user',
 ];
 

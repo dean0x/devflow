@@ -30,10 +30,10 @@ import { MAX_REFERENCE_SWEEP_DEPTH } from '../../src/core/reference-sweep.js'
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 
 // ---------------------------------------------------------------------------
-// Guard: resolveAllAgents ⊇ getAllAgentNames() (23 today)
+// Guard: resolveAllAgents ⊇ getAllAgentNames() (22 today)
 // ---------------------------------------------------------------------------
 
-describe('resolveAllAgents ⊇ getAllAgentNames() (23 agents, AC-0.7)', () => {
+describe('resolveAllAgents ⊇ getAllAgentNames() (22 agents, AC-0.7)', () => {
   it('resolveAllAgents() returns at least all plugin-declared agent names', () => {
     const resolved = [...resolveAllAgents().keys()]
     const declared = getAllAgentNames()
@@ -43,14 +43,14 @@ describe('resolveAllAgents ⊇ getAllAgentNames() (23 agents, AC-0.7)', () => {
     )
   })
 
-  it('resolved agent count is 23 (non-vacuous floor, GAP-07)', () => {
+  it('resolved agent count is 22 (non-vacuous floor, GAP-07)', () => {
     // If this fails, a new agent was added without updating the expected count.
     // Update the expected value AND ensure the new agent has a source file.
     const resolved = resolveAllAgents()
     expect(
       resolved.size,
-      `Expected 23 agents but found ${resolved.size} — update this test if an agent was added or removed`,
-    ).toBe(23)
+      `Expected 22 agents but found ${resolved.size} — update this test if an agent was added or removed`,
+    ).toBe(22)
   })
 
   it('every resolved agent has non-empty content', () => {
