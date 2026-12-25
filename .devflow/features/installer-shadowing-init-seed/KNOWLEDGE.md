@@ -2,11 +2,11 @@
 type: Feature Knowledge
 feature: installer-shadowing-init-seed
 title: Init Seeding, Manifest & Managed Config
-description: "Use when changing init seeding (resolveInitSeed, resolveSeed*, --reset), manifest self-heal, writeManagedConfig, queue drain, --hud-only, proxy preflight order or migrations. Keywords: init-seed, manifest."
+description: "Use when changing init seeding (resolveInitSeed), --reset, --recommended, language detection, manifest self-heal, writeManagedConfig, queue drain, --hud-only, proxy preflight or migrations. Keywords: init-seed."
 tags: [architecture]
-directories: [src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, src/cli/commands/proxy.ts]
+directories: [src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/core/project-languages.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, src/cli/commands/proxy.ts]
 created: 2026-10-10
-updated: 2026-10-17
+updated: 2026-12-25
 ---
 
 # Init Seeding, Manifest & Managed Config
@@ -16,7 +16,7 @@ updated: 2026-10-17
 - **KB-AP-1** `--reset` and `--plugin` never combine: factory reset and partial install are mutually exclusive, and init rejects the pair before seeding.
 - **KB-AP-2** `resolveSeedFlags` does not adopt only default-ON flags: it adopts EVERY absent registry flag at its `defaultValue`. Default-OFF flags arrive as `false`/`null` (inactive), not missing; a `null` value means deliberately unset.
 - **KB-AP-3** Never run `reapplyAgentMapping` before proxy preflight resolves: GPT model lines would materialise in agent files even after a preflight failure, breaking dormancy.
-- **KB-AP-4** The fresh-install default branch must exclude `devflow-ambient` when the ambient switch is off (`D-AMBIENT-FOLLOWS-SWITCH`). An explicit `--plugin=ambient` installs it even with the switch off.
+- **KB-AP-4** No default selection (seeded, unasked or the empty-selection fallback) may include `devflow-ambient` while the ambient switch is off (`D-AMBIENT-FOLLOWS-SWITCH`). An explicit `--plugin=ambient` installs it even then.
 - **KB-AP-5** Never write `.devflow/config.json` as a full-file overwrite: it drops the hand-written per-repo `tracker` override and every key Devflow does not manage. Go through `mergeManagedConfig` (`D-CONFIG-PRESERVE-UNMANAGED`).
 - **KB-AP-6** Never reintroduce a `readConfigIfPresent` branch for any `FeatureSeed` key, and never seed `memory`/`curation`/`knowledge` from a per-repo file: whichever repo init runs in would override every other repo's choice.
 - **KB-AP-7** Never drain a switched-off feature's queue before the manifest write lands: a concurrent session still reading "on" would append turns that survive the disable.
@@ -25,6 +25,8 @@ updated: 2026-10-17
 - **KB-AP-10** init writes no repository file at HOME (`D-INIT-NOT-HOME`): a git root whose realpath is HOME's counts as no repository.
 - **KB-AP-11** Never write `settings.json` non-atomically: every writer goes through `writeSettingsFileAtomic` (`D-SETTINGS-ATOMIC`).
 - **KB-AP-12** `resolveSeedFeatures` spreads the tracker object and never returns `FEATURE_DEFAULTS.tracker` by reference: a downstream mutation would corrupt the module-level default for every later call.
+- **KB-AP-13** Never gate a prompt outside the Advanced questions on `process.stdin.isTTY` alone: use `canAsk` or `modePromptShown`, or `--recommended` asks a question in a terminal.
+- **KB-AP-14** The language scan reads a rule's `paths:` only as a one-line JSON array: another YAML form gives no globs, and that plugin is silently never detected.
 - **KB-INV-1** Every `FeatureSeed` field seeds from the manifest alone and falls back to `FEATURE_DEFAULTS`; `--reset` null-seeds the manifest so every field collapses to its registry default.
 - **KB-INV-2** `FlagsRecord` key-presence encodes "known to this install": present = known, absent = adopt on next init, `null` = neutral; there is no `knownFlags` field.
 - **KB-INV-3** The seeding helpers in `init-seed.ts` are pure and I/O-free.
@@ -36,6 +38,8 @@ updated: 2026-10-17
 - **KB-INV-9** Adoption at the registry default never overwrites a user-owned setting: `resolveInitSeed` applies `respectUserOwnedSettings` after `resolveSeedFlags`, and `--reset` (empty snapshot) is the one path that restores the factory default over a user value (`tests/init-seed.test.ts`).
 - **KB-INV-10** init carries `manifest.features.tracker.servers` through untouched (it is set by `devflow tracker --servers` alone): the seed's tracker spread keeps it, the install stamps the agents with it, the final manifest write puts it back, and an absent value stays absent.
 - **KB-INV-11** init never writes a gate level the user did not choose, and the seed stays manifest-only and pure: a level stored in a manifest `readManifest()` refuses is carried raw by init itself (`carriedGateLevel` for a full init, `buildHudOnlyManifest` through `refusedGateLevel` for `--hud-only`), unless `--reset`, `--gate-level` or a prompt answer replaces it, and a prior install's own level wins (wizard-flags KB).
+- **KB-INV-12** When init asks no plugin question, a saved selection stays (a language plugin the user left out does not come back); only a run with none takes the default workflow plugins plus the language plugins that fit the project.
+- **KB-INV-13** A run that cannot ask, with no `--security` flag, leaves the deny list where it is when the saved mode and disk disagree, or when a managed list stays managed (`tests/init-recommended-e2e.test.ts`).
 
 ## Overview
 
@@ -47,12 +51,27 @@ updated: 2026-10-17
 - **Feature seeding** (`resolveSeedFeatures(manifest: ManifestData | null)`): each feature switch takes its value from the manifest or uses `FEATURE_DEFAULTS` if there is no value. New installs and resets start with ambient mode, curation, and working memory off. Feature knowledge starts on. `gateLevel` is the one RAW field (type `unknown`, required so the compiler forces every seed site): it copies `manifest.features.gateLevel` as stored with no default operator, so a valid level, a malformed value, `null`, `false`, `0` and `''` all survive a promptless init. The gate-level wizard step and `--gate-level` are the only init paths that change it (`devflow gates --set` writes it too), and `--reset` removes it because the reset seed holds no manifest. The seed stays manifest-only: a manifest `readManifest()` refuses reads as none, so its raw level reaches the wizard step and the manifest write through init's own `readStoredGateState` and `carriedGateLevel` override, and this module stays pure (wizard-flags KB). It takes NO `.devflow/config.json` input: `memory`/`curation`/`knowledge` are machine-wide switches recorded in the manifest alone (`D-FEATURES-NARROW-ONLY`, `src/core/feature-switch.ts`). There is no per-feature exception: when `memory`/`curation`/`knowledge` once seeded from `config.json` while `proxy`/`compliance`/`tracker` seeded from the manifest, `devflow init --no-curation` in one repo looked successful while the manifest, and every other repo, kept the old value. Like `compliance`'s `rawCompliance` spread, `rawTracker` is spread (`{ ...rawTracker }`).
 - **Flag seeding** (`resolveSeedFlags(manifestFlags: FlagsRecord | null, registry)`): (1) `null` (fresh install) → all registry flags at `defaultValue`; (2) non-null → spread the manifest record, then adopt `defaultValue` for each registry flag whose key is absent. Unknown IDs from old manifests pass through unchanged (forward compatibility). Then `resolveInitSeed` runs the result through `respectUserOwnedSettings(flags, manifestFlags, settingsSnapshot)` from core (`D-ADOPT-RESPECTS-USER`): a guarded setting flag the manifest does not record, whose key already holds a value that is not its managed shape (a user's own `"1h"` under `subagentPromptCacheTtl`), seeds OFF instead of ON, so adoption never overwrites a deliberate choice. A flag the manifest records keeps its value. `--reset` hands an empty snapshot (`resolveResetGatedInputs`), so nothing is detected and the factory default stands. The flags TUI applies the same rule to its starting rows (wizard-flags KB).
 - **Plugin seeding** (`resolveSeedPlugins`): fresh install → non-optional workflow plugins preselected, empty language list. Old manifest (no `knownPlugins`) → split existing into workflow/language buckets, adopt nothing. Re-init with `knownPlugins` → split plus adopt newly-added non-optional selectable plugins not in `knownPlugins`.
-- **Install-time plugin resolution** (`resolvePluginsToInstall(selectedPlugins, ambientEnabled, allPlugins)`, pure): the ONE function turning a selection into the list `installViaFileCopy` installs. An empty selection (a fresh non-interactive install) → every non-optional plugin EXCEPT `devflow-ambient`; a non-empty selection is filtered to it as-is. `devflow-core-skills` is force-included whenever the list is non-empty. `ambientEnabled` adds `devflow-ambient` if the selection does not already include it (`D-AMBIENT-FOLLOWS-SWITCH`). An explicit `--plugin=ambient` installs it even with ambient mode off. Before the fix the default branch took ambient too, so a first `init --no-ambient` recorded it anyway and the NEXT re-init (correctly seeded without it) appeared to drop it: the first install was the wrong one. Pinned by the all-off install-snapshot golden's argv coverage (`test-harness` KB) and a dedicated `--no-ambient` unit test held to every `--no-*` init switch.
+- **Selection with no question** (`resolveUnaskedPlugins(saved, projectLanguages, allPlugins)`, pure): `--recommended` and every non-TTY run with no `--plugin`. See "Init That Asks Nothing".
+- **Install-time plugin resolution** (`resolvePluginsToInstall(selectedPlugins, ambientEnabled, allPlugins)`, pure): the ONE function turning a selection into the list `installViaFileCopy` installs. An empty selection → every non-optional plugin EXCEPT `devflow-ambient` (a fallback: init's prompts and unasked path hand it a non-empty list); a non-empty selection is filtered to it as-is. `devflow-core-skills` is force-included whenever the list is non-empty. `ambientEnabled` adds `devflow-ambient` if the selection does not already include it (`D-AMBIENT-FOLLOWS-SWITCH`). An explicit `--plugin=ambient` installs it even with ambient mode off. Before the fix the default branch took ambient too, so a first `init --no-ambient` recorded it anyway and the NEXT re-init (correctly seeded without it) appeared to drop it: the first install was the wrong one. Pinned by the all-off install-snapshot golden's argv coverage (`test-harness` KB) and a dedicated `--no-ambient` unit test held to every `--no-*` init switch.
 - **Reset gate** (`resolveResetGatedInputs`): `--reset` zeroes `seedManifest`, `seedConfig` AND `seedSettings`. Only `seedManifest` and `seedSettings` feed `resolveInitSeed`; `seedConfig` survives solely to seed `reviewPublication` at the managed-config write site (`seedConfig?.reviewPublication ?? DEFAULT_CONFIG.reviewPublication`).
 - **View-mode resolution:** `resolveInitSeed` resolves in three priorities — (1) `resolveExistingViewMode(settingsSnapshot)` (a non-`'default'` value from current `settings.json` wins; it returns `undefined` for `'default'` so the `??` chain falls through); (2) `readViewMode(flags)` from the spread manifest record (non-`'default'` wins); (3) `'default'`. Both resolvers live in `src/core/flags.ts`.
 - **suppress-attribution resolution** (`resolveExistingAttributionSuppression`): an exported pure one-liner returning `settingHoldsManagedShape(settingsSnapshot, 'suppress-attribution') ? true : undefined` (type `true | undefined`), delegating to the single equality oracle (wizard-flags KB). Priority in `resolveInitSeed`: (1) the exact shape on disk → `true`; (2) `flags['suppress-attribution']` from the manifest record; (3) `false`. The fold uses `=== true`. `--reset` zeroes the snapshot and manifest, so a factory reset always resolves `false`.
 - **CLI toggles** (`applyCliToggles`): explicit feature flags (`--no-curation`, `--proxy`, `--tracker <id>`) applied on top of the seed; undefined means not specified and the seed value is kept. It takes `Partial<Omit<FeatureSeed, 'gateLevel'>>` and returns the seed's raw `gateLevel` untouched: `resolveGateLevelForInit` is the one precedence site for the gate level (`--gate-level`, then the wizard answer, then the stored value), so a gate-level arm here would be a second one.
 - **Flags applied non-interactively (D40):** after `applyCliToggles`, `init.ts` applies `enabledFlags` directly. Fresh install: all registry flags at `defaultValue`. Re-init: spread the manifest record, adopt defaults only for absent flags. Outcome line: `Flags: ${activeCount} active — customize any time with 'devflow flags'`. `getDefaultFlagsRecord` is not imported by `init.ts`; `viewModeExplicit` is exclusively `!!options.reset`.
+
+## Init That Asks Nothing (`--recommended`, no terminal)
+
+`init.ts` sets `canAsk = isTTY && !--recommended` before the plugin step (`--recommended` with `--advanced` is rejected just above it). It guards the plugin questions, the deny list conflict question and the admin prompt for removing a managed list (`removeManagedDenyList(…, canAsk)`). `resolveSecurityAction`'s last parameter is named `isTTY`, but init passes it `canAsk`.
+
+**Selection.** A saved selection is the seed's workflow and language plugins, so newly added non-optional plugins are still adopted. With none (new install, `--reset`, a fresh HUD-only install), it is the default workflow plugins plus the detected languages.
+
+**Language detection** (`detectLanguagePlugins(root, languagePlugins)`, `src/core/project-languages.ts`): a plugin fits when the repository holds a file, tracked or new and not ignored, that matches the `paths:` globs of one of its rules. The shipped rules are the one record of which files a language covers. There is no scan without a git root (a HOME-rooted repository counts as none), and a project git cannot list gives none. Each listing is bounded by `LIST_TIMEOUT_MS` and `LIST_MAX_BUFFER`; a cut listing with any output still counts as a match. The scan does not take its answer from the shell's or the repository's Git settings (`tests/core/project-languages.test.ts`). It runs Git through `runGit` (`src/core/git.ts`), which stops waiting after its time limit even if Git has not exited; the ledger-root lookup and the tracked-area probe share it.
+
+**Deny list.** When init keeps the detected state (`denyListKept`), it skips the whole deny list step, so a kept managed list is not refreshed from the template. The manifest records the detected state. An explicit `--security` flag wins. With no Advanced questions there is no managed confirmation, so a `managed` result that is not kept goes to user settings and is recorded as `user`.
+
+**Last lines** (`src/cli/commands/install-report.ts`): `formatUnaskedPlugins` (no `--plugin`) says what is installed and how to change it, and names a fitting language plugin that the saved selection lacks with its `--plugin=` command. `formatUnaskedDenyList` says the kept list's state and the `devflow security` command that changes it.
+
+Choosing Recommended at the Setup-mode prompt is not `--recommended`: the plugin questions have already run, and `modePromptShown` opens the steps gated on it.
 
 ## Manifest Snapshots (`src/core/manifest.ts`)
 
@@ -105,8 +124,11 @@ The `MIGRATIONS` registry (typed `readonly AnyMigration[]`) has these global ent
 - **KB-AP-4** Including ambient unconditionally on the default branch makes the first install wrong and the correctly-seeded re-init look like the one that dropped it.
 - **KB-AP-5, KB-AP-9** A full-file overwrite, or a "repair" of a file the strict parser rejects, destroys user-authored content; the merge keeps unmanaged keys and the strict parser stops the write.
 - **KB-AP-7** The drain waits for `manifestWritten: true`.
+- **KB-AP-13** The Advanced questions test `isTTY` directly because `--recommended` never reaches them. `tests/init-recommended-e2e.test.ts` makes the built CLI read stdin as a terminal and fails on any prompt that opens.
 
 ## Gotchas
+
+- **KB-AP-14** A new language plugin needs a rule with such a `paths:` line; `tests/core/project-languages.test.ts` checks that every language plugin can be detected.
 
 - **KB-INV-8** The failure mode of `canonicalise-agent-keys-v1` and `-v2` (one shared body) is silent (see Migrations); `readAgentMapping`'s in-memory canonicalisation is the safety net.
 - **KB-INV-2** `knownPlugins` is top-level; the `knownFlags` array no longer exists in `ManifestData`.
@@ -117,7 +139,10 @@ The `MIGRATIONS` registry (typed `readonly AnyMigration[]`) has these global ent
 ## Key Files
 
 - `src/cli/commands/init.ts` — consumes `InstallReport` and `InitSeed`; the proxy preflight block and `reapplyAgentMapping` call (ordering load-bearing); the exhaustive `ShadowSkipReason` switch; `formatSweepSummary`; `drainDisabledFeatureQueues` / `DisabledQueueDrainIO`; `buildHudOnlyManifest`; `persistManifestThenConvergeTracker`; `formatDowngradeWarning`; `resolveClaudeignoreOutcome`; passes `curation: curationEnabled` to `installViaFileCopy` and calls `convergeCurationVariants` straight after it
-- `src/cli/commands/init-seed.ts` — `resolveInitSeed`, `resolveSeedFeatures`, `resolveSeedFlags`, `resolveSeedPlugins`, `resolvePluginsToInstall`, `resolveResetGatedInputs`, `applyCliToggles`, `FEATURE_DEFAULTS`, `resolveExistingAttributionSuppression`, `InitSeed`, `FeatureSeed`
+- `src/core/project-languages.ts` — `detectLanguagePlugins`
+- `src/cli/commands/install-report.ts` — `formatUnaskedPlugins`, `formatUnaskedDenyList`
+- `src/targets/claude-code/post-install.ts` — `resolveSecurityAction`, `removeManagedSettings` (`canAsk`)
+- `src/cli/commands/init-seed.ts` — `resolveInitSeed`, `resolveSeedFeatures`, `resolveSeedFlags`, `resolveSeedPlugins`, `resolveUnaskedPlugins`, `resolvePluginsToInstall`, `resolveResetGatedInputs`, `applyCliToggles`, `FEATURE_DEFAULTS`, `resolveExistingAttributionSuppression`, `InitSeed`, `FeatureSeed`
 - `src/core/manifest.ts` — `ManifestData`, `parseManifestFlags`, `readManifest` (self-heals; optional `onWarning`), `writeManifest`, `syncManifestFeature`, `resolvePluginList`
 - `src/core/feature-config.ts` — `FeatureConfig`, `DEFAULT_CONFIG`, `readConfig`, `readConfigIfPresent`, `writeManagedConfig`, `mergeManagedConfig`, `ManagedConfig`, `RETIRED_CONFIG_KEYS`, `classifyConfigBytes`
 - `src/core/migrations.ts` — `MIGRATIONS`, `AnyMigration`, `canonicaliseAgentKeys`, `runGlobalMigration`

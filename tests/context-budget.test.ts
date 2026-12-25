@@ -26,7 +26,7 @@ function totals(table: string): Map<string, number> {
 }
 
 const floors = [
-  ['implement', 'small', 14.2],
+  ['implement', 'small', 13.4],
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],

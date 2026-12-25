@@ -53,7 +53,7 @@ const SEVERITY_TIERS = /\bapplies severity tiers\b/
 const HARDEN_DOCS_SKIP = /\bskips? Harden on a docs-only diff\b/
 
 /** What a doc site says when it states the single Evaluate pass of Phase 5 at `standard` and `lean`: "runs one Evaluate pass". */
-const EVALUATE_SINGLE_PASS = /\bone Evaluate pass\b/
+const EVALUATE_SINGLE_PASS = /\bone initial Evaluate pass\b/
 
 /** What a doc site says when it states the Fix round that follows the single Evaluate pass: "one Fix round runs". */
 const EVALUATE_ONE_FIX_ROUND = /\bone Fix round\b/
@@ -361,9 +361,9 @@ describe('the doc sites state the effect of each shipped row and keep no retired
     for (const text of ['Polish is skipped', 'keeps Polish', 'the full plan shape and Polish', 'noPolish', 'no Polish', 'and no Polish (the default)', 'fewer review focuses, no Polish; the default']) expect(POLISH_SKIP.test(text), text).toBe(false)
   })
 
-  it('EVALUATE_SINGLE_PASS reads "one Evaluate pass", and nothing less', () => {
-    for (const text of ['runs one Evaluate pass', 'one Evaluate pass in /implement']) expect(EVALUATE_SINGLE_PASS.test(text), text).toBe(true)
-    for (const text of ['one Evaluate run', 'Evaluate passes once', 'one evaluate pass', 'oneEvaluate pass']) expect(EVALUATE_SINGLE_PASS.test(text), text).toBe(false)
+  it('EVALUATE_SINGLE_PASS reads "one initial Evaluate pass", and nothing less', () => {
+    for (const text of ['runs one initial Evaluate pass', 'one initial Evaluate pass in /implement']) expect(EVALUATE_SINGLE_PASS.test(text), text).toBe(true)
+    for (const text of ['one Evaluate pass', 'one Evaluate run', 'Evaluate passes once', 'one evaluate pass', 'oneEvaluate pass']) expect(EVALUATE_SINGLE_PASS.test(text), text).toBe(false)
   })
 
   it('SEVERITY_TIERS reads a statement of the tiers, and nothing less', () => {

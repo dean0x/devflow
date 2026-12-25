@@ -402,12 +402,16 @@ Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, e
 Record `## Verification` outcome in resolution-summary.md (runs unconditionally after the validation loop exits):
 - Rewrite the `## Verification` section with | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
 
+If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. Skip the push and Phase 8.
+
 Push all commits to remote once, whether the gate PASSED or FAILED (Code and Fix agents ran with PUSH: false):
 ```bash
 git -C {worktree} push; echo "exit=$?"
 ```
 
-**If `fork_no_push` is set:** do not push. Record `Push: skipped — cannot push to fork` under `## Verification`, and skip Phase 8.
+After each Phase 7 or 8 push, set `PUSH_RESULT`:
+- `exit=0`: `pushed` if PASS, else `pushed; validation did not pass: {Final gate value}`.
+- Other result: `DEGRADED (push failed)` in Phase 7, `DEGRADED (ci push failed)` in Phase 8.
 
 <!-- compliance:on -->
 **Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.
@@ -426,7 +430,7 @@ If `fork_no_push` is set → skip: "Cannot push to fork — skipping CI validati
 
 Otherwise, for each worktree with fixes:
 
-`PR_NUMBER` is the worktree's `pr_number` from Phase 0; when it is absent, skip: "No PR/CI configured, skipping CI validation."
+Use Phase 0's `pr_number` as `PR_NUMBER`. If absent, skip: "No PR/CI configured, skipping CI validation."
 
 **Push first, outside the gate block.** Push once more with the gate's own command — never forced, and no retry:
 
@@ -434,7 +438,7 @@ Otherwise, for each worktree with fixes:
 git -C {worktree} push; echo "exit=$?"
 ```
 
-`exit=0` continues to the gate. Any other result records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and skips the wait for this worktree. Pass `WORKTREE_PATH: {worktree_path}` on the fix spawn below.
+Set `PUSH_RESULT` after every push here. If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)` and stop the gate. Report "CI status unknown — verify manually before merging". Pass `WORKTREE_PATH: {worktree_path}` on the fix spawn below.
 
 <!-- PATTERN: ci-status-gate -->
 1. Wait: run `cd {worktree} && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
@@ -486,6 +490,8 @@ After manage-debt completes:
 **Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /devflow:implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
 <!-- compliance:end -->
 
+Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.
+
 At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 
 {{knowledge_writeback_inline()}}
@@ -497,6 +503,8 @@ git -C {worktree} push; echo "exit=$?"
 ```
 
 **Step 9b-0: Re-verify stale test-plan items**
+
+If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.
 
 <!-- compliance:on -->
 Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate, or the knowledge push — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`. From the worktree root, run the evidence script; it writes the stale TP lines that the PR's trusted evidence record vouches for:
@@ -545,7 +553,7 @@ Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolu
 <!-- compliance:off -->
 Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolution-summary.md now, and set `STALE_REVERIFICATION` to that line; `{m}` is the `CLAIM appended` line's `PASS` count (else 0).
 <!-- compliance:end -->
-A Test Status whose first word is not PASS or FAIL still gets its claims; `Test plan: DEGRADED (Test run blocked)` replaces that line.
+Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word). Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.
 
 <!-- compliance:on -->
 **Step 9b-1: Resolve external threads**
@@ -556,7 +564,7 @@ Prepare THREAD_MAP with verdicts from triage/code agent results:
 - Match each `ext-{N}` by `file:line` to FIXED, FALSE_POSITIVE, BY_DESIGN, ESCALATED or NO_EFFECT.
 - For DUPLICATE, use the primary's verdict and verification status.
 - Unmatched threads and NO_EFFECT matches: ESCALATED (human review).
-- Include `commit_sha` for FIXED. If `fork_no_push` is set, omit FIXED entries and record each as `DEGRADED` in `## Third-Party Threads`.
+- Include `commit_sha` for FIXED. If `fork_no_push` is set or `PUSH_RESULT` is DEGRADED, omit FIXED entries. Record each as `DEGRADED` in `## Third-Party Threads`.
 
 If no entries remain, record `SKIPPED (no eligible threads)` and skip the spawn. Otherwise spawn Git:
 
@@ -659,7 +667,7 @@ If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
 **Requires:** BRANCH_INFO, TARGET_DIR, GATE_LEVEL, VERIFICATION_BLOCKER
 <!-- compliance:end -->
 
-Display results from the resolution summary. Omit the `No Effect` row when empty.
+Show the summary. Omit an empty `No Effect` row.
 <!-- compliance:off -->
 It stays local and is not posted.
 <!-- compliance:end -->
@@ -703,8 +711,8 @@ Final gate: {the value Phase 7 recorded}
 - Resolution comment: {POSTED | POSTED+TRUNCATED | SKIPPED (already posted) | SKIPPED (publication off) | SKIPPED (no PR) | DEGRADED (reason)}
 - Publication: {FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy)}
 - Thread replies: {COMPLETE | PARTIAL | TRUNCATED | SKIPPED (reason) | DEGRADED (reason)}
-- Push: {pushed (Phase 7, a CI-fix push, or both) | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
-- Test-plan re-verification: {Test plan: n stale, m re-verified | SKIPPED (head unchanged) | DEGRADED (reason)}
+- Push: {PUSH_RESULT, plus any knowledge result}
+- Test-plan re-verification: {STALE_REVERIFICATION}
 - Test-plan evidence: {the EVIDENCE line's VERIFIED-CI + ATTESTED-LOCAL / total, then the Body / Comment line | SKIPPED (reason) | DEGRADED (reason)}
 
 ### Merge Readiness (when non-author approval is required)
@@ -718,8 +726,8 @@ Final gate: {the value Phase 7 recorded}
 - {n} items recorded in the resolution summary (Tracked: local)
 
 ### Local Evidence
-- Push: {pushed (Phase 7, a CI-fix push, or both) | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
-- Test-plan re-verification: {Test plan: n stale, m re-verified | SKIPPED (head unchanged) | SKIPPED (no local evidence file) | DEGRADED (reason)}
+- Push: {PUSH_RESULT, plus any knowledge result}
+- Test-plan re-verification: {STALE_REVERIFICATION}
 - Test-plan evidence: {the EVIDENCE line's VERIFIED-CI + ATTESTED-LOCAL / total | SKIPPED (reason) | DEGRADED (reason)}
 - Traceability: {the compliance-off line Step 0d recorded, when it did}
 

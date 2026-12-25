@@ -9,7 +9,7 @@ import type { VariantKey } from '../../src/core/curation-variants.js'
 const ANCHORS = ['DESIGN_FILES', 'UI design attached', 'Design check:', 'Design files not read']
 const GATE_WORDS = ['switch', 'option', 'enable', 'feature', 'devflow design', 'is on', 'turned on']
 // The design-off baseline includes the plan intent range.
-const BASE_EVALUATE_SHA = 'b5e2ed4ef92037079bf140b934318a858eafcb2bcea0b05e0749951c57a61876'
+const BASE_EVALUATE_SHA = '4911637f6ce7dbd207fc57745bd50ba512ce5aff05217683fd44304742b39ff0'
 const INDEX_LIST = "git ls-files -s --full-name -- ':/'"
 const WORKTREE_TYPES = "git diff --no-relative --raw --no-ext-diff --no-renames --diff-filter=T -- ':/'"
 const LINK_MARKER = 'OK git-link-check'
