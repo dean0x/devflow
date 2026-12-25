@@ -4,7 +4,7 @@
  * Drives the real commander command (argument parsing, validation, persistence,
  * reapply, rendering) rather than its pure helpers, so the wiring is covered:
  *   - D-SHIPPED-EFFORT: `--set <agent> --effort inherit|default`
- *   - D-WORKER-AGENTS:  `--set memory`, `--list` and `--reset` with a worker entry
+ *   - Retired agent choices survive edits and resets without any live rows.
  *
  * HOME and CLAUDE_CONFIG_DIR are pointed at a fresh temp directory before the
  * command module is imported, so nothing here can reach the real ~/.devflow or
@@ -825,108 +825,30 @@ describe('devflow agents (in process, temp HOME)', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // D-WORKER-AGENTS
-  // -------------------------------------------------------------------------
+  describe('saved choices for retired agents', () => {
+    const retired = { memory: { model: 'sonnet', effort: 'medium' }, refactor: { model: 'opus' }, 'code-edit': { model: 'haiku' } };
 
-  describe('the memory worker', () => {
-    it('--list prints a memory row after the agent rows: claude-sonnet-5-5, default (high), worker', async () => {
-      const result = await run('--list');
-
-      const lines = result.out.split('\n');
-      const memoryAt = lines.findIndex(l => l.startsWith('memory'));
-      expect(memoryAt, `no memory row in:\n${result.out}`).toBeGreaterThan(0);
-      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
-      const agentRows = lines.slice(1, memoryAt).filter(l => l.trim() !== '');
-      expect(agentRows.length, 'agent rows must precede the worker row').toBeGreaterThan(10);
-      expect(agentRows.some(l => l.startsWith('memory'))).toBe(false);
+    it('keeps retired rows out of the list and the footer totals', async () => {
+      const bare = await run('--list');
+      expect(bare.out).toMatch(/\d+\/\d+ installed · 0 configured/);
+      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: retired }));
+      const configured = await run('--list');
+      expect(configured.out).toBe(bare.out);
     });
 
-    it('--list footer totals are the same with and without an agents.memory entry', async () => {
-      const footer = (out: string): string => out.split('\n').find(l => / installed · /.test(l)) ?? '';
-      const bare = footer((await run('--list')).out);
-
-      await run('--set', 'memory', '--model', 'sonnet', '--effort', 'medium');
-      const configured = footer((await run('--list')).out);
-
-      expect(bare).toMatch(/^\d+\/\d+ installed · 0 configured/);
-      expect(configured).toBe(bare);
+    it('preserves retired choices when a live agent changes or resets', async () => {
+      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: retired }));
+      expect((await run('--set', 'code', '--model', 'sonnet')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { ...retired, code: { model: 'sonnet' } } });
+      expect((await run('--reset', '--yes')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: retired });
     });
 
-    it('--set memory --model sonnet --effort medium persists agents.memory and writes no memory.md', async () => {
-      const result = await run('--set', 'memory', '--model', 'sonnet', '--effort', 'medium');
-
-      expect(result.exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({
-        version: 1,
-        agents: { memory: { model: 'sonnet', effort: 'medium' } },
-      });
-      expect(await fs.readdir(installDir), 'a worker has no installed agent file').toEqual([]);
-    });
-
-    it('--list shows the configured worker values', async () => {
-      await run('--set', 'memory', '--model', 'sonnet', '--effort', 'medium');
-
-      const line = (await run('--list')).out.split('\n').find(l => l.startsWith('memory'));
-
-      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+sonnet\s+medium\s+worker$/);
-    });
-
-    it('--reset --yes removes agents.memory', async () => {
-      await run('--set', 'memory', '--model', 'sonnet');
-
-      const result = await run('--reset', '--yes');
-
-      expect(result.exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({ version: 1, agents: {} });
-    });
-
-    it('--set memory --model claude-sonnet-4-6 is accepted', async () => {
-      const result = await run('--set', 'memory', '--model', 'claude-sonnet-4-6');
-
-      expect(result.exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({ version: 1, agents: { memory: { model: 'claude-sonnet-4-6' } } });
-    });
-
-    it.each([
-      ['an external model', ['--model', 'gpt-5']],
-      ['a qualified Cursor model with --allow-paid', ['--model', 'cursor:free-test', '--allow-paid']],
-      ['an explicit external provider with a Claude name', ['--model', 'opus', '--provider', 'cursor']],
-      ['inherit as the effort', ['--effort', 'inherit']],
-      ['inherit as the model', ['--model', 'inherit']],
-    ])('--set memory with %s exits 1 and leaves agent-models.json byte-identical', async (_label, flags) => {
-      await run('--set', 'memory', '--model', 'haiku');
-      const before = await fs.readFile(mappingFile, 'utf-8');
-
-      const result = await run('--set', 'memory', ...flags);
-
-      expect(result.exitCode).toBe(1);
-      expect(await fs.readFile(mappingFile, 'utf-8')).toBe(before);
-    });
-
-    it('a rejected first --set memory creates no agent-models.json', async () => {
-      const result = await run('--set', 'memory', '--model', 'gpt-5');
-
-      expect(result.exitCode).toBe(1);
-      await expect(fs.access(mappingFile)).rejects.toThrow();
-    });
-
-    it('a hand-edited agents.memory.model of gpt-5 is dropped with a warning on read', async () => {
-      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { memory: { model: 'gpt-5' } } }), 'utf-8');
-
-      const result = await run('--list');
-
-      expect(result.out).toContain('gpt-5');
-      expect(result.out).toMatch(/dropping out-of-domain model "gpt-5" for worker "memory"/);
-      const line = result.out.split('\n').find(l => l.startsWith('memory'));
-      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s/);
-    });
-
-    it('an unknown agent name is still rejected', async () => {
+    it('rejects an unknown agent and names only live choices', async () => {
       const result = await run('--set', 'no-such-agent', '--model', 'sonnet');
-
       expect(result.exitCode).toBe(1);
-      expect(result.out).toContain('memory');
+      expect(result.out).toContain('Unknown agent "no-such-agent"');
+      expect(result.out).not.toMatch(/\b(memory|refactor|code-edit)\b/);
     });
   });
 });
