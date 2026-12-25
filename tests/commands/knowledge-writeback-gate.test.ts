@@ -211,7 +211,7 @@ describe('the first knowledge base', () => {
     expect(collectFirstBaseDefects(`${text}\n${FIRST_BASE_RULE}`, false)).toEqual(['first-base rule outside implement']);
   });
 
-  it('leaves no files or commit when a first base has nothing durable', () => {
+  it('tells the Knowledge agent to stop before its first check when a first base has nothing durable', () => {
     const builds = compiledBuilds('agents', 'knowledge');
     expect(builds.length).toBeGreaterThan(0);
     for (const { label, text } of builds) {
