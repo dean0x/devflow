@@ -74,7 +74,9 @@ program.addCommand(archiveCommand);
 // registered subcommand; instead the root action fires with that argument
 // present in program.args. Detect that case and exit non-zero so callers
 // (scripts, CI) can distinguish a typo from a successful no-op help print.
-program.action(() => {
+// The root command allows excess arguments only so that this action can name the
+// unknown command; every subcommand keeps Commander's own excess-argument error.
+program.allowExcessArguments().action(() => {
   if (program.args.length > 0) {
     program.error(`unknown command '${program.args[0]}'`);
   }
