@@ -16,6 +16,7 @@ export const RETIRED_COMMAND_LINES = {
   agent: (name: string) => `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
   partialInit: 'This install is from devflow 3, or its update did not finish. Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.',
   partialUninstall: 'This install is from devflow 3, or its update did not finish. Run devflow init one time, then run this command again. Nothing was changed.',
+  partialUninstallLocal: 'The old install is in this project. To remove it, run: devflow uninstall --scope local. To change only the machine install, add --scope user.',
   unreadableManifest: (path: string) => `devflow can not read ${path}. Nothing was changed. Restore this file from a backup and run devflow init again. Or run devflow init --reset to start again without your old choices.`,
 } as const;
 

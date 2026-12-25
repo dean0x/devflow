@@ -269,8 +269,8 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await fs.rm(repo, { recursive: true, force: true });
   });
 
-  function runUninstall(args: string[]): { status: number | null; out: string } {
-    const r = spawnSync(process.execPath, [cli, 'uninstall', ...args], {
+  function runCli(args: string[]): { status: number | null; out: string } {
+    const r = spawnSync(process.execPath, [cli, ...args], {
       cwd: repo,
       env: sandboxEnv(home, { SHELL: '/bin/zsh' }),
       encoding: 'utf-8',
@@ -284,11 +284,45 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await seedHome(home, { withUserInstall: true });
     const before = treeState(home);
 
-    const run = runUninstall(['--scope', 'local']);
+    const run = runCli(['uninstall', '--scope', 'local']);
     expect(run.status, run.out).toBe(0);
 
     expect(treeState(home)).toEqual(before);
     await expectLegacyInstallCleaned(repo);
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  const partialArgs = ['uninstall', '--plugin=code-review'];
+  const refusal = 'This install is from devflow 3, or its update did not finish. Run devflow init one time, then run this command again. Nothing was changed.';
+  const localRemedy = 'The old install is in this project. To remove it, run: devflow uninstall --scope local. To change only the machine install, add --scope user.';
+
+  it('explains how to bypass the old local install without changing either scope', async () => {
+    await fs.mkdir(path.join(home, '.claude'));
+    const init = runCli(['init', '--recommended', '--security', 'user']);
+    expect(init.status, init.out).toBe(0);
+    const userCommand = path.join(home, '.claude', 'commands', 'devflow', 'code-review.md');
+    expect(await exists(userCommand)).toBe(true);
+    const beforeHome = treeState(home).join('\n');
+    const beforeRepo = treeState(repo).join('\n');
+
+    const blocked = runCli(partialArgs);
+    expect(blocked.status, blocked.out).toBe(1);
+    expect(blocked.out).toContain(refusal);
+    expect(blocked.out.slice(blocked.out.indexOf(refusal) + refusal.length)).toContain(localRemedy);
+    expect(treeState(home).join('\n') === beforeHome, 'the user install changed').toBe(true);
+    expect(treeState(repo).join('\n') === beforeRepo, 'the old local install changed').toBe(true);
+
+    const user = runCli([...partialArgs, '--scope', 'user']);
+    expect(user.status, user.out).toBe(0);
+    expect(await exists(userCommand)).toBe(false);
+    expect(treeState(repo).join('\n') === beforeRepo, 'the old local install changed').toBe(true);
+  }, 3 * SUBPROCESS_TIMEOUT_MS);
+
+  it('does not print the local remedy for a refused user scope', async () => {
+    await seedHome(home, { withUserInstall: true });
+    const user = runCli([...partialArgs, '--scope', 'user']);
+    expect(user.status, user.out).toBe(1);
+    expect(user.out).toContain(refusal);
+    expect(user.out).not.toContain(localRemedy);
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('AC-43: in a repository rooted at HOME, `uninstall --scope local` refuses and HOME stays byte-identical', async () => {
@@ -356,7 +390,7 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await seedHome(home, { withUserInstall: false });
     const before = treeState(home);
 
-    const run = runUninstall([]);
+    const run = runCli(['uninstall']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('legacy local scope');
 
