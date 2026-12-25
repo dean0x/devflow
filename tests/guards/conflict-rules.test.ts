@@ -51,7 +51,7 @@ function collectSynthesizeSpawnDefects({ label, text }: Build): string[] {
 
 const ruleSets = [
   ...['design', 'architect'].flatMap(name => agentRules(name, '## Boundaries', DESIGN_ESCALATION, `${DESIGN_ESCALATION}\n\n${OPEN_QUESTIONS}`)),
-  ...['code', 'fix', 'refactor'].flatMap(name => agentRules(name, '## Boundaries', CODE_ESCALATION)),
+  ...['code', 'fix'].flatMap(name => agentRules(name, '## Boundaries', CODE_ESCALATION)),
   sourceRules('Polish', resolveAgentSource('polish').content, '## Boundaries', POLISH_ESCALATION),
   sourceRules('Synthesize', resolveAgentSource('synthesize').content, '## Principles',
     "3. **Resolve conflicts** - If agents disagree, apply the mode's rule first. If it does not decide, use the stronger evidence, and say why. If neither decides, report both sides with their sources, mark the conflict unresolved, and finish the rest. A conflict never lowers a severity or drops a finding.",

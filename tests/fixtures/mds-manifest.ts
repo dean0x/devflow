@@ -112,7 +112,7 @@ export const MDS_PARTIALS = [
  * took much longer to compile modules with more defines. That cost led to a
  * separate `_steps.mds` and a split of the Git partials by importer.
  * `agents/_partials/_code.mds` holds the text the
- * three Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
+ * two Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
  * variants share (D-DESIGN-VARIANTS), imported by the `design` and `architect` agent
  * hosts. `agents/_partials/_completion.mds` owns the shared completion rules and takes
  * each agent's report form and refusals as arguments. These partials declare no
@@ -259,7 +259,7 @@ export const MDS_GENERATOR_HOSTS = [
  * loses its arm and another gains one in the same commit.
  *
  * Every command host (10; each loads decisions, or hands them on, behind an arm)
- * and the twelve agent hosts that declare `DECISIONS_CONTEXT` (eleven, the three Code
+ * and the eleven agent hosts that declare `DECISIONS_CONTEXT` (ten, the two Code
  * variants and the two Design variants among them) or take the `CURATION` input (Skim). The Curate agent, `curate.md`, is hand-authored
  * and runs only when curation is on, so it has no variant. The assertions over
  * this set hold at every step: the printed variant count and the files under

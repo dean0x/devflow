@@ -1517,7 +1517,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       dormantModel: null,
       installed: true,
       inRegistry: true,
-      worker: false,
     };
   }
 
@@ -1606,7 +1605,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       dormantModel: 'gpt-5.5',     // the saved GPT model
       installed: true,
       inRegistry: true,
-      worker: false,
     };
     const originalEntry = mapping.agents['code'];
     const result = mergeEditedRows([row], mapping);
@@ -1774,7 +1772,7 @@ describe('applySetMapping — effort inherit', () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-WORKER-AGENTS: --set memory
+// Retired agents
 // ---------------------------------------------------------------------------
 
 describe('validateSetArgs for retired agents', () => {
@@ -1790,7 +1788,7 @@ describe('validateSetArgs for retired agents', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Shared EFFORT display and the worker row (--list)
+// Shared EFFORT display (--list)
 // ---------------------------------------------------------------------------
 
 describe('buildListRows — shipped effort', () => {
@@ -1932,7 +1930,7 @@ describe('formatListOutput — EFFORT cell', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TUI save: inherit and the worker row
+// TUI save: inherit
 // ---------------------------------------------------------------------------
 
 describe('mergeTuiRowsIntoMapping — inherit', () => {
@@ -1947,7 +1945,6 @@ describe('mergeTuiRowsIntoMapping — inherit', () => {
     dormantModel: null,
     installed: true,
     inRegistry: true,
-    worker: false,
     ...overrides,
   });
 

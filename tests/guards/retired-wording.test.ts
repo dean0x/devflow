@@ -590,7 +590,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     literal: "{ value: true, label: 'Yes', hint: 'Recommended' }",
     removedFrom: 'src/cli/commands/init.ts',
     scope: ['src/cli/commands/init.ts'],
-    justification: 'The ambient option describes its effect without a recommendation.',
+    justification: 'The wizard describes each option without a recommendation.',
   },
   {
     literal: 'Install all Devflow plugins',
@@ -606,7 +606,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     allowLine: {
       'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
       'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|Stop|SessionStart|PreCompact): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}(?:prompt-capture|stop-update)-memory\.sh`,$/,
-      'src/cli/commands/init.ts': /^\s*'(?:background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha)',$|^\s*\.addOption\(new Option\('--(?:no-)?memory'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory[^\n]+$|^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)|^ \* `hasAgentMappingEntries` counts agent entries only:/,
+      'src/cli/commands/init.ts': /^\s*'(?:background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha)',$|^\s*\.addOption\(new Option\('--(?:no-)?memory'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory[^\n]+$|^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)/,
       'src/cli/commands/retired-commands.ts': /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
       'src/core/manifest.ts': /^ \* - features\.memory passes through as stored for downgrade compatibility$|^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
       'src/targets/claude-code/hooks.ts': /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)|^ \* devflow's because it merely CONTAINS a marker word:/,

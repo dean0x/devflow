@@ -616,7 +616,7 @@ const OUTPUT_TAIL_BYTES = 2048;
  * Session identity is deterministic: a UUID is generated before spawning and
  * passed via `--session-id <uuid>`. The subagents/ directory for this session
  * is then read by path rather than by directory-diff. This eliminates the race
- * where concurrent background Claude sessions (e.g., devflow memory worker)
+ * where concurrent background Claude sessions
  * create new UUID directories that the diff picks up instead of ours.
  *
  * The 3 s post-SIGTERM wait is retained: the spawned subagent runs independently

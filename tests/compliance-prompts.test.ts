@@ -487,7 +487,7 @@ describe('TP-43 (AC-37): the compiled compliance lens loads only the ids the set
     for (const host of ['implement.md', 'resolve.md', 'debug.md', 'code-review.md', 'plan.md']) {
       expect(requireDistFile(host), `${host}: the directive's load rule`).toContain(LOAD_RULE);
     }
-    for (const slug of ['code', 'fix', 'refactor', 'review', 'design']) {
+    for (const slug of ['code', 'fix', 'review', 'design']) {
       expect(resolveAgentSource(slug).content, `${slug}: the body carries no lens input`).not.toContain('COMPLIANCE_FRAMEWORKS');
     }
     expect(src('src/assets/skills/gap-analysis/references/compliance.md')).toContain(

@@ -221,8 +221,7 @@ export function formatSweepSummary(
  * Init-only optimization: with an empty mapping and the proxy off, every agent already holds its
  * shipped default, so the walk would read the agent files and write none; it is skipped. The
  * disable and revert paths call `reapplyAgentMapping` directly and always need the full walk.
- * `hasAgentMappingEntries` counts agent entries only: an `agents.memory`-only mapping names no
- * installed file, so it keeps this gate closed (D-WORKER-AGENTS).
+ * `hasAgentMappingEntries` excludes retired agents because they have no installed file.
  *
  * The links this walk met are returned, not printed: the caller prints them once, through the same
  * summary as the install step. `verbose` prints the other warnings of the walk.

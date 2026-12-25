@@ -1,10 +1,7 @@
 /**
  * Report caps on the Explore and Plan spawns the commands write as prose.
  *
- * D-CHARTER-BOUNDED-INLINE. The orchestrator charter asks every direct
- * delegation for a final report of bounded size, so a delegated result does not
- * flood the main thread. The commands spawn Explore and Plan agents the same
- * way — as one prose instruction in the command ("Spawn 4
+ * Commands spawn Explore and Plan agents with prose instructions ("Spawn 4
  * `Agent(subagent_type="Explore")` agents"), not as a roster fence a template
  * could cap once — so each spawn instruction carries its own cap, with a token
  * figure: "at most about 1,500 tokens". A cap with no figure ("keep it short")
@@ -27,8 +24,6 @@
  */
 
 import { describe, it, expect } from 'vitest'
-
-
 import { requireDistFile } from '../helpers.js'
 
 /** A cap with a token figure: "at most about 1,500 tokens", "under 2000 tokens", "no more than 1,500 tokens". */

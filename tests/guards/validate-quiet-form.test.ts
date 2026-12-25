@@ -90,7 +90,7 @@ describe('the Validation Order table has a Quiet form column and a fallback sent
     expect(collectTableDefects(body)).toEqual([])
   })
 
-  it('the Running commands block holds none of it, so its bytes stay shared with Code, Fix, Refactor and Test', () => {
+  it('the Running commands block holds none of it, so its bytes stay shared with Code, Fix and Test', () => {
     for (const agent of ['code', 'fix', 'validate', 'test']) {
       const body = resolveAgentSource(agent).content
       expect(collectBlockIntrusions(body), agent).toEqual([])

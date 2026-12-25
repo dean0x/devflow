@@ -43,14 +43,6 @@ const AGENTS = [
     statusLines: [STATUS],
   },
   {
-    slug: 'refactor', trees: ['dist', 'dist/curation-off'],
-    status: 'the Implementation Report `### Status:`',
-    blocked: [NO_EXIT],
-    refusals: ['unknown `OPERATION`'],
-    keep: [WAIT_REFUSAL, '`edit` (default when absent)', 'Any other value returns BLOCKED, naming it, and changes nothing.'],
-    statusLines: [STATUS],
-  },
-  {
     slug: 'harden', trees: ['dist', 'dist/curation-off'],
     status: 'the Self-Review Report `### Status:`',
     blocked: [],
@@ -174,7 +166,8 @@ describe('agent completion contract', () => {
   }
 
   it('Git accepts an operation Output block with no status line', () => {
-    const git = AGENTS[7]
+    const git = AGENTS.find(agent => agent.slug === 'git')
+    if (!git) throw new Error('The completion roster must include Git')
     const reference = loadFile('dist/skills/git/references/tracker/github/fetch-issue.md')
     const output = sectionBetween(reference, '**Output:**', '### Process')
     expect(output).toContain('## Issue {ISSUE_REF}:')

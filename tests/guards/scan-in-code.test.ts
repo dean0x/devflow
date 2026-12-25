@@ -7,7 +7,7 @@
  *  - D-SCAN-IN-CODE   tests/fixtures/agent-config.ts (MCP_DENY_AGENTS) holds the tool half:
  *                     Harden and Polish deny `mcp__*`, so neither can reach a scanner.
  *                     This file holds the body half, in the COMPILED prompts a session loads:
- *                       - Each Code variant (Code, Fix, Refactor) carries one `Security scan (conditional)` block that scans only
+ *                       - Each Code variant (Code, Fix) carries one `Security scan (conditional)` block that scans only
  *                         when the session offers a code-scanning tool, scans each changed file
  *                         once by absolute path before the final commit, scans the narrowest
  *                         common directory once when more than 10 files changed, and reports

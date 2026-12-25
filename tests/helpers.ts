@@ -712,8 +712,8 @@ export interface CodeSpawnSite {
  * Named collector: every spawn site of one agent type in a compiled command — the ONE collector,
  * shared by the compliance-lens test (tests/compliance-prompts.test.ts), the OPERATION guard
  * (tests/guards/code-operation.test.ts) and the decisions seam guard (tests/decisions/decisions-seam.test.ts),
- * so the three cannot disagree about what a spawn is. `agentType` defaults to the whole Code family (Code,
- * Fix and Refactor: D-CODE-VARIANTS), which is what the first two read; the seam guard asks for every
+ * so the three cannot disagree about what a spawn is. `agentType` defaults to the whole Code family (Code and
+ * Fix: D-CODE-VARIANTS), which is what the first two read; the seam guard asks for every
  * declared type (D-DECISIONS-DECLARED-ONLY). Five shapes, as the
  * command layer writes them: a fenced spawn (`Agent(subagent_type="<T>"):` then a quoted payload up to its
  * closing quote, indented or not; one fence may hold two spawns), a one-line prose spawn (Spawn

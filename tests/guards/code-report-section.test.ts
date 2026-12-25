@@ -63,7 +63,7 @@ function collectPrSpawnDefects(text: string, key: Build['key']): string[] {
 
 describe('Code implementation report', () => {
   const code = compiledBuilds('agents', 'code')
-  const otherAgents = ['fix', 'refactor'].flatMap(name => compiledBuilds('agents', name))
+  const fix = compiledBuilds('agents', 'fix')
 
   it.each(code)('$label orders the inline section for implement only', ({ label, text }) => {
     expect(text).toContain(CODE_ORDER)
@@ -72,7 +72,7 @@ describe('Code implementation report', () => {
     expect(collectCodeOrderDefects(label, bad)).toEqual([expect.stringContaining('[implement order]')])
   })
 
-  it.each(otherAgents)('$label does not name the section', ({ label, text }) => {
+  it.each(fix)('$label does not name the section', ({ label, text }) => {
     expect(text).toContain('## Implementation Report:')
     expect(collectAbsentHeadingDefects(text, label)).toEqual([])
     expect(collectAbsentHeadingDefects(`${text}\n${REPORT_HEADING}\n`, label)).toEqual([`${label} names the report section`])

@@ -870,11 +870,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
   const curationOf = (root: string) => path.join(root, '.devflow', 'curation');
   const indexOf = (root: string) => path.join(curationOf(root), 'index.md');
 
-  /**
-   * The pass rule the section ends with (D-DECISIONS-CHARTER-HANDOFF). It lived in the
-   * orchestrator charter until the section took it over, so it is written out here
-   * rather than read back from the hook: the pin is on what the model is TOLD.
-   */
+  // Pin the text the model receives, independent of the hook source.
   const PASS_RULE =
     'Decisions (direct delegations only — workflow skills load their own): ' +
     'when the settings line does not say CURATION=off, read this index once, then pass each agent that takes DECISIONS_CONTEXT the index lines that touch its work, ' +

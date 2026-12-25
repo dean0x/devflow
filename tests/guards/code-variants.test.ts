@@ -1,5 +1,5 @@
 /**
- * D-CODE-VARIANTS and D-NO-RUNTIME-SKILLS — the shape of the three Code variants (AC-305, AC-306, AC-307).
+ * D-CODE-VARIANTS and D-NO-RUNTIME-SKILLS — the shape of the two Code variants (AC-305, AC-306, AC-307).
  *
  * One Code agent paid for every mode's text and skills on every spawn. Three hosts now share one partial
  * (`src/assets/agents/_partials/_code.mds`): Code (implement, issue-fix), Fix (validation-fix,

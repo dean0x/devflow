@@ -4,7 +4,7 @@
  * tests/agents-set-e2e.test.ts drives the same command in process. This file
  * adds what only the built binary can show: the real argument parsing and exit
  * codes, and `devflow init`'s reapply with an agents.memory entry on disk
- * (D-WORKER-AGENTS), plus the installed bytes at shipped defaults
+ * plus the installed bytes at shipped defaults
  * (D-SHIPPED-EFFORT): no agent gains an `effort:` line, and a Validate entry
  * beside a memory entry changes nothing for any other agent.
  *
@@ -57,7 +57,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
   };
 
   const init = (home: string): Run =>
-    cli(home, 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules');
+    cli(home, 'init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules');
 
   const mappingFile = (home: string): string => path.join(home, '.devflow', 'agent-models.json');
   const installedAgentsDir = (home: string): string => path.join(home, '.claude', 'agents', 'devflow');

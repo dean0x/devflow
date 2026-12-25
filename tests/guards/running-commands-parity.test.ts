@@ -45,7 +45,7 @@ const BLOCK_HEADING = '## Running commands'
 /** The block's byte target. validate.md's retired section was 1,488 bytes. */
 const BLOCK_MAX_BYTES = 1368
 
-/** The five bodies that carry the block: the three Code variants share it from one partial (D-CODE-VARIANTS). */
+/** The four bodies that carry the block: the two Code variants share it from one partial (D-CODE-VARIANTS). */
 const CARRIERS = ['code', 'fix', 'validate', 'test'] as const
 
 /** The three markers of the wait rule: a run past its timeout is waited for with no tool call, and only the last line of its log sets the label. */
