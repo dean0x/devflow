@@ -193,7 +193,7 @@ Report cap: about 1,500 tokens. Put excess in a `mktemp` file. The report gives 
 
 ## Completion
 
-Work until done or blocked. Give the QA Report `### Status:` with evidence. A handoff may follow.
+Work until done or blocked. Use the QA Report `### Status:`, including INCOMPLETE. Give evidence with the status. A handoff may follow.
 
 Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input; or a native refusal below.
 Report the reason and completed work.
