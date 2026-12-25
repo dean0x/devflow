@@ -157,7 +157,7 @@ it('undoes a killed rename and converts in one commit', async () => {
   expect(existsSync(f.path(JOURNAL))).toBe(false);
 }, cutTestTimeout(1)); // 870 ms alone.
 
-it.each([0, 2_200])('checks and converts a large bundle after recovery (first large hash input: %i ms minimum child timeout, or 0 to skip)', async (delay) => {
+it('checks and converts a large bundle after recovery, and sends no large input to Git', async () => {
   const f = fixture();
   // Distinct blobs matter: the Git batch deduplicates by object ID.
   const large = ['b', 'c', 'd', 'e', 'f'].map(slug => KB.replace('/a/', `/${slug}/`));
@@ -168,24 +168,21 @@ it.each([0, 2_200])('checks and converts a large bundle after recovery (first la
   const start = f.head();
   expect((await f.check()).line).toContain('migrate (7 files)');
   await killAt(f, 'after-write:2');
-  let delayed = false;
+  let largestInput = 0;
   const exec: Exec = (file, args, options) => {
-    // Check the timeout for the first large hash input. Add no delay.
-    if (delay && !delayed && args.includes('hash-object') && (options.input?.length ?? 0) > 200 * 1024) {
-      delayed = true;
-      if ((options.timeout ?? 0) < delay) throw Object.assign(new Error('Git proof timed out'), { code: 'ETIMEDOUT' });
-    }
+    // On macOS, Git can stop on a standard input of more than 64 KB.
+    largestInput = Math.max(largestInput, options.input?.length ?? 0);
     return execFileSync(file, args, options);
   };
-  const result = await f.migrate(delay ? { exec } : undefined);
+  const result = await f.migrate({ exec });
   const output = [...result.notices, result.line].join('\n');
   expect(result.code, output).toBe(0);
   expect(result.notices, output).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
-  expect(delayed).toBe(delay > 0);
+  expect(largestInput).toBeLessThan(64 * 1024);
   expect(f.git('rev-list', '--count', `${start}..HEAD`).trim()).toBe('1');
   expect((await f.check()).line).toContain('ok (existing)');
   for (const name of large) expect(f.read(name)).toBe(OKF + name + body);
-  // Arms: 1,681 and 1,660 ms alone. Allow a 30 s Git child to report a proof failure.
+  // 1,660 ms alone. Allow a 30 s Git child to report a proof failure.
 }, cutTestTimeout(1) + 30_000);
 
 function prepareRecovery(f: Fixture, state: 'disk-before' | 'undo' | 'finish') {
@@ -211,8 +208,6 @@ it.each([
   ['recovery-head-tree', 'disk-before', 'ls-tree', '-z', 2],
   ['commit-header', 'finish', 'show', '-s', 1],
   ['commit-diff', 'finish', 'diff-tree', '-r', 1],
-  ['hash-after', 'undo', 'hash-object', '--stdin', 1],
-  ['hash-disk', 'disk-before', 'hash-object', '--stdin', 2],
   ['undo-ls-files', 'undo', 'ls-files', '-s', 2],
   ['finish-ls-files', 'finish', 'ls-files', '-s', 2],
   ['finish-update-index', 'finish', 'update-index', '--index-info', 1],
@@ -236,7 +231,7 @@ it.each([
   expect(result.notices.filter(line => line.startsWith('KB_RECOVERY:'))).toEqual([
     `KB_RECOVERY: failed (git proof; site=${site}; git=${command}; timeout=yes; exit=none; signal=SIGKILL)`,
   ]);
-  expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
+  expect(result.line).toContain('KB_MIGRATION: failed (recovery; the next write tries again)');
   expect(f.head()).toBe(head);
   expect(f.layers(KB)).toEqual(site === 'finish-index-proof' ? [OKF, OKF, OKF] : layers);
   expect(f.read(JOURNAL)).toBe(bytes);

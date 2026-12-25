@@ -486,3 +486,22 @@ describe('OKF migration transaction', () => {
     expect(existsSync(f.path(LOCK))).toBe(false);
   });
 });
+
+it.each([
+  ['before the first write', 'diff', 'KB_MIGRATION: skipped (error; the next write tries again)'],
+  ['after a write', 'check-attr', 'KB_MIGRATION: failed (git proof; the next write tries again)'],
+] as const)('says that the next write tries again if Git times out %s, and that write converts', async (_, command, status) => {
+  const f = fixture();
+  let armed = command === 'diff';
+  const cut = (point: string) => { if (point === 'before-commit') armed = true; };
+  const exec: Exec = (file, args, options) => {
+    if (armed && file === 'git' && args[3] === command) {
+      throw Object.assign(new Error('stopped'), { code: 'ETIMEDOUT', status: null, signal: 'SIGKILL' });
+    }
+    return execFileSync(file, args, options);
+  };
+  const stopped = await f.migrate({ cut, exec });
+  expect(stopped.line).toContain(status);
+  expect((await f.migrate()).line).toContain('KB_MIGRATION: done (2 files');
+  expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
+});

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { setImmediate: yieldTurn } = require('node:timers/promises');
 
 const FEATURES = '.devflow/features';
@@ -1075,9 +1075,10 @@ function projection({ format }, name, before, after, descriptions) {
     format.checkKbProjection(before, after)).ok;
 }
 
-function blobId(ctx, info, bytes) {
-  const blob = gitLine(ctx.git(['hash-object', '--no-filters', '--stdin'], bytes));
-  return blob && info.oid.test(blob) ? blob : null;
+// Calculate the ID here. On macOS, `git hash-object --stdin` can stop on an input of more than 64 KB.
+// oidPattern admits only the object formats sha1 and sha256, which are also the Node hash names.
+function blobId({ objectFormat }, bytes) {
+  return createHash(objectFormat).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
 function projectedList({ format }, tracked, read, descriptions) {
@@ -1096,8 +1097,7 @@ async function planTargets(ctx, store, admission, plan) {
     const file = store.files.get(name);
     const bytes = convertTarget(ctx.libs, name, file.bytes, plan.descriptions);
     if (!bytes || bytes.equals(file.bytes)) return fail('conversion check', [name]);
-    const after = blobId(ctx, admission.info, bytes);
-    if (!after) return fail('error', [name]);
+    const after = blobId(admission.info, bytes);
     targets.set(name, { name, ...file, before: admission.tracked.get(name).blob, after, output: bytes });
   }
   const after = (name) => targets.get(name)?.output ?? before(name);
@@ -1169,8 +1169,9 @@ function writtenPaths(ctx, targets, written, descriptions) {
 }
 
 const migrationResult = (status, code, paths, notices, commit) => ({ status, code, paths, notices, commit });
-const skippedMigration = (error, ctx) => migrationResult(`skipped (${error.reason})`, 2, error.paths, ctx.notices);
-const failedMigration = (error, ctx) => migrationResult(`failed (${failureReason(error)})`, 1, error.paths, ctx.notices);
+const retryNote = (ctx) => ctx.gitTimedOut?.() ? '; the next write tries again' : '';
+const skippedMigration = (error, ctx) => migrationResult(`skipped (${error.reason}${retryNote(ctx)})`, 2, error.paths, ctx.notices);
+const failedMigration = (error, ctx) => migrationResult(`failed (${failureReason(error)}${retryNote(ctx)})`, 1, error.paths, ctx.notices);
 
 function migrationLine({ status, code, paths, notices, lockPath }) {
   const suffix = code ? ` — ${code === 1 ? 'kept' : 'paths'}: ${shownPaths(paths, lockPath)}` : '';
@@ -1357,14 +1358,13 @@ async function recoveryActions(ctx, info, journal, tree, index, original, own) {
     // output from its base blob before any undo, index update or temp removal.
     const before = original.blobs.get(record.before);
     const after = convertTarget(ctx.libs, name, before, original.descriptions);
-    if (!after || blobId(ctx, info, after) !== record.after) return proofFailure(ctx, 'hash-after');
+    if (!after || blobId(info, after) !== record.after) return proofFailure(ctx, 'hash-after');
     const target = { ...safeRecoveryFile(ctx, features, name), name };
     const i = index.paths.get(name);
     const h = tree.paths.get(name);
     let action = 'keep';
     if (target.kind === 'file') {
-      const d = target.bytes.equals(after) ? record.after : blobId(ctx, info, target.bytes);
-      if (!d) return proofFailure(ctx, 'hash-disk');
+      const d = blobId(info, target.bytes);
       if (cleanIndexEntry(i, d) && cleanIndexEntry(h, d)) action = 'nothing';
       else if (d === record.after && cleanIndexEntry(i, record.before)) {
         if (cleanIndexEntry(h, record.before)) action = 'undo';
@@ -1530,7 +1530,11 @@ function locateInventoryRoot() {
 function openInvocation(deps, migration = false) {
   const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
   let lastFailure = null;
-  const run = runner(deps, migration, migration ? (failure) => { lastFailure = failure; } : undefined);
+  let timedOut = false;
+  const run = runner(deps, migration, migration ? (failure) => {
+    lastFailure = failure;
+    timedOut ||= failure.timedOut;
+  } : undefined);
   const baseEnv = deps.env ?? process.env;
   const bootstrap = bootstrapGitEnv(baseEnv);
   const location = locate(run, cwd, bootstrap);
@@ -1544,7 +1548,8 @@ function openInvocation(deps, migration = false) {
   const installed = libraries();
   const libs = deps.read ? { ...installed, read: deps.read } : installed;
   const env = gitEnv(libs.scrub(baseEnv));
-  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run, lastGitFailure: () => lastFailure };
+  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run,
+    lastGitFailure: () => lastFailure, gitTimedOut: () => timedOut };
 }
 
 function busyMigration(ctx, lockPaths) {
@@ -1708,4 +1713,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = Object.freeze({ main, inventory, locateInventoryRoot });
+module.exports = Object.freeze({ main, inventory, locateInventoryRoot, blobId });
