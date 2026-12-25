@@ -21,14 +21,15 @@
 //        node plan-files.cjs claim research <topic-slug>
 //        node plan-files.cjs claim design
 //        node plan-files.cjs check <path>
-//        node plan-files.cjs collect <run-dir> <name>=<value> ...
+//        node plan-files.cjs collect <run-dir> [--head <commit>] <name>=<value> ...
+//        node plan-files.cjs locate <commit> <file>:<line> ...
 //        node plan-files.cjs store   (hook JSON on stdin)
 //        node plan-files.cjs forecast <file>
 //        node plan-files.cjs hash <file>
 //        node plan-files.cjs list reviews open|resolved
 //        node plan-files.cjs list reviews open --stamp <stamp>
 //
-// Except for collect and store, stdout on success is exactly one line, ended by "\n":
+// Except for collect, locate and store, stdout on success is exactly one line, ended by "\n":
 //   claim  RUN_DIR=<absolute path>   a new stamp folder (YYYY-MM-DD_HHMM) under
 //                                    <root>/.devflow/docs/plan, or under
 //                                    <root>/.devflow/docs/<family>/<slug>; the root is the git
@@ -88,6 +89,14 @@
 // If other text follows the end line, it either refuses the candidate or prints a short note.
 // Stdout gives one closed answer per pair. Refusal details and notes go to stderr.
 //
+// `locate` tests each location against the files of one commit, never the working tree: the
+// file is there and the line, or each end of a `<line>-<line>` range, is inside it. Stdout has
+// one line per location, in argument order: `<location>: ok` or
+// `<location>: needs a check (<reason>)`. A location that fails does not change the exit code.
+// `collect --head <commit>` makes the same test for the title location of each anchored
+// finding. It keeps a finding that fails and adds one `Needs a check: <reason>` line below its
+// title (D-LOCATION-MARK).
+//
 // Only the plan folder has the tracking rule: a team may commit reviews, bug analyses,
 // research and design files. Its question is asked without regard to letter case: a
 // tracked `.DEVFLOW/docs/plan`, `.devflow/docſ/plan` or `.devﬂow/docs/plan` entry counts, as
@@ -142,7 +151,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | collect <run-dir> <name>=<value> ... | store | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | collect <run-dir> [--head <commit>] <name>=<value> ... | locate <commit> <file>:<line> ... | store | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -257,6 +266,13 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // Match the anchor and line count that /resolve gets from grep.
 const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;
 const REPORT_CONFIDENCE_RE = /Confidence(?:\*\*)?: ?[0-9]{1,3}%/;
+/** The last code span before the confidence of a finding title: its location. */
+const TITLE_LOCATION_RE = /`([^`]+)`[^`]*?Confidence(?:\*\*)?: ?[0-9]/;
+const LOCATION_RE = /^(.+):([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$/;
+const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const LOCATE_ANSWER_RE = /^[^\x00-\x1f\x7f]+: (?:ok|needs a check \([a-z0-9 ,]+\))$/;
+const MAX_LOCATIONS = 1000;
+const LINE_COUNT_MAX_BUFFER = 4 * 1024 * 1024;
 const STAGING_EXT = '.md.part';
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.(?:copy|claim-(-?[0-9]{1,16}))-[0-9a-f]{24}\.tmp)$/;
@@ -313,12 +329,13 @@ const MAX_ZONE_OFFSET_MS = 14 * 60 * 60 * 1000;
 /** @typedef {{ code: number, line: string }} Outcome */
 /** @typedef {'open' | 'resolved'} ReviewMode */
 /** @typedef {{ machineDir?: string | null, sessionId?: string }} CopyContext */
-/** @typedef {{ kind: 'collect', target: string, pairs: string[] }} CollectArgs */
+/** @typedef {{ kind: 'collect', target: string, head: string | null, pairs: string[] }} CollectArgs */
+/** @typedef {(body: Buffer) => { body: Buffer, note?: string }} LocationMarker */
 /** @typedef {'no start line' | 'no end line' | 'check failed' | 'write failed'} CollectReason */
 
 /**
  * @param {unknown} argv  process.argv
- * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | CollectArgs | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'store' | 'usage' }}
+ * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | CollectArgs | { kind: 'locate', head: string, locations: string[] } | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'store' | 'usage' }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
@@ -332,9 +349,17 @@ function parseArgs(argv) {
     return { kind: rest[0], target: rest[1] };
   }
   if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
-  const [verb, target, ...pairs] = rest;
-  if (verb === 'collect' && pairs.length >= 1 && pairs.length <= MAX_COLLECT_PAIRS) {
-    return { kind: 'collect', target, pairs };
+  const [verb, target, ...operands] = rest;
+  if (verb === 'collect') {
+    const headed = operands[0] === '--head';
+    const head = headed ? operands[1] : null;
+    const pairs = headed ? operands.slice(2) : operands;
+    if ((head === null || COMMIT_RE.test(head ?? '')) && pairs.length >= 1 && pairs.length <= MAX_COLLECT_PAIRS) {
+      return { kind: 'collect', target, head: head ?? null, pairs };
+    }
+  }
+  if (verb === 'locate' && COMMIT_RE.test(target ?? '') && operands.length >= 1 && operands.length <= MAX_LOCATIONS) {
+    return { kind: 'locate', head: target, locations: operands };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
     const mode = rest[2];
@@ -381,12 +406,12 @@ function standingAt(p) {
  * @param {string} cwd
  * @param {string[]} argv
  */
-function localGit(exec, cwd, argv) {
+function localGit(exec, cwd, argv, maxBuffer = LISTING_MAX_BUFFER) {
   return exec('git', argv, {
     cwd,
-    env: { ...trackedAreas.gitEnvWithoutRedirects(process.env), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+    env: { ...trackedAreas.gitEnvWithoutRedirects(process.env), GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' },
     stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: LISTING_MAX_BUFFER,
+    maxBuffer,
     windowsHide: true,
     shell: false,
   });
@@ -913,6 +938,8 @@ function collectReports(exec, cwd, args, context) {
     return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
   }
 
+  const { head } = args;
+  const mark = head === null ? null : (/** @type {Buffer} */ body) => markLocations(exec, parsed.root, head, body);
   let folder = null;
   try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
   const uid = process.getuid?.();
@@ -925,7 +952,7 @@ function collectReports(exec, cwd, args, context) {
     const copy = folder !== null && id !== null ? path.join(folder.dir, id + '.md') : null;
     let answer;
     try {
-      answer = collectOne(dir, family, name, value === '@written', copy, uid);
+      answer = collectOne(dir, family, name, value === '@written', copy, uid, mark);
     } catch (_) {
       answer = collectRefusal(name, 'check failed', 'the report could not be checked');
     }
@@ -946,8 +973,9 @@ function collectRefusal(name, reason, detail) {
 /**
  * @param {string} dir @param {ReportFamily} family @param {string} name
  * @param {boolean} written @param {string | null} copy @param {number | undefined} uid
+ * @param {LocationMarker | null} mark
  */
-function collectOne(dir, family, name, written, copy, uid) {
+function collectOne(dir, family, name, written, copy, uid, mark) {
   const stage = path.join(dir, name + STAGING_EXT);
   const final = path.join(dir, name + '.md');
   if (standingAt(final) !== 'absent' || standingAt(stage) !== (written ? 'file' : 'absent')) {
@@ -964,7 +992,7 @@ function collectOne(dir, family, name, written, copy, uid) {
   });
   if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
   if (read.kind !== 'ok') return collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
-  return collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode);
+  return collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode, mark);
 }
 
 /**
@@ -1375,6 +1403,106 @@ function isCompleteReport(bytes, format) {
   return false;
 }
 
+/**
+ * The number of lines of each named file in `head`, by path, or null when git gives no answer.
+ * One `git grep -c` with the empty pattern counts them all, a last line with no line end
+ * included. It lists no empty file and no link. Paths are literal.
+ *
+ * @param {Exec} exec @param {string} root @param {string} head @param {string[]} files
+ * @returns {Map<string, number> | null}
+ */
+function lineCounts(exec, root, head, files) {
+  const counts = new Map();
+  if (files.length === 0) return counts;
+  const res = localGit(exec, root, [
+    '--literal-pathspecs', 'grep', '--no-color', '--no-recurse-submodules', '-a', '-c', '-z', '-e', '', head, '--', ...files,
+  ], LINE_COUNT_MAX_BUFFER);
+  if (!res || res.error || (res.status !== 0 && res.status !== 1)) return null;
+  for (const [, file, count] of String(res.stdout ?? '').matchAll(/([^\0]+)\0([0-9]+)\n/g)) {
+    if (file.startsWith(head + ':')) counts.set(file.slice(head.length + 1), Number(count));
+  }
+  return counts;
+}
+
+/**
+ * Why each location is not a real place in `head`: null for a real one, else a reason.
+ *
+ * @param {Exec} exec @param {string} root @param {string} head @param {(string | null)[]} locations
+ * @returns {(string | null)[]}
+ */
+function locationDefects(exec, root, head, locations) {
+  const parsed = locations.map(location => {
+    const match = location === null ? null : LOCATION_RE.exec(location);
+    if (match === null) return null;
+    const [, file, first, last = first] = match;
+    // A path of this shape can not name a repository file, and git refuses the whole call for some of them.
+    const plain = file.length <= MAX_PATH_CHARS && file.split('/').every(part => part !== '' && part !== '.' && part !== '..');
+    return { file, first: Number(first), last: Number(last), plain };
+  });
+  const files = new Set(parsed.flatMap(entry => (entry?.plain ? [entry.file] : [])));
+  const counts = lineCounts(exec, root, head, [...files]);
+  return parsed.map(entry => {
+    if (entry === null) return 'no file and line given';
+    if (!entry.plain) return 'not a path from the repository root';
+    if (counts === null) return 'git did not answer';
+    const count = counts.get(entry.file);
+    if (count === undefined) return 'the reviewed commit has no such file, or it is empty';
+    if (entry.first > entry.last) return 'the line range is reversed';
+    return entry.last <= count ? null : `the file has ${count} lines`;
+  });
+}
+
+/** @param {Exec} exec @param {string} cwd @param {string} head @param {string[]} locations */
+function locate(exec, cwd, head, locations) {
+  if (locations.some(location => /[\x00-\x1f\x7f]/.test(location))) {
+    return fail(EXIT_CODES.REFUSED, 'a location holds a control character');
+  }
+  const top = settings.gitToplevel((file, argv, opts) => exec(file, argv, {
+    ...opts, env: trackedAreas.gitEnvWithoutRedirects(process.env),
+  }), cwd);
+  if (top.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
+  if (top.kind === 'none') return fail(EXIT_CODES.REFUSED, 'the working directory is not in a checkout');
+  const defects = locationDefects(exec, top.root, head, locations);
+  return {
+    code: EXIT_CODES.OK,
+    line: locations.map((location, i) => `${location}: ${defects[i] === null ? 'ok' : `needs a check (${defects[i]})`}`).join('\n'),
+  };
+}
+
+/**
+ * D-LOCATION-MARK: a finding with a false location stays in the report, with its severity,
+ * because the fault can be real and only the location wrong. The mark tells each later reader
+ * that nobody has seen the code there.
+ *
+ * @param {Exec} exec @param {string} root @param {string} head @param {Buffer} body
+ */
+function markLocations(exec, root, head, body) {
+  /** @type {{ at: number, indent: string, location: string | null }[]} */
+  const findings = [];
+  let fence = '';
+  for (let pos = 0; pos < body.length;) {
+    const { line, next } = reportRow(body, pos);
+    pos = next;
+    if (fence === '' && REPORT_ANCHOR_RE.test(line)) {
+      findings.push({ at: next, indent: line.startsWith('- ') ? '  ' : '- ', location: TITLE_LOCATION_RE.exec(line)?.[1] ?? null });
+    }
+    fence = reportFenceAfter(fence, line);
+  }
+  const defects = locationDefects(exec, root, head, findings.map(finding => finding.location));
+  /** @type {Buffer[]} */
+  const parts = [];
+  let from = 0;
+  let marks = 0;
+  findings.forEach(({ at, indent }, i) => {
+    if (defects[i] === null) return;
+    parts.push(body.subarray(from, at), Buffer.from(`${indent}Needs a check: ${defects[i]}\n`));
+    from = at;
+    marks++;
+  });
+  if (marks === 0) return { body };
+  return { body: Buffer.concat([...parts, body.subarray(from)]), note: `findings with a location that needs a check: ${marks}` };
+}
+
 /** @param {string} text */
 function reportTitleKey(text) {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -1429,8 +1557,9 @@ function reportTrailerState(text, framed) {
  * Judge a source title before its format can hide a swap.
  * @param {Buffer} bytes @param {ReportFamily} family @param {string} name
  * @param {string | null} stage @param {string} final @param {number} mode
+ * @param {LocationMarker | null} mark
  */
-function collectPublish(bytes, family, name, stage, final, mode) {
+function collectPublish(bytes, family, name, stage, final, mode, mark) {
   const format = reportFormatFor(family, name);
   const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
   const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
@@ -1447,12 +1576,13 @@ function collectPublish(bytes, family, name, stage, final, mode) {
   if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
     return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
   }
+  const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
   try {
-    publishCleanReport(stage, final, split.body, mode);
+    publishCleanReport(stage, final, marked.body, mode);
   } catch (_) {
     return collectRefusal(name, 'write failed', 'the report could not get its final name');
   }
-  for (const note of [title.note, trailer.note]) {
+  for (const note of [title.note, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
   }
   return 'saved';
@@ -1501,6 +1631,7 @@ function main(argv, deps) {
     switch (args.kind) {
       case 'claim': return claim(exec, now, cwd, args.family, args.slug, Object.hasOwn(SLUG_FAMILIES, args.family) ? copies() : {});
       case 'collect': return collectReports(exec, cwd, args, copies());
+      case 'locate': return locate(exec, cwd, args.head, args.locations);
       case 'check': return check(exec, args.target);
       case 'forecast': return forecast(args.target);
       case 'hash': return hash(args.target);
@@ -1530,6 +1661,7 @@ function settleOutcome(outcome, operation) {
     let valid;
     if (operation === 'store') valid = line === '';
     else if (operation === 'collect') valid = isCollectAnswer(line);
+    else if (operation === 'locate') valid = line.split('\n').every(answer => LOCATE_ANSWER_RE.test(answer));
     else valid = OUTPUT_RE.test(line);
     return valid ? { code, line } : { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }

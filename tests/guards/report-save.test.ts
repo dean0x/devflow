@@ -89,8 +89,9 @@ const COMMANDS: readonly Command[] = [{
   ],
 }]
 
+/** Only a review has a reviewed commit to check its findings against. */
 const collectCall = (directory: string): string =>
-  `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" collect '{${directory}}' {pairs}); echo "exit=$?"`
+  `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" collect '{${directory}}'${directory === 'REVIEW_DIR' ? ' --head {head_sha}' : ''} {pairs}); echo "exit=$?"`
 
 const setupFailure = (command: Command): string =>
   `If the first call of Save step 2 does not pass, record \`check failed\` for every run name. Do Save step 5 once for all of them. Go to ${command.reportStep.match(/Phase \d+/)?.[0]}.`
@@ -284,6 +285,7 @@ describe('report save protocol', () => {
   it.each([
     [setupFailure(command), 'Save the other reports.', 'skip synthesis on the first collection refusal and use no old save operation'],
     [collectCall(command.directory), collectCall(command.directory).replace('collect ', 'check '), 'collect this group in one call'],
+    [' --head {head_sha} {pairs}', ' {pairs}', 'collect this group in one call'],
     ['Use no other write method.', 'Use no other write method. Use Edit if Write fails.', 'use one Write only for a name with no copy'],
     ['For each name with `no copy`, first check', 'For each name, first check', 'use one Write only for a name with no copy'],
     ['`{rerun}` is `/devflow:code-review`', '`{rerun}` is `/other`', 'use the command-specific rerun with its arguments'],

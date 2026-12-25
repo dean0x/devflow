@@ -9,7 +9,7 @@
 
 **Process:**
 1. Read `${REVIEW_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:`. Do not list the folder.
-2. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Read reports without anchors whole and use their existing fields. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
+2. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Copy a `Needs a check:` line with its finding, and count that finding as usual. Read reports without anchors whole and use their existing fields. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
 3. Use findings with confidence ≥80% in the categories, 60-79% only in Suggestions. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
 4. Classify by position in the branch diff. Count by severity. Run
    `node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R`
@@ -73,7 +73,6 @@ Not listed in the reports: {sum of their `Not listed` counts; a report without t
 **Cycle**: {cycle_number}
 **Prior Resolution**: {available/none}
 **Prior FP Ratio**: {n}% ({fp_count} of {total}) — render as `N/A` when CYCLE_NUMBER=1 (no prior resolution)
-**Assessment**: {First cycle | Converging — most issues resolved | High FP ratio — possible hallucination loop}
-{If CYCLE_NUMBER >= 3 and prior FP ratio > 70%: "Note: High false-positive ratio detected. Consider manual verification of remaining findings."}
+**Assessment**: {First cycle | Converging — most issues resolved | High FP ratio (over 70%) — possible hallucination loop}
 <!-- end of review summary -->
 ```

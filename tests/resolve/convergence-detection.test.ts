@@ -4,10 +4,10 @@ import { loadFile, extractSection } from '../helpers'
 // -------------------------------------------------------------------------
 // resolve.md — byte-stable parser contract literals
 //
-// /code-review's convergence parser reads the Statistics table rows and
-// section headings written by /resolve into resolution-summary.md. These
-// byte-stable elements drive fp_ratio computation; a silent rename degrades
-// fp_ratio to 0 while CI stays green (parser reads 0 for every count).
+// The round limit of /code-review and the review summary read the Statistics
+// table rows and section headings that /resolve writes into
+// resolution-summary.md, for the false-positive share. A silent rename hides
+// that share while CI stays green.
 //
 // Additive-safe sections (## Verification, ## By Design, ## Fix Separately,
 // ## Escalations) are already pinned in decisions-citation.test.ts. This

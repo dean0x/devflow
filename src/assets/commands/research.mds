@@ -120,7 +120,7 @@ Use these steps for the Research spawns:
 The run names are the distinct types in `RESEARCH_PLAN` plus `research-summary`.
 If the first call of Save step 2 does not pass, record `check failed` for every run name. Do Save step 5 once for all of them. Go to Phase 6.
 
-{{save.report_save("research", "{RESEARCH_DIR}")}}
+{{save.report_save("research", "{RESEARCH_DIR}", "")}}
 
 Set `REPORTS` to the status lines from Save step 5, one per type.
 

@@ -660,7 +660,7 @@ describe('/code-review passes the PR body and the cut prior resolutions as files
       'grep -v Private "{PRIOR_DIR}/resolution-summary.md" > "{REVIEW_DIR}/prior-resolutions.txt"',
       'jq -r . "{PRIOR_DIR}/resolution-summary.md" | tee "{REVIEW_DIR}/prior-resolutions.txt"',
     ]
-    const step = '#### Step 0e-ii: Convergence Assessment'
+    const step = '### Phase 1: Analyze Changed Files'
     const NAMED_TWICE = 'c: prior-resolutions is named 2 times outside the Write step, expected 1 (Principle 1)'
     for (const { text } of builds) {
       for (const form of forms) {

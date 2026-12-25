@@ -17,7 +17,8 @@
  *      the hand-written oracle below, so a wrong reference fails the assertions instead of agreeing with them.
  *   3. The gate-level block of the command: read paragraph, invariants, fallback, curation-arm position.
  *   4. Full is today: the Step 1.1 reduced sets, the rule-1 manifests and the Step 1.2 trigger rows.
- *   5. No second cycle: Step 0e-ii only warns, and nothing restarts a phase or starts /resolve.
+ *   5. The round limit: Step 0b-iii stops a fourth round before any spawn unless the user asks for it, and
+ *      nothing restarts a phase or starts /resolve.
  *   6. The summary: the Synthesize spawn passes the level and the planned focuses, and the summary template
  *      names them, marks a focus with no report, spells its outcomes as the Merge Rules do and cannot give
  *      APPROVED without a security report, whatever FOCUSES lists.
@@ -530,7 +531,7 @@ export function collectFullIsTodayDefects(body: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// 5. No second cycle
+// 5. The round limit, and no second cycle
 // ---------------------------------------------------------------------------
 
 const RESTART_PHASE = /\b(return|go back|loop back|re-?enter|restart)\b[^.\n]{0,40}\bPhase [12]\b/i
@@ -538,24 +539,26 @@ const SECOND_CYCLE = /\b(start|begin|launch|trigger|run)s?\b[^.\n]{0,20}\b(secon
 /** A /resolve command start; a script path such as `scripts/resolve-settings.cjs` is not one. */
 const RESOLVE_START = /(^|[\s(`])\/(devflow:)?resolve\b(?![-.])/m
 
-/** AC-10: Step 0e-ii only warns and continues, and nothing in the command or the reference starts another cycle. */
+/** What Step 0b-iii must state, each with the defect that its absence gives. */
+const ROUND_LIMIT_RULES: ReadonlyArray<readonly [string, string]> = [
+  ['A finished round is a saved review summary of the current branch.', 'a finished round is not defined'],
+  ['The limit is 3, also with `--full`.', 'the limit is not 3 in every mode'],
+  [`node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`, 'the rounds are not counted by the script'],
+  ["Go on if COUNT < 3, or if the user's command has `--another-round` or asks for one more round.", 'only the user can start one more round'],
+  ['3. Else skip this worktree.', 'the limit does not stop the worktree'],
+  ['Ask no question.', 'a run with no person can wait for an answer'],
+  ['`REVIEW STOPPED: {COUNT} finished rounds (limit 3).`', 'the stop has no clear result line'],
+  ['Still open, at most 10 with file:line, then how many more:', 'the stop does not say what is open'],
+  ['`Rethink the approach, or ask a person to look. For one more round, add --another-round.`', 'the stop names no next step'],
+]
+
+/** AC-10: Step 0b-iii holds the one round rule, before any spawn, and nothing in the command or the reference starts another cycle. */
 export function collectSecondCycleDefects(body: string, ref: string): string[] {
-  const out: string[] = []
-  const step = sectionBetween(body, '#### Step 0e-ii: Convergence Assessment', '### Phase 1:') ?? ''
-  if (!/^MAX_REVIEW_CYCLES = 10$/m.test(step)) out.push('MAX_REVIEW_CYCLES = 10 is missing')
-  const lines = step.split('\n')
-  for (const [number, condition] of [[1, 'CYCLE_NUMBER > MAX_REVIEW_CYCLES'], [3, 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 3']] as const) {
-    const at = lines.indexOf(`${number}. If ${condition}:`)
-    if (at < 0 || !/^   Warn in output: .+/.test(lines[at + 1] ?? '') || lines[at + 2] !== '   Continue with review.') {
-      out.push(`the outcome of "${condition}" is not warn and continue`)
-    }
-  }
-  if (!step.includes('If denominator = 0: fp_ratio = 0, skip warning')) out.push('a zero denominator does not skip the warning')
-  if (!step.includes('If parsing fails: fp_ratio = 0, skip warning; note in output: "Warning: Could not parse Statistics table. Convergence tracking degraded."')) {
-    out.push('a parse failure does not skip the warning and report degraded tracking')
-  }
-  const continues = body.match(/^\s*Continue with review\.$/gm) ?? []
-  if (continues.length !== 2) out.push(`${continues.length} "Continue with review." lines, expected 2`)
+  const step = sectionBetween(body, '#### Step 0b-iii: Round Limit', '#### Step 0c:') ?? ''
+  const out = ROUND_LIMIT_RULES.filter(([rule]) => !step.includes(rule)).map(([, defect]) => defect)
+  const spawn = body.indexOf('Agent(subagent_type=')
+  if (spawn < 0 || body.indexOf('#### Step 0b-iii:') > spawn) out.push('the limit comes after a spawn')
+  if (/MAX_REVIEW_CYCLES|Convergence Assessment/.test(body)) out.push('the command holds a second round rule')
   for (const [name, text] of [['the command', body], ['the reference', ref]] as const) {
     if (RESTART_PHASE.test(text)) out.push(`${name} restarts or re-enters Phase 1 or 2`)
     if (SECOND_CYCLE.test(text)) out.push(`${name} starts a second cycle`)
@@ -968,20 +971,17 @@ describe('full is today (AC-1)', () => {
 })
 
 describe('no second cycle (AC-10)', () => {
-  it.each(VARIANTS)('$label: Step 0e-ii only warns and nothing restarts a phase, a cycle or /resolve', ({ body }) => {
+  it.each(VARIANTS)('$label: Step 0b-iii holds the one round limit and nothing restarts a phase, a cycle or /resolve', ({ body }) => {
     expect(collectSecondCycleDefects(body, REF)).toEqual([])
   })
 
-  it('known-bad probes: a stop, a second-cycle sentence, a resolve start, a restart and a late Review spawn are each reported', () => {
-    const stopped = collectSecondCycleDefects(seed(ON, /^ {3}Continue with review\.$/m, '   Stop the review.'), REF)
-    expect(stopped).toContain('the outcome of "CYCLE_NUMBER > MAX_REVIEW_CYCLES" is not warn and continue')
-    expect(stopped).toContain('1 "Continue with review." lines, expected 2')
-    expect(collectSecondCycleDefects(seed(ON, 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 3', 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 4'), REF))
-      .toContain('the outcome of "fp_ratio > 0.7 AND CYCLE_NUMBER >= 3" is not warn and continue')
-    expect(collectSecondCycleDefects(seed(ON, 'If denominator = 0: fp_ratio = 0, skip warning', 'If denominator = 0: warn'), REF))
-      .toContain('a zero denominator does not skip the warning')
-    expect(collectSecondCycleDefects(seed(ON, 'note in output: "Warning: Could not parse Statistics table. Convergence tracking degraded."', 'continue in silence'), REF))
-      .toContain('a parse failure does not skip the warning and report degraded tracking')
+  it.each(ROUND_LIMIT_RULES)('known-bad probe: Step 0b-iii without "%s" is reported', (rule, defect) => {
+    expect(collectSecondCycleDefects(seed(ON, rule, ''), REF)).toEqual([defect])
+  })
+
+  it('known-bad probes: a second rule, a second-cycle sentence, a resolve start, a restart and a late Review spawn are each reported', () => {
+    expect(collectSecondCycleDefects(`${ON}\nMAX_REVIEW_CYCLES = 10\n`, REF)).toEqual(['the command holds a second round rule'])
+    expect(collectSecondCycleDefects(`Agent(subagent_type="Git")\n${ON}`, REF)).toEqual(['the limit comes after a spawn'])
     expect(collectSecondCycleDefects(ON, `${REF}\nStart a second review cycle.\n`)).toContain('the reference starts a second cycle')
     expect(collectSecondCycleDefects(`${ON}\nThen run \`/resolve\`.\n`, REF)).toContain('the command starts /resolve')
     expect(collectSecondCycleDefects(`${ON}\nThen run \`/devflow:resolve\`.\n`, REF)).toContain('the command starts /resolve')

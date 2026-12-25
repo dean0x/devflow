@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A review finding points to a real line.** A script checks that the file is in the reviewed commit and that the line is inside it. A finding that fails goes back to its Review agent one time. If the location is still wrong, the finding stays in the report with a `Needs a check:` line and the reason.
+
 ### Changed
 
+- **`/devflow:code-review` stops after three finished rounds.** It shows what is still open and starts no agent. Before, it only gave a warning after ten rounds. Add `--another-round` to start one more round. The separate warning about many false positives is gone; the stop message shows that share.
 - **A command stops when it gets a word that it does not take.** For example, `devflow uninstall hud` now prints an error and changes nothing. Before, devflow ignored the word `hud` and started the full uninstall.
 
 ---
