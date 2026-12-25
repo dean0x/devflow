@@ -86,9 +86,14 @@ interface RetiredEntry {
    * rules, and the weaker one is the one that forbids nothing where it matters.
    */
   scope?: readonly string[];
-  /** Exact compatibility lines that may name the retired part, by file. */
-  allowLine?: Readonly<Record<string, RegExp>>;
+  /** Compatibility lines that may name the retired part, one pattern per alternative. */
+  allowLine?: Readonly<Record<string, readonly RegExp[]>>;
 }
+
+const V3_INSTALL_LINES = [
+  /^  runCliOk\(sb, \['init', '--recommended', '--ambient', '--memory', '--curation', '--security', 'user'\]\);$/,
+  /^      data\.features\.memory !== true \|\| data\.features\.ambient !== true \|\| data\.features\.curation !== true\) \{$/,
+];
 
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
@@ -602,15 +607,49 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     literal: 'working memory',
     removedFrom: 'the working-memory hooks, setup and commands',
     justification: 'Only curation captures turns. Legacy install cleanup and the command stub retain their names.',
-    pattern: /\b(?:working[ -]memory|background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha|devflow[ :]+memory|agents\.memory|WORKER_AGENTS|MEMORY=(?:on|off))\b|\bfeatures\.memory\b|(?<!\w)--(?:no-)?memory\b/i,
+    pattern: /\b(?:(?:working|persistent)[ -]memory|background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha|devflow[ :]+memory|agents\.memory|WORKER_AGENTS|MEMORY=(?:on|off))\b|\bfeatures\.memory\b|(?<!\w)--(?:no-)?memory\b/i,
     allowLine: {
-      'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
-      'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|Stop|SessionStart|PreCompact): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}(?:prompt-capture|stop-update)-memory\.sh`,$/,
-      'src/cli/commands/init.ts': /^\s*'(?:background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha)',$|^\s*\.addOption\(new Option\('--(?:no-)?memory'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory[^\n]+$|^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)/,
-      'src/cli/commands/retired-commands.ts': /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
-      'src/core/manifest.ts': /^ \* - features\.memory passes through as stored for downgrade compatibility$|^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
-      'src/targets/claude-code/hooks.ts': /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)|^ \* devflow's because it merely CONTAINS a marker word:/,
+      'scripts/capture-v3-install.ts': V3_INSTALL_LINES,
+      'src/assets/scripts/hooks/session-start-context': [/^\s*_SC_LEGACY_MARKERS=/, /^\s*_SC_LEGACY_RE=/],
+      'src/cli/commands/legacy-hooks.ts': [
+        /^  UserPromptSubmit: devflowHookOwner\(/,
+        /^  Stop: devflowHookOwner\(/,
+        /^  SessionStart: devflowHookOwner\(/,
+        /^  PreCompact: devflowHookOwner\(/,
+        /^    `\$\{HOOKS_DIR_SUFFIX\}prompt-capture-memory\.sh`,$/,
+        /^    `\$\{HOOKS_DIR_SUFFIX\}stop-update-memory\.sh`,$/,
+        /^  'background-memory-update',$/,
+        /^  'memory-worker',$/,
+        /^  'memory-permission',$/,
+        /^  'session-start-memory',$/,
+        /^  'pre-compact-memory',$/,
+        /^  'prompt-capture-memory',$/,
+        /^  'stop-update-memory',$/,
+        /^  'is-hex-sha',$/,
+      ],
+      'src/cli/commands/init.ts': [
+        /^  \.addOption\(new Option\('--memory'\)\.hideHelp\(\)\)$/,
+        /^  \.addOption\(new Option\('--no-memory'\)\.hideHelp\(\)\)$/,
+        /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory\b/,
+        /^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)/,
+      ],
+      'src/cli/commands/retired-commands.ts': [/^\s*memory: 'devflow memory was removed in 4\.0\.0\./],
+      'src/core/manifest.ts': [
+        /^ \* - features\.memory passes through as stored for downgrade compatibility$/,
+        /^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
+      ],
+      'src/targets/claude-code/hooks.ts': [
+        /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)/,
+        /^ \* devflow's because it merely CONTAINS a marker word:/,
+      ],
     },
+  },
+  {
+    literal: 'memory keyword',
+    removedFrom: 'package.json',
+    scope: ['package.json'],
+    justification: 'The npm keywords describe the current release.',
+    pattern: /"keywords"\s*:\s*\[[^\]]*"memory"(?=\s*[,\]])/,
   },
   {
     literal: 'retired memory switch or output',
@@ -630,7 +669,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     justification: 'Devflow registers compaction context under SessionStart. The cleanup still names the old event.',
     pattern: /\bPreCompact\b/,
     allowLine: {
-      'src/cli/commands/legacy-hooks.ts': /^  PreCompact: devflowHookOwner\(\['pre-compact-memory'\], \[`\$\{HOOKS_DIR_SUFFIX\}pre-compact-memory\.sh`\]\),$/,
+      'src/cli/commands/legacy-hooks.ts': [/^  PreCompact: devflowHookOwner\(\['pre-compact-memory'\], \[`\$\{HOOKS_DIR_SUFFIX\}pre-compact-memory\.sh`\]\),$/],
     },
   },
   {
@@ -645,15 +684,35 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     justification: 'Start workflows with their commands. Legacy install cleanup and stubs retain the old names.',
     pattern: /\b(?:ambient[ -](?:mode|orchestration|plugin)|devflow[- :]+ambient|orchestrator[ -]charter|session-start-(?:orchestrator|classification)|ambient-prompt|assets\/implement-installed|run-hook preamble|hooks\/preamble)\b|\bfeatures\.ambient\b|(?<!\w)--(?:no-)?ambient\b/i,
     allowLine: {
-      'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
-      'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|SessionStart): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}ambient-prompt\.sh`,$|^\s*'(?:preamble|session-start-classification)', /,
-      'src/cli/commands/init.ts': /^\s*\.addOption\(new Option\('--(?:no-)?ambient'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient[^\n]+$|^\s*ambient: seedManifest\?\.features\.ambient \?\? false,$/,
-      'src/cli/commands/retired-commands.ts': /^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./,
-      'src/core/manifest.ts': /^\s*ambient: features\.ambient === true,$/,
-      'src/core/plugins.ts': /^\s*'devflow-ambient',$|^\s*\['devflow-ambient', 'ambient'\],$|^\s*[?:] 'The ambient plugin was removed in 4\.0\.0\./,
-      'src/core/retired-shipped-names.ts': /^\s*'devflow\x3aambient-router',$/,
-      'src/targets/claude-code/legacy.ts': /^\s*'devflow\x3aambient-router',$/,
-      'src/targets/claude-code/hooks.ts': /^ \* `echo capture-turn` or `\/opt\/tools\/run-hook preamble`/,
+      'scripts/capture-v3-install.ts': [
+        ...V3_INSTALL_LINES,
+        /^    throw new Error\('Capture requires the original 3\.32\.0 install with memory, ambient mode and curation on\.'\);$/,
+      ],
+      'src/assets/scripts/hooks/session-start-context': [/^\s*_SC_LEGACY_MARKERS=/, /^\s*_SC_LEGACY_RE=/],
+      'src/cli/commands/legacy-hooks.ts': [
+        /^  UserPromptSubmit: devflowHookOwner\(/,
+        /^  SessionStart: devflowHookOwner\(/,
+        /^    `\$\{HOOKS_DIR_SUFFIX\}ambient-prompt\.sh`,$/,
+        /^    'preamble', /,
+        /^    'session-start-classification', /,
+      ],
+      'src/cli/commands/init.ts': [
+        /^  \.addOption\(new Option\('--ambient'\)\.hideHelp\(\)\)$/,
+        /^  \.addOption\(new Option\('--no-ambient'\)\.hideHelp\(\)\)$/,
+        /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient\b/,
+        /^\s*ambient: seedManifest\?\.features\.ambient \?\? false,$/,
+      ],
+      'src/cli/commands/retired-commands.ts': [/^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./],
+      'src/core/manifest.ts': [/^\s*ambient: features\.ambient === true,$/],
+      'src/core/plugins.ts': [
+        /^\s*'devflow-ambient',$/,
+        /^\s*\['devflow-ambient', 'ambient'\],$/,
+        /^\s*\? 'The ambient plugin was removed in 4\.0\.0\./,
+        /^\s*: 'The ambient plugin was removed in 4\.0\.0\./,
+      ],
+      'src/core/retired-shipped-names.ts': [/^\s*'devflow\x3aambient-router',$/],
+      'src/targets/claude-code/legacy.ts': [/^\s*'devflow\x3aambient-router',$/],
+      'src/targets/claude-code/hooks.ts': [/^ \* `echo capture-turn` or `\/opt\/tools\/run-hook preamble`/],
     },
   },
   {
@@ -662,79 +721,46 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     justification: 'Code and Fix are the two Code variants. The retire notice and cleanup retain the old agent names.',
     pattern: /\b(?:Refactor agent|refactor\.(?:md|mds)|devflow\x3arefactor|code-edit|agents\.refactor|Code, Fix, Refactor|EDIT_MODE)\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Refactor["']/i,
     allowLine: {
-      'src/core/agent-models.ts': /^const RETIRED_AGENTS: ReadonlySet<string>|^ \*   - The rename of six agents to the names that state their job /,
-      'src/core/retired-shipped-names.ts': /^\s*'code-edit',$/,
+      'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor' \};$/],
+      'src/core/agent-models.ts': [
+        /^const RETIRED_AGENTS: ReadonlySet<string>/,
+        /^ \*   - The rename of six agents to the names that state their job /,
+      ],
+      'src/core/retired-shipped-names.ts': [/^\s*'code-edit',$/],
     },
   },
 ];
 
 // ---------------------------------------------------------------------------
-// Corpus: shipping sources, compiled prompts, and repo prose
+// Corpus: tracked project text and compiled prompts
 //
-// The corpus widens when a retired literal lives outside the shipping assets —
-// a Phase-1 entry was retired from CLAUDE.md, which nothing scanned. Widening is
-// the correct response; loosening the denylist is not (R2).
-//
-// .devflow/features/*/KNOWLEDGE.md is deliberately NOT in the corpus. Those files
-// record what each literal WAS and why it was retired; a residue grep must not
-// demand that provenance be deleted.
+// The denylist does not scan test fixtures or the history in .devflow/features/.
+// CHANGELOG.md enters separately through the filter for current claims.
 // ---------------------------------------------------------------------------
 
-function buildCorpus(): Array<{ relPath: string; content: string }> {
-  const corpus: Array<{ relPath: string; content: string }> = [];
+function buildCorpus(): ScannedFile[] {
+  const corpus = trackedFiles(relPath =>
+    relPath !== 'CHANGELOG.md' && !relPath.startsWith('tests/') && !relPath.startsWith('.devflow/features/'),
+  );
 
-  function addDir(dir: string, relPrefix: string, exts: string[]): void {
-    if (!existsSync(dir)) return;
-    const entries = readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
+  function addBuiltPrompts(dir: string, depth = 0): void {
+    const absPath = path.join(ROOT, dir);
+    if (!existsSync(absPath)) return;
+    if (depth > MAX_DIST_DEPTH) throw new Error(`Compiled prompt tree is too deep: ${dir}`);
+    for (const entry of readdirSync(absPath, { withFileTypes: true })) {
+      const relPath = `${dir}/${entry.name}`;
       if (entry.isDirectory()) {
         if (entry.name === 'node_modules' || entry.name === '.git') continue;
-        addDir(path.join(dir, entry.name), `${relPrefix}/${entry.name}`, exts);
-      } else if (exts.some(ext => ext === '' ? !entry.name.includes('.') : entry.name.endsWith(ext))) {
-        // ext === '' matches extensionless files (hook scripts in src/assets/scripts/hooks/)
-        const absPath = path.join(dir, entry.name);
-        try {
-          corpus.push({ relPath: `${relPrefix}/${entry.name}`, content: readFileSync(absPath, 'utf-8') });
-        } catch {
-          // Ignore read errors
-        }
+        addBuiltPrompts(relPath, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        corpus.push({ relPath, content: readFileSync(path.join(ROOT, relPath), 'utf-8') });
       }
     }
   }
 
-  // '' in exts picks up extensionless hook scripts in src/assets/scripts/hooks/ so
-  // retired-wording checks are not silently skipped for that corpus (e.g. capture-prompt, ensure-proxy).
-  addDir(path.join(ROOT, 'src', 'assets'), 'src/assets', ['.md', '.mds', '.sh', '']);
-  // The TypeScript sources and the shipped CJS scripts. Without them the phase-label
-  // entry would be retired from a tree nothing scanned — every site it names lives
-  // in a .ts or .cjs file, and the four extensions above reach none of them.
-  for (const sub of ['core', 'cli', 'targets', 'hud']) {
-    addDir(path.join(ROOT, 'src', sub), `src/${sub}`, ['.ts', '.cjs']);
-  }
-  corpus.push({ relPath: 'src/cli.ts', content: readFileSync(path.join(ROOT, 'src', 'cli.ts'), 'utf-8') });
-  addDir(path.join(ROOT, 'src', 'assets', 'scripts'), 'src/assets/scripts', ['.cjs']);
-  addDir(path.join(ROOT, 'dist', 'commands'), 'dist/commands', ['.md']);
-  addDir(path.join(ROOT, 'dist', 'agents'), 'dist/agents', ['.md']);
-  // Phase 2 generates a third build output. Without it the scoped `sleep 60` entry
-  // would be retired from a tree nothing scanned — the GAP-25 contradiction could
-  // move into a generated reference and stay green.
-  addDir(path.join(ROOT, 'dist', 'skills'), 'dist/skills', ['.md']);
-  for (const dir of Object.values(OFF_OUTPUT_DIRS)) {
+  for (const dir of ['dist', ...Object.values(OFF_OUTPUT_DIRS)]) {
     for (const sub of ['commands', 'agents', 'skills']) {
-      addDir(path.join(ROOT, dir, sub), `${dir}/${sub}`, ['.md']);
-    }
-  }
-  addDir(path.join(ROOT, '.release'), '.release', ['.md']);
-  addDir(path.join(ROOT, 'docs'), 'docs', ['.md']);
-
-  // Root-level prose. Read individually rather than by walking ROOT, which would
-  // pull in node_modules/ and every dot-directory.
-  for (const name of ['CLAUDE.md', 'README.md', 'CONTRIBUTING.md']) {
-    try {
-      corpus.push({ relPath: name, content: readFileSync(path.join(ROOT, name), 'utf-8') });
-    } catch {
-      // Absent root doc — the corpus-size assertion below is what catches a corpus
-      // that has collapsed; a single missing file is not a guard failure.
+      addBuiltPrompts(`${dir}/${sub}`);
     }
   }
 
@@ -813,17 +839,15 @@ function unreleasedClaims(raw: string): string {
 // collectGhIssueProseViolations in tests/build-mds.test.ts ~:1549 / ~:1571 / ~:1602).
 // ---------------------------------------------------------------------------
 
-function collectRetiredLiteralViolations(
-  corpus: Array<{ relPath: string; content: string }>,
-): string[] {
+function collectRetiredLiteralViolations(corpus: readonly ScannedFile[]): string[] {
   const violations: string[] = [];
   for (const { relPath, content } of corpus) {
     for (const entry of RETIRED_LITERALS) {
       if (entry.scope && !entry.scope.some(prefix => relPath.startsWith(prefix))) continue;
-      const exception = entry.allowLine?.[relPath];
-      const text = exception === undefined
+      const exceptions = entry.allowLine?.[relPath];
+      const text = exceptions === undefined
         ? content
-        : content.split('\n').filter(line => !exception.test(line)).join('\n');
+        : content.split('\n').filter(line => !exceptions.some(pattern => pattern.test(line))).join('\n');
       const hit = entry.pattern !== undefined
         ? entry.pattern.test(text)
         : text.includes(entry.literal);
@@ -835,6 +859,22 @@ function collectRetiredLiteralViolations(
     }
   }
   return violations;
+}
+
+function staleAllowLines(corpus: readonly ScannedFile[]): string[] {
+  const contentByPath = new Map(corpus.map(file => [file.relPath, file.content]));
+  const stale: string[] = [];
+  for (const entry of RETIRED_LITERALS) {
+    for (const [relPath, patterns] of Object.entries(entry.allowLine ?? {})) {
+      const lines = contentByPath.get(relPath)?.split('\n') ?? [];
+      for (const pattern of patterns) {
+        if (!lines.some(line => pattern.test(line))) {
+          stale.push(`${relPath}: "${entry.literal}" exception matches no line: ${pattern}`);
+        }
+      }
+    }
+  }
+  return stale;
 }
 
 /** Every scope prefix that matches no corpus path, as `"{literal}" → {prefix}`. */
@@ -882,6 +922,11 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
       `scope prefix(es) matching no corpus file — the entry is retired from a tree nothing scans:\n  ` +
       dead.join('\n  '),
     ).toEqual([]);
+  });
+
+  it('every compatibility line pattern matches a line in its file', () => {
+    const stale = staleAllowLines(buildCorpus());
+    expect(stale, `Stale compatibility exceptions:\n${stale.join('\n')}`).toEqual([]);
   });
 
   it('known-bad probe: a seeded phase label in a src/ source is caught (mechanic 2)', () => {
@@ -955,6 +1000,11 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
 
   it.each([
     ['working memory', 'src/assets/scripts/hooks/probe', 'node "$SCRIPT_DIR/background-memory-update"'],
+    ['working memory', 'package.json', '"description": "parallel review, persistent memory and curated decisions"'],
+    ['memory keyword', 'package.json', '"keywords": ["code-review", "memory"]'],
+    ['retired memory switch or output', 'src/core/probe.ts', 'const enabled = switches.memory;'],
+    ['PreCompact hook', 'src/targets/claude-code/templates/settings.json', '"PreCompact": []'],
+    ['23 agents', 'README.md', '23 agents plan, code and test.'],
     ['ambient mode', 'docs/probe.md', 'Use ambient mode to start a workflow.'],
     ['Refactor agent', 'dist/commands/probe.md', 'Spawn the Refactor agent.'],
   ])('detects a live reference to %s', (label, relPath, content) => {
@@ -971,8 +1021,8 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
   });
 
   it('allows a retired name on the cleanup line, but catches it on a live line in the same file', () => {
-    const relPath = 'src/cli/commands/init.ts';
-    const cleanup = "      'background-memory-update',";
+    const relPath = 'src/cli/commands/legacy-hooks.ts';
+    const cleanup = "  'background-memory-update',";
     const live = "await start('background-memory-update');";
     expect(collectRetiredLiteralViolations([{ relPath, content: cleanup }])).toEqual([]);
     expect(collectRetiredLiteralViolations([{ relPath, content: `${cleanup}\n${live}` }])).toEqual([
@@ -988,12 +1038,17 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
       corpus.length,
       `corpus is empty — check src/assets/, dist/, and docs/; guard is vacuous`,
     ).toBeGreaterThan(0);
-    // …and the doc half specifically, since a Phase-1 entry was retired from CLAUDE.md
-    // and would have gone unchecked while the src/assets half kept the corpus non-empty.
-    expect(
-      corpus.map(e => e.relPath),
-      'root prose must be in the corpus — a retired literal lives there',
-    ).toContain('CLAUDE.md');
+    const paths = new Set(corpus.map(file => file.relPath));
+    for (const relPath of [
+      'CLAUDE.md',
+      'package.json',
+      'src/targets/claude-code/templates/settings.json',
+      'src/assets/scripts/archive.mjs',
+      'scripts/bump-version.ts',
+      '.github/workflows/release.yml',
+    ]) {
+      expect(paths.has(relPath), `${relPath} must be in the corpus`).toBe(true);
+    }
 
     // Use the named collector so the probe exercises the same logic (M12a).
     const violations = collectRetiredLiteralViolations(corpus);
@@ -1233,6 +1288,8 @@ function trackedFiles(keep: (relPath: string) => boolean): ScannedFile[] {
     cwd: ROOT,
     encoding: 'utf-8',
     maxBuffer: 64 * 1024 * 1024,
+    timeout: 10_000,
+    killSignal: 'SIGKILL',
   });
   const files: ScannedFile[] = [];
   for (const relPath of listed.split('\0')) {
