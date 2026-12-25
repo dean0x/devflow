@@ -586,16 +586,16 @@ describe('getExternalModelsCached', () => {
   });
 
   it('proves bare ownership only for the current relay, even if another fresh cache entry is newer', async () => {
-    const pair = { model: 'carbon', provider: 'gemini' };
-    const current = modelPayload([modelRow('gemini', 'carbon')]);
-    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.16.0' };
+    const pair = { model: 'carbon', provider: 'kimi' };
+    const current = modelPayload([modelRow('kimi', 'carbon')]);
+    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.18.0' };
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
-    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.16.0`, JSON.stringify(newer), CACHE_TTL_MS);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.18.0`, JSON.stringify(newer), CACHE_TTL_MS);
     const exact = getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION, { displayFallback: true });
-    const display = getExternalModelsCached(cacheDir, '0.17.0', { displayFallback: true });
-    expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'gemini' });
-    expect(providerOfEntry(display, pair, '0.16.0')).toEqual({ kind: 'mismatch' });
-    expect(providerOfEntry(display, pair, '0.17.0')).toEqual({ kind: 'unproven' });
+    const display = getExternalModelsCached(cacheDir, '0.19.0', { displayFallback: true });
+    expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'kimi' });
+    expect(providerOfEntry(display, pair, '0.18.0')).toEqual({ kind: 'mismatch' });
+    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'unproven' });
   });
 
   it('returns known:false when the only entry has a corrupt payload', async () => {

@@ -479,10 +479,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectManifestAndAgentsOff(result, expectedMapping);
   }
 
-  it('provisions signed-in providers with an empty Cursor block on enable (TP-51)', async () => {
+  it('provisions signed-in Kimi and Cursor but not Gemini on enable (TP-51)', async () => {
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'gemini', 'cursor'] });
     expect(process.exitCode).not.toBe(1);
-    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, gemini: {}, cursor: {} });
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, cursor: {} });
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
   });
 
@@ -493,9 +493,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('keeps the Cursor paid opt-in on enable', async () => {
-    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'gemini', 'cursor'], cursorPaid: true });
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'cursor'], cursorPaid: true });
     expect(process.exitCode).not.toBe(1);
-    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, gemini: {}, cursor: { allowPaidModels: true } });
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, cursor: { allowPaidModels: true } });
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
   });
 

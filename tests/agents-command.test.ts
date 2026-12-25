@@ -154,7 +154,7 @@ describe('validateSetArgs', () => {
       [{ provider: 'cursor', model: 'default' }, 'default'],
       [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
       [{ provider: 'together', model: 'anything' }, 'together'],
-      [{ model: 'cursor-free' }, 'claude, codex, kimi, gemini, cursor'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor'],
     ] as const)('refuses %j with a useful reason', (args, hint) => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });
@@ -341,19 +341,25 @@ describe('buildListRows', () => {
 
   it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {
     const catalog = modelCatalog([
-      modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }),
-      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
+      modelRow('kimi', 'carbon', { resolvedId: 'kimi-carbon' }),
+      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'kimi-carbon' }),
     ]);
     const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
       catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
       mapping: { version: 1, agents: {
-        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'gemini' }, git: { model: 'opus' },
+        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'kimi' }, git: { model: 'opus' },
       } } });
     const output = stripAnsi(formatListOutput(rows, true));
     expect(output).toMatch(/^AGENT\s+DEFAULT\s+PROVIDER\s+MODEL\s+EFFORT\s+STATE$/m);
     expect(output).toMatch(/^code\s+unknown\s+Cursor\s+carbon \(signed out\)/m);
-    expect(output).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(signed in\)/m);
+    expect(output).toMatch(/^review\s+unknown\s+Kimi\s+carbon \(signed in\)/m);
     expect(output).toMatch(/^git\s+unknown\s+Claude\s+opus\s+default/m);
+  });
+
+  it('still lists a saved Gemini pair', async () => {
+    const rows = await buildListRows({ agentNames: ['review'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      mapping: { version: 1, agents: { review: { model: 'carbon', provider: 'gemini' } } } });
+    expect(stripAnsi(formatListOutput(rows, true))).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(mismatch\)/m);
   });
 
   it('returns a row for each agent name', async () => {

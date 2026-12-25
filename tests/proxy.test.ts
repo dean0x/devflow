@@ -1528,13 +1528,13 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Gemini and Cursor lines but no Kimi lines when Kimi is off', () => {
+  it('lists Cursor lines but hides Gemini even with a saved block, and omits Kimi when off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gemini, composer')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, composer')}`);
   });
 
-  it('lists Kimi names but no Gemini or Cursor names when those providers are off', () => {
+  it('lists Kimi names but omits Gemini and Cursor when Cursor is off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'kimi']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
       .toBe(`External models: ${color.cyan('sol, terra, kimi')}`);

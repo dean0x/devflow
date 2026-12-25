@@ -196,15 +196,15 @@ describe('real relay binary', () => {
 
   it('keeps the sign-in fallbacks in the retry candidate after the relay rejects a rule', async () => {
     const { authFallbacks, redirects } = signInFallbacks();
-    const providerChange = { addBlocks: ['kimi', 'gemini'], authFallbacks, hints } as const;
-    // Gemini is not a fallback target, so the relay rejects these rules.
+    const providerChange = { addBlocks: ['kimi', 'cursor'], authFallbacks, hints } as const;
+    // Cursor is not a fallback target, so the relay rejects these rules.
     const rejected = Object.fromEntries(Object.entries(redirects).map(([source, rule]) =>
-      [source, { ...rule, fallbacks: [{ target: 'gemini:gemini-4-hydrogen-high' }] }]));
+      [source, { ...rule, fallbacks: [{ target: 'cursor:composer' }] }]));
     const first = runAt(DOCTOR_JSON_ARGV, await stageCandidate({ ...providerChange, devflowRedirects: rejected }));
     expect(parseDoctorJson(first.stdout, first.status)).toEqual({ ok: false, error: 'config-error' });
     const retry = await stageCandidate(providerChange);
     const written: unknown = JSON.parse(readFileSync(retry, 'utf8'));
-    expect(written).toMatchObject({ providers: { kimi: {}, gemini: {} }, authFallbacks, hints });
+    expect(written).toMatchObject({ providers: { kimi: {}, cursor: {} }, authFallbacks, hints });
     expect(written).not.toHaveProperty('modelRedirects');
     const doctor = runAt(DOCTOR_JSON_ARGV, retry);
     expect(doctor.status).toBe(0);

@@ -379,12 +379,11 @@ describe('provider hint and labels', () => {
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
 
-    expect(lines.slice(-4)).toEqual([
-      `  ${OFF_HINT[0]}`,
-      '  Gemini: sign-in status unknown.',
-      '  Devflow shows Gemini models after a check confirms sign-in: agy.',
-      `  ${OFF_HINT[2]}`,
+    expect(lines.slice(-2)).toEqual([
+      '  Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
+      '  Cursor: sign-in status unavailable.',
     ]);
+    expect(lines.join('\n')).not.toMatch(/Gemini|agy/);
   });
 
   it('prints no provider hint line when every provider is on', () => {
@@ -487,7 +486,6 @@ describe('provider hint and labels', () => {
         expect(footer).toEqual([reason, ...(full ? [...held, first, second] : [count]),
           'Codex: sign-in status unknown.', 'Devflow shows Codex models after a check confirms sign-in: codex login.',
           'Kimi: sign-in status unknown.', 'Devflow shows Kimi models after a check confirms sign-in: kimi login.',
-          'Gemini: sign-in status unknown.', 'Devflow shows Gemini models after a check confirms sign-in: agy.',
           'Cursor: sign-in status unknown.', 'Devflow shows Cursor models after a check confirms sign-in: agent login.',
           warning]);
       }

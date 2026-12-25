@@ -189,7 +189,7 @@ it('reads each route collision set from the routing file', async () => {
 describe('hot routing config', () => {
   const file = () => path.join(tmpDir, 'proxy-routing.json');
   const existing = '{ "port": 5021, "providers": { "cursor": { "allowPaidModels" : false } }, "limits": { "maxBodyBytes" : 10 }, "other": 1e999 }';
-  const change = { addBlocks: ['kimi', 'gemini', 'cursor'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
+  const change = { addBlocks: ['kimi', 'cursor'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
 
   async function run<T>(work: (handle: import('../src/core/proxy-update-lock.js').ProxyUpdateLock) => Promise<T>) {
     const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, work);
@@ -214,11 +214,25 @@ describe('hot routing config', () => {
     expect(text).toContain('"cursor": { "allowPaidModels" : false }');
     expect(text).toContain('"limits": { "maxBodyBytes" : 10 }');
     expect(text).toContain('"other": 1e999');
-    expect(JSON.parse(text)).toMatchObject({ port: 5021, providers: { kimi: {}, gemini: {}, cursor: { allowPaidModels: false } }, authFallbacks: change.authFallbacks });
+    expect(JSON.parse(text)).toMatchObject({ port: 5021, providers: { kimi: {}, cursor: { allowPaidModels: false } }, authFallbacks: change.authFallbacks });
     expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
   });
 
-  it.each([{ port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { hints: { notEnabled: 'change' } }])('rejects a change outside the hot set: %j', async extra => {
+  it('keeps the exact bytes of a saved Gemini block when it adds other blocks', async () => {
+    const gemini = '"gemini" : { "custom" : { "z": 1, "a": 2 } }';
+    await fs.writeFile(file(), `{ "port": 5021, "providers": { ${gemini} } }`);
+    await run(async handle => {
+      const base = proxyState.readRoutingBase(handle.devflowDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, change, base);
+      if (!staged.ok || staged.value.kind !== 'candidate') throw new Error('Expected a candidate');
+      expect(await proxyState.commitCandidate(handle, staged.value, base, () => true)).toEqual({ ok: true, value: undefined });
+    });
+    const text = await fs.readFile(file(), 'utf8');
+    expect(text).toContain(gemini);
+    expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, cursor: {} });
+  });
+
+  it.each([{ port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { addBlocks: ['gemini'] }, { hints: { notEnabled: 'change' } }])('rejects a change outside the hot set: %j', async extra => {
     await fs.writeFile(file(), existing);
     const result = await run(handle => proxyState.writeRoutingConfigHot(handle,
       { ...change, ...extra } as typeof change, proxyState.readRoutingBase(handle.devflowDir)));
@@ -532,7 +546,7 @@ describe('readRoutingProviders', () => {
     await fs.writeFile(routingConfig(), content);
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-      enabled: new Set(['codex', 'cursor', 'kimi', 'gemini']),
+      enabled: new Set(['codex', 'cursor', 'kimi']),
     });
     expect(await fs.readFile(routingConfig(), 'utf-8')).toBe(content);
   });

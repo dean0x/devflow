@@ -391,12 +391,28 @@ it.each(['signed_out', 'expired', 'unknown', 'not_checked'] as const)('keeps exi
 
 it.each([
   ['signed_in', false, true], ['not_checked', false, false], ['not_checked', true, false],
-] as const)('uses committed Gemini evidence after %s (stored on: %s)', async (state, on, adds) => {
-  if (on) await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { gemini: 'on' }));
-  deps.runDoctor.mockResolvedValueOnce(report({ gemini: state })).mockResolvedValueOnce(report({ gemini: 'signed_in' }));
+] as const)('uses committed Cursor evidence after %s (stored on: %s)', async (state, on, adds) => {
+  if (on) await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { cursor: 'on' }));
+  deps.runDoctor.mockResolvedValueOnce(report({ cursor: state })).mockResolvedValueOnce(report({ cursor: 'signed_in' }));
   await refreshProviderState(dir, {}, hotDeps);
   expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
-    expect.objectContaining({ id: 'gemini', active: adds, state: adds ? 'signed_in' : state }),
+    expect.objectContaining({ id: 'cursor', active: adds, state: adds ? 'signed_in' : state }),
+  ]) } });
+});
+
+it('keeps a saved Gemini block and mode without activating Gemini', async () => {
+  const base = `{ "port": ${port}, "providers": { "gemini" : {} }, "hints": ${JSON.stringify(hint)} }`;
+  const modes = '{ "version": 1, "providers": { "gemini" : "on" } }\n';
+  writeFileSync(config, base, { mode: 0o600 });
+  writeFileSync(join(dir, OVERRIDE_FILE), modes, { mode: 0o600 });
+  deps.runDoctor.mockResolvedValue(report({ gemini: 'signed_in' }));
+
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
+  expect(deps.runDoctor).toHaveBeenCalledOnce();
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(join(dir, OVERRIDE_FILE), 'utf8')).toBe(modes);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
+    expect.objectContaining({ id: 'gemini', active: false, state: 'signed_in' }),
   ]) } });
 });
 

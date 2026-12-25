@@ -32,7 +32,8 @@ describe('pinned relay model routing', () => {
     expect(buildPickerAxes(catalog, new Set(['codex'])).models.get('codex')).toContain('astra');
     expect(choices.filter(({ provider }) => provider === 'cursor').map(({ modelLine }) => modelLine))
       .toEqual(['composer', 'grok']);
-    expect(choices).toHaveLength(11);
+    expect(choices).toHaveLength(8);
+    expect(choices.some(({ provider }) => provider === 'gemini')).toBe(false);
     for (const { provider, modelLine } of choices) {
       expect(decideRoute('POST', '/v1/messages', resolveModel(table, modelLine)))
         .toMatchObject({ kind: 'provider', provider });

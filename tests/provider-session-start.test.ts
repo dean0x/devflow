@@ -643,7 +643,7 @@ describe('held-agent state at session start', () => {
     if (kind === 'hint') attempt('failed', '0.14.0', 'lsof-unavailable');
     else mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     await publish(kind === 'hint' ? at : at - 61_000, { occurrence: occurrence(at - 61_000), items: Array.from({ length: 8 },
-      () => ({ kind: 'written-back', provider: 'gemini', agents: 999 })) });
+      () => ({ kind: 'written-back', provider: 'cursor', agents: 999 })) });
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
     expect(print).toHaveBeenCalledTimes(2);
@@ -729,7 +729,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   const print = vi.fn();
   await publish(now, { occurrence: id, items: [
     { kind: 'turned-on', provider: 'cursor', agents: 0 },
-    { kind: 'written-back', provider: 'gemini', agents: 1 },
+    { kind: 'written-back', provider: 'codex', agents: 1 },
     { kind: 'fell-back', provider: 'kimi', agents: 2 },
   ] });
 
@@ -738,7 +738,7 @@ it('prints one notice for two parallel starts and creates private claims', async
 
   expect(print).toHaveBeenCalledExactlyOnceWith([
     'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
-    'Gemini: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider gemini --off.',
+    'Codex: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider codex --off.',
     'Kimi: 2 agents use their default model. Kimi is turned off.',
   ].join('\n'));
   expect(statSync(claimDir()).mode & 0o777).toBe(0o700);
