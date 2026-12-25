@@ -1,3 +1,4 @@
+import { rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   devflowHookOwner,
@@ -6,6 +7,7 @@ import {
   removeHooks,
   type Settings,
 } from '../../targets/claude-code/hooks.js';
+import { firstSymbolicLink } from '../../core/linked-path.js';
 
 // ─── Dream worker hook cleanup ──────────────────────────────────────────────
 //
@@ -88,6 +90,12 @@ export async function removeRetiredAmbientFiles(
 
 const LEGACY_HOOK_FILES = [
   'background-memory-update',
+  'background-memory-update.sh',
+  'stop-update-memory.sh',
+  'session-start-memory.sh',
+  'pre-compact-memory.sh',
+  'ensure-memory-gitignore',
+  'ensure-memory-gitignore.sh',
   'memory-worker',
   'memory-permission',
   'pre-compact-memory',
@@ -134,5 +142,10 @@ export async function removeLegacyHookFiles(
   const hooksDir = join(devflowDir, 'scripts', 'hooks');
   for (const file of LEGACY_HOOK_FILES) {
     await remove(join(hooksDir, file));
+  }
+  // The retired ambient files were the only ones in this folder. A folder with a user's file stays.
+  const assets = join(hooksDir, 'assets');
+  if (await firstSymbolicLink([devflowDir, join(devflowDir, 'scripts'), hooksDir, assets]).catch(() => assets) === null) {
+    await rmdir(assets).catch(() => undefined);
   }
 }

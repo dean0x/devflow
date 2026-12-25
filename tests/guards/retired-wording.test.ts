@@ -619,6 +619,10 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^    `\$\{HOOKS_DIR_SUFFIX\}prompt-capture-memory\.sh`,$/,
         /^    `\$\{HOOKS_DIR_SUFFIX\}stop-update-memory\.sh`,$/,
         /^  'background-memory-update',$/,
+        /^  'background-memory-update\.sh',$/,
+        /^  'stop-update-memory\.sh',$/,
+        /^  'session-start-memory\.sh',$/,
+        /^  'pre-compact-memory\.sh',$/,
         /^  'memory-worker',$/,
         /^  'memory-permission',$/,
         /^  'session-start-memory',$/,
@@ -628,12 +632,16 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^  'is-hex-sha',$/,
       ],
       'src/cli/commands/init.ts': [
+        /^\s*if \(existingManifest\?\.features\.memory === true\) p\.log\.info\(RETIRED_COMMAND_LINES\.memoryStopped\);$/,
         /^  \.addOption\(new Option\('--memory'\)\.hideHelp\(\)\)$/,
         /^  \.addOption\(new Option\('--no-memory'\)\.hideHelp\(\)\)$/,
         /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory\b/,
         /^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)/,
       ],
-      'src/cli/commands/retired-commands.ts': [/^\s*memory: 'devflow memory was removed in 4\.0\.0\./],
+      'src/cli/commands/retired-commands.ts': [
+        /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
+        /^\s*memoryStopped: 'Working memory was removed in 4\.0\.0\./,
+      ],
       'src/core/manifest.ts': [
         /^ \* - features\.memory passes through as stored for downgrade compatibility$/,
         /^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
@@ -697,12 +705,16 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^    'session-start-classification', /,
       ],
       'src/cli/commands/init.ts': [
+        /^\s*if \(existingManifest\?\.features\.ambient === true\) p\.log\.info\(RETIRED_COMMAND_LINES\.ambientStopped\);$/,
         /^  \.addOption\(new Option\('--ambient'\)\.hideHelp\(\)\)$/,
         /^  \.addOption\(new Option\('--no-ambient'\)\.hideHelp\(\)\)$/,
         /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient\b/,
         /^\s*ambient: seedManifest\?\.features\.ambient \?\? false,$/,
       ],
-      'src/cli/commands/retired-commands.ts': [/^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./],
+      'src/cli/commands/retired-commands.ts': [
+        /^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./,
+        /^\s*ambientStopped: 'Ambient mode was removed in 4\.0\.0\./,
+      ],
       'src/core/manifest.ts': [/^\s*ambient: features\.ambient === true,$/],
       'src/core/plugins.ts': [
         /^\s*'devflow-ambient',$/,

@@ -587,9 +587,8 @@ interface ManifestTrackerOptions {
  *
  * D-TRACKER-CONVERGE: the manifest write and the tracker file-lifecycle owners
  * are ONE unit because their relative order is the invariant, not an
- * implementation detail. The manifest write is explicitly failable —
- * init must not abort on it — so converging the sentinel ahead of it leaves the
- * two disagreeing in both directions: github→jira writes a sentinel naming a
+ * implementation detail. The manifest write can fail, so converging the
+ * sentinel ahead of it leaves the two disagreeing in both directions: github→jira writes a sentinel naming a
  * provider the manifest never records, and jira→github removes the sentinel while
  * the manifest stays on jira. Writing first and gating the owners on
  * `manifestWritten` makes them converge all-or-none, in the same order as the
@@ -600,8 +599,10 @@ interface ManifestTrackerOptions {
  * taken as a separate argument, so there is exactly one binding and the sentinel
  * cannot name a value other than the one on disk.
  *
- * A failed manifest write does not abort the install. An unexpected tracker
- * exception reaches the lock wrapper after the manifest has been saved.
+ * A failed manifest write returns `manifestWritten: false`. Init then stops with exit
+ * code 1 before its summary. The old install format and version stay on disk, and the next
+ * init finishes the work. An unexpected tracker exception reaches the lock wrapper after
+ * the manifest has been saved.
  */
 export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOptions & {
   /** Report the commit before a tracker error can stop the lock callback. */
@@ -1204,6 +1205,10 @@ export const initCommand = new Command('init')
       console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
     }
     const existingManifest = prior.ok ? prior.value : null;
+    if (updateState.needsUpdate) {
+      if (existingManifest?.features.memory === true) p.log.info(RETIRED_COMMAND_LINES.memoryStopped);
+      if (existingManifest?.features.ambient === true) p.log.info(RETIRED_COMMAND_LINES.ambientStopped);
+    }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --recommended asks nothing, also in a terminal.
@@ -2443,6 +2448,12 @@ export const initCommand = new Command('init')
     // the disabled-feature drain below, so the drain sees the moved folder. Its lines
     // and its one notice print with the install warnings, after the spinner stops.
     const curationMove = await moveCurationData({ discoveredProjects, gitRoot, homeDir, devflowDir });
+    // The move is done once, so each exit below prints its lines: the next init has nothing to tell.
+    const reportInstallAndMove = (): void => {
+      for (const warning of installWarnings) p.log.warn(warning);
+      for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
+      if (curationMove.notice !== null) p.log.info(curationMove.notice);
+    };
 
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
@@ -2862,7 +2873,10 @@ export const initCommand = new Command('init')
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
-    if (settlement.kind === 'stop') return;
+    if (settlement.kind === 'stop') {
+      reportInstallAndMove();
+      return;
+    }
     const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
@@ -2870,6 +2884,7 @@ export const initCommand = new Command('init')
     }
     if (!trackerLifecycle.manifestWritten) {
       if (!waitedForProxyUpdate) s.stop('');
+      reportInstallAndMove();
       process.exitCode = 1;
       return;
     }
@@ -2962,9 +2977,7 @@ export const initCommand = new Command('init')
       isPluginListUnchanged(existingManifest?.plugins ?? null, effectivePluginNames);
     logSummaryLines(formatSkillScopeSummary(installReport, pluginListUnchanged));
 
-    for (const warning of installWarnings) p.log.warn(warning);
-    for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
-    if (curationMove.notice !== null) p.log.info(curationMove.notice);
+    reportInstallAndMove();
 
     const installedSet = new Set(pluginsToInstall.flatMap(p => p.commands).filter(c => c.length > 0));
     const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));

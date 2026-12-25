@@ -2742,7 +2742,7 @@ describe('formatSafeDeleteStatus', () => {
     const status = source.indexOf(statusCall);
     expect(status).toBe(source.lastIndexOf(statusCall));
     expect(status).toBeGreaterThan(source.lastIndexOf('await installToProfile(profilePath, safeDeleteBlock)'));
-    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') return;"));
+    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') {"));
   });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path

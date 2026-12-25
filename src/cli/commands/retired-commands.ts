@@ -11,6 +11,8 @@ export const INSTALL_FORMAT = 1;
 export const RETIRED_COMMAND_LINES = {
   memory: 'devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status',
   ambient: 'devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
+  memoryStopped: 'Working memory was removed in 4.0.0. Your files stay in .devflow/memory/ of each project.',
+  ambientStopped: 'Ambient mode was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
   version3: 'The version 3 parts still run until you run: devflow init',
   version3HudOnly: 'The version 3 parts still run until you run: devflow init --hud-only',
   initFlag: (flag: string) => `${flag} was removed in 4.0.0 and has no effect. init goes on.`,

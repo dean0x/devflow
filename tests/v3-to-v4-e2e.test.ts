@@ -276,7 +276,14 @@ describe('version 3 installs', () => {
       'pre-compact-memory', 'session-start-memory', 'is-hex-sha',
       'preamble', 'session-start-orchestrator', 'assets/orchestrator-charter.md', 'assets/implement-installed',
     ].map(name => join(sb.home, '.devflow', 'scripts', 'hooks', name));
+    // Releases 1.0 to 1.8 shipped these files. The recorded 3.32 install does not have them.
+    const earlyScripts = [
+      'background-memory-update.sh', 'stop-update-memory.sh', 'session-start-memory.sh',
+      'pre-compact-memory.sh', 'ensure-memory-gitignore', 'ensure-memory-gitignore.sh',
+    ].map(name => join(sb.home, '.devflow', 'scripts', 'hooks', name));
+    for (const file of earlyScripts) writeFileSync(file, 'early script\n');
     retiredScripts.push(
+      ...earlyScripts,
       join(sb.home, '.claude', 'agents', 'devflow', 'refactor.md'),
       join(sb.home, '.claude', 'rules', 'devflow', 'commands.md'),
     );
@@ -326,7 +333,35 @@ describe('version 3 installs', () => {
       expect(installedHooks).toContain(`run-hook ${hook}`);
     }
     expect(retiredScripts.filter(existsSync)).toEqual([]);
+    expect(existsSync(join(sb.home, '.devflow', 'scripts', 'hooks', 'assets'))).toBe(false);
     expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
+  }, 120_000);
+
+  it('keeps a retired assets folder that holds a file of the user', () => {
+    const file = join(sb.home, '.devflow', 'scripts', 'hooks', 'assets', 'mine.txt');
+    writeFileSync(file, 'user file\n');
+
+    runCliOk(sb, INIT);
+
+    expect(readFileSync(file, 'utf-8')).toBe('user file\n');
+  }, 120_000);
+
+  it.each([true, false])('says once which stored features stopped, with switches %s', enabled => {
+    const data = readManifestJson(manifest);
+    writeFileSync(manifest, JSON.stringify({ ...data, features: { ...data.features, memory: enabled, ambient: enabled } }));
+    const stopped = [
+      'Working memory was removed in 4.0.0. Your files stay in .devflow/memory/ of each project.',
+      'Ambient mode was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
+    ];
+    const shown = (output: string) => stopped.filter(line => output.includes(line));
+
+    const first = runCli(sb, INIT);
+    expect(first.status, first.output).toBe(0);
+    expect(shown(first.output)).toEqual(enabled ? stopped : []);
+
+    const second = runCli(sb, INIT);
+    expect(second.status, second.output).toBe(0);
+    expect(shown(second.output)).toEqual([]);
   }, 120_000);
 
   it('refuses the retired memory command and prints the update line on a version 3 install', () => {
@@ -529,6 +564,34 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest).installFormat).toBe(upgraded.installFormat);
   }, 120_000);
 
+  it('keeps the manifest and its mark when safe-delete changes', () => {
+    runCliOk(sb, INIT);
+    const upgraded = readFileSync(manifest, 'utf-8');
+    expect(JSON.parse(upgraded).installFormat).toBe(1);
+
+    for (const name of ['trash', 'trash-put']) {
+      writeFileSync(join(sb.bin, name), '#!/bin/sh\nexit 0\n');
+      chmodSync(join(sb.bin, name), 0o755);
+    }
+    const switchTo = (...args: string[]) => {
+      const result = spawnSync('node', [requireBuiltCli(), ...args], {
+        cwd: sb.repo, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+        // The sandbox drops SHELL, and safe-delete finds the profile by it.
+        env: { ...sandboxChildEnv(sb), SHELL: '/bin/zsh' },
+      });
+      if (result.error) throw result.error;
+      expect(result.status, `${args.join(' ')}: ${result.stdout}${result.stderr}`).toBe(0);
+      expect(readFileSync(manifest, 'utf-8') === upgraded, `${args.join(' ')} changed the manifest`).toBe(true);
+    };
+    const profile = join(sb.home, '.zshrc');
+    const hasBlock = () => existsSync(profile) && readFileSync(profile, 'utf-8').includes('Devflow safe-delete');
+
+    switchTo('safe-delete', '--enable');
+    expect(hasBlock()).toBe(true);
+    switchTo('safe-delete', '--disable');
+    expect(hasBlock()).toBe(false);
+  }, 120_000);
+
   it.each(['settings', 'manifest'])('recovers a failed %s write, then changes only the manifest timestamp with no new backup', which => {
     const settings = join(sb.home, '.claude', 'settings.json');
     const settingsWithoutHud = readManifestJson(settings);
@@ -536,10 +599,16 @@ describe('version 3 installs', () => {
     writeFileSync(settings, JSON.stringify(settingsWithoutHud));
     writeFileSync(manifest, V3_BYTES.replace('3.32.0', '3.31.0'));
     const old = readFileSync(manifest, 'utf-8');
+    const oldFolder = join(sb.repo, '.devflow', 'learning');
+    mkdirSync(oldFolder, { recursive: true });
+    writeFileSync(join(oldFolder, 'decisions-ledger.jsonl'), '');
     const { status, output } = initWithFailedRename(sb, which === 'settings' ? settings : manifest);
 
     expect(status).toBe(1);
     expect(output).toContain('fixture rename failure');
+    // The move is not repeated, so the stopped run is the only one that can tell the user about it.
+    expect(existsSync(oldFolder)).toBe(false);
+    expect(output).toContain('.devflow/curation');
     expect(output).toContain('devflow init');
     expect(readFileSync(manifest, 'utf-8')).toBe(old);
     allPartialsRefuse(sb);
