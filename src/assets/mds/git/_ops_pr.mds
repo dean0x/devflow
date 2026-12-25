@@ -65,7 +65,7 @@ Its publication gate is the `devflow:git` skill's `references/publication-gate.m
 @define check_ci_status_contract():
 Check CI/PR check status for a branch's pull request.
 
-**Degradation (D4):** a failed call gives `INDETERMINATE`, never `PASSING` or `NO_CI`.
+**Degradation (D4):** If step 1 fails or gives no number, repeat it once without `2>/dev/null`. For step 2, only exit 1 with `no pull requests found for branch` for this branch gives `NO_PR`. Accept a discovered PR number only on exit 0. Any other lookup result or failed call gives `INDETERMINATE`, never `PASSING` or `NO_CI`.
 
 **Input:** `PR_NUMBER` (optional), `WORKTREE_PATH` (optional)
 

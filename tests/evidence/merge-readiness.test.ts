@@ -258,6 +258,17 @@ describe('#352: check-ci-status reads CI through fields gh has, and classifies t
     expect([...processSteps(requirePrRef('check-ci-status')).keys()]).toEqual([1, 2, 3, 4, 5, 6])
   })
 
+  it('returns no pull request only when the lookup confirms its absence', () => {
+    const rule = requirePrRef('check-ci-status').split('\n').find(line => line.startsWith('**Degradation (D4):**'))
+    expect(rule).toMatch(/repeat it once without `2>\/dev\/null`/)
+    expect(rule).toMatch(/only exit 1 with `no pull requests found for branch` for this branch gives `NO_PR`/)
+  })
+
+  it('returns an unknown CI status for other pull request lookup failures', () => {
+    const rule = requirePrRef('check-ci-status').split('\n').find(line => line.startsWith('**Degradation (D4):**'))
+    expect(rule).toMatch(/Any other lookup result or failed call gives `INDETERMINATE`/)
+  })
+
   it('no defect: fields, stderr, exit 8, a total bucket classifier and the declared status set', () => {
     expect(bucketDomain().length, 'the bucket domain is empty').toBeGreaterThanOrEqual(80)
     expect(collectCiClassifierDefects(requirePrRef('check-ci-status'), declaredStatuses('check-ci-status'))).toEqual([])
