@@ -1654,7 +1654,7 @@ export const initCommand = new Command('init')
     // makes; that is the only precedence site (--gate-level, then the wizard answer, then this
     // carried level), and `carried` says whether the level is still the carried one.
     const carriedGate = carriedGateLevel({
-      manifest: priorChoices,
+      manifest: existingManifest,
       reset: !!options.reset,
       stored: storedGate,
       seedLevel: seed.features.gateLevel,
