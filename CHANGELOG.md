@@ -10,29 +10,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`devflow init --recommended` asks no question.** It uses the defaults and the language plugins that fit the files of your project. A second run keeps your saved plugins. A run with no terminal does the same. The last lines say what is installed and how to change it.
-- **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.
-- **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
-- **`/devflow:resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
-- **`/devflow:code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
-- **Agent fallbacks can read the model list of the next proxy version.** An agent on `opus`, `sonnet`, `haiku` or `fable` still starts with the newest model of that family. Its fallback models do not change.
 
 ### Fixed
 
+- **Init keeps a deny list where it is when it asks nothing.** A list in the managed settings gets no second copy in your user settings.
 - **Test reports incomplete QA when a required scenario is skipped and none fail or are blocked.** `/devflow:implement` shows that status instead of a pass.
-- **`/devflow:resolve` says when pushed commits did not pass validation.** The Push line gives the final gate result.
+- **`/devflow:resolve` reports the push and the validation separately.** The Push line says when pushed commits did not pass validation, and when a push failed.
 - **`/devflow:implement` creates the first feature knowledge base when it finds durable knowledge.** ([#458](https://github.com/dean0x/devflow/issues/458))
-- **`/devflow:implement` reports when open criteria leave the branch not ready to merge.** ([#619](https://github.com/dean0x/devflow/issues/619))
-- **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)).
+- **`/devflow:implement` reports when open criteria leave the branch not ready to merge.** The pull request shows the count, and a later run updates or removes it. ([#619](https://github.com/dean0x/devflow/issues/619))
+- **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)). A failed lookup no longer reads as "no pull request".
+
+---
+
+## [3.32.1] - 2026-12-25
+
+### Fixed
+
+- **The status line no longer goes blank in long sessions** ([#650](https://github.com/dean0x/devflow/issues/650)). Each draw reads only the new part of the session file, so the size of the file does not matter. In a long session, the skill count and the todo progress can appear only after some draws.
+- **One slow part no longer blanks the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). The line shows the parts that are ready and names the others, for example `not ready: git`.
+- **The status line shows no false Git values** ([#650](https://github.com/dean0x/devflow/issues/650)). When Git does not answer in time, the branch shows `?`, not a clean tree. Unknown counts do not show as zero.
+- **The update check does not slow the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). It runs in the background once a day, or once an hour after a failure.
 - **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
 - **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
 - **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
 - **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
 - **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
 - **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
-- **The status line no longer goes blank in long sessions.** Each draw reads only the new part of the session file, so the size of the file does not matter.
-- **One slow part no longer blanks the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). The line shows the parts that are ready and names the others, for example `not ready: git`.
-- **The status line shows no false Git values** ([#650](https://github.com/dean0x/devflow/issues/650)). When Git does not answer in time, the branch shows `?`, not a clean tree. Unknown counts do not show as zero.
-- **The update check does not slow the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). It runs in the background once a day, or once an hour after a failure.
+
+### Changed
+
+- **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.
+- **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
+- **`/devflow:resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
+- **`/devflow:code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
+- **Agent fallbacks can read the model list of the next proxy version.** An agent on `opus`, `sonnet`, `haiku` or `fable` still starts with the newest model of that family. Its fallback models do not change.
+
+### Upgrade notes
+
+1. Update Devflow, then run `devflow init`. Init installs the corrected status line, commands, agents and scripts.
+2. Start a new Claude Code session. An open session can still use the old commands and agents.
+
+No command, option or setting is removed.
 
 ---
 
@@ -2910,7 +2928,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.1...HEAD
+[3.32.1]: https://github.com/dean0x/devflow/compare/v3.32.0...v3.32.1
 [3.32.0]: https://github.com/dean0x/devflow/compare/v3.31.2...v3.32.0
 [3.31.2]: https://github.com/dean0x/devflow/compare/v3.31.1...v3.31.2
 [3.31.1]: https://github.com/dean0x/devflow/compare/v3.31.0...v3.31.1
