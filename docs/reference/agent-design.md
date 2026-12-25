@@ -119,13 +119,14 @@ Devflow ships with explicit model assignments in agent frontmatter (Opus for ana
 **Source of truth:** `~/.devflow/agent-models.json` stores deviations from shipped defaults (absent entry = shipped default, model and effort alike; `"model": "default"` and `"effort": "default"` remove the key). A shipped default is the `model:` and, when the agent has one, the `effort:` of its frontmatter, so an agent that ships an effort keeps it across a reapply. `"effort": "inherit"` is a stored value, not a removal: it drops the agent's `effort:` line so the agent follows the session, and the shipped effort does not apply behind it.
 
 **Management:**
-```bash
-npx devflow-kit agents                                  # Select a provider, model, and effort
-npx devflow-kit agents --list                           # Show current assignments
-npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
-npx devflow-kit agents --reset                          # Reset all agents to shipped defaults (prompts)
-npx devflow-kit agents --reset --yes                    # Skip confirmation prompt
-```
+
+| Command | Result |
+|---|---|
+| `npx devflow-kit agents` | Select a provider, model, and effort |
+| `npx devflow-kit agents --list` | Show current assignments |
+| `npx devflow-kit agents --set review --provider codex --model sol` | Select the Codex sol family |
+| `npx devflow-kit agents --reset` | Reset all agents to shipped defaults (prompts) |
+| `npx devflow-kit agents --reset --yes` | Skip confirmation prompt |
 
 **Convergence:** `reapplyAgentMapping` runs after every `devflow init` (post-install). It reads `agent-models.json` and rewrites the matching agent frontmatter so your assignments survive reinstalls and plugin updates.
 
@@ -159,3 +160,32 @@ All agents live in `src/assets/agents/` — there is no separate per-plugin agen
 **Hook-spawned agents.** `curate` and `tracker` are spawned by session-start directives, never by a command. `tracker` sits in `devflow-core-skills`, whose empty `commands: []` is what makes the registry's reverse spawn check skip it structurally rather than by exemption.
 
 **Note:** `src/assets/agents/` holds the source for every agent. A hand-authored `{name}.md` (for example, `test.md`) installs directly with `node dist/cli.js init`. Compile an `.mds` generator host (for example, `evaluate.mds`, `git.mds` or `code.mds`) with `npm run build:mds`. The installer checks the compiled sources first, then `src/assets/agents/`. If neither has the agent, the installer reports an error. Evaluate uses the variant for the machine's [UI design check](../cli-reference.md#design).
+
+## The 22 agents
+
+The table gives the model that Devflow ships for each agent. Use `devflow agents` to change the provider, the model or the effort.
+
+| Agent | Model | Job |
+|---|---|---|
+| Architect | Opus | Challenges a plan before anyone builds it |
+| Code | Sonnet | Writes the feature and its tests, and commits |
+| Curate | Opus | Turns captured decisions into curated entries, when curation is on |
+| Debug | Opus | Tests one theory about the cause of a problem |
+| Design | Opus | Finds gaps in a spec or a plan |
+| Evaluate | Sonnet | Compares the result with the request and the plan |
+| Explore | Sonnet | Searches many files and returns the conclusion |
+| Fix | Sonnet | Fixes failures of validation, alignment, QA or CI |
+| Git | Haiku | Branches, pull requests, comments and releases |
+| Harden | Opus | Checks nine quality pillars and fixes the issues |
+| Knowledge | Sonnet | Writes and refreshes feature knowledge |
+| Plan | Opus | Writes the implementation plan |
+| Polish | Sonnet | Makes changed code clearer, at gate level `full` |
+| Research | Opus | Does one type of research for each agent |
+| Review | Opus | Reviews one focus area for each agent |
+| Setup | Sonnet | Learns the conventions of your issue tracker |
+| Skim | Haiku | Finds the files and functions of a task |
+| Synthesize | Haiku | Joins agent reports into one summary |
+| Test | Sonnet | Runs acceptance scenarios and reports proof |
+| Track | Haiku | Works with GitHub, Jira or Linear issues |
+| Triage | Opus | Judges each review finding |
+| Validate | Haiku | Runs build, type check, lint and tests |

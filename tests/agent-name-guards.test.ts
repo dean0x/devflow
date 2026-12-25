@@ -320,6 +320,12 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // Reviewer — DATA_FIELD, CONTRACT, CONCEPT, THIRD_PARTY (generic term)
   // -----------------------------------------------------------------------
   {
+    path: 'README.md',
+    name: 'Reviewer',
+    reason: 'CONCEPT: "reviewer" — ordinary word for the review agents in user-facing prose; not an agent spawn',
+    contexts: ['Up to 20 reviewers', 'A judge for the reviewers', 'A compliance reviewer steps in'],
+  },
+  {
     path: 'src/assets/mds/git/_ops_steps.mds',
     name: 'Reviewer',
     reason:

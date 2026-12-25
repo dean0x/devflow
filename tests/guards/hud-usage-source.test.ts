@@ -80,7 +80,7 @@ function matches(rule: RegExp): (file: CorpusEntry) => boolean {
 const hudSources = (): CorpusEntry[] => tree('src/hud', (file) => file.endsWith('.ts'));
 const newHudSources = (): CorpusEntry[] => [entry('src/hud/tokenmeter.ts'), entry(BIN_READER), entry(BIN_OWNER)];
 const currentChangelog = (): CorpusEntry => ({ relPath: CHANGELOG, content: activeRelease(read(CHANGELOG)) });
-const codexDocs = (): CorpusEntry[] => [entry(README), entry(CLI_REFERENCE), entry(FILE_ORGANIZATION)];
+const codexDocs = (): CorpusEntry[] => [entry(CLI_REFERENCE), entry(FILE_ORGANIZATION)];
 
 function documentedOffVersions(text: string): string[] {
   return [...text.matchAll(/\bnpx\s+@dean0x\/tokenmeter@([^\s`]+)\s+config\s+app_server\s+off(?=[\s`]|$)/g)].map((match) => match[1]);
@@ -187,10 +187,10 @@ describe('HUD Codex usage source', () => {
     expectClean([...src, ...docs].filter((file) => file.content.trim()).concat(entry(README), currentChangelog()), hasUnsupportedCommand);
   });
 
-  it.each([README, CLI_REFERENCE])('documents the exact package pin in the off command in %s', (file) => {
+  it('documents the exact package pin in the off command in the CLI reference', () => {
     const pin = dependencyPin();
     expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
-    expect(documentedOffVersions(read(file))).toEqual([pin]);
+    expect(documentedOffVersions(read(CLI_REFERENCE))).toEqual([pin]);
   });
 
   it('uses the exact package pin in all documented limit config commands', () => {
@@ -202,8 +202,8 @@ describe('HUD Codex usage source', () => {
     expect(commands.filter(({ version }) => version !== pin)).toEqual([]);
   });
 
-  it.each([README, CLI_REFERENCE])('documents the exact limit config pairs in %s', (file) => {
-    const commands = documentedConfigVersions(read(file));
+  it('documents the exact limit config pairs in the CLI reference', () => {
+    const commands = documentedConfigVersions(read(CLI_REFERENCE));
     const pairs = new Set(commands.map(({ switchName, state }) => `${switchName} ${state}`));
     expect(pairs).toEqual(new Set([
       'app_server off', 'gemini_limits on', 'gemini_limits off', 'kimi_limits on', 'kimi_limits off',

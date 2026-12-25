@@ -5,8 +5,8 @@
  * way back. Each check reads one section, found by its heading or its bold lead:
  *
  *   - The CLI reference documents each switch that the command has, and each fact of FACTS.
- *   - The README and the CHANGELOG entry state the facts that a user needs before a yes.
- *   - The CLI reference keeps curation and documents the version 4 upgrade in the archive section.
+ *   - The privacy page and the CHANGELOG entry state the facts that a user needs before a yes.
+ *   - The CLI reference keeps curation and points to archive search in version 4.
  *
  * The CHANGELOG entry is found by its title, never by the Unreleased label, so the guard keeps passing
  * after a release renames that heading. A missing section fails the test, and the fact collector is
@@ -34,11 +34,11 @@ function sectionOf(doc: string, start: string, end: RegExp): string {
 const CLI_REFERENCE = read('docs/cli-reference.md');
 const cliSection = (name: string): string => sectionOf(CLI_REFERENCE, `## ${name}`, /^## /);
 const ARCHIVE_SECTION = cliSection('Session Archive');
-const README = read('README.md');
-const README_ARCHIVE = [
-  sectionOf(README, '**Session archive, opt-in.**', /^$/),
-  sectionOf(README, '**Version 4.**', /^$/),
-  sectionOf(README, '**Session archive.**', /^$/),
+const PRIVACY = read('docs/privacy.md');
+const PRIVACY_ARCHIVE = [
+  sectionOf(PRIVACY, '**Session archive, opt-in.**', /^$/),
+  sectionOf(PRIVACY, '**Version 4.0.0.**', /^$/),
+  sectionOf(PRIVACY, '**Session archive.**', /^$/),
 ].join('\n');
 const CHANGELOG = read('CHANGELOG.md');
 const CHANGELOG_ENTRY = [
@@ -51,7 +51,7 @@ interface Fact {
   readonly pattern: RegExp;
 }
 
-/** What a user must know before a yes. The README and the CHANGELOG state these too. */
+/** What a user must know before a yes. The privacy page and the CHANGELOG state these too. */
 const DECISION_FACTS: readonly Fact[] = [
   { name: 'off by default', pattern: /off by default/i },
   { name: 'the way to turn it on', pattern: /devflow archive --enable/ },
@@ -113,7 +113,7 @@ describe('session archive docs', () => {
 
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
-    ['README', README_ARCHIVE, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
+    ['privacy page', PRIVACY_ARCHIVE, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
     ['init reference', sectionOf(read('docs/reference/init.md'), '**Session archive wizard step.**', /^\*\*/u), [CLAUDE_REQUIREMENT]],
     ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
@@ -122,7 +122,7 @@ describe('session archive docs', () => {
 
   it('keeps the curation reference and points to archive search', () => {
     expect(ARCHIVE_SECTION).toContain('The archive can search past decisions and pitfalls.');
-    expect(README_ARCHIVE).toContain('To search lessons, turn on the session archive.');
+    expect(PRIVACY_ARCHIVE).toContain('To search lessons, turn on the session archive.');
     expect(cliSection('Curation')).toContain('curation --enable');
     expect(cliSection('Curation')).not.toMatch(/4\.0\.0 removes/i);
     expect(CLI_REFERENCE).not.toMatch(/^## (Working Memory|Ambient Mode)$/m);
