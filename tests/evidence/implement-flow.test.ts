@@ -514,6 +514,9 @@ describe('#679: the Test agent reports BLOCKED for a run whose command gave no r
   })
 })
 
+const FAIL_REPORT_HEADING = '**Report as FAIL:**'
+const INCOMPLETE_REPORT_HEADING = '**Report as INCOMPLETE:**'
+const PASS_RULE = 'Every BLOCKING scenario ran and passed.'
 const INCOMPLETE_RULE = 'No BLOCKING scenario failed or is BLOCKED, and at least one BLOCKING scenario was skipped for its environment or for `needs the PR`.'
 const INCOMPLETE_EXAMPLES = [
   '`### Status: INCOMPLETE (1 of 3 BLOCKING scenarios skipped: no browser tools)`',
@@ -522,13 +525,17 @@ const INCOMPLETE_EXAMPLES = [
 
 function collectSkipStatusDefects(test: string): string[] {
   const boundaries = sectionBetween(test, '## Boundaries', '## Completion') ?? ''
-  const incomplete = sectionBetween(boundaries, '**Report as INCOMPLETE:**', '**Report as PASS:**') ?? ''
+  const incomplete = sectionBetween(boundaries, INCOMPLETE_REPORT_HEADING, '**Report as PASS:**') ?? ''
   const pass = sectionBetween(boundaries, '**Report as PASS:**', '**Never:**') ?? ''
+  const failAt = boundaries.indexOf(FAIL_REPORT_HEADING)
+  const blockedAt = boundaries.indexOf(BLOCKED_REPORT_HEADING)
+  const incompleteAt = boundaries.indexOf(INCOMPLETE_REPORT_HEADING)
+  const ordered = failAt !== -1 && blockedAt !== -1 && incompleteAt !== -1
+    && failAt < blockedAt && blockedAt < incompleteAt
   return [
-    ...(boundaries.indexOf(BLOCKED_REPORT_HEADING) > boundaries.indexOf('**Report as FAIL:**')
-      && boundaries.indexOf('**Report as INCOMPLETE:**') > boundaries.indexOf(BLOCKED_REPORT_HEADING) ? [] : ['FAIL and BLOCKED must precede INCOMPLETE']),
+    ...(ordered ? [] : ['FAIL and BLOCKED must precede INCOMPLETE']),
     ...[INCOMPLETE_RULE, ...INCOMPLETE_EXAMPLES].filter(rule => !incomplete.includes(rule)),
-    ...(pass.includes('Every BLOCKING scenario ran and passed.') ? [] : ['PASS requires every BLOCKING scenario to run and pass']),
+    ...(pass.includes(PASS_RULE) ? [] : ['PASS requires every BLOCKING scenario to run and pass']),
     ...(/### Status:.*\bPASS \(/.test(test) ? ['the old PASS form still allows skips'] : []),
   ]
 }
@@ -555,20 +562,38 @@ describe('a skipped BLOCKING scenario makes Test INCOMPLETE, not PASS', () => {
     expect(collectImplementSkipDefects(text)).toEqual([])
   })
 
+  it.each([FAIL_REPORT_HEADING, BLOCKED_REPORT_HEADING, INCOMPLETE_REPORT_HEADING])(
+    'known-bad probe: reports an order defect without the heading "%s"', (heading) => {
+      const test = resolveAgentSource('test').content
+      expect(collectSkipStatusDefects(seedOnce(test, heading, ''))).toContain('FAIL and BLOCKED must precede INCOMPLETE')
+    },
+  )
+
+  it.each([INCOMPLETE_RULE, ...INCOMPLETE_EXAMPLES])(
+    'known-bad probe: reports the missing INCOMPLETE text "%s"', (rule) => {
+      const test = resolveAgentSource('test').content
+      expect(collectSkipStatusDefects(seedOnce(test, rule, ''))).toEqual([rule])
+    },
+  )
+
+  it('known-bad probe: reports when PASS does not require all BLOCKING scenarios to run and pass', () => {
+    const test = resolveAgentSource('test').content
+    expect(collectSkipStatusDefects(seedOnce(test, PASS_RULE, ''))).toEqual(['PASS requires every BLOCKING scenario to run and pass'])
+  })
+
   it('known-bad probe: the old PASS form reports a skip as a pass', () => {
     const test = resolveAgentSource('test').content
     const oldForm = '### Status: PASS | PASS ({n} BLOCKING scenario(s) skipped: {reasons}) | FAIL | BLOCKED'
     expect(collectSkipStatusDefects(seedOnce(test, TEST_STATUS_LINE, oldForm))).toEqual(['the old PASS form still allows skips'])
   })
 
-  it('known-bad probes: a caller drops INCOMPLETE from the route or report', () => {
+  it.each([
+    [PHASE_7_CONTINUE, PHASE_7_CONTINUE.replace(' or INCOMPLETE', ''), 'Phase 7 does not route PASS and INCOMPLETE to Phase 8 without Fix'],
+    [PHASE_9_DEFERRED, '', 'Phase 9 does not record a non-PASS deferred status'],
+    [PHASE_12_INCOMPLETE, 'Report that QA passed.', 'Phase 12 does not report INCOMPLETE verbatim instead of a pass'],
+  ])('known-bad probe: reports "%s" if changed or absent', (rule, replacement, defect) => {
     const md = implementMd()
-    expect(collectImplementSkipDefects(seedOnce(md, PHASE_7_CONTINUE, '**If PASS** (first word of the Status): Continue to Phase 8'))).toEqual([
-      'Phase 7 does not route PASS and INCOMPLETE to Phase 8 without Fix',
-    ])
-    expect(collectImplementSkipDefects(seedOnce(md, PHASE_12_INCOMPLETE, 'Report that QA passed.'))).toEqual([
-      'Phase 12 does not report INCOMPLETE verbatim instead of a pass',
-    ])
+    expect(collectImplementSkipDefects(seedOnce(md, rule, replacement))).toEqual([defect])
   })
 })
 
