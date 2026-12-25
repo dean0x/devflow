@@ -25,12 +25,6 @@ import * as path from 'path'
 import { getAllAgentNames } from '../src/core/plugins.js'
 import { LEGACY_AGENT_KEYS, canonicaliseAgentKeys } from '../src/core/agent-models.js'
 import { BUILT_IN_SPAWN_TYPES, requireDistFiles, resolveAllAgents } from './helpers.js'
-import {
-  REPORT_CAP,
-  collectCharterContentViolations,
-  collectCharterKnowledgeDefects,
-  collectCharterRoutingViolations,
-} from './helpers/charter-guards.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const ASSETS_DIR = path.join(ROOT, 'src', 'assets')
@@ -736,9 +730,6 @@ describe('GAP-2: subagent_type literals ↔ live form-B names', () => {
 })
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // GAP-5: Retired-name sweep (dist-gated)
 // ---------------------------------------------------------------------------
 
@@ -1090,6 +1081,3 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
     expect(Object.keys(agents)).toHaveLength(16)
   })
 })
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
