@@ -52,7 +52,7 @@ Four entry points change archive state:
 |---|---|---|
 | `devflow init` | `runArchiveStep`, then `enableArchive` or `disableArchive` | on an explicit yes or `--archive` |
 | `devflow archive` | `runArchiveCommand` | `--enable` |
-| Session start | `session-start-context` Section 7, then `archive-start.cjs` | `automaticYes`, only with the machine switch on and no entry yet |
+| Session start | `session-start-context` Section 8, then `archive-start.cjs` | `automaticYes`, only with the machine switch on and no entry yet |
 | `devflow uninstall` | `beginArchiveUninstall`, then `cleanDisabledArchiveProjects` | never; records the machine off |
 
 The archive identity of a project is the real path of the common Git directory (`<main checkout>/.git`), so all linked worktrees share one entry and one store. It does not depend on a `.devflow` folder. `resolveArchiveProject` rejects other layouts (bare, submodule, separate Git folder).
@@ -181,7 +181,7 @@ A `dist` that gains a subfolder fails the copy with `ARCHIVE_COPY_FAILED`. When 
 - `src/assets/scripts/lib/archive-runtime.cjs`: platform and linked-path checks
 - `src/assets/scripts/archive.mjs`: the one entry to the bundle
 - `src/assets/scripts/archive-start.cjs`: detached session-start setup and notice file
-- `src/assets/scripts/hooks/session-start-context`: Section 7, the cheap gate and notice
+- `src/assets/scripts/hooks/session-start-context`: Section 8, the cheap gate and notice
 - `src/core/archive-bundle.ts`: package resolution, staged copy, version update
 - `src/cli/commands/archive.ts`: enable, disable, status, purge, dispatch
 - `src/cli/commands/archive-prompts.ts`: init question and session messages
