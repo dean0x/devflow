@@ -11,6 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A command stops when it gets a word that it does not take.** For example, `devflow uninstall hud` now prints an error and changes nothing. Before, devflow ignored the word `hud` and started the full uninstall.
 - **The stated Node.js minimum is now correct.** Devflow needs Node.js 22.15 or later in version 22, or version 24 and later. Before, the package said 22.0, but two of its packages need a newer version. The session archive still needs 22.22 or later.
+- **External model routing uses relay 0.17.0** ([#943](https://github.com/dean0x/devflow/issues/943)). A relay at 0.15.1 hands its port to the new version, and open requests can finish.
+- **`opus` and `sonnet` in fallback rules now select the 5.6 models** ([#943](https://github.com/dean0x/devflow/issues/943)). They select Claude Opus 5.6 and Claude Sonnet 5.6.
+- **Pictures now go to OpenAI on the Codex route** ([#943](https://github.com/dean0x/devflow/issues/943)). This applies when a request uses a Codex model or a Codex fallback. It includes pictures from earlier turns. Devflow shows this notice one time.
+- **`devflow proxy --provider codex --off` also works directly after an update** ([#943](https://github.com/dean0x/devflow/issues/943)). It names each agent that it cannot reset and gives the next step.
+- **`devflow agents --set` says that a fallback provider receives pictures too** ([#943](https://github.com/dean0x/devflow/issues/943)).
+
+### Removed
+
+- **Gemini for agents** ([#943](https://github.com/dean0x/devflow/issues/943)). The new relay has no Gemini route, so Devflow no longer offers Gemini. Agents set to Gemini use their default model. The saved choice stays on disk. Devflow shows this notice one time. The Gemini quota row in the HUD stays.
+
+### Fixed
+
+- **Devflow says so when the installed relay refuses the routing config** ([#943](https://github.com/dean0x/devflow/issues/943)). Session start and `devflow proxy --status` show the reason, and the old relay stays. After you correct the config, a later refresh does the update. A relay below 0.15.0 still needs the manual restart.
+- **The hint for a provider that is not on is correct for each provider** ([#943](https://github.com/dean0x/devflow/issues/943)). A refresh replaces the older Devflow hints. Your own hint stays.
+
+### Upgrade notes
+
+1. Remove each `gemini:` fallback from your own rules in `~/.devflow/proxy-routing.json`. The relay does not start with such an enabled rule.
+2. Update Devflow, then run `devflow init`. Init installs the current hook files. Then start a new Claude Code session.
+3. To stop pictures to OpenAI for Devflow agents and fallbacks, run `devflow proxy --provider codex --off`. Then start a new session. This stops all Codex use by these agents. Your own agents and rules do not change.
+4. If an agent used Gemini, run `devflow agents` to choose another model. An agent with an old bare Gemini name, for example `carbon`, can need a new choice by hand.
+5. Before you first use an `ollama:` model, run `devflow proxy --disable`. Close all Claude Code sessions or wait 16 minutes. Then run `devflow proxy --enable`. If disable says that Devflow did not start the relay, stop that relay first. The automatic update is not sufficient. See [Before you use a local `ollama:` model](docs/reference/proxy.md#before-you-use-a-local-ollama-model).
+6. To go back to an older Devflow version, first remove each config block that the older relay does not know, for example `providers.devin`. Run `devflow proxy --disable`. Install the older version. Then run `devflow proxy --enable`.
+7. The first start of the new relay can remove the relay's own line from your Codex config file. It keeps a private copy next to the file. Restart Codex after this change. If you used another address before, set it again by hand. See [Changed Codex config file](docs/reference/proxy.md#changed-codex-config-file).
 
 ---
 
