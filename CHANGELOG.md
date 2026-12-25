@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The stated Node.js minimum is now correct.** Devflow needs Node.js 22.15 or later in version 22, or version 24 and later. Before, the package said 22.0, but two of its packages need a newer version. The session archive still needs 22.22 or later.
 - **External model routing uses relay 0.17.0** ([#943](https://github.com/dean0x/devflow/issues/943)). A relay at 0.15.1 hands its port to the new version, and open requests can finish.
 - **`opus` and `sonnet` in fallback rules now select the 5.6 models** ([#943](https://github.com/dean0x/devflow/issues/943)). They select Claude Opus 5.6 and Claude Sonnet 5.6.
-- **Pictures now go to OpenAI on the Codex route** ([#943](https://github.com/dean0x/devflow/issues/943)). This applies when a request uses a Codex model or a Codex fallback. It includes pictures from earlier turns. Devflow shows this notice one time.
+- **Pictures now go to OpenAI on the Codex route** ([#943](https://github.com/dean0x/devflow/issues/943)). This applies when a request uses a Codex model or a Codex fallback. It includes pictures from earlier turns. Devflow shows a one-time notice. While the Codex route is on, `devflow proxy --status` also shows this disclosure.
 - **`devflow proxy --provider codex --off` also works directly after an update** ([#943](https://github.com/dean0x/devflow/issues/943)). It names each agent that it cannot reset and gives the next step.
 - **`devflow agents --set` says that a fallback provider receives pictures too** ([#943](https://github.com/dean0x/devflow/issues/943)).
 

@@ -1102,9 +1102,10 @@ describe('refresh after init', () => {
     expect(existsSync(claimDir())).toBe(false);
   });
 
-  it('starts nothing when another swap holds the spawn lock', async () => {
+  it('shows the notice but starts nothing when another swap holds the spawn lock', async () => {
     mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('skipped');
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
@@ -1115,8 +1116,11 @@ describe('refresh after init', () => {
     expect(existsSync(claimDir())).toBe(false);
   });
 
-  it('starts nothing when the CLI is not a trusted install', async () => {
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, () => ({ nodePath: null, cliPath: null }), due)).toBe('skipped');
+  it('shows the notice for a due update without a trusted CLI and starts nothing', async () => {
+    const noEntry = () => ({ nodePath: null, cliPath: null });
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, noEntry, due)).toBe('skipped');
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
+    expect(existsSync(join(claimDir(), 'codex-pictures-v1'))).toBe(true);
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 

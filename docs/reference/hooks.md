@@ -47,7 +47,9 @@ After the routing notices, the entry checks the live relay against the installed
 
 A notice reports a provider activation, a saved model that becomes active, or a return to the default model when you turn a provider off. A sign-in change alone leaves the installed route in place. The entry claims the notice under the update lock in `~/.devflow/.proxy-notice-seen/`. Only one session shows each of these notices. The hook sends it as `systemMessage`, not as agent context.
 
-Two routing notices come first, before the entry checks the live relay. One says that the Codex route sends pictures to OpenAI. The other says that Devflow no longer offers Gemini, and it appears only if a saved choice names Gemini. The entry prints each notice, then claims it in the same folder without the update lock. If the claim fails, the notice appears again. Two sessions that start together can both show it. These notices also appear if no refresh starts.
+The entry shows routing notices before it checks the live relay. One says that the Codex route sends pictures to OpenAI. The other says that Devflow no longer offers Gemini, and it appears only if a saved choice names Gemini. The hook can also show the picture notice without a provider check. It keeps the picture and restart notices if both apply.
+
+The hook sends these notices as `systemMessage`. Devflow prints each notice before it claims it, without the update lock. If the claim fails, the notice appears again. Two sessions that start together can both show it. The notices can appear if no refresh starts. Devflow background workers do not claim them.
 
 If the live relay supports handover, a version change can start the background check before a sign-in check is due. The entry does not wait for handover. It gives one restart notice if the relay needs a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the entry. See [Restart after an upgrade](proxy.md#restart-after-an-upgrade) for the manual steps.
 

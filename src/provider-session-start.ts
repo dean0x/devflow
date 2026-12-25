@@ -183,21 +183,21 @@ async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecisio
 }
 
 /**
- * @D-RELAY-COLD-SWAP `devflow init` starts the refresh after it released its lock, so an old relay is swapped
- * without waiting for the next session. It starts nothing unless routing is on, the CLI is a trusted install, a swap
- * is due (the record allows an attempt) and no other swap holds a lock.
+ * @D-RELAY-COLD-SWAP After init releases its lock, show the notices if the relay update is due.
+ * Start the refresh only if the launch guards pass and the CLI path is trusted.
  */
 export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
   print: (text: string) => void, spawnRefresh?: SessionStartDeps['spawnRefresh'],
   trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
   readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision): Promise<'launched' | 'skipped' | 'failed'> {
   if (!proxyEnabled) return 'skipped';
-  const { cliPath } = trustedEntries();
-  if (cliPath === null) return 'skipped';
   try {
     const decision = await readDecision(devflowDir);
-    if ((decision !== 'cold' && decision !== 'restart') || !canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    if (decision !== 'cold' && decision !== 'restart') return 'skipped';
     await showRoutingNotices(devflowDir, print);
+    if (!canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    const { cliPath } = trustedEntries();
+    if (cliPath === null) return 'skipped';
     launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, decision === 'cold');
     return 'launched';
   } catch {

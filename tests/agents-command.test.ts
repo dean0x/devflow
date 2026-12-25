@@ -525,6 +525,7 @@ describe('agents TUI saves and provider view', () => {
   }
 
   beforeEach(async () => {
+    await fs.rm(path.join(devflowDir(), '.proxy-notice-seen'), { recursive: true, force: true });
     await fs.mkdir(devflowDir(), { recursive: true });
     await fs.mkdir(path.dirname(agentFile()), { recursive: true });
     await fs.writeFile(agentFile(), '---\nname: Code\nmodel: sonnet\n---\n');
@@ -806,6 +807,25 @@ describe('agents TUI saves and provider view', () => {
     expect(claimsAtLaunch).toEqual(enabled ? [true] : []);
     expect(result.out.includes('External model routing now sends pictures')).toBe(enabled);
     expect(existsSync(path.join(devflowDir(), '.proxy-notice-seen'))).toBe(enabled);
+  });
+
+  it.each([false, true])('keeps the save and shows the picture notice when no refresh starts (trusted CLI: %s)', async trusted => {
+    await signIn('signed_in');
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
+    const entries = trusted ? { nodePath: process.execPath, cliPath: path.resolve('dist/cli.js') } : { nodePath: null, cliPath: null };
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue(entries);
+    const attempt = vi.fn(() => { throw new Error('spawn failed'); });
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(attempt);
+
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row),
+    } }));
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model: 'kimi-test' });
+    expect(result.out).toContain('External model routing now sends pictures');
+    expect(result.out).not.toContain('Devflow requested a background refresh');
+    expect(attempt).toHaveBeenCalledTimes(trusted ? 1 : 0);
   });
 
   it('skips a TUI row if only its fallback changed after the editor opened', async () => {
@@ -1097,6 +1117,8 @@ describe('agents TUI saves and provider view', () => {
     else await expect(fs.stat(record)).rejects.toHaveProperty('code', 'ENOENT');
 
     await signIn('signed_in');
+    // The picture notice was shown before, so only the restart line can print.
+    await fs.mkdir(path.join(dir, '.proxy-notice-seen', 'codex-pictures-v1'), { recursive: true, mode: 0o700 });
     const print = vi.fn();
     const spawnRefresh = vi.fn(() => ({ once: vi.fn(), unref: vi.fn() }));
     expect(await sessionStart.runSessionStart({ devflowDir: dir, print, spawnRefresh })).toBe(0);

@@ -31,8 +31,8 @@ updated: 2026-12-25
 - **KB-INV-6** `proxy.log` is mode 0600 in a 0700 directory; rotation temp files are created under `umask 077` so the replacement inode is born 0600.
 - **KB-INV-7** On a cold start, check the selected relay version. If the check fails, retry with the relay from Devflow's own package. Warn only if neither passes.
 - **KB-INV-8** Use only the recorded and verified entry paths for the background refresh. Never use `PATH` to recover a missing Node.js or Devflow entry.
-- **KB-INV-9** Session start leaves a live relay up. The verified entry owns the restart notice. The shell hook gives its minimum-version notice only if `prove_entry` fails.
-- **KB-INV-10** `showRoutingNotices` runs before every dispatch of a new relay (session start, init, enable, agents save) and prints before it claims. A failed claim repeats the notice. A notice fault never stops the refresh or changes the exit code.
+- **KB-INV-9** Session start leaves a live relay up. If `prove_entry` passes, the entry gives the restart notice. Otherwise, the hook can give its minimum-version notice and keep the picture notice.
+- **KB-INV-10** `showRoutingNotices` runs in the session entry, at enable, at init if an update is due, and after an agent save that needs a refresh. If the session entry does not run because `prove_entry` fails, the hook can show the picture notice itself. Devflow prints before it claims. A failed claim repeats the notice. A notice fault does not stop the relay or refresh and does not change the exit code. Status shows the disclosure when the Codex route is on and does not claim it.
 
 ## Overview
 
@@ -76,7 +76,7 @@ Then the entry checks the live relay and installed version before it checks the 
 
 If the snapshot has a notice, `showNotice` checks that the proxy is still on and the notice is current under the update lock. It creates a directory for that occurrence in `~/.devflow/.proxy-notice-seen/` before it emits the text. An existing claim suppresses the notice. It checks at most 64 entries to prune old claims. The notice gives only the effect and the user action.
 
-`ensure-proxy` puts notices in `systemMessage`, never in `additionalContext`. After `prove_entry` succeeds, only the entry can give the restart notice. If the proof fails, the shell hook can give its minimum-version notice instead. Both use the same text: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.`
+`ensure-proxy` puts notices in `systemMessage`, never in `additionalContext`. If `prove_entry` fails, the hook can show the picture notice and its minimum-version notice together. The hook and the entry use the same restart text: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.`
 
 ## Port and Identity
 

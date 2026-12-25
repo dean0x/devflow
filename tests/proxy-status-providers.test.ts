@@ -54,7 +54,9 @@ function seedFile(relative: string, contents: string) {
 }
 
 async function statusInfo(providers: Record<string, unknown> | null): Promise<string[]> {
-  seedFile('.devflow/manifest.json', JSON.stringify(makeManifest()));
+  if (!existsSync(join(home, '.devflow/manifest.json'))) {
+    seedFile('.devflow/manifest.json', JSON.stringify(makeManifest()));
+  }
   if (!existsSync(join(home, '.devflow/proxy.json'))) {
     seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
   }
@@ -110,6 +112,25 @@ it.each([
       .filter(line => line.startsWith('The relay update failed:'));
     expect(upgradeWarnings).toEqual([`The relay update failed: ${message}.`]);
   } finally { probe.mockRestore(); }
+});
+
+it.each(['on', 'claimed', 'Codex off', 'routing off'] as const)('shows the picture disclosure only for an available Codex route (%s)', async scenario => {
+  const manifest = makeManifest();
+  seedFile('.devflow/manifest.json', JSON.stringify({ ...manifest, features: { ...manifest.features, proxy: true } }));
+  seedFile('.devflow/proxy.json', JSON.stringify({ enabled: scenario !== 'routing off', port: 49200 }));
+  seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
+    checkStatus: 'ok', pendingSince: null,
+    providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }] }));
+  if (scenario === 'Codex off') seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"codex":"off"}}');
+  const folder = join(home, '.devflow', '.proxy-notice-seen');
+  const claim = join(folder, 'codex-pictures-v1');
+  if (scenario === 'claimed') mkdirSync(claim, { recursive: true, mode: 0o700 });
+
+  const lines = await statusInfo(null);
+
+  expect(lines.filter(line => line.includes('send pictures to OpenAI'))).toEqual(scenario === 'on' || scenario === 'claimed'
+    ? ['Requests that use a Codex model or fallback send pictures to OpenAI.'] : []);
+  expect(existsSync(folder)).toBe(scenario === 'claimed');
 });
 
 describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {

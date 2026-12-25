@@ -1275,6 +1275,9 @@ async function runStatus(): Promise<void> {
     const authorized = view.authorized.has(id);
     const on = row.active && authorized;
     p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(row)}`);
+    if (featureEnabled && id === 'codex' && on) {
+      p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
+    }
   }
   const setupLines = providerSetupLines(view.configured, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));

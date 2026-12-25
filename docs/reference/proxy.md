@@ -212,12 +212,12 @@ The HUD can show a separate [held-agents row](#held-external-agents) even withou
 
 If the live relay supports handover, the background refresh hands the port to the new version. Devflow sends no stop signal. The old relay finishes open requests. An idle open connection can also send one more request to it. This can take up to 16 minutes. The old relay cuts a request that is still open 15 minutes after the handover.
 
-At session start, or before Devflow starts a relay or an update, it shows each of these notices one time:
+When routing is on, Devflow can show these notices at session start, at enable, and when a save in `devflow agents` needs a refresh. Init shows the notices when a relay update is due.
 
-- A notice says that the Codex route sends pictures to OpenAI. It gives the command that stops this for Devflow agents and fallbacks.
-- A notice says that Devflow no longer offers Gemini. It appears only if a saved choice names Gemini with its provider.
+- The picture notice says that Codex models and fallbacks send pictures to OpenAI. It can appear even if no refresh starts. It gives the command that stops this for Devflow agents and fallbacks.
+- The Gemini notice says that Devflow no longer offers Gemini. It appears only if a saved choice names Gemini as its provider or model prefix. At session start, the provider check entry shows this notice.
 
-If Devflow cannot record that it showed a notice, it shows the notice again.
+Devflow shows each notice one time. If Devflow cannot record that it showed a notice, it shows the notice again. When routing and the Codex route are on, `devflow proxy --status` always shows the picture disclosure. Status does not claim a notice.
 
 If the installed relay refuses the routing config, the old relay stays. Session start and status then show `The relay update failed: the relay config is not valid.` Correct `~/.devflow/proxy-routing.json` before you restart the relay. The check includes the fallback rules and the provider addresses. After you correct the file, a later refresh does the update. This also applies to a relay below 0.15.0, which Devflow swaps when it is idle. Each refresh checks the file at most one time.
 

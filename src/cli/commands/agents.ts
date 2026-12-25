@@ -882,11 +882,11 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
   if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
   if (!result.value.ok) return result.value;
   if (result.value.value.refresh) {
+    await showRoutingNotices(devflowDir, p.log.warn);
     /** D-FALLBACK-SAVE: The child takes its own lock and reads the latest data. Launch only after release. */
     const { cliPath } = recordTrustedEntries();
     if (cliPath !== null) {
       try {
-        await showRoutingNotices(devflowDir, p.log.warn);
         launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ });
         p.log.info('Saved. Devflow requested a background refresh. Check with `devflow agents --list`.');
       } catch { /* A failed launch does not undo a save. */ }
