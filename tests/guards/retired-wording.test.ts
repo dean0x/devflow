@@ -636,7 +636,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^  \.addOption\(new Option\('--memory'\)\.hideHelp\(\)\)$/,
         /^  \.addOption\(new Option\('--no-memory'\)\.hideHelp\(\)\)$/,
         /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory\b/,
-        /^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)/,
+        /^\s*: Object\.hasOwn\(priorChoices\.features, 'memory'\)/,
       ],
       'src/cli/commands/retired-commands.ts': [
         /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,

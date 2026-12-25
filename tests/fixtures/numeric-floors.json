@@ -590,11 +590,11 @@
     },
     {
       "id": "claude-md-max-chars",
-      "ceiling": 13202,
-      "pattern": "const CLAUDE_MD_MAX_CHARS = 13202;",
+      "ceiling": 13209,
+      "pattern": "const CLAUDE_MD_MAX_CHARS = 13209;",
       "occurrences": 1,
       "sourceFile": "tests/docs/claude-md-tracker-section.test.ts",
-      "description": "Measured ceiling: 13,332 to 13,202 characters. The guide removes rules for retired features and keeps the archive consent rule."
+      "description": "Measured ceiling: 13,332 to 13,202 characters. The guide removes rules for retired features and keeps the archive consent rule. Old value: 13202. New value: 13209. Reason: The rule for the round limit of /code-review replaces the rule for the cycle warnings."
     },
     {
       "id": "write-fence-allowlist-size",
@@ -918,11 +918,11 @@
     },
     {
       "id": "command-bug-analysis-max",
-      "ceiling": 26862,
-      "pattern": "['bug-analysis', 'on', 26_862],",
+      "ceiling": 26835,
+      "pattern": "['bug-analysis', 'on', 26_835],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 26,438 to 26,168. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 26168. New value: 26223. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 26,223. New value: 26,293. Reason: Use full Devflow command names and show save failures for every reason. Old value: 26293. New value: 26862. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 26,438 to 26,168. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 26168. New value: 26223. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 26,223. New value: 26,293. Reason: Use full Devflow command names and show save failures for every reason. Old value: 26293. New value: 26862. Reason: Search the notes of past sessions and pass them to the agents. Old value: 26862. New value: 26835. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-bug-analysis-curation-off-max",
@@ -950,35 +950,35 @@
     },
     {
       "id": "command-debug-max",
-      "ceiling": 16467,
-      "pattern": "['debug', 'on', 16_467],",
+      "ceiling": 16440,
+      "pattern": "['debug', 'on', 16_440],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents. Old value: 16467. New value: 16440. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-debug-curation-off-max",
-      "ceiling": 14565,
-      "pattern": "['debug', 'off', 14_565],",
+      "ceiling": 14538,
+      "pattern": "['debug', 'off', 14_538],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 13,577 to 13,808. Reason: judge the cause and gate follow-up on Code status. Old value: 13,808. New value: 13,848. Reason: Use the full Devflow command names. Old value: 13848. New value: 14565. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 13,577 to 13,808. Reason: judge the cause and gate follow-up on Code status. Old value: 13,808. New value: 13,848. Reason: Use the full Devflow command names. Old value: 13848. New value: 14565. Reason: Search the notes of past sessions and pass them to the agents. Old value: 14565. New value: 14538. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-explore-max",
-      "ceiling": 11097,
-      "pattern": "['explore', 'on', 11_097],",
+      "ceiling": 11070,
+      "pattern": "['explore', 'on', 11_070],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 10,415 to 10,406. Reason: leave unresolved conflicts to Synthesize. Old value: 10,406. New value: 10,438. Reason: Use the full Devflow command names. Old value: 10438. New value: 11097. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 10,415 to 10,406. Reason: leave unresolved conflicts to Synthesize. Old value: 10,406. New value: 10,438. Reason: Use the full Devflow command names. Old value: 10438. New value: 11097. Reason: Search the notes of past sessions and pass them to the agents. Old value: 11097. New value: 11070. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-explore-curation-off-max",
-      "ceiling": 9332,
-      "pattern": "['explore', 'off', 9_332],",
+      "ceiling": 9305,
+      "pattern": "['explore', 'off', 9_305],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 8,650 to 8,641. Reason: leave unresolved conflicts to Synthesize. Old value: 8,641. New value: 8,673. Reason: Use the full Devflow command names. Old value: 8673. New value: 9332. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 8,650 to 8,641. Reason: leave unresolved conflicts to Synthesize. Old value: 8,641. New value: 8,673. Reason: Use the full Devflow command names. Old value: 8673. New value: 9332. Reason: Search the notes of past sessions and pass them to the agents. Old value: 9332. New value: 9305. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-implement-on-design-on-max",
@@ -1014,27 +1014,27 @@
     },
     {
       "id": "command-plan-max",
-      "ceiling": 35607,
-      "pattern": "['plan', 'on', 35_607],",
+      "ceiling": 35580,
+      "pattern": "['plan', 'on', 35_580],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-plan. Old value: 34856. New value: 35047. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path. Old value: 35047. New value: 35025. Reason: /plan passes each Synthesize reply as text. Old value: 35025. New value: 34910. Reason: Measure the checked knowledge load and the CI test proof in the plan contract. Old value: 34,910. New value: 35,038. Reason: Use the full Devflow command names. Old value: 35038. New value: 35607. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Exact byte ceiling for command-plan. Old value: 34856. New value: 35047. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path. Old value: 35047. New value: 35025. Reason: /plan passes each Synthesize reply as text. Old value: 35025. New value: 34910. Reason: Measure the checked knowledge load and the CI test proof in the plan contract. Old value: 34,910. New value: 35,038. Reason: Use the full Devflow command names. Old value: 35038. New value: 35607. Reason: Search the notes of past sessions and pass them to the agents. Old value: 35607. New value: 35580. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-plan-curation-off-max",
-      "ceiling": 34003,
-      "pattern": "['plan', 'off', 34_003],",
+      "ceiling": 33976,
+      "pattern": "['plan', 'off', 33_976],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-plan-curation-off. Old value: 33252. New value: 33443. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path. Old value: 33443. New value: 33421. Reason: /plan passes each Synthesize reply as text. Old value: 33421. New value: 33306. Reason: Measure the checked knowledge load and the CI test proof in the plan contract. Old value: 33,306. New value: 33,434. Reason: Use the full Devflow command names. Old value: 33434. New value: 34003. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Exact byte ceiling for command-plan-curation-off. Old value: 33252. New value: 33443. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path. Old value: 33443. New value: 33421. Reason: /plan passes each Synthesize reply as text. Old value: 33421. New value: 33306. Reason: Measure the checked knowledge load and the CI test proof in the plan contract. Old value: 33,306. New value: 33,434. Reason: Use the full Devflow command names. Old value: 33434. New value: 34003. Reason: Search the notes of past sessions and pass them to the agents. Old value: 34003. New value: 33976. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-release-max",
-      "ceiling": 19541,
-      "pattern": "['release', 'on', 19_541],",
+      "ceiling": 19514,
+      "pattern": "['release', 'on', 19_514],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/release.md, the curation-on build, in bytes. Measured 19,347 after the host text was cut for #718, 21,346 after the shared command partials were cut for #715, 21,464 after the shared root step was cut again for #683, 21,599 after the roots were resolved by one script call for #683, and 22,297 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (22,405 after the knowledge write-back filter and the index file name were restored for #675,22,397 after the knowledge partial was condensed for #675, 22,816 after #677, 22,825 after #472, 22,903 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Old value: 19347. New value: 18940. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 18,940. New value: 18,980. Reason: Use the full Devflow command names. Old value: 18980. New value: 19541. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "D-CMD-SIZE: dist/commands/release.md, the curation-on build, in bytes. Measured 19,347 after the host text was cut for #718, 21,346 after the shared command partials were cut for #715, 21,464 after the shared root step was cut again for #683, 21,599 after the roots were resolved by one script call for #683, and 22,297 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (22,405 after the knowledge write-back filter and the index file name were restored for #675,22,397 after the knowledge partial was condensed for #675, 22,816 after #677, 22,825 after #472, 22,903 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Old value: 19347. New value: 18940. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 18,940. New value: 18,980. Reason: Use the full Devflow command names. Old value: 18980. New value: 19541. Reason: Search the notes of past sessions and pass them to the agents. Old value: 19541. New value: 19514. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-release-curation-off-max",
@@ -1046,11 +1046,11 @@
     },
     {
       "id": "command-research-max",
-      "ceiling": 15696,
-      "pattern": "['research', 'on', 15_696],",
+      "ceiling": 15669,
+      "pattern": "['research', 'on', 15_669],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/research.md, the curation-on build, in bytes. Measured 11,074 after the host text was cut for #718, 13,059 after the shared command partials were cut for #715, 13,280 after the shared root step was cut again for #683, 13,471 after the roots were resolved by one script call for #683, and 14,177 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (14,231 after the knowledge write-back filter and the index file name were restored for #675,14,223 after the decisions partial was condensed for #675, 14,393 after the knowledge partial was condensed for #675, 14,812 after the docs root was condensed for #675, 14,894 after #472, 14,972 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 11072. Raised by #781 from 11,072 to 11,144, the measured size with no headroom (+72 bytes): the research folder is claimed with plan-files.cjs, and the topic slug is made in prose and checked against its pattern. #885: Old value: 11144. New value: 11165. Reason: Research reuses checked index entries or folder names and reports a create only after confirmation. Old value: 11165. New value: 15225. Reason: the command saves each agent report and the summary from the reply. Old value: 15225. New value: 15463. Reason: Bound report waits and check each run folder once. Old value: 15463. New value: 15494. Reason: Ignore timers from earlier report groups. Old value: 15494. New value: 15562. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. The collect call and the removal of the boundary table reduce this ceiling from 15,562 to 14,658 bytes. Old value: 14658. New value: 14921. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 14921. New value: 14976. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 14,976. New value: 15,038. Reason: Use full Devflow command names and show save failures for every reason. Old value: 15038. New value: 15696. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "D-CMD-SIZE: dist/commands/research.md, the curation-on build, in bytes. Measured 11,074 after the host text was cut for #718, 13,059 after the shared command partials were cut for #715, 13,280 after the shared root step was cut again for #683, 13,471 after the roots were resolved by one script call for #683, and 14,177 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (14,231 after the knowledge write-back filter and the index file name were restored for #675,14,223 after the decisions partial was condensed for #675, 14,393 after the knowledge partial was condensed for #675, 14,812 after the docs root was condensed for #675, 14,894 after #472, 14,972 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 11072. Raised by #781 from 11,072 to 11,144, the measured size with no headroom (+72 bytes): the research folder is claimed with plan-files.cjs, and the topic slug is made in prose and checked against its pattern. #885: Old value: 11144. New value: 11165. Reason: Research reuses checked index entries or folder names and reports a create only after confirmation. Old value: 11165. New value: 15225. Reason: the command saves each agent report and the summary from the reply. Old value: 15225. New value: 15463. Reason: Bound report waits and check each run folder once. Old value: 15463. New value: 15494. Reason: Ignore timers from earlier report groups. Old value: 15494. New value: 15562. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. The collect call and the removal of the boundary table reduce this ceiling from 15,562 to 14,658 bytes. Old value: 14658. New value: 14921. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 14921. New value: 14976. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 14,976. New value: 15,038. Reason: Use full Devflow command names and show save failures for every reason. Old value: 15038. New value: 15696. Reason: Search the notes of past sessions and pass them to the agents. Old value: 15696. New value: 15669. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-research-curation-off-max",
@@ -1078,19 +1078,19 @@
     },
     {
       "id": "command-self-review-max",
-      "ceiling": 11577,
-      "pattern": "['self-review', 'on', 11_577],",
+      "ceiling": 11550,
+      "pattern": "['self-review', 'on', 11_550],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 11,250 to 10,892. Reason: align its completion rules. Old value: 10892. New value: 10947. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 10,947. New value: 10,963. Reason: Use the full Devflow command names. Old value: 10963. New value: 11577. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 11,250 to 10,892. Reason: align its completion rules. Old value: 10892. New value: 10947. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 10,947. New value: 10,963. Reason: Use the full Devflow command names. Old value: 10963. New value: 11577. Reason: Search the notes of past sessions and pass them to the agents. Old value: 11577. New value: 11550. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-self-review-curation-off-max",
-      "ceiling": 10027,
-      "pattern": "['self-review', 'off', 10_027],",
+      "ceiling": 10000,
+      "pattern": "['self-review', 'off', 10_000],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 9,588 to 9,342. Reason: align its completion rules. Old value: 9342. New value: 9397. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 9,397. New value: 9,413. Reason: Use the full Devflow command names. Old value: 9413. New value: 10027. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 9,588 to 9,342. Reason: align its completion rules. Old value: 9342. New value: 9397. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 9,397. New value: 9,413. Reason: Use the full Devflow command names. Old value: 9413. New value: 10027. Reason: Search the notes of past sessions and pass them to the agents. Old value: 10027. New value: 10000. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-bug-analysis-compliance-off-max",
