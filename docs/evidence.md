@@ -16,12 +16,12 @@ How much evidence a change must carry is a team decision, so it lives in the fil
 
 | | `standard` | `required` |
 |---|---|---|
-| Tracker issue | optional — `/plan` offers to create one | mandatory — `/plan` creates or enriches one; `/implement` without one records a self-attested exception or stops |
-| Test plan | written and shown on the PR when there is one; a missing plan is only reported | mandatory — `/implement` without one records a self-attested exception or stops |
+| Tracker issue | optional — `/devflow:plan` offers to create one | mandatory — `/devflow:plan` creates or enriches one; `/devflow:implement` without one records a self-attested exception or stops |
+| Test plan | written and shown on the PR when there is one; a missing plan is only reported | mandatory — `/devflow:implement` without one records a self-attested exception or stops |
 | Naming conventions | not learned, not applied | learned once into `.devflow/conventions.md`, then applied to branch names and PR titles |
-| External review threads | left alone | `/resolve` replies to them and resolves the ones it verifiably fixed |
-| Merge readiness | not checked by `/resolve` | `/resolve` checks it, and READY needs a trusted non-author approval |
-| Releases | no trace gate (`--dry-run` still shows the trace) | `/release` maps every commit since the last release to its issue; untraced commits are attested or the release halts; shipped issues are back-linked and added to the release marker |
+| External review threads | left alone | `/devflow:resolve` replies to them and resolves the ones it verifiably fixed |
+| Merge readiness | not checked by `/devflow:resolve` | `/devflow:resolve` checks it, and READY needs a trusted non-author approval |
+| Releases | no trace gate (`--dry-run` still shows the trace) | `/devflow:release` maps every commit since the last release to its issue; untraced commits are attested or the release halts; shipped issues are back-linked and added to the release marker |
 | `reviewPublication: off` | no PR comment | the counts-only stub still posts, unless no public text remains |
 
 **Defaults.** With no committed `evidence` and no `policy.json` the policy is `standard`, unless compliance is enabled on the machine running devflow — at any framework count — which makes it `required` there, or the repository's `project.json` carries a `compliance` key — on the default branch, its tracking copy or the working tree, whatever its value — which makes it `required` everywhere.
@@ -48,7 +48,7 @@ A TP that checks this branch's PR title, body or labels runs after the PR opens.
 
 For a planned local failure, append ` [expect-exit: <k>]` (1 to 125) and claim `TP-<n>=PASS:<k>` with the true exit; the script reads only the exit.
 
-`/plan` writes the lines, and `/implement` checks them before any code is written. The PR body carries them as a test-plan block between `<!-- devflow:test-plan -->` markers. The Test agent records a claim per line — `PASS`, `FAIL` or `SKIP` at a commit — and the evidence scripts, never a prompt, turn each claim into one of six states:
+`/devflow:plan` writes the lines, and `/devflow:implement` checks them before any code is written. The PR body carries them as a test-plan block between `<!-- devflow:test-plan -->` markers. The Test agent records a claim per line — `PASS`, `FAIL` or `SKIP` at a commit — and the evidence scripts, never a prompt, turn each claim into one of six states:
 
 | State | Meaning |
 |---|---|
@@ -61,7 +61,7 @@ For a planned local failure, append ` [expect-exit: <k>]` (1 to 125) and claim `
 
 If CI runs tests under another name, start the step name with `test` when you see `no-test-run`, for example `Test: install and check`.
 
-Only the first two count as verified, and the block ticks exactly those lines. `update-pr-evidence` re-derives every state at the PR's head, updates the block — reduced to one counts line when the lines would push the body past its size limit — and edits the evidence comment your login posted so it names the new head. It posts a new comment only when your login has none, or when a newer evidence comment from another user follows it. `/implement` and `/resolve` both refresh it.
+Only the first two count as verified, and the block ticks exactly those lines. `update-pr-evidence` re-derives every state at the PR's head, updates the block — reduced to one counts line when the lines would push the body past its size limit — and edits the evidence comment your login posted so it names the new head. It posts a new comment only when your login has none, or when a newer evidence comment from another user follows it. `/devflow:implement` and `/devflow:resolve` both refresh it.
 
 The evidence comment is a counts-only **STUB** unless `reviewPublication` is `full`. **FULL** adds the scenario table, with links to the CI runs, and the reasons for any self-attested exception, and falls back to the STUB above 55,000 characters. `off` posts no evidence comment, except under a `required` policy, where it becomes the STUB. A self-attested exception — no tracker issue, or no test plan — is recorded in the PR body under `## Evidence Exceptions`, with who attested it and when.
 

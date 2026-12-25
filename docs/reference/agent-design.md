@@ -119,13 +119,14 @@ Devflow ships with explicit model assignments in agent frontmatter (Opus for ana
 **Source of truth:** `~/.devflow/agent-models.json` stores deviations from shipped defaults (absent entry = shipped default, model and effort alike; `"model": "default"` and `"effort": "default"` remove the key). A shipped default is the `model:` and, when the agent has one, the `effort:` of its frontmatter, so an agent that ships an effort keeps it across a reapply. `"effort": "inherit"` is a stored value, not a removal: it drops the agent's `effort:` line so the agent follows the session, and the shipped effort does not apply behind it. `memory` is a settable worker entry in the same map (Claude models and effort levels only); it is not an agent and has no frontmatter to rewrite.
 
 **Management:**
-```bash
-npx devflow-kit agents                                  # Select a provider, model, and effort
-npx devflow-kit agents --list                           # Show current assignments
-npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
-npx devflow-kit agents --reset                          # Reset all agents to shipped defaults (prompts)
-npx devflow-kit agents --reset --yes                    # Skip confirmation prompt
-```
+
+| Command | Result |
+|---|---|
+| `npx devflow-kit agents` | Select a provider, model, and effort |
+| `npx devflow-kit agents --list` | Show current assignments |
+| `npx devflow-kit agents --set review --provider codex --model sol` | Select the Codex sol family |
+| `npx devflow-kit agents --reset` | Reset all agents to shipped defaults (prompts) |
+| `npx devflow-kit agents --reset --yes` | Skip confirmation prompt |
 
 **Convergence:** `reapplyAgentMapping` runs after every `devflow init` (post-install). It reads `agent-models.json` and rewrites the matching agent frontmatter so your assignments survive reinstalls and plugin updates.
 
