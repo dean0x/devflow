@@ -549,7 +549,7 @@ const ROUND_LIMIT_RULES: ReadonlyArray<readonly [string, string]> = [
   ['Ask no question.', 'a run with no person can wait for an answer'],
   ['`REVIEW STOPPED: {COUNT} finished rounds (limit 3).`', 'the stop has no clear result line'],
   ['Still open, at most 10 with file:line, then how many more:', 'the stop does not say what is open'],
-  ['`Rethink the approach, or ask a person to look. For one more round, add --another-round.`', 'the stop names no next step'],
+  ['`Rethink the approach, or ask a person to look. --another-round starts one more.`', 'the stop names no next step'],
 ]
 
 /** AC-10: Step 0b-iii holds the one round rule, before any spawn, and nothing in the command or the reference starts another cycle. */

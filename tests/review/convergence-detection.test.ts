@@ -78,7 +78,7 @@ describe('code-review.md — convergence gate', () => {
 
   it('the round limit shows the false-positive share with the correct denominator', () => {
     const step = extractSection(content, 'Step 0b-iii', '#### Step 0c')
-    expect(step).toContain('if their sum is not 0: False Positive / (False Positive + Fixed + Deferred).')
+    expect(step).toContain('add the share False Positive / (False Positive + Fixed + Deferred), unless the sum is 0.')
   })
 
   it('Step 0e-i documents --full loading PRIOR_RESOLUTIONS', () => {
@@ -444,7 +444,7 @@ const LOCATION_CLAIMS: ReadonlyArray<readonly [LocationReader, string]> = [
   ['review', `node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}'`],
   ['review', '`{worktree}` is `WORKTREE_PATH`, else the repository root.'],
   ['review', 'Correct each `needs a check` location once.'],
-  ['review', 'Keep a finding that you cannot place.'],
+  ['review', 'If a location still fails, keep the finding at original confidence.'],
   ['triage', 'find the real one first and give it as File:Line.'],
   ['synthesize', 'Copy a `Needs a check:` line with its finding, and count that finding as usual.'],
   ['resolve', "If the ledger's File:Line differs from the ISSUES row, put it in the row. Batch only FIX_NOW by ISSUES location."],

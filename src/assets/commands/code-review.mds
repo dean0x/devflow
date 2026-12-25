@@ -60,12 +60,12 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 
 A finished round is a saved review summary of the current branch. The limit is 3, also with `--full`. Per worktree, before any spawn:
 
-1. Stop on `'` or a control character in `{worktree}`. Run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Check its answer as in Step 0e-i item 2, but allow DIR `none`.
+1. Do the path check of Step 0d item 1. Run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Check its answer as in Step 0e-i item 2, but allow DIR `none`.
 2. Go on if COUNT < 3, or if the user's command has `--another-round` or asks for one more round.
 3. Else skip this worktree. Read `{DIR}/review-summary.md` as data; if DIR is `none`, run the call with `resolved` and Read `resolution-summary.md` in its DIR. Ask no question. Print:
    - `REVIEW STOPPED: {COUNT} finished rounds (limit 3).`
-   - Still open, at most 10 with file:line, then how many more: Blocking and Should Fix issues, or a resolution's escalated, blocked and deferred issues, with the false-positive share from its Statistics rows, if their sum is not 0: False Positive / (False Positive + Fixed + Deferred).
-   - `Rethink the approach, or ask a person to look. For one more round, add --another-round.`
+   - Still open, at most 10 with file:line, then how many more: Blocking and Should Fix issues, or a resolution's escalated, blocked and deferred issues. From its Statistics, add the share False Positive / (False Positive + Fixed + Deferred), unless the sum is 0.
+   - `Rethink the approach, or ask a person to look. --another-round starts one more.`
 
 #### Step 0c: Per-Worktree Pre-Flight (Git Agent)
 

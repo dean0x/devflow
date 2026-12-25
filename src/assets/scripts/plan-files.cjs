@@ -1415,7 +1415,7 @@ function lineCounts(exec, root, head, files) {
   const counts = new Map();
   if (files.length === 0) return counts;
   const res = localGit(exec, root, [
-    '--literal-pathspecs', 'grep', '--no-color', '--no-recurse-submodules', '-a', '-c', '-z', '-e', '', head, '--', ...files,
+    '--literal-pathspecs', '-c', 'core.fsmonitor=false', 'grep', '--no-color', '--no-recurse-submodules', '-a', '-c', '-z', '-e', '', head, '--', ...files,
   ], LINE_COUNT_MAX_BUFFER);
   if (!res || res.error || (res.status !== 0 && res.status !== 1)) return null;
   for (const [, file, count] of String(res.stdout ?? '').matchAll(/([^\0]+)\0([0-9]+)\n/g)) {

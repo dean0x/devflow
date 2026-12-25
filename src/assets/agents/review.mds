@@ -106,7 +106,7 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
    `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}' …); echo "exit=$?"`.
    `{worktree}` is `WORKTREE_PATH`, else the repository root. `{head}` is the commit ID after `...` in `DIFF_RANGE`; without one, skip this check.
    Correct each `needs a check` location once. For removed code, cite the new line where the effect shows.
-   Keep a finding that you cannot place. The command marks it.
+   If a location still fails, keep the finding at original confidence. The command marks it.
 9. **Consolidate similar issues** (see Consolidation Rules)
 10. **Generate report**
 11. **Determine merge recommendation** - Based on blocking issues
