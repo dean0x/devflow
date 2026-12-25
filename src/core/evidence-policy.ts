@@ -139,7 +139,6 @@ export interface RepoSettings {
   /** Enabled with no frameworks is the generic lens. */
   readonly compliance: { readonly enabled: boolean; readonly frameworks: readonly string[] };
   readonly switches: {
-    readonly memory: SettingsSwitchState;
     readonly curation: SettingsSwitchState;
     readonly knowledge: SettingsSwitchState;
   };
@@ -453,12 +452,10 @@ export function settingsSourceFile(source: Exclude<SettingsSwitchSource, 'machin
  * layer narrows it — `disabled (.devflow/project.json)` — and null otherwise, so a
  * `--status` whose machine switch alone decides prints exactly what it always has
  * (D-FEATURES-NARROW-ONLY). A repository file that exists but is unreadable fails
- * every field closed but the compliance lens and the memory and curation switches, and
- * the one switch that closed off (knowledge) is labelled with that file —
- * `disabled (.devflow/project.json is unreadable)` — since commands act on it. The
- * memory and curation switches of such a resolution are the machine's, narrowed by what
- * git tracks (a narrowing that carries source `machine`): no file turned them off, so
- * they get no label. Any other failure (the resolver failed to load, or git could not
+ * every field closed except the compliance lens and the curation switch. Knowledge
+ * write-back is off, with the label `disabled (.devflow/project.json is unreadable)`.
+ * Curation uses the machine switch and the tracked data check. No settings file turned
+ * it off, so it gets no label. Any other failure (the resolver failed to load, or git could not
  * answer) yields null: it knows nothing about this repository.
  */
 export function narrowedSwitchLabel(

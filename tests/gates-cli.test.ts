@@ -49,7 +49,6 @@ const BASE_SETTINGS: RepoSettings = {
   reviewPublication: 'auto',
   compliance: { enabled: false, frameworks: [] },
   switches: {
-    memory: { on: true, source: 'machine' },
     curation: { on: true, source: 'machine' },
     knowledge: { on: true, source: 'machine' },
   },

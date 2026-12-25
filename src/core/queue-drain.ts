@@ -1,9 +1,7 @@
 /**
  * @file queue-drain.ts
  *
- * `drainQueueFiles`, the delete the queue drains share — `drainCurationQueue`
- * (curation-queue-cleanup.ts) —
- * and `formatRefusedDrain`, the line the CLI prints for a drain it refused.
+ * File removal and refusal text for the curation queue drain.
  */
 
 import { promises as fs } from 'fs';
@@ -36,6 +34,6 @@ export async function drainQueueFiles(folders: readonly string[], files: readonl
 }
 
 /** The warning for a drain refused at `linkedFolder`: which queue kept its files, and why. */
-export function formatRefusedDrain(queue: 'curation' | 'memory', linkedFolder: string): string {
-  return `The ${queue} queue was not drained: ${linkedFolder} is a symbolic link, and devflow deletes nothing through one`;
+export function formatRefusedDrain(linkedFolder: string): string {
+  return `The curation queue was not drained: ${linkedFolder} is a symbolic link, and devflow deletes nothing through one`;
 }

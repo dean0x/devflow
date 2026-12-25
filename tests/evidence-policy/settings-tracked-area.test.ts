@@ -28,7 +28,7 @@ type SwitchSource = 'machine' | 'project' | 'personal';
 
 interface Settings {
   readonly ok: boolean;
-  readonly switches: Record<'memory' | 'curation' | 'knowledge', { readonly on: boolean; readonly source: SwitchSource }>;
+  readonly switches: Record<'curation' | 'knowledge', { readonly on: boolean; readonly source: SwitchSource }>;
   readonly unreadable: 'project' | 'personal' | null;
 }
 

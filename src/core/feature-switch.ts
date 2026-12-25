@@ -44,14 +44,14 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  * and which skill this machine installs, and nothing reads it at run time. It reads an
  * absent key as ON, like the others (every install predates it).
  */
-export type MachineFeature = 'memory' | 'curation' | 'knowledge' | 'tdd';
+export type MachineFeature = 'curation' | 'knowledge' | 'tdd';
 
 /**
  * Machine switches that are OPT-IN: off until the user turns them on.
  *
  * D-BEHAVIOR-OPT-IN: `features.behavior` in `~/.devflow/manifest.json` is the machine
  * switch for the behavior rule. It lives beside the {@link MachineFeature} switches and
- * shares their one write point, but it reads the opposite way: the four switches above
+ * shares their one write point, but it reads the opposite way: the three switches above
  * read an absent key as ON (every install predates them, and each gates a running
  * feature), while this one reads an absent key as OFF (no install has the rule until
  * `devflow init --behavior` or `devflow behavior --enable` asks for it). Only an
@@ -84,7 +84,6 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * one current key.
  */
 const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readonly string[]>> = {
-  memory: ['memory'],
   curation: ['curation', 'learning'],
   knowledge: ['knowledge'],
   tdd: ['tdd'],
@@ -96,7 +95,6 @@ const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readon
  * The pre-rename key each machine feature was stored under, where one exists:
  * `curation` was `decisions` and `knowledge` was `kb`. A manifest no
  * command has rewritten since the rename can still hold only the legacy key.
- * `memory` was never renamed.
  */
 const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
   curation: 'decisions',
