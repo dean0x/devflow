@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.33.0] - 2026-12-25
+
 ### Added
 
 - **Optional session archive** ([#927](https://github.com/dean0x/devflow/issues/927)). It is off by default.
@@ -17,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or its older folder. The README names both.
   `devflow archive --disable` and uninstall keep each store and print its path.
   Deletion of a clone deletes its store.
-  The archive needs macOS or Linux and Node.js 22.22 or later. It does not support Windows or folders without Git.
+  The archive removes known secrets from the copies, but it cannot find each secret. Parts of the copies go to Claude to write the lessons.
+  The archive needs macOS or Linux, Node.js 22.22 or later, and Claude Code 2.1.286 or later. It does not support Windows or folders without Git.
   With only an API key, it writes no lessons.
   Claude Code's own memory stays as you set it.
 
@@ -41,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/devflow:implement` creates the first feature knowledge base when it finds durable knowledge.** ([#458](https://github.com/dean0x/devflow/issues/458))
 - **`/devflow:implement` reports when open criteria leave the branch not ready to merge.** The pull request shows the count, and a later run updates or removes it. ([#619](https://github.com/dean0x/devflow/issues/619))
 - **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)). A failed lookup no longer reads as "no pull request".
+
+### Upgrade notes
+
+1. Update Devflow, then run `devflow init`. In a terminal, init can ask about the session archive. The default answer keeps your saved choice, and with no saved choice the archive stays off.
+2. To answer without a question, run `devflow init --archive` or `devflow init --no-archive`. `devflow init --recommended` asks nothing and keeps your saved choice.
+3. Start a new Claude Code session. An open session can still use the old commands and agents.
+4. If a script reads the status of the Test agent, let it accept the new word `INCOMPLETE`.
+
+No command, option or setting is removed.
 
 ---
 
@@ -2950,7 +2964,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.33.0...HEAD
+[3.33.0]: https://github.com/dean0x/devflow/compare/v3.32.1...v3.33.0
 [3.32.1]: https://github.com/dean0x/devflow/compare/v3.32.0...v3.32.1
 [3.32.0]: https://github.com/dean0x/devflow/compare/v3.31.2...v3.32.0
 [3.31.2]: https://github.com/dean0x/devflow/compare/v3.31.1...v3.31.2
