@@ -737,7 +737,7 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 
 **Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names and [Known limits](reference/proxy.md#known-limits) for the pinned release.
 
-**`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cache and does not start discovery. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
+**`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cached model list. If the cache has no list for the relay that runs, the command reads the list and checks the input again. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
 
 | Input with `--set` | Result |
 |---|---|
@@ -750,7 +750,8 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 | A repeated or unknown provider, `together`, or a non-Claude provider on `memory` | Refuse the input. |
 | `--model opus` | Save the bare Claude name with no provider value. |
 | `--model carbon` | Use the exact bare catalog line. `carbon` belongs to Gemini. Use a provider or qualifier to select a different copy, if the relay offers it. |
-| A name with no match, or an external name with no cache | Refuse the input. To fill the cache, run `devflow proxy --enable`. Then open `devflow agents`. |
+| A name with no match | Refuse the input. |
+| An external name with no model list, while no relay runs | Refuse the input. Run `devflow proxy --enable`. Then run the command again. |
 
 A fresh catalog can mark an exact Cursor line as paid. The mark does not prevent a save. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 

@@ -204,7 +204,7 @@ const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with
 
 const SET_PROVIDERS = ['claude', ...Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)
   .filter(id => ROUTING_PROVIDERS[id].activation !== 'never')].join(', ');
-const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then open `devflow agents`.';
+const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then run this command again or open `devflow agents`.';
 
 function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
   const owner = providerOfEntry(catalog, selection, relayVersion);
@@ -261,7 +261,8 @@ function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
 }
 
 /**
- * Validate --set without discovery. An external edit requires a cached row.
+ * Validate --set without discovery. An external edit requires a cached row, which
+ * the command can read and then validate again (D-SET-FILLS-LIST).
  *
  * D-WORKER-AGENTS: Check workers against the worker domain, not the catalog.
  * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
@@ -1103,7 +1104,8 @@ export const agentsCommand = new Command('agents')
         agentName = canonical;
       }
 
-      const result = await withAgentUpdate(devflowDir, claudeDir, async update => {
+      let needsModelList = false;
+      const applySet = () => withAgentUpdate(devflowDir, claudeDir, async update => {
         const { mapping, catalog, view } = update;
         const allKnown = new Set([...update.agentNames, ...Object.keys(WORKER_AGENTS), ...Object.keys(mapping.agents)]);
         if (!allKnown.has(agentName)) {
@@ -1123,7 +1125,12 @@ export const agentsCommand = new Command('agents')
         const validation = validateSetArgs({ ...options, provider: setProvider.value }, catalog, agentName, {
           entry, relayVersion, shippedModel: fallback?.shippedDefaults[agentName]?.model, claudeCatalog: fallback?.claudeCatalog, view,
         });
-        if (!validation.ok) return validation;
+        if (!validation.ok) {
+          const external = !worker && options.model !== undefined && options.model !== 'default' && !isClaudeModelName(options.model);
+          needsModelList = external && update.listener !== undefined &&
+            !getExternalModelsCached(cacheDir, update.listener.version ?? undefined).known;
+          return validation;
+        }
 
         const saved = await saveAndReapply(update, installDir, applySetMapping(mapping, agentName, validation.value), agentName);
         if (!saved.ok) return saved;
@@ -1145,6 +1152,13 @@ export const agentsCommand = new Command('agents')
         }
         return saved;
       });
+      let result = await applySet();
+      /**
+       * D-SET-FILLS-LIST: The input was refused, and the cache has no list for the relay that runs.
+       * Read the list and try once more, so a script needs no terminal picker. A refused input saved
+       * nothing. The read can take some seconds, so it holds no update lock.
+       */
+      if (needsModelList && (await discoverExternalModels(cacheDir, logPath)).known) result = await applySet();
       reportUpdate(result);
       return;
     }

@@ -511,6 +511,60 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
+    describe('while a relay runs', () => {
+      beforeEach(async () => {
+        await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');
+        identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', version: PINNED_RELAY_VERSION, nonce: 'a'.repeat(32) } });
+      });
+
+      /** The catalog command of the relay package prints `stdout` and exits. */
+      const answerCatalog = (stdout: string, code = 0) => spawn.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: vi.fn(), unref: vi.fn() });
+        setImmediate(() => {
+          child.stdout.emit('data', Buffer.from(stdout));
+          child.emit('close', code);
+        });
+        return child;
+      });
+      const models = JSON.stringify(modelPayload([modelRow('codex', 'astra')]));
+
+      it.each([
+        ['an empty model list:', undefined],
+        ['a model list of an older relay without the model:', '0.0.1'],
+      ])('%s reads the current list once and saves the model', async (_label, cached) => {
+        if (cached !== undefined) {
+          const dir = modelCacheDir(devflowDir);
+          await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+          await fs.writeFile(path.join(dir, `external-models-v2-${cached}.json`), JSON.stringify({
+            data: JSON.stringify(modelPayload([modelRow('codex', 'sol')])), timestamp: Date.now(), ttl: MAX_TTL_MS,
+          }));
+        }
+        answerCatalog(models);
+        for (const agent of ['code', 'review']) {
+          const result = await run('--set', agent, '--provider', 'codex', '--model', 'astra');
+          expect(result.exitCode, result.out).toBeUndefined();
+        }
+        const pair = { model: 'astra', provider: 'codex' };
+        expect(await readMapping()).toEqual({ version: 1, agents: { code: pair, review: pair } });
+        expect(spawn).toHaveBeenCalledOnce();
+      });
+
+      it('keeps the refusal when the list cannot be read', async () => {
+        answerCatalog('', 1);
+        const result = await run('--set', 'code', '--provider', 'codex', '--model', 'astra');
+        expect(result.exitCode).toBe(1);
+        expect(result.out).toContain('To fill the model list');
+        await expect(fs.access(mappingFile)).rejects.toMatchObject({ code: 'ENOENT' });
+      });
+
+      it.each([['--model', 'opus'], ['--model', 'default'], ['--effort', 'high'], ['--fallback', 'default']])(
+        'starts no process for %s %s', async (...args) => {
+          await run('--set', 'code', ...args);
+          await run('--set', 'memory', '--model', 'gpt-5');
+          expect(spawn).not.toHaveBeenCalled();
+        });
+    });
+
     it.each(['linked entry', 'excess entries'])('refuses an external selection from a cache with %s', async scenario => {
       await seedCatalog(['outside']);
       const cache = modelCacheDir(devflowDir);
