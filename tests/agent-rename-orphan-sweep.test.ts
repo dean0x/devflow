@@ -65,7 +65,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
   }
 
-  const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+  const QUIET = ['--no-knowledge', '--no-rules'] as const;
   const OFF = [...QUIET, '--no-curation'] as const;
 
   /** The files a previous release left, plus the user's own agent of the same name as one of them. */

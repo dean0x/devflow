@@ -135,8 +135,8 @@ it.each([
   const { initCommand } = await import('../src/cli/commands/init.js');
 
   await initCommand.parseAsync([
-    '--recommended', '--plugin', 'implement', '--security', 'user', '--no-compliance', '--no-ambient',
-    '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', '--no-hud', '--no-proxy',
+    '--recommended', '--plugin', 'implement', '--security', 'user', '--no-compliance',
+    '--no-curation', '--no-knowledge', '--no-rules', '--no-hud', '--no-proxy',
   ], { from: 'user' });
 
   expect(lstatSync(join(home, '.claude', 'settings.json')).isFile()).toBe(true);

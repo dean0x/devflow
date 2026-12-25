@@ -35,7 +35,7 @@ function init(...args: string[]): string {
   return out;
 }
 
-const fresh = () => init('--recommended', '--no-ambient', '--no-memory');
+const fresh = () => init('--recommended');
 
 async function writeUserAgent(contents: string) {
   await fs.mkdir(path.dirname(userAgent), { recursive: true });

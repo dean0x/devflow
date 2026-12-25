@@ -48,7 +48,7 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
 
 /** Flags that keep every install down to the prompts, skills and manifest this file is about. */
-const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+const QUIET = ['--no-knowledge', '--no-rules'] as const;
 
 type Kind = 'commands' | 'agents';
 type Variant = 'on' | 'off' | 'other' | 'missing';

@@ -7,7 +7,7 @@ import { snapshotTree } from './decisions/curation-fixtures.js';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
-const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'];
+const INIT_ARGS = ['--recommended', '--no-knowledge', '--no-rules'];
 /** The slowest of 18 local CLI spawns took 318 ms. Leave room for host load. */
 const SUBPROCESS_TIMEOUT_MS = 20_000;
 const SCENARIO_TIMEOUT_MS = 120_000;

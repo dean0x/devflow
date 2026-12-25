@@ -125,7 +125,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   const TWO_INIT_TIMEOUT_MS = 2 * SUBPROCESS_TIMEOUT_MS + FIXTURE_ALLOWANCE_MS;
   const PARTIAL_INSTALL = ['--plugin', 'implement'];
   const SANDBOX_INIT_FLAGS = [
-    '--no-hud', '--no-ambient', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    '--no-hud', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     '--security', 'user',
   ];
   const attemptCounts = { '.tracker.jira.attempts': '2\n', '.tracker.linear.attempts': '3\n' };
@@ -3591,7 +3591,7 @@ describe('init --plugin refuses the removed dynamic plugin (TP-15, TP-16)', () =
   async function runInit(list: string): Promise<void> {
     (initCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {}
     await expect(
-      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-ambient', '--no-knowledge', '--no-hud'], { from: 'user' }),
+      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-knowledge', '--no-hud'], { from: 'user' }),
     ).rejects.toThrow('process.exit')
   }
 

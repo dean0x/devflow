@@ -40,7 +40,7 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 const SCENARIO_TIMEOUT_MS = 8 * SUBPROCESS_TIMEOUT_MS;
 
 /** Flags that keep every install down to the prompts, skills and manifest this file is about. */
-const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+const QUIET = ['--no-knowledge', '--no-rules'] as const;
 
 const TDD_SKILL_PREFIX = 'skills/devflow:test-driven-development/';
 const CODE_AGENT = 'agents/devflow/code.md';

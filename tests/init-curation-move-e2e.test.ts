@@ -56,7 +56,7 @@ function runCli(cwd: string, ...args: string[]): { status: number | null; out: s
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
-const INIT_BASE = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'];
+const INIT_BASE = ['init', '--recommended', '--no-knowledge', '--no-rules'];
 
 function runInit(cwd: string, ...extra: string[]): string {
   const { status, out } = runCli(cwd, ...INIT_BASE, ...extra);

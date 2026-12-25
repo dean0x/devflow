@@ -67,7 +67,7 @@ function run(args: string[], cliPath = CLI_PATH): { status: number | null; stdou
 function init(extraArgs: string[] = [], cliPath = CLI_PATH) {
   return run([
     'init', '--recommended',
-    '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    '--no-curation', '--no-knowledge', '--no-rules',
     ...extraArgs,
   ], cliPath);
 }
@@ -319,7 +319,7 @@ describe('partial install and selective uninstall', () => {
 
     const partial = run([
       'init', '--recommended', '--plugin=devflow-typescript',
-      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      '--no-curation', '--no-knowledge', '--no-rules',
     ]);
     expect(partial.status, `--plugin install failed:\n${partial.stdout}\n${partial.stderr}`).toBe(0);
 

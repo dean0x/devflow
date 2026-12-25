@@ -19,7 +19,7 @@ import { initCommand } from '../../src/cli/commands/init.js';
 import { uninstallCommand } from '../../src/cli/commands/uninstall.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from '../setup/home-isolation.js';
 
-const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'];
+const INIT_ARGS = ['--recommended', '--no-knowledge', '--no-hud'];
 const PLUGIN = 'devflow-bug-analysis';
 const PARTIAL_PLUGIN = 'devflow-typescript';
 const MULTI_RUN_TIMEOUT_MS = 120_000;

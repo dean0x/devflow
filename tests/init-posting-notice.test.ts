@@ -87,7 +87,7 @@ const E2E_CHAIN_BUDGET_MS = 3 * E2E_BUDGET_MS;
 
 /** The minimal non-interactive init: no feature that would add unrelated writes. */
 const INIT_FLAGS = [
-  'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge',
+  'init', '--recommended', '--no-curation', '--no-knowledge',
   '--no-rules', '--no-hud', '--no-proxy', '--security', 'user',
 ];
 

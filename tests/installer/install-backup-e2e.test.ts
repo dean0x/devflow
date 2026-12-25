@@ -23,7 +23,7 @@ import { assertTempHome } from '../setup/home-isolation.js';
 const CLI = requireBuiltCli();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const MULTI_RUN_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
-const INIT_ARGS = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-knowledge'];
+const INIT_ARGS = ['init', '--recommended', '--no-knowledge'];
 
 /**
  * The pieces of a backup report in the output of a run: the moved line, the run folder, the retired
