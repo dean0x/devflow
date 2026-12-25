@@ -19,7 +19,7 @@ updated: 2026-12-25
 - **KB-AP-5** Never write `.devflow/config.json` as a full-file overwrite: it drops the hand-written per-repo `tracker` override and every key Devflow does not manage. Go through `mergeManagedConfig` (`D-CONFIG-PRESERVE-UNMANAGED`).
 - **KB-AP-6** Seed `FeatureSeed` from the manifest, not a per-repo file. A repository can narrow curation and knowledge at run time, not set machine defaults.
 - **KB-AP-7** Never drain a switched-off feature's queue before the manifest write lands: a concurrent session still reading "on" would append turns that survive the disable.
-- **KB-AP-8** `--hud-only` over a prior install never rewrites the manifest as a fresh HUD-only install: it keeps every recorded value and flips only `features.hud` (`D-HUD-ONLY-PRESERVE`).
+- **KB-AP-8** `--hud-only` over a prior install never rewrites the manifest as a fresh HUD-only install: it keeps every recorded choice and turns on `features.hud`. Only a HUD-only record also gets the current `version` and `installFormat`; a plugin install keeps both, because its prompts did not change (`D-HUD-ONLY-PRESERVE`).
 - **KB-AP-9** init never repairs a personal `config.json`: a malformed, duplicate-key or unreadable file is left byte for byte and a warning is printed (`D-CONFIG-STRICT-PARSE`, `D-CONFIG-NO-REPAIR`).
 - **KB-AP-10** init writes no repository file at HOME (`D-INIT-NOT-HOME`): a git root whose realpath is HOME's counts as no repository.
 - **KB-AP-11** Never write `settings.json` non-atomically: every writer goes through `writeSettingsFileAtomic` (`D-SETTINGS-ATOMIC`).
@@ -37,7 +37,8 @@ updated: 2026-12-25
 - **KB-INV-9** Adoption at the registry default never overwrites a user-owned setting: `resolveInitSeed` applies `respectUserOwnedSettings` after `resolveSeedFlags`, and `--reset` (empty snapshot) is the one path that restores the factory default over a user value (`tests/init-seed.test.ts`).
 - **KB-INV-10** init carries `manifest.features.tracker.servers` through untouched (it is set by `devflow tracker --servers` alone): the seed's tracker spread keeps it, the install stamps the agents with it, the final manifest write puts it back, and an absent value stays absent.
 - **KB-INV-11** Full init carries the stored gate level as a raw value (`carriedGateLevel`) unless `--reset`, `--gate-level` or a prompt answer replaces it. The seed stays manifest-only and pure (wizard-flags KB).
-- **KB-INV-12** When init asks no plugin question, a saved selection stays (a language plugin the user left out does not come back); only a run with none takes the default workflow plugins plus the language plugins that fit the project.
+- **KB-INV-12** When init asks no plugin question, a saved selection stays (a language plugin the user left out does not come back); only a run with none takes the default workflow plugins plus the language plugins that fit the project. A saved HUD-only install stays HUD-only when such a run has no install option (only `--recommended` or `--verbose`).
+- **KB-INV-14** The curation move is done once, so its lines and the install warnings print on every exit after it, also when the manifest step stops init (`reportInstallAndMove`).
 - **KB-INV-13** A run that cannot ask, with no `--security` flag, leaves the deny list where it is when the saved mode and disk disagree, or when a managed list stays managed (`tests/init-recommended-e2e.test.ts`).
 
 ## Overview
@@ -94,6 +95,8 @@ Choosing Recommended at the Setup-mode prompt is not `--recommended`: the plugin
 `drainDisabledFeatureQueues(opts, io?)` (`D-INIT-DRAIN-AFTER-SWITCH`) drains the resolved ledger's curation queue if curation is off and the ledger root is known. It uses the same drain as `devflow curation --disable`. It runs ONLY after `persistManifestThenConvergeTracker` reports `manifestWritten: true`: draining first opens a window where a concurrent session, still reading the old "on" value, appends turns that then survive the disable; a failed manifest write leaves the feature on everywhere, so its queue is correctly left alone. Other repos need no drain: every gate reads the one machine-wide switch, so nothing appends to or processes an inert queue. It takes an injectable `DisabledQueueDrainIO` seam. A drain refused because `.devflow` or the queue's folder is a symbolic link deletes nothing and comes back as a warning init prints (`D-CLI-NO-SYMLINK`).
 
 `buildHudOnlyManifest` (`D-HUD-ONLY-PRESERVE`) builds the manifest that `--hud-only` writes. A readable prior install keeps its `features.gateLevel` value. `--hud-only` refreshes the scripts but not the installed prompts.
+
+**Version 3 updates.** `inspectInstallUpdate(paths, manifest)` (`retired-commands.ts`) returns `needsUpdate` and `hudOnly`. A HUD-only install of version 3, or a first HUD-only run that stopped, updates with `--hud-only`; a plugin install needs a full init, and partial commands refuse until then. An unreadable or recovered manifest is never HUD-only. `removeLegacyHookFiles` (`legacy-hooks.ts`) owns the list of retired hook files for the full init and the HUD-only path. It also removes `hooks/assets/` when that folder is empty.
 
 ## Proxy Preflight and `reapplyAgentMapping` Ordering (`init.ts`)
 
