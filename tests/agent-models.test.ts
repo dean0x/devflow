@@ -957,7 +957,7 @@ describe('reapplyAgentMapping', async () => {
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
-        relayVersion: mode === 'changed' ? '0.16.0' : PINNED_RELAY_VERSION }));
+        relayVersion: mode === 'changed' ? '0.18.0' : PINNED_RELAY_VERSION }));
     expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
     if (mode === 'warm') expect(content).toContain('model: grok\nprovider: cursor\n');
@@ -2119,7 +2119,7 @@ describe('carryAgentOverrides', () => {
     const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
     expect(carryAgentOverrides(source, installed, { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(carried);
     expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.16.0' })).toBe(carried);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.18.0' })).toBe(carried);
     expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
   });
 

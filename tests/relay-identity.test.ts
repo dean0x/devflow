@@ -16,7 +16,7 @@ async function probe(health: object) {
 
 describe('relay class', () => {
   it.each([
-    ['0.14.0', 'identity'], ['0.14.1', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'capable'], ['1.0.0', 'capable'],
+    ['0.14.0', 'identity'], ['0.14.1', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'capable'], ['1.0.0', 'capable'],
   ] as const)('classifies the proved listener at version %s as %s', async (version, relayClass) => {
     expect(await probe({ name: 'subswitch', version, pid, nonce })).toMatchObject({
       ok: true, value: { relayClass, version, pid, nonce },

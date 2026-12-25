@@ -169,7 +169,7 @@ describe('validateSetArgs', () => {
     });
 
     it('refuses a bare catalog pair from a different relay version', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.16.0' }))
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.18.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
     });
 
@@ -966,7 +966,7 @@ describe('agents TUI saves and provider view', () => {
     const prepare = async (record?: object) => {
       vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.9'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-        value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+        value: { binPath: '/fixture', npxWarning: false, version: doctor.PINNED_RELAY_VERSION } });
       await fs.writeFile(proxyFile(), JSON.stringify({
         enabled: true, port: 49123, binPath: '/fixture', configPath: path.join(devflowDir(), 'proxy-routing.json'),
       }));
@@ -976,7 +976,7 @@ describe('agents TUI saves and provider view', () => {
         await fs.writeFile(file, JSON.stringify(record), { mode: 0o600 });
       }
     };
-    const pair = { running: '0.14.9', installed: '0.16.0' };
+    const pair = { running: '0.14.9', installed: doctor.PINNED_RELAY_VERSION };
     const heldPickerHints = async () => {
       const seen = vi.fn<(hints: readonly string[]) => void>();
       const result = await runTui(async state => {

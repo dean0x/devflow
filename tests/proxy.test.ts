@@ -1129,7 +1129,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };

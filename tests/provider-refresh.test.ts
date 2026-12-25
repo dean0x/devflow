@@ -564,7 +564,7 @@ it.each([
   writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, PINNED_RELAY_VERSION));
   const exact = { ...modelCatalog([modelRow('cursor', 'grok')]), subswitchVersion: PINNED_RELAY_VERSION };
-  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.16.0' };
+  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.18.0' };
   const readCatalog = (_cacheDir: string, version?: string) => version === PINNED_RELAY_VERSION ? exact : newer;
   const verifyIdentity = vi.fn(identity(PINNED_RELAY_VERSION, recheckPid)).mockImplementationOnce(identity(PINNED_RELAY_VERSION));
 

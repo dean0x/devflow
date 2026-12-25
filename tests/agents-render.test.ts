@@ -448,7 +448,7 @@ describe('provider hint and labels', () => {
   });
 
   it('keeps the held command pair whole at startup and on resize', async () => {
-    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.15.1 or newer).';
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.17.0 or newer).';
     const reason = 'The relay update failed: the new relay did not start.';
     const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
     const held = [count, 'This step affects all Claude Code sessions on this computer.',

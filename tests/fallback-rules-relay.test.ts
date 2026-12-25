@@ -110,23 +110,23 @@ describe('relay mirror pins', () => {
   });
 
   it.each([
-    { provider: 'codex', model: 'gpt-6.2-sol', supported: true },
-    { provider: 'kimi', model: 'kimi-for-coding', supported: true },
-    { provider: 'gemini', model: 'gemini-4-hydrogen-high', supported: false },
-    { provider: 'cursor', model: 'composer', supported: false },
-  ] as const)('matches the relay fallback capability for $provider', ({ provider, model, supported }) => {
+    { provider: 'codex', model: 'gpt-6.2-sol', active: true, refusal: undefined },
+    { provider: 'kimi', model: 'kimi-for-coding', active: true, refusal: undefined },
+    { provider: 'gemini', model: 'gemini-4-hydrogen-high', active: false, refusal: 'target route was removed' },
+    { provider: 'cursor', model: 'composer', active: true, refusal: 'target does not support fallback' },
+  ] as const)('matches the relay fallback capability for $provider', ({ provider, model, active, refusal }) => {
     const source = 'devflow-capability-probe';
     const config = load({ ...base, providers: { kimi: {}, gemini: {}, cursor: {} }, modelRedirects: {
       [source]: { primary: 'anthropic', claudeModel: 'claude-sonnet-5-5', fallbacks: [{ target: `${provider}:${model}` }] },
     } });
     expect(config).toMatchObject({ ok: true });
     const { config: resolved } = config.value;
-    expect(relayConfig.providerConfigFor(resolved, provider).active).toBe(true);
+    expect(relayConfig.providerConfigFor(resolved, provider).active).toBe(active);
     const table = buildRedirectTable(resolved, (id: string) => relayConfig.providerConfigFor(resolved, id));
-    expect(table.ok ? { ok: true, rule: table.value.match(source) } : table).toMatchObject(supported
+    expect(table.ok ? { ok: true, rule: table.value.match(source) } : table).toMatchObject(refusal === undefined
       ? { ok: true, rule: { kind: 'primary', source, fallbacks: [{ provider, id: model }] } }
-      : { ok: false, error: [`modelRedirects.${source}.fallbacks.0: target does not support fallback`] });
-    expect(ROUTING_PROVIDERS[provider].fallback).toBe(supported);
+      : { ok: false, error: [`modelRedirects.${source}.fallbacks.0: ${refusal}`] });
+    expect(ROUTING_PROVIDERS[provider].fallback).toBe(refusal === undefined);
   });
 
   // The relay does not export its capability table, so the api-key row is pinned through the loader.

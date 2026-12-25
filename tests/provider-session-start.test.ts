@@ -260,10 +260,10 @@ it('shows the restart line when a busy update lock prevents refresh', async () =
 
 describe('cold swap at session start', () => {
   const waits = 'The relay update waits for an idle moment.';
-  const installedRelay = (version = '0.15.1') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+  const installedRelay = (version = '0.17.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
     value: { binPath: '/fixture', npxWarning: false, version } });
   const saveAttempt = (state: string, at: number, reason?: string) => writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE),
-    JSON.stringify({ pair: { running: '0.14.0', installed: '0.15.1' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
+    JSON.stringify({ pair: { running: '0.14.0', installed: '0.17.0' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
   beforeEach(() => {
     seedRoutingClaims();
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
@@ -1123,9 +1123,9 @@ describe('refresh after init', () => {
 
     it('starts nothing for an old relay that the record already covers', async () => {
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
       writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), JSON.stringify({
-        pair: { running: '0.14.0', installed: '0.15.1' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
+        pair: { running: '0.14.0', installed: '0.17.0' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
       }), { mode: 0o600 });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
@@ -1136,7 +1136,7 @@ describe('refresh after init', () => {
         enabled: true, port: 49123, binPath: '/fixture', configPath: '/elsewhere/proxy-routing.json',
       }));
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });

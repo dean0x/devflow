@@ -68,7 +68,7 @@
     "@dean0x/tokenmeter": "0.9.0",
     "commander": "^15.1.0",
     "picocolors": "^1.1.1",
-    "subswitch": "0.15.1"
+    "subswitch": "0.17.0"
   },
   "devDependencies": {
     "@mdscript/mds": "0.9.0",

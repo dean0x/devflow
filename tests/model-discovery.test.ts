@@ -1271,29 +1271,31 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    expect(result.subswitchVersion).toBe('0.15.1');
+    expect(result.subswitchVersion).toBe('0.17.0');
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
-      ['gemini', ['hydrogen', 'neon', 'carbon']], ['cursor', ['composer', 'grok']],
+      ['cursor', ['composer', 'grok']],
     ]);
     expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
       provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
     });
     expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.1.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.17.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
     assert(envelope !== null && typeof envelope.data === 'string');
-    expect(Buffer.byteLength(envelope.data)).toBeLessThan(16 * 1024);
+    expect(Buffer.byteLength(envelope.data)).toBeLessThan(32 * 1024);
     const payload: unknown = JSON.parse(envelope.data);
     assert(payload !== null && typeof payload === 'object' && 'providers' in payload && Array.isArray(payload.providers));
     const ids = payload.providers.map((provider: unknown) => {
       assert(provider !== null && typeof provider === 'object' && 'id' in provider && typeof provider.id === 'string');
       return provider.id;
     });
-    expect(Object.keys(ROUTING_PROVIDERS).sort()).toEqual(ids.filter((id) => id !== 'anthropic').sort());
+    // Devflow does not offer these relay providers, so they have no table row.
+    const unlisted = ['agy', 'devin', 'ollama', 'zai'];
+    expect(ids.filter((id) => id !== 'anthropic').sort()).toEqual([...Object.keys(ROUTING_PROVIDERS), ...unlisted].sort());
     expect(getExternalModelsCached(cacheDir)).toEqual({ ...result, source: 'cache' });
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);
 });
@@ -1467,7 +1469,8 @@ describe('T13: Real-binary — user-level runtime config is isolated from discov
 
     assert(result.known, discoveryLog());
     expect(result.source).toBe('live');
-    expect(result.aliasToId.get('opus')).toMatch(/^claude-opus-/);
+    expect(result.aliasToId.get('opus')).toBe('claude-opus-5-6');
+    expect(result.aliasToId.get('sonnet')).toBe('claude-sonnet-5-6');
     expect(result.ids).not.toContain('claude-user-only');
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);
 });

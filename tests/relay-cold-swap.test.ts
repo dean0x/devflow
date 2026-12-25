@@ -18,7 +18,7 @@ import {
 } from '../src/core/relay-upgrade.js';
 
 const old = { pid: 123, version: '0.14.0', nonce: 'a'.repeat(32) };
-const next = { pid: 456, version: '0.15.1', nonce: 'b'.repeat(32) };
+const next = { pid: 456, version: '0.17.0', nonce: 'b'.repeat(32) };
 const binPath = '/package/dist/cli.js';
 const port = 49124;
 const start = 1_800_000_000_000;
@@ -386,7 +386,7 @@ describe('cold swap of an old relay', () => {
       const { deps, phaseA, phaseB, record, events } = fixture();
       const claim = await phaseA();
       if (claim === undefined) throw new Error('Expected a claim');
-      deps.resolveBin.mockResolvedValue(runtime('0.16.0'));
+      deps.resolveBin.mockResolvedValue(runtime('0.18.0'));
       expect(await phaseB(claim)).toBe('skipped');
       expect(record()).toBeUndefined();
       expect(events).toEqual([]);

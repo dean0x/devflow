@@ -69,7 +69,7 @@ const CACHE_PRUNE_KEEP = 3;
 // A normal catalog has three entries. Do not hold the update lock for an unlimited directory walk.
 const MAX_CACHE_SCAN_ENTRIES = 128;
 
-/** The pinned schema 4 catalog uses less than 16 KiB with no user config. */
+/** The pinned schema 4 catalog uses less than 32 KiB with no user config. */
 const STDOUT_CAP = 262_144;
 const MAX_CATALOG_ROWS = 1_024;
 
