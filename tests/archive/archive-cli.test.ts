@@ -1,0 +1,858 @@
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { scriptsDir } from '../../src/core/assets.js';
+import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
+
+const SUBPROCESS_TIMEOUT_MS = 60_000;
+const VERSION = '1.2.3';
+const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
+const PROJECT_READY = 'This project is set up now, and its next session is stored.';
+const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
+const doctorWith = (setup: string, executable: unknown) =>
+  `archive: ${JSON.stringify({ setup }, null, 2)}\ncuration: ${JSON.stringify({ executable }, null, 2)}\n`;
+const CLAUDE_CASES = [
+  {
+    mode: 'claude-missing', initStatus: 1,
+    doctor: doctorWith('HOOK_MISSING', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' }),
+    message: 'The archive could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-fails', initStatus: 0,
+    doctor: doctorWith('IO_ERROR', { check: 'ok', version: null, versionCheck: 'IO_ERROR' }),
+    message: 'The archive could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-old', initStatus: 0,
+    doctor: doctorWith('CURATION_VERSION', { check: 'ok', version: '2.1.285', versionCheck: 'ok' }),
+    message: 'The archive needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-good', initStatus: 0,
+    doctor: doctorWith('ok', { check: 'ok', version: '2.1.286', versionCheck: 'ok' }),
+    message: undefined,
+  },
+] as const;
+const DOCTORS = Object.fromEntries([
+  ...CLAUDE_CASES.map(({ mode, doctor }) => [mode, doctor]),
+  ['claude-invalid-code', doctorWith('IO_ERROR', { check: 'NOT_FOUND\n', version: null, versionCheck: 'skipped' })],
+  ['claude-invalid-shape', doctorWith('IO_ERROR', { check: 'NOT_FOUND', version: '2.1.286', versionCheck: 'ok' })],
+]);
+const FAKE_BIN = `
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+const cwd = process.cwd();
+const file = process.env.ARCHIVE_CONSENT_FILE;
+const consent = JSON.parse(readFileSync(file, 'utf8'));
+const state = consent.projects[join(cwd, '.git')]?.state ?? null;
+appendFileSync(join(process.env.HOME, 'calls'), JSON.stringify({ args, cwd, state, file }) + '\\n');
+const config = join(cwd, '.devflow', 'config.json');
+const store = join(cwd, '.git', 'archive-store');
+const hooks = join(cwd, '.git', 'archive-test-hooks');
+const legacy = join(cwd, '.archive');
+const mode = process.env.FAKE_ARCHIVE_MODE;
+if (mode === 'git-failed') {
+  console.error((args[0] === 'doctor' ? 'curation: ' : '') + 'GIT_FAILED: Try again later.');
+  process.exitCode = 1;
+} else if (mode === 'silent') {
+  process.exitCode = 0;
+} else if (mode === 'signal') {
+  console.log('Partial archive output');
+  process.kill(process.pid, 'SIGTERM');
+} else if (mode === 'overflow' || mode === 'large') {
+  process.stdout.write('a'.repeat((mode === 'overflow' ? 17 : 2) * 1024 * 1024));
+} else if (args[0] === 'init') {
+  if (mode === 'busy') {
+    console.error('LOCK_BUSY: An install holds the lock.');
+    process.exitCode = 1;
+  } else if (mode === 'claude-missing' || mode === 'other-not-found') {
+    console.error('NOT_FOUND: The requested record does not exist.');
+    process.exitCode = 1;
+  } else {
+    const already = existsSync(store);
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'data'), '1234567');
+    writeFileSync(hooks, '');
+    mkdirSync(join(cwd, '.devflow'), { recursive: true });
+    const created = !existsSync(config);
+    const body = created ? {} : JSON.parse(readFileSync(config, 'utf8'));
+    body.features ??= {};
+    if (!Object.hasOwn(body.features, 'curation')) {
+      body.features.curation = false;
+      writeFileSync(config, JSON.stringify(body));
+      const { dev, ino } = statSync(config);
+      writeFileSync(join(store, 'undo.json'), JSON.stringify({ created, dev, ino }));
+    }
+    if (mode === 'off-during-setup' || mode === 'off-during-failed-setup') {
+      consent.all = false;
+      consent.projects[join(cwd, '.git')].state = 'off';
+      writeFileSync(file, JSON.stringify(consent));
+    }
+    if (mode === 'off-during-failed-setup') {
+      console.error('IO_ERROR: Setup did not complete.');
+      process.exitCode = 1;
+    } else console.log(already ? 'already initialized' : 'initialized');
+  }
+} else if (args[0] === 'uninstall') {
+  if (state === 'on') throw new Error('Consent still on');
+  if (existsSync(join(cwd, '.git', 'fail-cleanup'))) {
+    console.error('IO_ERROR: Cleanup failed.');
+    process.exitCode = 1;
+  } else {
+    const undo = join(store, 'undo.json');
+    if (existsSync(config) && existsSync(undo)) {
+      const saved = JSON.parse(readFileSync(undo, 'utf8'));
+      const { dev, ino } = statSync(config);
+      if (dev !== saved.dev || ino !== saved.ino) {
+        console.error('Restore features.curation manually. Path: .devflow/config.json');
+      } else if (saved.created) {
+        rmSync(config);
+      } else {
+        const body = JSON.parse(readFileSync(config, 'utf8'));
+        delete body.features.curation;
+        writeFileSync(config, JSON.stringify(body));
+      }
+      rmSync(undo);
+    }
+    const hadHooks = existsSync(hooks);
+    if (hadHooks) rmSync(hooks);
+    const anchor = join(cwd, '.git', 'archive-anchor');
+    const purging = args[1] === '--purge';
+    const hasLegacyStore = existsSync(join(legacy, 'project.json'));
+    if (!existsSync(store) && !hasLegacyStore) {
+      const finished = purging && existsSync(anchor);
+      if (finished) rmSync(anchor);
+      if (hadHooks) console.log('No store was found. The hook entries are removed.');
+      else console.log(finished ? 'purge finished' : 'No store was found. No owned hook entries were found.');
+    } else if (purging) {
+      const hasActiveStore = existsSync(store);
+      rmSync(hasActiveStore ? store : legacy, { recursive: true });
+      console.log(hasActiveStore && hasLegacyStore
+        ? 'Uninstalled and removed the active store. The older store in .archive/ stays on disk.'
+        : 'uninstalled and purged');
+    } else console.log('uninstalled');
+  }
+} else if (args[0] === 'doctor') {
+  const doctors = ${JSON.stringify(DOCTORS)};
+  process.stdout.write(Object.hasOwn(doctors, mode) ? doctors[mode] : ${JSON.stringify(DOCTOR)});
+} else if (args[0] === 'curation') {
+  console.log('Curation status: ready');
+} else {
+  process.exitCode = 7;
+}
+`;
+
+interface Call {
+  args: string[];
+  cwd: string;
+  state: string | null;
+  file: string;
+}
+
+let root: string;
+let home: string;
+let repo: string;
+let devflow: string;
+let consentFile: string;
+let modules: string;
+
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, {
+    cwd, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+  });
+  expect(result.status, result.stderr).toBe(0);
+}
+
+function makeRepo(name: string) {
+  const folder = join(root, name);
+  mkdirSync(folder);
+  git(folder, 'init', '-q');
+  git(folder, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial', '--allow-empty');
+  return folder;
+}
+
+function writePackage(version: string): void {
+  const pkg = join(modules, '@dean0x', 'archive');
+  mkdirSync(join(pkg, 'dist'), { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@dean0x/archive', type: 'module', version, bin: { archive: './dist/bin.js' } }));
+  writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
+}
+
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
+  const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
+  const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--import', preload, ...terminal, requireBuiltCli(), ...args], {
+    cwd: opts.cwd ?? repo,
+    env: sandboxEnv(home, {
+      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
+      TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
+      FAKE_ARCHIVE_MODE: opts.mode ?? '',
+      PATH: opts.path ?? '/usr/bin:/bin',
+      ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
+    }),
+    encoding: 'utf8', input: opts.input, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 18 * 1024 * 1024,
+  });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+}
+
+const archive = (...args: string[]) => run(['archive', ...args]);
+const archiveWith = (args: string[], opts: Parameters<typeof run>[1]) => run(['archive', ...args], opts);
+const out = (result: ReturnType<typeof run>) => result.stdout + result.stderr;
+const calls = (): Call[] => existsSync(join(home, 'calls'))
+  ? readFileSync(join(home, 'calls'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line) as Call) : [];
+const stored = (): { all: boolean; projects: Record<string, { state: string }> } => JSON.parse(readFileSync(consentFile, 'utf8'));
+const ok = (result: ReturnType<typeof run>) => expect(result.status, out(result)).toBe(0);
+const yes = ['--enable', '--project'];
+const no = ['--disable', '--project'];
+const purge = ['--purge', '--project'];
+
+const supported = process.platform === 'darwin' || process.platform === 'linux';
+describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  const writeFake = useWarmFakeExecutables();
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'archive-cli-')));
+    home = join(root, 'home');
+    devflow = join(home, '.devflow');
+    consentFile = join(devflow, 'archive', 'consent.json');
+    cpSync(scriptsDir(), join(devflow, 'scripts'), { recursive: true });
+    modules = join(root, 'modules');
+    writePackage(VERSION);
+    writeFileSync(join(root, 'terminal.mjs'), `
+      Object.defineProperty(process.stdin, 'isTTY', { value: true });
+      Object.defineProperty(process.stdout, 'isTTY', { value: true });
+    `);
+    repo = makeRepo('repo');
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('enables the machine and project, reports doctor as printed, and passes exact arguments and status', () => {
+    ok(archive('--enable'));
+    expect(stored().all).toBe(true);
+    expect(calls()[0]).toEqual({ args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile });
+    ok(archive('--disable'));
+    expect(stored().all).toBe(false);
+    ok(archive(...yes));
+    expect(stored().all).toBe(false);
+    const status = archive('--status', '--project');
+    ok(status);
+    expect(status.stdout).toContain(DOCTOR + 'Curation status: ready\n');
+    const args = ['redact', '--rerun', '--', 'two words'];
+    expect(archive(...args).status).toBe(7);
+    expect(calls().slice(-3).map(call => call.args)).toEqual([['doctor'], ['curation', 'status'], args]);
+    expect(calls().at(-1)?.file).toBe(consentFile);
+    for (const [command, flag] of [['init', '--enable'], ['uninstall', '--disable']]) {
+      for (const args of [[command], ['--other', 'value', command]]) {
+        const refused = archive(...args);
+        expect(refused.status).toBe(1);
+        expect(out(refused)).toContain(`devflow archive ${flag}`);
+      }
+    }
+    expect(calls().at(-1)?.args).toEqual(args);
+  });
+
+  it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
+    mkdirSync(join(devflow, 'archive'), { mode: 0o700 });
+    writeFileSync(consentFile, '{}', { mode: 0o600 });
+    const enabled = archive('--enable');
+    ok(enabled);
+    expect(enabled.stderr).toContain('Warning: The archive consent file was invalid. Earlier project choices are lost.\n');
+    expect(stored().all).toBe(true);
+  });
+
+  it('reports that a project off changes nothing before any consent', () => {
+    expect(archive(...no)).toEqual({
+      status: 0,
+      stdout: 'Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
+      stderr: '',
+    });
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it.each([
+    ['windows', 'The archive needs macOS or Linux.'],
+    ['old-node', 'The archive needs Node 22.22 or later.'],
+    ['missing', 'The archive package is not available.'],
+  ])('leaves the archive off on %s', (runtime, reason) => {
+    for (const flags of [['--enable'], yes]) {
+      expect(archiveWith(flags, { runtime })).toEqual({ status: 1, stdout: '', stderr: `${reason}\n` });
+      expect(existsSync(consentFile)).toBe(false);
+    }
+    expect(calls()).toEqual([]);
+  });
+
+  it('enables the machine in a bare repository without a project', () => {
+    const bare = join(root, 'bare');
+    mkdirSync(bare);
+    git(bare, 'init', '--bare', '-q');
+    ok(archiveWith(['--enable'], { cwd: bare }));
+    expect(stored()).toMatchObject({ all: true, projects: {} });
+    expect(calls()).toEqual([]);
+    const project = archiveWith(yes, { cwd: bare });
+    expect(project.status).toBe(1);
+    expect(project.stderr).toContain('NO_PROJECT');
+  });
+
+  it('does not pass unrelated command variables to Git', () => {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFake(join(bin, 'git'), '#!/bin/bash\n[ -z "$FAKE_ARCHIVE_MODE" ] || exit 2\nexit 128\n');
+    const result = archiveWith(['--status', '--project'], { path: bin, mode: 'unrelated' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NO_PROJECT');
+  });
+
+  it('passes the user config directory to Git', () => {
+    const xdgConfigHome = join(root, 'xdg');
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFake(join(bin, 'git'), `#!/bin/bash\n[ "$XDG_CONFIG_HOME" = ${JSON.stringify(xdgConfigHome)} ] || exit 2\nexit 128\n`);
+    const result = archiveWith(['--status', '--project'], { path: bin, xdgConfigHome });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NO_PROJECT');
+  });
+
+  it('reports GIT_FAILED and leaves consent alone when Git does not start', () => {
+    const empty = join(root, 'empty-path');
+    mkdirSync(empty);
+    const enabled = archiveWith(['--enable'], { path: empty });
+    expect(enabled.status).toBe(1);
+    expect(enabled.stderr).toContain('GIT_FAILED');
+    expect(enabled.stderr).not.toContain('NO_PROJECT');
+    expect(existsSync(consentFile)).toBe(false);
+  });
+
+  it('reports an unavailable bundle for passed commands but lets notes stay empty', () => {
+    const noConsent = archive('doctor');
+    expect(noConsent.status).toBe(1);
+    expect(noConsent.stderr.trim()).toBe('No archive bundle is selected. Run devflow archive --enable.');
+    ok(archive(...yes));
+    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const noBin = archive('redact', '--rerun');
+    expect(noBin.status).toBe(1);
+    expect(noBin.stderr).toContain('MISSING_BIN');
+    expect(noBin.stderr).toContain('devflow init');
+    expect(archive('notes')).toEqual({ status: 0, stdout: '(none)\n', stderr: '' });
+  });
+
+  it.each(['missing version', 'missing bin'])('names the bundle cause and the project when cleanup gets no answer with a %s', damage => {
+    ok(archive(...yes));
+    const version = join(devflow, 'archive', VERSION);
+    if (damage === 'missing version') rmSync(version, { recursive: true });
+    else rmSync(join(version, 'bin.js'));
+    const result = archive(...no);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${repo} (NO_ANSWER)`);
+    expect(result.stderr).toContain('MISSING_BIN');
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+  });
+
+  it.each([
+    ['signal', 'The archive command stopped before it completed.'],
+    ['overflow', 'The archive command exceeded the 16 MiB output limit.'],
+  ])('gives one reason for incomplete output after %s', (mode, reason) => {
+    ok(archive(...yes));
+    const result = archiveWith(['doctor'], { mode });
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe(reason);
+    expect(result.stdout.length).toBe(0);
+  });
+
+  it('passes output above the old limit without a cut', () => {
+    ok(archive(...yes));
+    const result = archiveWith(['doctor'], { mode: 'large' });
+    expect(result.status).toBe(0);
+    expect(result.stdout.length).toBe(2 * 1024 * 1024);
+    expect(result.stderr).toBe('');
+  });
+
+  it('uses the same project for a linked checkout and keeps no after a clean', () => {
+    const worktree = join(root, 'worktree');
+    git(repo, 'worktree', 'add', '-qb', 'linked', worktree);
+    ok(archiveWith(yes, { cwd: worktree }));
+    const code = join(repo, '.git', 'devflow-archive-code');
+    writeFileSync(code, 'IO_ERROR\n');
+    ok(archiveWith(no, { cwd: worktree }));
+    expect(existsSync(code)).toBe(false);
+    git(repo, 'clean', '-qfdx');
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+    expect(calls().at(-1)).toEqual({ args: ['uninstall'], cwd: repo, state: 'no', file: consentFile });
+  });
+
+  it('reads the committed main checkout, not the work file or the linked branch', () => {
+    mkdirSync(join(repo, '.devflow'));
+    const file = join(repo, '.devflow', 'project.json');
+    writeFileSync(file, '{"features":{"learning":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    writeFileSync(file, '{"features":{"learning":true}}');
+    const linked = join(root, 'linked');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    git(linked, 'rm', '-q', '--', '.devflow/project.json');
+    git(linked, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Local policy');
+    const result = archiveWith(yes, { cwd: linked });
+    ok(result);
+    expect(out(result)).toContain('Committed');
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+    expect(calls()).toEqual([]);
+  });
+
+  it('enables the machine but not a project whose committed settings forbid curation', () => {
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    ok(archive('--enable'));
+    expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
+    expect(calls()).toEqual([]);
+  });
+
+  it.each([
+    { args: ['--disable'], all: false, state: 'off' },
+    { args: no, all: true, state: 'no' },
+  ])('records $state before it reports a linked bundle', ({ args, all, state }) => {
+    ok(archive('--enable'));
+    const linked = join(devflow, 'archive', VERSION);
+    const target = join(root, 'elsewhere');
+    renameSync(linked, target);
+    symlinkSync(target, linked, 'dir');
+    const off = archive(...args);
+    expect(off.status).toBe(1);
+    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use the archive.\n`);
+    expect(stored()).toMatchObject({ all, projects: { [join(repo, '.git')]: { state } } });
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+  });
+
+  it('records off before cleanup and names failed and missing projects without stopping', () => {
+    const gone = makeRepo('gone');
+    const other = makeRepo('other');
+    ok(archive(...yes));
+    ok(archiveWith(yes, { cwd: gone }));
+    ok(archiveWith(yes, { cwd: other }));
+    writeFileSync(join(repo, '.git', 'fail-cleanup'), '');
+    rmSync(gone, { recursive: true });
+    const off = archive('--disable');
+    expect(off.status).toBe(1);
+    expect(out(off)).toContain(repo);
+    expect(out(off)).toContain(gone);
+    expect(calls()).toContainEqual({ args: ['uninstall'], cwd: repo, state: 'off', file: consentFile });
+    expect(calls()).toContainEqual({ args: ['uninstall'], cwd: other, state: 'off', file: consentFile });
+    expect(Object.values(stored().projects).map(entry => entry.state)).toEqual(['off', 'off', 'off']);
+  });
+
+  it.each(['bad JSON', 'oversized blob', 'directory'])('refuses project enable with a committed %s policy', damage => {
+    const policy = join(repo, '.devflow', 'project.json');
+    mkdirSync(join(repo, '.devflow'));
+    if (damage === 'directory') {
+      mkdirSync(policy);
+      writeFileSync(join(policy, 'entry'), '{}');
+    } else writeFileSync(policy, damage === 'bad JSON' ? '{"features":{"curation":false},}' : '{}'.padEnd(8 * 1024));
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Commit damaged policy');
+    const result = archive(...yes);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('PROJECT_CONFIG_INVALID');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('cleans up after a store was deleted by hand, with or without hooks left', () => {
+    ok(archive(...yes));
+    rmSync(join(repo, '.git', 'archive-store'), { recursive: true });
+    const first = archive(...no);
+    ok(first);
+    expect(first.stdout).toContain('No store was found. The hook entries are removed.');
+    const second = archive(...no);
+    ok(second);
+    expect(second.stdout).toContain('No store was found. No owned hook entries were found.');
+  });
+
+  it('finishes a purge after the store and its hooks are gone', () => {
+    ok(archive(...yes));
+    ok(archiveWith(purge, { terminal: true, input: 'yes\n' }));
+    const anchor = join(repo, '.git', 'archive-anchor');
+    writeFileSync(anchor, 'test archive identity');
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    ok(result);
+    expect(result.stdout.split('type yes: ')[0]).toMatch(/no archive store/i);
+    expect(result.stdout).toContain('purge finished');
+    expect(existsSync(anchor)).toBe(false);
+  });
+
+  it('names the shared active store and the older store before the purge question in a worktree', () => {
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'config.json'), '{"features":{"curation":false}}');
+    ok(archive(...yes));
+    const legacy = join(repo, '.archive');
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, 'project.json'), '{"schema":1,"project_id":"test"}');
+    const linked = join(root, 'linked');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    const result = archiveWith(purge, { cwd: linked, terminal: true, input: 'yes\n' });
+    ok(result);
+    const [before, after] = result.stdout.split('type yes: ');
+    expect(after).toBeDefined();
+    expect(before).toContain(`${join(repo, '.git', 'archive-store')}, 7 bytes`);
+    expect(before).toMatch(/all worktrees .* share/i);
+    expect(before).toMatch(/older .*\.archive.* stays/);
+    expect(result.stdout).toContain('Uninstalled and removed the active store. The older store in .archive/ stays on disk.');
+    expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
+    expect(existsSync(join(legacy, 'project.json'))).toBe(true);
+  });
+
+  it.each(['missing', 'wrong schema', 'non-text ID', 'linked record', 'oversized record'])('does not offer a .archive folder with a %s record for deletion', record => {
+    ok(archive(...yes));
+    const legacy = join(repo, '.archive');
+    mkdirSync(legacy);
+    const valid = '{"schema":1,"project_id":"test"}';
+    const meta = join(legacy, 'project.json');
+    if (record === 'linked record') {
+      writeFileSync(join(root, 'foreign.json'), valid);
+      symlinkSync(join(root, 'foreign.json'), meta);
+    } else if (record === 'wrong schema') writeFileSync(meta, '{"schema":2,"project_id":"test"}');
+    else if (record === 'non-text ID') writeFileSync(meta, '{"schema":1,"project_id":1}');
+    else if (record === 'oversized record') writeFileSync(meta, valid.padEnd(64 * 1024 + 1));
+    const off = archive(...no);
+    ok(off);
+    expect(off.stdout).not.toContain(legacy);
+    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const manual = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    expect(manual.status).toBe(1);
+    expect(manual.stderr).toContain(join(repo, '.git', 'archive-store'));
+    expect(manual.stderr).not.toContain(legacy);
+    expect(existsSync(legacy)).toBe(true);
+  });
+
+  it('names each store with its size and the delete command at a machine disable', () => {
+    const other = makeRepo('other');
+    ok(archive(...yes));
+    ok(archiveWith(yes, { cwd: other }));
+    writeFileSync(join(other, '.git', 'archive-store', 'data'), '123');
+    const off = archive('--disable');
+    ok(off);
+    const lines = off.stdout.split('\n').filter(line => line.includes('The store stays:'));
+    expect(lines).toHaveLength(2);
+    for (const [folder, size] of [[repo, 7], [other, 3]] as const) {
+      const line = lines.find(text => text.includes(`${join(folder, '.git', 'archive-store')}, ${size} bytes`));
+      expect(line, folder).toContain('devflow archive --purge --project');
+    }
+  });
+
+  it('gives exit code 1 when uninstall can not clean up a project, and 0 on a good retry', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(run([...init, '--archive']));
+    const failure = join(repo, '.git', 'fail-cleanup');
+    writeFileSync(failure, '');
+    expect(run(['uninstall', '--keep-docs']).status).toBe(1);
+    for (const kept of [consentFile, join(devflow, 'scripts', 'archive.mjs'), join(devflow, 'archive', VERSION, 'bin.js')]) {
+      expect(existsSync(kept), kept).toBe(true);
+    }
+    rmSync(failure);
+    ok(run(['uninstall', '--keep-docs']));
+    expect(existsSync(join(devflow, 'scripts', 'archive.mjs'))).toBe(false);
+  });
+
+  it('reports retained data and only purges after a terminal yes', () => {
+    ok(archive(...yes));
+    const off = archive(...no);
+    ok(off);
+    expect(out(off)).toContain(`The store stays: ${join(repo, '.git', 'archive-store')}, 7 bytes.`);
+    expect(out(off)).toContain('devflow archive --purge --project');
+    expect(archiveWith(purge, { input: 'yes\n' }).status).toBe(1);
+    expect(archiveWith(purge, { terminal: true, input: 'no\n' }).status).toBe(1);
+    expect(calls().at(-1)?.args).toEqual(['uninstall']);
+    ok(archiveWith(purge, { terminal: true, input: 'yes\n' }));
+    expect(calls().at(-1)?.args).toEqual(['uninstall', '--purge']);
+    expect(calls().at(-1)?.state).toBe('no');
+    expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
+  });
+
+  it.each(['missing consent', 'invalid consent', 'missing bin'])('gives manual purge instructions with %s', condition => {
+    ok(archive(...yes));
+    const store = join(repo, '.git', 'archive-store');
+    if (condition === 'missing consent') rmSync(consentFile);
+    else if (condition === 'invalid consent') writeFileSync(consentFile, '{}');
+    else rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const refused = archiveWith(purge, { terminal: true, input: 'no\n' });
+    expect(refused.status).toBe(1);
+    if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
+    if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+    expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+  });
+
+  const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+
+  it.each(CLAUDE_CASES)('reports the Claude Code condition for $mode in enable, init and status', ({ mode, initStatus, message, doctor }) => {
+    mkdirSync(join(home, '.claude'));
+    const invocations = [
+      { args: ['archive', '--enable'], status: initStatus },
+      { args: [...init, '--archive'], status: 0 },
+      { args: ['archive', '--status'], status: 0 },
+    ];
+    for (const { args, status } of invocations) {
+      const result = run(args, { mode });
+      expect(result.status, args.join(' ')).toBe(status);
+      expect(result.stderr.split('\n').filter(line => line.startsWith('The archive ') && line.includes('Claude Code')), args.join(' '))
+        .toEqual(message === undefined ? [] : [message]);
+      if (args.includes('--status')) expect(result.stdout).toContain(doctor);
+      if (args[0] === 'init') {
+        expect(result.stdout).toContain(OTHER_PROJECTS);
+        if (message === undefined) {
+          expect(result.stdout).toContain(`${PROJECT_READY} ${OTHER_PROJECTS}`);
+          expect(result.stdout.indexOf(PROJECT_READY)).toBeGreaterThan(result.stdout.indexOf('initialized'));
+        } else {
+          expect(result.stdout).not.toContain(PROJECT_READY);
+        }
+      } else {
+        expect(result.stdout).not.toContain(OTHER_PROJECTS);
+      }
+      expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'on' } } });
+    }
+  });
+
+  it.each(['other-not-found', 'claude-invalid-code', 'claude-invalid-shape'])('does not infer a Claude Code issue from %s', mode => {
+    const enable = archiveWith(['--enable'], { mode });
+    expect(enable.status).toBe(mode === 'other-not-found' ? 1 : 0);
+    expect(enable.stderr).not.toContain('Claude Code');
+    const report = archiveWith(['--status'], { mode });
+    ok(report);
+    expect(report.stderr).toBe('');
+  });
+
+  it('sets up after the managed config write and keeps consent on re-init', () => {
+    const config = join(repo, '.devflow', 'config.json');
+    mkdirSync(join(home, '.claude'));
+    const enabled = run([...init, '--archive']);
+    ok(enabled);
+    expect(out(enabled)).toContain('The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.');
+    expect(out(enabled)).toContain('Deletion of the clone deletes it too.');
+    expect(calls()).toEqual([
+      { args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile },
+      { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
+    ]);
+    const before = readFileSync(consentFile, 'utf8');
+    ok(run([...init, '--archive']));
+    expect(readFileSync(consentFile, 'utf8')).toBe(before);
+    const off = run([...init, '--no-archive']);
+    ok(off);
+    expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'off' } } });
+    expect(calls().at(-1)?.args).toEqual(['uninstall']);
+    expect(out(off)).toContain('The store stays:');
+    expect(out(off)).not.toContain('Restore features.curation manually');
+    expect(JSON.parse(readFileSync(config, 'utf8')).features?.curation).toBeUndefined();
+    expect(existsSync(join(repo, '.git', 'archive-store', 'data'))).toBe(true);
+  });
+
+  it.each(['off-during-setup', 'off-during-failed-setup'])('undoes project enable for %s', mode => {
+    const result = archiveWith(yes, { mode });
+    expect(result.status).toBe(1);
+    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'uninstall']);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('off');
+    expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
+  });
+
+  it('completes init without a promise of storage after an off during setup', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'off-during-setup' });
+    ok(result);
+    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(result.stdout).not.toContain(OTHER_PROJECTS);
+    expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
+  });
+
+  it('reports only other projects when setup is busy', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'busy' });
+    ok(result);
+    expect(result.stdout).toContain('The archive setup is busy.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(calls().map(call => call.args[0])).toEqual(['init']);
+  });
+
+  it('reports only other projects when this project has a stored no', () => {
+    ok(archive('--enable'));
+    ok(archive(...no));
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(result.stdout).toContain('The archive has no consent for this project.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+  });
+
+  it('installs devflow when archive setup fails', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'git-failed' });
+    ok(result);
+    expect(out(result)).toContain('Archive setup stopped');
+    expect(out(result)).toContain('GIT_FAILED');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
+  });
+
+  it('promises no storage when init cannot save the consent', () => {
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(devflow, { recursive: true });
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, join(devflow, 'archive'), 'dir');
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(out(result)).toContain('Replace the symbolic link at');
+    expect(result.stdout).not.toContain('the next one is stored');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
+  });
+
+  it('keeps the current project off when its committed settings forbid the archive', () => {
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(out(result)).toContain('Committed project settings do not permit the archive.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
+    expect(calls()).toEqual([]);
+  });
+
+  it('names the old folders and the loss with a deleted clone in the output of disable and uninstall', () => {
+    const oldEntries = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+    const loss = 'Deletion of the clone deletes it too.';
+    const other = makeRepo('other');
+    mkdirSync(join(home, '.claude'));
+    ok(run(init));
+    ok(archive('--enable'));
+    ok(archiveWith(yes, { cwd: other }));
+    for (const args of [['archive', ...no], ['archive', '--disable'], ['uninstall', '--keep-docs']]) {
+      const result = run(args);
+      ok(result);
+      expect(out(result).split(oldEntries), args.join(' ')).toHaveLength(2);
+      const stores = args.includes('--project') ? 1 : 2;
+      expect(out(result).split(loss), args.join(' ')).toHaveLength(stores + 1);
+    }
+  });
+
+  it('repairs a damaged bundle at init and runs doctor from the repaired copy', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const bundle = join(devflow, 'archive', VERSION);
+    rmSync(join(bundle, 'bin.js'));
+    writeFileSync(join(bundle, 'damage'), 'old bundle');
+    ok(run(init));
+    const doctor = archive('doctor');
+    ok(doctor);
+    expect(doctor.stdout).toContain(DOCTOR);
+    expect(existsSync(join(bundle, 'damage'))).toBe(false);
+  });
+
+  it('names the linked version folder when init tries to update the archive', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const newer = '1.3.0';
+    writePackage(newer);
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    const linked = join(devflow, 'archive', newer);
+    symlinkSync(target, linked, 'dir');
+    const result = run(init);
+    ok(result);
+    expect(out(result)).toContain(`symbolic link at ${linked}`);
+    expect(out(result)).not.toContain('[object Object]');
+  });
+
+  it('selects the newer bundle at init without changing consent choices', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive('--enable'));
+    const other = makeRepo('other');
+    ok(archiveWith(no, { cwd: other }));
+    const before: unknown = JSON.parse(readFileSync(consentFile, 'utf8'));
+    const newer = '1.3.0';
+    writePackage(newer);
+    ok(run(init));
+    expect(JSON.parse(readFileSync(consentFile, 'utf8'))).toEqual(Object.assign({}, before, { bundle: newer }));
+    expect(existsSync(join(devflow, 'archive', newer, 'bin.js'))).toBe(true);
+  });
+
+  it('restores curation after a second init in the project', () => {
+    const config = join(repo, '.devflow', 'config.json');
+    mkdirSync(join(home, '.claude'));
+    ok(run(init));
+    const before = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
+    ok(archive(...yes));
+    expect(JSON.parse(readFileSync(config, 'utf8')).features.curation).toBe(false);
+    ok(run(init));
+    const off = archive(...no);
+    ok(off);
+    const restored = JSON.parse(readFileSync(config, 'utf8')) as { features?: { curation?: boolean } };
+    expect(restored).toMatchObject(before);
+    expect(restored.features?.curation).toBeUndefined();
+    expect(out(off)).not.toContain('Restore features.curation manually');
+  });
+
+  it('reports the manual restore when the first init follows enable', () => {
+    const config = join(repo, '.devflow', 'config.json');
+    ok(archive(...yes));
+    expect(readFileSync(config, 'utf8')).toBe('{"features":{"curation":false}}');
+    mkdirSync(join(home, '.claude'));
+    ok(run(init));
+    const off = archive(...no);
+    ok(off);
+    expect(out(off)).toContain('Restore features.curation manually. Path: .devflow/config.json');
+  });
+
+  it('refuses empty lifecycle answers and retries a busy setup at the next start', () => {
+    const silent = archiveWith(yes, { mode: 'silent' });
+    expect(silent.status).toBe(1);
+    expect(out(silent)).toContain('NO_ANSWER');
+    expect(archiveWith(no, { mode: 'silent' }).status).toBe(1);
+    const busy = archiveWith(yes, { mode: 'busy' });
+    ok(busy);
+    expect(out(busy)).toContain('next session start');
+  });
+
+  it('lists projects after doctor fails and preserves consent on a temporary Git error', () => {
+    const enabled = archiveWith(yes, { mode: 'git-failed' });
+    expect(enabled.status).toBe(1);
+    expect(out(enabled)).toContain('GIT_FAILED');
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    const saved = readFileSync(consentFile, 'utf8');
+    const report = archiveWith(['--status'], { mode: 'git-failed' });
+    expect(out(report)).toContain(`${join(repo, '.git')}: on`);
+    expect(report.stderr).toMatch(/^curation: GIT_FAILED: .+$/m);
+    expect(readFileSync(consentFile, 'utf8')).toBe(saved);
+  });
+
+  it.each(['.devflow', '.devflow/archive', `.devflow/archive/${VERSION}`])('names a linked %s and gives one repair sentence', relative => {
+    ok(archive(...yes));
+    const linked = join(home, relative);
+    rmSync(linked, { recursive: true });
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, linked, 'dir');
+    for (const args of [yes, ['--status'], ['doctor']]) {
+      const result = archive(...args);
+      expect(out(result).split('\n').filter(line => line.includes('symbolic link'))).toEqual([
+        `Replace the symbolic link at ${linked} with a regular directory to use the archive.`,
+      ]);
+    }
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+  });
+});

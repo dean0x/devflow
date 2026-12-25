@@ -7,9 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Optional session archive** ([#927](https://github.com/dean0x/devflow/issues/927)). It is off by default.
+  `devflow archive --enable` keeps a private copy of your Claude Code sessions on this computer and learns from it.
+  On supported systems, `devflow init` asks if you want the archive.
+  A yes sets up the current project. Other Git projects set themselves up at their next session start. `devflow archive --enable --project` turns on one project only.
+  Ten commands search the lessons, and also the old decisions and pitfalls, for notes that fit the task.
+  The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or its older folder. The README names both.
+  `devflow archive --disable` and uninstall keep each store and print its path.
+  Deletion of a clone deletes its store.
+  The archive needs macOS or Linux and Node.js 22.22 or later. It does not support Windows or folders without Git.
+  With only an API key, it writes no lessons.
+  Claude Code's own memory stays as you set it.
+
 ### Changed
 
 - **`devflow init --recommended` asks no question.** It uses the defaults and the language plugins that fit the files of your project. A second run keeps your saved plugins. A run with no terminal does the same. The last lines say what is installed and how to change it.
+
+### Deprecated
+
+- **Version 4.0.0 removes working memory, curation and ambient mode.** They still work in version 3.
+  To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and its older folder, if you have them.
+  To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
 
 ### Fixed
 

@@ -15,7 +15,7 @@
 # Usage:
 #   source resolve-project-root
 #   PROJECT_ROOT="$(df_resolve_root "$CWD")"      # one root
-#   df_resolve_roots "$CWD"                        # sets DF_ROOT and DF_LEDGER_ROOT
+#   df_resolve_roots "$CWD"                        # sets DF_ROOT, DF_LEDGER_ROOT and DF_GIT_COMMON_DIR
 #
 # df_resolve_roots needs df_is_project_root, so this helper sources its sibling
 # git-marker itself rather than trusting every caller to have done so first.
@@ -50,10 +50,11 @@ _df_nongit_root() {
   esac
 }
 
-# df_resolve_roots <cwd> sets TWO roots in the caller's scope, from ONE git call:
-#   DF_ROOT        — the checkout's toplevel: where per-checkout data lives
-#                    (memory, the .gitignore carve-out, the knowledge bases).
-#   DF_LEDGER_ROOT — where the curation ledger and its queue live.
+# df_resolve_roots <cwd> sets these paths in the caller's scope from the same git answer:
+#   DF_ROOT           — the checkout's toplevel for memory, .gitignore and knowledge.
+#   DF_LEDGER_ROOT    — where the curation ledger and its queue live.
+#   DF_GIT_COMMON_DIR — a <main checkout>/.git directory for the session archive,
+#                       even if the main checkout has no .devflow yet.
 #
 # D-LEDGER-MAIN-WORKTREE: a linked worktree (`git worktree add`, `claude
 # --worktree`) has its own toplevel, so a ledger anchored there restarts its
@@ -89,6 +90,7 @@ df_resolve_roots() {
   local _cwd="$1" _out="" _top="" _common="" _main=""
   DF_ROOT=""
   DF_LEDGER_ROOT=""
+  DF_GIT_COMMON_DIR=""
   _out="$(git -C "$_cwd" rev-parse --path-format=absolute --show-toplevel --git-common-dir 2>/dev/null || true)"
   _top="${_out%%$'\n'*}"
   if [ "$_top" != "$_out" ]; then
@@ -118,6 +120,9 @@ df_resolve_roots() {
   case "$_common" in
     */.git)
       _main="${_common%/.git}"
+      if [ -n "$_main" ] && [ ! -L "$_common" ] && [ -d "$_common" ]; then
+        DF_GIT_COMMON_DIR="$_common"
+      fi
       # df_is_project_root forks nothing (builtin `cd -P` walks). Unavailable —
       # git-marker failed to source — it is a command not found, which keeps the
       # ledger in this checkout: the conservative answer.

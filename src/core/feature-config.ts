@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { promises as fs } from 'fs';
 import type { FileHandle } from 'fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { firstSymbolicLink } from './linked-path.js';
 import { getFeatureConfigPath } from './project-paths.js';
 import { parseTrackerId, type TrackerProvider } from './tracker.js';
@@ -389,7 +390,8 @@ export type ManagedConfigWrite =
 
 /**
  * Write devflow's managed keys to a project's config, keeping every key it
- * does not manage (D-CONFIG-PRESERVE-UNMANAGED). Never throws.
+ * does not manage (D-CONFIG-PRESERVE-UNMANAGED). An equal merge leaves the
+ * file's bytes and identity intact. Never throws.
  *
  * D-CONFIG-NO-REPAIR: a file that exists but is malformed or unreadable
  * (D-CONFIG-STRICT-PARSE) is left byte-for-byte as it is, and the Result says
@@ -426,7 +428,10 @@ export async function writeManagedConfig(
   if (existing.kind === 'unreadable') {
     return { ok: false, error: { kind: 'unreadable', path: configPath, detail: existing.detail } };
   }
-  const written = await writeConfigBody(projectRoot, mergeManagedConfig(objectOf(existing), managed));
+  const current = objectOf(existing);
+  const merged = mergeManagedConfig(current, managed);
+  if (isDeepStrictEqual(current, merged)) return { ok: true };
+  const written = await writeConfigBody(projectRoot, merged);
   if (!written.ok) return { ok: false, error: { kind: 'write-failed', path: configPath, detail: written.detail } };
   return { ok: true };
 }

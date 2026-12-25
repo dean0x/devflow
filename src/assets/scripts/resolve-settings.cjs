@@ -1091,7 +1091,16 @@ function ledgerRootOf(toplevel, deps) {
 function askArea(exec, root, area) {
   const call = trackedAreas.trackedAreaCall(root, area);
   if (!('argv' in call)) return call.answer;
-  const res = exec('git', [...call.argv], {
+  return trackedAreas.judgeTrackedAreas(runAreaCall(exec, call, [])).answer;
+}
+
+/**
+ * @param {ExecFn} exec
+ * @param {{cwd: string, argv: readonly string[], env: NodeJS.ProcessEnv}} call
+ * @param {readonly string[]} extraSpecs
+ */
+function runAreaCall(exec, call, extraSpecs) {
+  return exec('git', [...call.argv, ...extraSpecs], {
     cwd: call.cwd,
     env: call.env,
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -1100,7 +1109,32 @@ function askArea(exec, root, area) {
     windowsHide: true,
     shell: false,
   });
-  return trackedAreas.judgeTrackedAreas(res).answer;
+}
+
+const PERSONAL_CONFIG_NAMES = new Set(DEVFLOW_SPELLINGS.flatMap(dir => CONFIG_SPELLINGS.map(file => dir + '/' + file)));
+
+/**
+ * Read only the ledger's personal curation refusal. Check its tracking and the
+ * curation area in the same index query. A caller reuses the area answer.
+ * @param {string} root An already resolved ledger root, distinct from the checkout.
+ * @param {ExecFn} [exec]
+ * @returns {{off: boolean, area: AreaAnswer | null}}
+ */
+function readLedgerCuration(root, exec = defaultExec) {
+  try {
+    if (!fs.lstatSync(path.join(root, '.devflow')).isDirectory()) return { off: false, area: null };
+  } catch (_) {
+    return { off: false, area: null };
+  }
+  const file = readConfigFile(path.join(root, '.devflow', 'config.json'), projectConfig.parsePersonalBytes);
+  if (foldSwitch({ kind: 'absent' }, file, undefined, 'curation').on) return { off: false, area: null };
+  const call = trackedAreas.trackedAreaCall(root, 'curation');
+  if (!('argv' in call)) return { off: false, area: call.answer };
+  const res = runAreaCall(exec, call, PERSONAL_TRACKING_PATHSPECS);
+  const names = (res.stdout ?? '').toString().split('\0').filter(Boolean);
+  const areaNames = names.filter(name => !PERSONAL_CONFIG_NAMES.has(name.replace(/[A-Z]/g, letter => letter.toLowerCase())));
+  const area = trackedAreas.judgeTrackedAreas({ ...res, stdout: areaNames.join('\0') }).answer;
+  return { off: res.status === 0 && !res.error && names.length === 0, area };
 }
 
 /**
@@ -1197,11 +1231,18 @@ function resolveSettings(opts, deps) {
     const folded = settingsOfLayers(inputs);
     const asked = { memory: folded.switches.memory.on, curation: folded.switches.curation.on };
     let curationRoot = null;
+    let ledgerConfig = { off: false, area: /** @type {AreaAnswer | null} */ (null) };
     if (asked.curation) {
       const ledger = ledgerRootOf(toplevel.root, { exec });
       curationRoot = ledger.kind === 'root' ? ledger.root : null;
+      if (curationRoot !== null && curationRoot !== toplevel.root) ledgerConfig = readLedgerCuration(curationRoot, exec);
     }
-    return narrowByAreas(folded, trackedAreaAnswers(exec, toplevel.root, curationRoot, asked));
+    const areas = trackedAreaAnswers(exec, toplevel.root, curationRoot,
+      { ...asked, curation: asked.curation && ledgerConfig.area === null });
+    const layered = !ledgerConfig.off ? folded : Object.freeze({ ...folded, switches: Object.freeze({
+      ...folded.switches, curation: Object.freeze({ on: false, source: 'personal' }),
+    }) });
+    return narrowByAreas(layered, { ...areas, curation: ledgerConfig.area ?? areas.curation });
   } catch (_) {
     return FAIL_CLOSED_SETTINGS;
   }
@@ -1452,6 +1493,7 @@ module.exports = Object.freeze({
   foldGateLevel,
   foldSettings,
   readRepoLayers,
+  readLedgerCuration,
   machineSwitchOn,
   defaultExec,
   gitToplevel,
