@@ -90,10 +90,9 @@ const VALID_LEVELS_OR = `${GATE_LEVELS.slice(0, -1).join(', ')}, or ${GATE_LEVEL
  *                rejects (a required field is missing or mistyped, or a byte-order
  *                mark leads); `devflow init` replaces the file and keeps the gate
  *                level stored in it, unless the run sets another level or resets
- *   unreadable   corrupt or over the size bound: `devflow gates` cannot read it.
- *                `devflow init` replaces the file and keeps its level only if init
- *                can read it; the manifest reader has no size bound, so a valid
- *                file over the bound is one init can read
+ *   unreadable   `devflow gates` cannot read the file. `devflow init` can read a
+ *                valid file over the gate size limit. If init cannot read it,
+ *                init stops without a change unless the run uses --reset
  */
 export type GateManifestState = 'absent' | 'readable' | 'rejected' | 'unreadable';
 
@@ -239,7 +238,7 @@ function manifestWarning(status: GateStatus): string | null {
     case 'rejected':
       return `Manifest at ${status.manifestPath} is a manifest that devflow rejects; devflow init will replace this file and keep a gate level stored in it unless you choose another level or use --reset.`;
     case 'unreadable':
-      return `Manifest at ${status.manifestPath} cannot be read by devflow gates; devflow init will replace this file. Init keeps a gate level stored in it only if init can read the file. If init reports that it could not read the level, set it again with devflow gates --set <level>.`;
+      return `Manifest at ${status.manifestPath} cannot be read by devflow gates. If devflow init can read the file, it keeps any stored gate level unless you choose another level or use --reset. If init cannot read the file, it stops. Restore a backup or use devflow init --reset.`;
     default: {
       const exhaustive: never = status.manifest;
       return exhaustive;

@@ -15,9 +15,6 @@ import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
 import { readFileBytes } from './read-file-bytes.js';
 
-/** Keep the CLI and the settings resolver on the same manifest size limit. */
-export const MAX_MANIFEST_BYTES = 1048576;
-
 /**
  * Where the Devflow security deny list is installed.
  * 'user'    = ~/.claude/settings.json (default)
@@ -286,7 +283,7 @@ async function readManifestSnapshot(
 ): Promise<InstallManifestRead> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
   const unreadable = { ok: false, error: manifestPath } as const;
-  const bytes = await readFileBytes(manifestPath, MAX_MANIFEST_BYTES);
+  const bytes = await readFileBytes(manifestPath);
   if (bytes === 'absent') {
     // A dangling link still belongs to the user. Do not replace it with a fresh install.
     try {
@@ -427,7 +424,7 @@ async function readManifestSnapshot(
         // bytes parsed above and the lock directory is still this heal's own; any
         // other writer's result stands, and a skipped heal is made by the next read.
         await withManifestLock(devflowDir, { timeoutMs: 0 }, async (lock) => {
-          const current = await readFileBytes(manifestPath, MAX_MANIFEST_BYTES);
+          const current = await readFileBytes(manifestPath);
           if (Buffer.isBuffer(current) && current.equals(bytes) && (await lock.stillHeld())) {
             await writeManifest(devflowDir, manifest);
           }

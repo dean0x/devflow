@@ -32,11 +32,19 @@ describe('readManifest', () => {
     expect(await fs.readlink(file)).toBe('missing.json');
   });
 
-  it('refuses to recover a manifest larger than the settings resolver can read', async () => {
+  it('reads and heals a valid manifest larger than the gate reader limit', async () => {
     const file = path.join(tmpDir, 'manifest.json');
-    await fs.writeFile(file, JSON.stringify({ ...makeManifest(), pad: 'x'.repeat(1_048_576) }));
-    expect(await readInstallManifest(tmpDir)).toEqual({ ok: false, error: file });
-    expect(await readManifest(tmpDir)).toBeNull();
+    const data = makeManifest({ installFormat: 1 });
+    const before = JSON.stringify({ ...data, pad: 'x'.repeat(1_048_576) });
+    await fs.writeFile(file, before);
+
+    expect(await readInstallManifest(tmpDir)).toMatchObject({
+      ok: true, recovered: false, value: { installFormat: 1, plugins: data.plugins },
+    });
+    expect((await fs.readFile(file, 'utf-8')) === before, 'install snapshot preserves the bytes').toBe(true);
+    expect(await readManifest(tmpDir)).toMatchObject({ installFormat: 1, plugins: data.plugins });
+    const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
+    expect(healed.features.learning).toBe(data.features.curation);
   });
 
   it('returns null for corrupt JSON', async () => {

@@ -367,7 +367,7 @@ describe('init over a valid manifest over the size bound of devflow gates', () =
     // devflow gates cannot read the file, and says init keeps a level only if it can read it.
     const before = runCli(repo, 'gates', '--status').out.replace(/\s+/g, ' ');
     expect(before).toContain('cannot be read by devflow gates');
-    expect(before).toContain('Init keeps a gate level stored in it only if init can read the file.');
+    expect(before).toContain('If devflow init can read the file, it keeps any stored gate level unless you choose another level or use --reset.');
     expect(before).not.toContain('cannot keep');
 
     // init can read it, so init keeps the level.

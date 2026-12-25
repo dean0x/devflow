@@ -1,7 +1,7 @@
 import { readFileBytes } from './read-file-bytes.js';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
-import { hasRequiredManifestFields, MAX_MANIFEST_BYTES } from './manifest.js';
+import { hasRequiredManifestFields } from './manifest.js';
 import { describeEchoedValue } from './echo-value.js';
 
 /**
@@ -37,7 +37,8 @@ export const DEFAULT_GATE_LEVEL: GateLevel = 'standard';
  */
 export const MALFORMED_GATE_LEVEL_READS_AS: GateLevel = 'full';
 
-export { MAX_MANIFEST_BYTES };
+/** Byte limit for the gate reader, shared with the settings resolver by a parity test. */
+export const MAX_MANIFEST_BYTES = 1048576;
 
 const VALID_LEVELS_LIST = GATE_LEVELS.join(', ');
 
