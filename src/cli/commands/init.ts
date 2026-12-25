@@ -1165,6 +1165,26 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    const target = getInstallTarget(claudeDir);
+    // Only a missing file is an empty configuration. Check before any install writes.
+    let earlySettingsJson: string | null = null;
+    try {
+      const bytes = await fs.readFile(target.settingsPath);
+      earlySettingsJson = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (earlySettingsJson.startsWith('\uFEFF')) {
+        p.log.error('Save settings.json as UTF-8 without a byte-order mark, then run devflow init again.');
+        process.exit(1);
+      }
+      if (!isJsonObject(JSON.parse(earlySettingsJson))) {
+        p.log.error('Cannot update settings.json. Restore a JSON object and run devflow init again.');
+        process.exit(1);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        p.log.error('Cannot read settings.json. Check its contents and permissions and run devflow init again.');
+        process.exit(1);
+      }
+    }
     const prior = await readInstallManifest(devflowDir, message => p.log.warn(message));
     const refusal = await partialInstallRefusal('init', [
       ...(partialInstall ? ['--plugin' as const] : []),
@@ -1185,22 +1205,6 @@ export const initCommand = new Command('init')
       console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
     }
     const existingManifest = prior.ok ? prior.value : null;
-    const target = getInstallTarget(claudeDir);
-    // Only a missing file is an empty configuration. Check before any install writes.
-    let earlySettingsJson: string | null = null;
-    try {
-      const bytes = await fs.readFile(target.settingsPath);
-      earlySettingsJson = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      if (!isJsonObject(JSON.parse(earlySettingsJson))) {
-        p.log.error('Cannot update settings.json. Restore a JSON object and run devflow init again.');
-        process.exit(1);
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        p.log.error('Cannot read settings.json. Check its contents and permissions and run devflow init again.');
-        process.exit(1);
-      }
-    }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)

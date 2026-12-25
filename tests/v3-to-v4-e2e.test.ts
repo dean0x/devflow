@@ -340,6 +340,20 @@ describe('version 3 installs', () => {
     }
   }, 120_000);
 
+  it.each([INIT, PARTIALS[1], PARTIALS[0]].map(args => ({ args })))(
+    'refuses a settings byte-order mark before any writes: $args', ({ args }) => {
+      const settings = join(sb.home, '.claude', 'settings.json');
+      writeFileSync(settings, `\uFEFF${readFileSync(settings, 'utf-8')}`);
+      const before = readSandbox(sb);
+
+      const { status, output } = runCli(sb, args);
+
+      expect(status, output).toBe(1);
+      expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+      expect(output).toContain('Save settings.json as UTF-8 without a byte-order mark');
+    },
+  );
+
   it('keeps settings and the manifest untouched when the settings root is not an object', () => {
     runCliOk(sb, INIT);
     const settings = join(sb.home, '.claude', 'settings.json');
