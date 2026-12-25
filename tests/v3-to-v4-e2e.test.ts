@@ -146,6 +146,9 @@ describe('version 3 installs', () => {
       mkdirSync(target, { recursive: true });
       writeFileSync(join(target, 'user-data.txt'), `keep ${dir}\n`);
     }
+    const legacyData = join(sb.repo, '.devflow', 'memory');
+    writeFileSync(join(legacyData, 'WORKING-MEMORY.md'), '## Now\nProject note\n');
+    writeFileSync(join(legacyData, '.pending-turns.processing'), '{"role":"user"}\n');
     const projectData = () => readTree(join(sb.repo, '.devflow'), rel => rel === 'config.json', true);
     const before = projectData();
 
@@ -160,7 +163,10 @@ describe('version 3 installs', () => {
     const saved = readManifestJson(manifest);
     expect(saved.plugins).not.toContain('devflow-ambient');
     expect(saved.knownPlugins).not.toContain('devflow-ambient');
-    expect(JSON.stringify(installed.hooks)).toContain('run-hook capture-turn');
+    const installedHooks = JSON.stringify(installed.hooks);
+    for (const hook of ['capture-prompt', 'capture-question', 'capture-turn', 'session-start-context']) {
+      expect(installedHooks).toContain(`run-hook ${hook}`);
+    }
     expect(retiredScripts.filter(existsSync)).toEqual([]);
     expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
   }, 120_000);

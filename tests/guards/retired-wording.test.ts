@@ -86,6 +86,8 @@ interface RetiredEntry {
    * rules, and the weaker one is the one that forbids nothing where it matters.
    */
   scope?: readonly string[];
+  /** Exact compatibility lines that may name the retired part, by file. */
+  allowLine?: Readonly<Record<string, RegExp>>;
 }
 
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
@@ -597,10 +599,45 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     justification: 'Init installs the selected plugins, not every plugin.',
   },
   {
-    literal: 'Enable always-on ambient mode',
-    removedFrom: 'src/cli.ts',
-    scope: ['src/cli.ts'],
-    justification: 'The help example uses init to install the ambient plugin and its hooks.',
+    literal: 'working memory',
+    removedFrom: 'the working-memory hooks, setup and commands',
+    justification: 'Only curation captures turns. Legacy install cleanup and the command stub retain their names.',
+    pattern: /\b(?:working[ -]memory|background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha|devflow[ :]+memory|agents\.memory|WORKER_AGENTS|MEMORY=(?:on|off))\b|\bfeatures\.memory\b|(?<!\w)--(?:no-)?memory\b/i,
+    allowLine: {
+      'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
+      'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|Stop|SessionStart|PreCompact): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}(?:prompt-capture|stop-update)-memory\.sh`,$/,
+      'src/cli/commands/init.ts': /^\s*'(?:background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha)',$|^\s*\.addOption\(new Option\('--(?:no-)?memory'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory[^\n]+$|^\s*: Object\.hasOwn\(existingManifest\.features, 'memory'\)|^ \* `hasAgentMappingEntries` counts agent entries only:/,
+      'src/cli/commands/retired-commands.ts': /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
+      'src/core/manifest.ts': /^ \* - features\.memory passes through as stored for downgrade compatibility$|^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
+      'src/targets/claude-code/hooks.ts': /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)|^ \* devflow's because it merely CONTAINS a marker word:/,
+    },
+  },
+  {
+    literal: 'ambient mode',
+    removedFrom: 'ambient hooks, setup and prompts',
+    justification: 'Start workflows with their commands. Legacy install cleanup and stubs retain the old names.',
+    pattern: /\b(?:ambient[ -](?:mode|orchestration|plugin)|devflow[- :]+ambient|orchestrator[ -]charter|session-start-(?:orchestrator|classification)|ambient-prompt|assets\/implement-installed|run-hook preamble|hooks\/preamble)\b|\bfeatures\.ambient\b|(?<!\w)--(?:no-)?ambient\b/i,
+    allowLine: {
+      'src/assets/scripts/hooks/session-start-context': /^\s*_SC_LEGACY_(?:MARKERS|RE)=/,
+      'src/cli/commands/legacy-hooks.ts': /^\s*(?:UserPromptSubmit|SessionStart): devflowHookOwner\(|^\s*`\$\{HOOKS_DIR_SUFFIX\}ambient-prompt\.sh`,$|^\s*'(?:preamble|session-start-classification)', /,
+      'src/cli/commands/init.ts': /^\s*\.addOption\(new Option\('--(?:no-)?ambient'\)\.hideHelp\(\)\)$|^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.ambient[^\n]+$|^\s*ambient: existingManifest\?\.features\.ambient \?\? false,$/,
+      'src/cli/commands/retired-commands.ts': /^\s*ambient: 'devflow ambient was removed in 4\.0\.0\./,
+      'src/core/manifest.ts': /^\s*ambient: features\.ambient === true,$/,
+      'src/core/plugins.ts': /^\s*'devflow-ambient',$|^\s*\['devflow-ambient', 'ambient'\],$|^\s*[?:] 'The ambient plugin was removed in 4\.0\.0\./,
+      'src/core/retired-shipped-names.ts': /^\s*'devflow:ambient-router',$/,
+      'src/targets/claude-code/legacy.ts': /^\s*'devflow:ambient-router',$/,
+      'src/targets/claude-code/hooks.ts': /^ \* `echo capture-turn` or `\/opt\/tools\/run-hook preamble`/,
+    },
+  },
+  {
+    literal: 'Refactor agent',
+    removedFrom: 'Code-family prompts and agent registration',
+    justification: 'Code and Fix are the two Code variants. The retire notice and cleanup retain the old agent names.',
+    pattern: /\b(?:Refactor agent|refactor\.(?:md|mds)|devflow:refactor|code-edit|agents\.refactor|Code, Fix, Refactor|EDIT_MODE)\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Refactor["']/i,
+    allowLine: {
+      'src/core/agent-models.ts': /^const RETIRED_AGENTS: ReadonlySet<string>|^ \*   - The rename of six agents to the names that state their job /,
+      'src/core/retired-shipped-names.ts': /^\s*'code-edit',$/,
+    },
   },
 ];
 
@@ -655,6 +692,12 @@ function buildCorpus(): Array<{ relPath: string; content: string }> {
   // would be retired from a tree nothing scanned — the GAP-25 contradiction could
   // move into a generated reference and stay green.
   addDir(path.join(ROOT, 'dist', 'skills'), 'dist/skills', ['.md']);
+  for (const dir of Object.values(OFF_OUTPUT_DIRS)) {
+    for (const sub of ['commands', 'agents', 'skills']) {
+      addDir(path.join(ROOT, dir, sub), `${dir}/${sub}`, ['.md']);
+    }
+  }
+  addDir(path.join(ROOT, '.release'), '.release', ['.md']);
   addDir(path.join(ROOT, 'docs'), 'docs', ['.md']);
 
   // Root-level prose. Read individually rather than by walking ROOT, which would
@@ -750,9 +793,13 @@ function collectRetiredLiteralViolations(
   for (const { relPath, content } of corpus) {
     for (const entry of RETIRED_LITERALS) {
       if (entry.scope && !entry.scope.some(prefix => relPath.startsWith(prefix))) continue;
+      const exception = entry.allowLine?.[relPath];
+      const text = exception === undefined
+        ? content
+        : content.split('\n').filter(line => !exception.test(line)).join('\n');
       const hit = entry.pattern !== undefined
-        ? entry.pattern.test(content)
-        : content.includes(entry.literal);
+        ? entry.pattern.test(text)
+        : text.includes(entry.literal);
       if (hit) {
         violations.push(
           `${relPath}: contains retired literal "${entry.literal}" (removed from ${entry.removedFrom})`,
@@ -873,10 +920,29 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     ['Enable curation? (Recommended)', 'src/cli/commands/init.ts'],
     ["{ value: true, label: 'Yes', hint: 'Recommended' }", 'src/cli/commands/init.ts'],
     ['Install all Devflow plugins', 'src/cli.ts'],
-    ['Enable always-on ambient mode', 'src/cli.ts'],
   ])('known-bad probe: flags "%s" in %s', (literal, relPath) => {
     expect(collectRetiredLiteralViolations([{ relPath, content: literal }])).toEqual([
       `${relPath}: contains retired literal "${literal}" (removed from ${relPath})`,
+    ]);
+  });
+
+  it.each([
+    ['working memory', 'src/assets/scripts/hooks/probe', 'node "$SCRIPT_DIR/background-memory-update"'],
+    ['ambient mode', 'docs/probe.md', 'Use ambient mode to start a workflow.'],
+    ['Refactor agent', 'dist/commands/probe.md', 'Spawn the Refactor agent.'],
+  ])('detects a live reference to %s', (label, relPath, content) => {
+    expect(collectRetiredLiteralViolations([{ relPath, content }])).toEqual([
+      expect.stringContaining(`${relPath}: contains retired literal "${label}"`),
+    ]);
+  });
+
+  it('allows a retired name on the cleanup line, but catches it on a live line in the same file', () => {
+    const relPath = 'src/cli/commands/init.ts';
+    const cleanup = "      'background-memory-update',";
+    const live = "await start('background-memory-update');";
+    expect(collectRetiredLiteralViolations([{ relPath, content: cleanup }])).toEqual([]);
+    expect(collectRetiredLiteralViolations([{ relPath, content: `${cleanup}\n${live}` }])).toEqual([
+      expect.stringContaining('contains retired literal "working memory"'),
     ]);
   });
 
