@@ -901,7 +901,7 @@ it.each([false, true])('rebuilds at most once when target authority changes twic
   ]) } });
 });
 
-it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'proved'] as const)(
+it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'changed listener', 'proved'] as const)(
   'uses only fresh proof of the live relay version for explicit Codex off: %s', async scenario => {
     const model = 'gpt-fixture';
     const { claudeDir, path } = await agent(model, model);
@@ -912,19 +912,21 @@ it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'prov
     const current = modelCatalog([modelRow('codex', model)]);
     const old = { ...current, subswitchVersion: '0.14.0' };
     const version = scenario === 'old listener' ? '0.13.0' : PINNED_RELAY_VERSION;
+    const verifyIdentity = vi.fn(identity(version));
     const discoverCatalog = vi.fn<typeof discoverExternalModels>();
     discoverCatalog.mockImplementation(async (_cache, _log, settings) => {
       expect(settings?.requiredVersion).toBe(version);
       expect(await settings?.resolveProxyBin?.()).toMatchObject({ value: { version: PINNED_RELAY_VERSION } });
       if (scenario === 'unavailable' || scenario === 'old listener') return { known: false };
       if (scenario === 'wrong version') return old;
+      if (scenario === 'changed listener') verifyIdentity.mockImplementation(identity(version, 13));
       return { ...current, source: scenario === 'stale' ? 'stale-cache' : 'live' };
     });
     const onEffects = vi.fn();
     await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
       expect((await writeOverride(handle, { codex: 'off' })).ok).toBe(true);
       return refreshLocked(handle, { claudeDir, explicitOff: 'codex', onEffects }, {
-        ...hotDeps, verifyIdentity: identity(version), discoverCatalog,
+        ...hotDeps, verifyIdentity, discoverCatalog,
         readCatalog: (_, required) => scenario === 'proved' ? current : required === undefined ? old : { known: false },
       });
     });
