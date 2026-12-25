@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import { expect, it } from 'vitest';
 import { ROOT, walkFiles } from '../helpers.js';
+import { getPackFiles } from '../packaging-helpers.js';
 
 const SCRIPTS = 'src/assets/scripts';
 const SETTINGS = 'src/targets/claude-code/templates/settings.json';
@@ -75,22 +75,6 @@ function missingSites(sites: readonly Site[], packaged: ReadonlySet<string>): st
   return sites.filter(site => !packaged.has(shippedPath(site.target))).map(site => `${site.owner} -> ${shippedPath(site.target)}`);
 }
 
-function packageFiles(): Set<string> {
-  const output = execFileSync('npm', ['pack', '--dry-run', '--offline', '--ignore-scripts', '--json'], {
-    cwd: ROOT, encoding: 'utf8', timeout: 45_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
-  });
-  const plan: unknown = JSON.parse(output);
-  if (!Array.isArray(plan) || plan.length !== 1 || !Array.isArray(plan[0]?.files)) {
-    throw new Error('Expected the file list of one package');
-  }
-  return new Set((plan[0].files as unknown[]).map(entry => {
-    if (entry === null || typeof entry !== 'object' || !('path' in entry) || typeof entry.path !== 'string') {
-      throw new Error('Expected a package file path');
-    }
-    return entry.path;
-  }));
-}
-
 it('packs each local dependency that a shipped script sources, requires or starts', { timeout: 60_000 }, () => {
   const files = walkFiles(join(ROOT, SCRIPTS), file => /(?:\.cjs|\.sh|\/[^/.]+)$/.test(file));
   const parser = `${SCRIPTS}/hooks/json-parse`;
@@ -99,12 +83,12 @@ it('packs each local dependency that a shipped script sources, requires or start
   if (helperPath === undefined) throw new Error('Cannot resolve the shared JSON helper');
   const shared = new Map([['_JSON_HELPER', relativeTarget(parser, helperPath)]]);
   const sites = files.flatMap(file => {
-    const owner = posix.relative(ROOT, file);
+    const owner = relative(ROOT, file).split(sep).join('/');
     return owner.endsWith('.cjs') ? moduleSites(owner, source(owner)) : shellSites(owner, source(owner), shared);
   });
   sites.push(...hookEntries(source(SETTINGS), source(PROXY)));
   expect(new Set(sites.map(site => site.target)).size).toBeGreaterThanOrEqual(MIN_DISTINCT_DEPENDENCIES);
-  const missing = missingSites(sites, packageFiles());
+  const missing = missingSites(sites, new Set(getPackFiles()));
   expect(missing, `Script dependencies absent from the package:\n${missing.join('\n')}`).toHaveLength(0);
 });
 
