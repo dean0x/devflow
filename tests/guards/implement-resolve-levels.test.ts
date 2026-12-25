@@ -184,14 +184,13 @@ const ONE_PASS_CLAUSES = [
   'Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass.',
   'On MISALIGNED, replace steps 3 and 4 with one Fix.',
   'If Fix is not COMPLETE, report the misalignments for decision.',
-  'On COMPLETE, take the initial security misalignments.',
-  'Include uncertain items.',
+  'On COMPLETE, take initial security misalignments, also uncertain items.',
   'With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6.',
-  'Otherwise, run Evaluate once on the current diff with `RECHECK:` limited to those items.',
-  'Do not retry or spawn Fix again.',
-  'If a valid ALIGNED report has one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`.',
-  'Otherwise set it to `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item.',
-  'If the re-check fails, reports BLOCKED, lacks Status or is malformed, list every item instead.',
+  'Otherwise run Evaluate once on the current diff with only those items in `RECHECK:`.',
+  'No retry or second Fix.',
+  'A valid ALIGNED report with one RESOLVED row per item sets `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`.',
+  'Else set `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item.',
+  'List all items if the re-check fails, reports BLOCKED, lacks Status or is malformed.',
   'Then start Phase 6.',
 ] as const
 const ONE_PASS = [ONE_PASS_OPEN, ...ONE_PASS_CLAUSES].join(' ')
@@ -2301,11 +2300,11 @@ describe('Phase 5 runs Evaluate once, then one Fix round, at standard and lean (
       const badParagraph = seedOnce(ONE_PASS, clause, 'Edited')
       expect(collectOnePassDefects(seedOnce(body, ONE_PASS, badParagraph)), `"${clause.slice(0, 40)}" replaced`).toEqual([notPinnedText, lacks(clause)])
     }
-    expect(collectOnePassDefects(seedOnce(body, 'exactly `MISALIGNED (fixed once, not re-checked)`', 'exactly `ALIGNED (fixed once, not re-checked)`')), 'the fixed words changed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[6])])
+    expect(collectOnePassDefects(seedOnce(body, 'exactly `MISALIGNED (fixed once, not re-checked)`', 'exactly `ALIGNED (fixed once, not re-checked)`')), 'the fixed words changed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[5])])
     expect(collectOnePassDefects(seedOnce(body, 'If Fix is not COMPLETE,', 'If Fix reports FAILED or BLOCKED,')), 'the other-report route narrowed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[3])])
     expect(collectOnePassDefects(seedOnce(body, 'Run the initial Evaluate once;', 'Run the initial Evaluate twice;')), 'a second initial pass').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[1])])
     const reportText = seedOnce(body, 'to exactly `MISALIGNED (fixed once, not re-checked)`', 'to the Fix report')
-    expect(collectOnePassDefects(reportText), 'the Produces value set to report text').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[6])])
+    expect(collectOnePassDefects(reportText), 'the Produces value set to report text').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[5])])
   })
 
   it.each(implementBuilds)('$label: known-bad probes: a variant appended to the one-pass paragraph is reported as a changed paragraph', ({ body }) => {

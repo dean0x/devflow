@@ -116,12 +116,10 @@ function collectStep2Problems(commandText: string): string[] {
 }
 
 const FIRST_BASE_CLAUSES = [
-  'After Step 1 allows write-back, Step 2 also passes if the project has no knowledge base.',
-  'Confirm that no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or has no entries.',
-  'A failed or cut load or a rejected entry is not proof of absence.',
-  'For the first base, run Step 3 once with `FIRST_KB: true`.',
-  'Scope the spawn to the main changed folder only.',
-  'Give one line in the final report for the result.',
+  'If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty.',
+  'Failed or cut loads and rejected entries do not prove absence.',
+  'Run Step 3 once with `FIRST_KB: true` for the main changed folder only.',
+  'Give one result line in the final report.',
   'On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."',
 ] as const;
 const FIRST_BASE_RULE = ['**First knowledge base.**', ...FIRST_BASE_CLAUSES].join(' ');

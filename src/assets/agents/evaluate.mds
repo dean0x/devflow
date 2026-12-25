@@ -95,7 +95,7 @@ Check intent against ORIGINAL_REQUEST and the plan Overview, not just words. Acc
 | {item} | RESOLVED/STILL_FAILING | {details} |
 ```
 
-Report cap: about 1,500 tokens. Put excess in a unique `mktemp`-style file via Write, not Bash. Give its path. Keep the `### Status` line and `### Misalignments Found` table inline in full. On RECHECK, also keep the Re-verification table inline in full.
+Report cap: about 1,500 tokens. Put excess in a unique `mktemp`-style file via Write, not Bash. The report gives its path. Exempt, inline in full: the `### Status` line and `### Misalignments Found` table. On RECHECK, also keep the Re-verification table inline in full.
 
 ## Core rules
 

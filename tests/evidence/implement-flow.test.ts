@@ -516,8 +516,8 @@ describe('#679: the Test agent reports BLOCKED for a run whose command gave no r
 
 const FAIL_REPORT_HEADING = '**Report as FAIL:**'
 const INCOMPLETE_REPORT_HEADING = '**Report as INCOMPLETE:**'
-const PASS_RULE = 'Every BLOCKING scenario ran and passed.'
-const INCOMPLETE_RULE = 'No BLOCKING scenario failed or is BLOCKED, and at least one BLOCKING scenario was skipped for its environment or for `needs the PR`.'
+const PASS_RULE = 'All BLOCKING scenarios ran and passed.'
+const INCOMPLETE_RULE = 'Use for BLOCKING skips due to environment or `needs the PR`, unless FAIL or BLOCKED applies.'
 const INCOMPLETE_EXAMPLES = [
   '`### Status: INCOMPLETE (1 of 3 BLOCKING scenarios skipped: no browser tools)`',
   '`### Status: INCOMPLETE (3 of 3 BLOCKING scenarios skipped: needs the PR)`',
@@ -1295,7 +1295,7 @@ describe('0b: Phase 11 pushes the branch before the evidence call', () => {
 
   it('the Report surfaces the push\'s DEGRADED line and Phase 11 says the push never forces and never stops the run', () => {
     const md = implementMd()
-    expect(phaseSection(md, H.p12)).toContain('Under `### Traceability`, show `TRACEABILITY: DEGRADED ({reason})` lines verbatim if not shown in Phase 1. Sources: Git, Track, fresh base, Phase 10 push, Phase 11 push and script.')
+    expect(phaseSection(md, H.p12)).toContain("If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.")
     const phase = md.slice(md.indexOf(PHASE11), md.indexOf('### Phase 12: Report'))
     expect(phase).toContain(PERMITTED_PUSH)
     expect(phase).toContain('does not block: record `TRACEABILITY: DEGRADED (evidence push failed)`')
@@ -2473,8 +2473,8 @@ function collectImplementFreshBaseDefects(md: string): string[] {
   if (start === -1 || end === -1) return ['no fresh-base step']
   const step = md.slice(start, end)
   for (const [what, text] of FRESH_BASE_PARTS) if (!step.includes(text)) out.push(`the fresh-base step lacks: ${what}`)
-  const traceability = phaseSection(md, H.p12)?.split('\n').find(l => l.startsWith('Under `### Traceability`')) ?? ''
-  if (!traceability.includes('fresh base,')) out.push('the Traceability section does not name the fresh base step')
+  const traceability = phaseSection(md, H.p12)?.split('\n').find(l => l.includes('under a `### Traceability` subsection')) ?? ''
+  if (!traceability.includes('the fresh base step,')) out.push('the Traceability section does not name the fresh base step')
   const phase1 = phaseSection(md, H.p1) ?? ''
   const produces = phase1.split('\n').filter(l => l.startsWith('**Produces:**'))
   if (produces.length === 0 || produces.some(l => !/\bBASE_REF\b/.test(l))) out.push('Phase 1 does not produce BASE_REF')
@@ -2521,7 +2521,7 @@ describe('#495: /implement resolves a fresh base once, before Phase 2, and every
   it('known-bad probes: a lost step, a lost channel, a lost product, a bare-name Validate base and a hex PR target are each reported', () => {
     const md = implementMd()
     expect(collectImplementFreshBaseDefects(md.replace('**Fresh base.**', '**Base.**'))).toEqual(['no fresh-base step'])
-    const noChannel = seedOnce(md, 'fresh base, Phase 10 push', 'Phase 10 push')
+    const noChannel = seedOnce(md, 'the fresh base step, ', '')
     expect(noChannel, 'the seed must land').not.toBe(md)
     expect(collectImplementFreshBaseDefects(noChannel)).toEqual(['the Traceability section does not name the fresh base step'])
     const noProduct = md.replace('**Produces:** TASK_ID, BASE_BRANCH, BASE_REF,', '**Produces:** TASK_ID, BASE_BRANCH,')
@@ -2918,7 +2918,7 @@ function collectOffPolicyLineDefects(content: string): string[] {
   out.push(...collectOrderViolations('implement.md', content, [
     { label: 'the policy resolves before the line is recorded', before: 'resolve-evidence-policy.cjs', after: OFF_POLICY_LINE },
     { label: 'the line is recorded before Phase 2', before: OFF_POLICY_LINE, after: H.p2 },
-    { label: 'the report names the line', before: H.p12, after: 'the compliance off line in Phase 1' },
+    { label: 'the report names the line', before: H.p12, after: 'or the compliance-off line of Phase 1' },
   ]))
   return out
 }

@@ -4,11 +4,11 @@
   "floors": [
     {
       "id": "context-savings-implement-small",
-      "floor": 15,
-      "pattern": "['implement', 'small', 15]",
+      "floor": 14,
+      "pattern": "['implement', 'small', 14]",
       "occurrences": 1,
       "sourceFile": "tests/context-budget.test.ts",
-      "description": "Old value: 0 (placeholder). New value: 15 percent. Enforce the static target for the 24.6 KB plan."
+      "description": "Old value: 15 percent. New value: 14 percent. Keep the baseline and allow space for the limited re-check, readiness count and first knowledge base rules."
     },
     {
       "id": "context-savings-implement-overview",
@@ -998,35 +998,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 47760,
-      "pattern": "['implement', 'on-design-on', 47_760]",
+      "ceiling": 47691,
+      "pattern": "['implement', 'on-design-on', 47_691]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47262. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47262. New value: 47788. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 46188. New value: 47760. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47691. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 46316,
-      "pattern": "['implement', 'on', 46_316],",
+      "ceiling": 46247,
+      "pattern": "['implement', 'on', 46_247],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45818. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45818. New value: 46344. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 44744. New value: 46316. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 46247. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 45898,
-      "pattern": "['implement', 'off-design-on', 45_898]",
+      "ceiling": 45829,
+      "pattern": "['implement', 'off-design-on', 45_829]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45400. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45400. New value: 45926. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 44326. New value: 45898. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45829. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 44454,
-      "pattern": "['implement', 'off', 44_454],",
+      "ceiling": 44385,
+      "pattern": "['implement', 'off', 44_385],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43956. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 43956. New value: 44482. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 42882. New value: 44454. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 44385. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-plan-max",
@@ -1142,35 +1142,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 49764,
-      "pattern": "['implement', 'compliance-off-design-on', 49_764]",
+      "ceiling": 49695,
+      "pattern": "['implement', 'compliance-off-design-on', 49_695]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49266. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 49266. New value: 49792. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 48192. New value: 49764. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49695. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 48320,
-      "pattern": "['implement', 'compliance-off', 48_320],",
+      "ceiling": 48251,
+      "pattern": "['implement', 'compliance-off', 48_251],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47822. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47822. New value: 48348. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 46748. New value: 48320. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 48251. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 47902,
-      "pattern": "['implement', 'both-off-design-on', 47_902]",
+      "ceiling": 47833,
+      "pattern": "['implement', 'both-off-design-on', 47_833]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47404. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47404. New value: 47930. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 46330. New value: 47902. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47833. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 46458,
-      "pattern": "['implement', 'both-off', 46_458],",
+      "ceiling": 46389,
+      "pattern": "['implement', 'both-off', 46_389],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45960. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45960. New value: 46486. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value on main: 44886. New value: 46458. Reason: Narrow the one-pass exception and send only the open criteria count to Git. Shorter wording saves 28 bytes per build on this branch."
+      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 46389. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
     },
     {
       "id": "command-plan-compliance-off-max",
@@ -1238,11 +1238,11 @@
     },
     {
       "id": "test-body-max",
-      "ceiling": 13592,
-      "pattern": "const TEST_BODY_MAX_BYTES = 13_592",
+      "ceiling": 13581,
+      "pattern": "const TEST_BODY_MAX_BYTES = 13_581",
       "occurrences": 1,
       "sourceFile": "tests/guards/test-group-sizes.test.ts",
-      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios."
+      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios. Old value: 13592. New value: 13581. Reason: Use shorter QA status rules and keep both skip examples."
     },
     {
       "id": "skill-qa-max",
@@ -1494,19 +1494,19 @@
     },
     {
       "id": "evaluate-body-design-on-max",
-      "ceiling": 6285,
-      "pattern": "['evaluate', 'design-on', 6_285]",
+      "ceiling": 6301,
+      "pattern": "['evaluate', 'design-on', 6_301]",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/agents/evaluate.md. Old value: 6019. New value: 6121. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 6121. New value: 6285. Reason: Add the limited RECHECK input and keep its report inline."
+      "description": "Byte ceiling for dist/agents/evaluate.md. Old value: 6019. New value: 6121. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 6121. New value: 6301. Reason: Add the limited RECHECK input and keep its table inline under the report cap."
     },
     {
       "id": "evaluate-body-max",
-      "ceiling": 4482,
-      "pattern": "['evaluate', 'design-off', 4_482],",
+      "ceiling": 4498,
+      "pattern": "['evaluate', 'design-off', 4_498],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/design-off/agents/evaluate.md. Old value: 4216. New value: 4318. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 4318. New value: 4482. Reason: Add the limited RECHECK input and keep its report inline."
+      "description": "Byte ceiling for dist/design-off/agents/evaluate.md. Old value: 4216. New value: 4318. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 4318. New value: 4498. Reason: Add the limited RECHECK input and keep its table inline under the report cap."
     },
     {
       "id": "debug-agent-body-max",

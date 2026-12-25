@@ -177,14 +177,13 @@ Report cap: about 1,500 tokens. Put excess in a `mktemp` file. The report gives 
 - A scenario skipped for its environment or for `needs the PR` never makes the run BLOCKED
 
 **Report as INCOMPLETE:**
-- No BLOCKING scenario failed or is BLOCKED, and at least one BLOCKING scenario was skipped for its environment or for `needs the PR`.
-- Name each skip reason. Use the total BLOCKING count for `{m}` even if none ran.
+- Use for BLOCKING skips due to environment or `needs the PR`, unless FAIL or BLOCKED applies.
+- Give all skip reasons. `{m}` is the total BLOCKING count, even if none ran.
 - `### Status: INCOMPLETE (1 of 3 BLOCKING scenarios skipped: no browser tools)`
 - `### Status: INCOMPLETE (3 of 3 BLOCKING scenarios skipped: needs the PR)`
 
 **Report as PASS:**
-- Every BLOCKING scenario ran and passed.
-- WARNING-only failures are acceptable.
+- All BLOCKING scenarios ran and passed. WARNING failures are allowed.
 
 **Never:**
 - Make other PR reads, writes, comments or waits. Leave the CI verdict to the CI gate.
@@ -194,7 +193,7 @@ Report cap: about 1,500 tokens. Put excess in a `mktemp` file. The report gives 
 
 ## Completion
 
-Work until done or blocked. Use the QA Report `### Status:`, including INCOMPLETE. Give evidence with the status. A handoff may follow.
+Work until done or blocked. Give the QA Report `### Status:` with evidence. A handoff may follow.
 
 Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input; or a native refusal below.
 Report the reason and completed work.
