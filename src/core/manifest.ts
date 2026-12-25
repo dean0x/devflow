@@ -453,7 +453,12 @@ export async function writeManifest(devflowDir: string, data: ManifestData): Pro
   // The manifest mirror (#529): the pre-rename key `learning` is written equal to
   // `curation`, right after it, so every typed writer keeps the copy a 3.7.0 CLI reads.
   const pinned = { ...data, scope: 'user' as const, features: withCurationMirror(data.features) };
-  await writeFileAtomicExclusive(manifestPath, JSON.stringify(pinned, null, 2) + '\n');
+  // A reset needs a readable manifest. Restore owner access on the replacement, not the old file.
+  const prior = await fs.stat(manifestPath).catch(() => undefined);
+  const replacementMode = prior !== undefined && (prior.mode & 0o400) === 0
+    ? { exactMode: (prior.mode & 0o777) | 0o600 }
+    : undefined;
+  await writeFileAtomicExclusive(manifestPath, JSON.stringify(pinned, null, 2) + '\n', replacementMode);
 }
 
 /**

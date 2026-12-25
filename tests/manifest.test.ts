@@ -776,6 +776,27 @@ describe('writeManifest', () => {
     expect(result?.version).toBe('1.4.0');
   });
 
+  it.each(['600', '644'])('keeps mode %s when it replaces a manifest', async mode => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const permissions = Number.parseInt(mode, 8);
+    await fs.writeFile(file, '{}');
+    await fs.chmod(file, permissions);
+
+    await writeManifest(tmpDir, makeManifest());
+
+    expect((await fs.stat(file)).mode & 0o777).toBe(permissions);
+  });
+
+  it('gives the owner read and write access when it replaces a mode 000 manifest', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    await fs.writeFile(file, '{}');
+    await fs.chmod(file, 0o000);
+
+    await writeManifest(tmpDir, makeManifest());
+
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+  });
+
   it('creates parent directory if needed', async () => {
     const nestedDir = path.join(tmpDir, 'nested', 'devflow');
     const data: ManifestData = {

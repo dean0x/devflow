@@ -301,18 +301,24 @@ describe('version 3 installs', () => {
     expect(saved.features).toMatchObject({ ambient: false, memory: true, curation: true, learning: true, proxy: false, gateLevel: 'lean' });
   }, 120_000);
 
-  it.each(['{', JSON.stringify({ features: [] })])('stops without writes on %s, but reset can replace it', bytes => {
-    writeFileSync(manifest, bytes);
-    const before = readSandbox(sb);
+  it.for(['{', JSON.stringify({ features: [] }), 'no read permission'])(
+    'stops without writes on %s, but reset can replace it', (state, ctx) => {
+      const noReadPermission = state === 'no read permission';
+      if (noReadPermission && process.getuid?.() === 0) ctx.skip();
+      if (!noReadPermission) writeFileSync(manifest, state);
+      const snapshot = noReadPermission ? unreadableManifestReader(sb, manifest) : () => readSandbox(sb);
+      const before = snapshot();
 
-    const { status, output } = runCli(sb, INIT);
+      const { status, output } = runCli(sb, INIT);
 
-    expect(status).toBe(1);
-    expect(output).toContain(`devflow can not read ${manifest}. Nothing was changed. Restore this file from a backup and run devflow init again. Or run devflow init --reset to start again without your old choices.`);
-    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
-    runCliOk(sb, [...INIT, '--reset']);
-    expect(readManifestJson(manifest).features).toMatchObject({ ambient: false, memory: false, curation: false, learning: false });
-  }, 120_000);
+      expect(status).toBe(1);
+      expect(output).toContain(`devflow can not read ${manifest}. Nothing was changed. Restore this file from a backup and run devflow init again. Or run devflow init --reset to start again without your old choices.`);
+      expect(diffTree(before, snapshot())).toEqual({ added: [], modified: [], removed: [] });
+      runCliOk(sb, [...INIT, '--reset']);
+      expect(readManifestJson(manifest).features).toMatchObject({ ambient: false, memory: false, curation: false, learning: false });
+      runCliOk(sb, INIT);
+    }, 120_000,
+  );
 
   it('refuses to replace a manifest with invalid UTF-8 in a saved choice', () => {
     const bytes = Buffer.concat([Buffer.from('{"features":{"memory":"'), Buffer.from([0xff]), Buffer.from('"}}')]);
