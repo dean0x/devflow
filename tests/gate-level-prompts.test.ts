@@ -506,11 +506,10 @@ describe('gateLevelChoices and formatGateLevelCatalogue', () => {
 // ── The prompt fits an 80-column terminal ──────────────────────────────────────
 
 /**
- * clack never wraps a note: it pads every row to the longest line and draws the border to that
- * width, and the select hard-wraps the active option without its gutter. A long hint or note line
- * therefore breaks the box and the list. A hint stays within 60 characters, so the active option
- * row (`label (hint)` after the gutter and the marker) fits 80 columns. A note line stays within
- * 72, so the box (the line plus six characters of border and padding) fits 80.
+ * A long hint or note line wraps in a terminal, and the list and the box are then hard to read. A
+ * hint stays within 60 characters, so the active option row (`label (hint)` after the gutter and
+ * the marker) fits 80 columns. A note line stays within 72, so the box (the line plus six
+ * characters of border and padding) fits 80.
  */
 const GATE_LEVEL_HINT_MAX = 60;
 const GATE_LEVEL_NOTE_LINE_MAX = 72;

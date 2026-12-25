@@ -36,6 +36,7 @@ import { Command, Option } from 'commander';
 import { RETIRED_COMMAND_LINES } from './retired-commands.js';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackSpinner } from './prompt-io.js';
 import color from 'picocolors';
 import {
   EFFORT_INHERIT,
@@ -1168,7 +1169,7 @@ export const agentsCommand = new Command('agents')
     } else {
       // Slow path: timer has already fired; show a spinner for the remaining wait.
       // try/finally ensures spinner.stop() runs even if a picker read rejects.
-      const spinner = p.spinner();
+      const spinner = clackSpinner();
       spinner.start('Discovering available external models…');
       try {
         opened = await pickerRead;

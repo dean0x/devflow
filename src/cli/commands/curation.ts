@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import {
   CURATION_TUNING_FILE_NAME,
@@ -259,7 +260,7 @@ function claimHoldsMoveLine(undone: string): string {
 
 function printUsage(): void {
   p.intro(color.bgCyan(color.black(' Curation ')));
-  p.note(
+  clackNote(
     `${color.cyan('devflow curation --enable')}        Enable curation in every project (a repository can opt out)\n` +
     `${color.cyan('devflow curation --disable')}       Disable curation in every project (drains this project's queue)\n` +
     `${color.cyan('devflow curation --status')}        Show curation status and entry counts\n` +

@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import {
   detectPlatform,
@@ -69,7 +70,7 @@ export const safeDeleteCommand = new Command('safe-delete')
     const hasFlag = options.enable || options.disable || options.status;
     if (!hasFlag) {
       // No flag → show usage
-      p.note(
+      clackNote(
         `${color.cyan('devflow safe-delete --enable')}   Install safe-delete shell function\n` +
         `${color.cyan('devflow safe-delete --disable')}  Remove safe-delete shell function\n` +
         `${color.cyan('devflow safe-delete --status')}   Show current safe-delete state`,

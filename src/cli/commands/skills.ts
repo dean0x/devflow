@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
@@ -253,7 +254,7 @@ export async function runSkillsAction(
 
     const shadowedCount = knownResults.filter(r => r.shadowState !== 'none').length;
     const installedCount = knownResults.filter(r => r.installed).length;
-    p.note(
+    clackNote(
       rows.join('\n'),
       `Skills (${allSkills.length} known, ${installedCount} installed, ${shadowedCount} shadowed)`,
     );

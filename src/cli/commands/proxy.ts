@@ -20,6 +20,7 @@ import * as path from 'path';
 import { execFile, spawn as cpSpawn } from 'child_process';
 import { promisify } from 'node:util';
 import * as p from '@clack/prompts';
+import { clackNote, clackSpinner } from './prompt-io.js';
 import color from 'picocolors';
 import {
   readProxyState,
@@ -1287,13 +1288,13 @@ async function runStatus(): Promise<void> {
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
 
   if (featureEnabled && processState === 'running-ours') {
-    p.note(
+    clackNote(
       `${color.cyan('devflow proxy --disable')}  Disable external model routing\n` +
       `${color.cyan('devflow proxy --status')}   Refresh status`,
       'Management',
     );
   } else {
-    p.note(
+    clackNote(
       `${color.cyan('devflow proxy --enable')}   Enable external model routing\n` +
       `${color.cyan('devflow proxy --status')}   Refresh status`,
       'Management',
@@ -1539,7 +1540,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   if (!(await checkEnableCodeMode(userClaudeDir, devflowDir))) return;
 
-  const s = p.spinner();
+  const s = clackSpinner();
   s.start('Running preflight checks...');
 
   // Step 2: Write routing config

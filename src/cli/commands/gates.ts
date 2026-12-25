@@ -21,6 +21,7 @@
 import { Command } from 'commander';
 import * as path from 'path';
 import * as p from '@clack/prompts';
+import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 
 import {
@@ -390,7 +391,7 @@ export const gatesCommand = new Command('gates')
 
     if (!options.status && options.set === undefined) {
       p.intro(color.bgCyan(color.white(' Gates ')));
-      p.note(
+      clackNote(
         `${color.cyan('devflow gates --status')}       Show the gate level in effect here and the machine default\n` +
         `${color.cyan('devflow gates --set <level>')}  Set the machine default\n\n` +
         `Valid levels:\n${levelsHelp()}`,
@@ -419,7 +420,7 @@ export const gatesCommand = new Command('gates')
         readManifest: readGateManifest,
       });
       const rendered = renderGateStatus(status);
-      p.note(rendered.lines.join('\n'), 'Gate Level Status');
+      clackNote(rendered.lines.join('\n'), 'Gate Level Status');
       for (const warning of rendered.warnings) p.log.warn(warning);
       return;
     }
