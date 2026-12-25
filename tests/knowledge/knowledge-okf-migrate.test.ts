@@ -486,3 +486,62 @@ describe('OKF migration transaction', () => {
     expect(existsSync(f.path(LOCK))).toBe(false);
   });
 });
+
+it.each([
+  ['before the first write', 'diff', 'KB_MIGRATION: skipped (error; the next write tries again)'],
+  ['after a write', 'check-attr', 'KB_MIGRATION: failed (git proof; the next write tries again)'],
+] as const)('says that the next write tries again if Git times out %s, and that write converts', async (_, command, status) => {
+  const f = fixture();
+  let armed = command === 'diff';
+  const cut = (point: string) => { if (point === 'before-commit') armed = true; };
+  const exec: Exec = (file, args, options) => {
+    if (armed && file === 'git' && args[3] === command) {
+      throw timeout();
+    }
+    return execFileSync(file, args, options);
+  };
+  const stopped = await f.migrate({ cut, exec });
+  expect(stopped.line).toContain(status);
+  expect((await f.migrate()).line).toContain('KB_MIGRATION: done (2 files');
+  expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
+});
+
+const timeout = () => Object.assign(new Error('stopped'), { code: 'ETIMEDOUT', status: null, signal: 'SIGKILL' });
+
+it.each(['--show-toplevel', '--git-path'])('says that the next write tries again if the first Git calls time out (%s)', async (flag) => {
+  const f = fixture();
+  const exec: Exec = (file, args, options) => {
+    if (args.includes(flag)) throw timeout();
+    return execFileSync(file, args, options);
+  };
+  expect((await f.migrate({ exec })).line).toBe('KB_MIGRATION: skipped (error; the next write tries again) — paths: none');
+});
+
+it('does not promise a retry after a stopped commit, which can leave a Git lock', async () => {
+  const f = fixture();
+  let stopped = false;
+  const exec: Exec = (file, args, options) => {
+    if (args.includes('commit')) stopped = true;
+    if (stopped) throw timeout();
+    return execFileSync(file, args, options);
+  };
+  expect((await f.migrate({ exec })).line).toContain('KB_MIGRATION: failed (head unknown) — kept:');
+});
+
+it('does not promise a retry if a lock from another machine stops the conversion', async () => {
+  const f = fixture();
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  let locked = () => {};
+  const ready = new Promise<void>((done) => { locked = done; });
+  const owner = f.migrate({ identity: { ...testIdentity, hostname: 'other-host' },
+    cut: async (point) => { if (point === 'after-lock') { locked(); await held; } } });
+  await ready;
+  const exec: Exec = (file, args, options) => {
+    if (args.includes('ls-files')) throw timeout();
+    return execFileSync(file, args, options);
+  };
+  expect((await f.migrate({ exec, identity: testIdentity })).line).toContain('KB_MIGRATION: skipped (lock held) — paths:');
+  release();
+  expect((await owner).code).toBe(0);
+});

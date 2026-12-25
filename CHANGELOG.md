@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The knowledge conversion no longer stops on a large file on a Mac.** Devflow calculates the Git ID of each file itself. Before, one Git command could stop on a file of more than about 64 KB, and Devflow skipped the conversion after 30 seconds.
+- **A knowledge conversion that waits too long for Git says what occurs next.** If a Git read does not answer in time, the conversion line says that the next write tries again.
 - **Init keeps a deny list where it is when it asks nothing.** A list in the managed settings gets no second copy in your user settings.
 - **Test reports incomplete QA when a required scenario is skipped and none fail or are blocked.** `/devflow:implement` shows that status instead of a pass.
 - **`/devflow:resolve` reports the push and the validation separately.** The Push line says when pushed commits did not pass validation, and when a push failed.
