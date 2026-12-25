@@ -9,7 +9,7 @@ import * as relayIdentity from '../src/core/relay-identity.js';
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
-import { promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import { PassThrough } from 'node:stream';
 import * as childProcess from 'node:child_process';
 import { formatExternalModelsLine } from '../src/cli/commands/proxy.js';
@@ -154,7 +154,7 @@ describe('validateSetArgs', () => {
       [{ provider: 'cursor', model: 'default' }, 'default'],
       [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
       [{ provider: 'together', model: 'anything' }, 'together'],
-      [{ model: 'cursor-free' }, 'claude, codex, kimi, gemini, cursor'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor'],
     ] as const)('refuses %j with a useful reason', (args, hint) => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });
@@ -169,7 +169,7 @@ describe('validateSetArgs', () => {
     });
 
     it('refuses a bare catalog pair from a different relay version', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.16.0' }))
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.18.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
     });
 
@@ -341,19 +341,25 @@ describe('buildListRows', () => {
 
   it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {
     const catalog = modelCatalog([
-      modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }),
-      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
+      modelRow('kimi', 'carbon', { resolvedId: 'kimi-carbon' }),
+      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'kimi-carbon' }),
     ]);
     const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
       catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
       mapping: { version: 1, agents: {
-        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'gemini' }, git: { model: 'opus' },
+        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'kimi' }, git: { model: 'opus' },
       } } });
     const output = stripAnsi(formatListOutput(rows, true));
     expect(output).toMatch(/^AGENT\s+DEFAULT\s+PROVIDER\s+MODEL\s+EFFORT\s+STATE$/m);
     expect(output).toMatch(/^code\s+unknown\s+Cursor\s+carbon \(signed out\)/m);
-    expect(output).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(signed in\)/m);
+    expect(output).toMatch(/^review\s+unknown\s+Kimi\s+carbon \(signed in\)/m);
     expect(output).toMatch(/^git\s+unknown\s+Claude\s+opus\s+default/m);
+  });
+
+  it('still lists a saved Gemini pair', async () => {
+    const rows = await buildListRows({ agentNames: ['review'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      mapping: { version: 1, agents: { review: { model: 'carbon', provider: 'gemini' } } } });
+    expect(stripAnsi(formatListOutput(rows, true))).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(mismatch\)/m);
   });
 
   it('returns a row for each agent name', async () => {
@@ -519,6 +525,7 @@ describe('agents TUI saves and provider view', () => {
   }
 
   beforeEach(async () => {
+    await fs.rm(path.join(devflowDir(), '.proxy-notice-seen'), { recursive: true, force: true });
     await fs.mkdir(devflowDir(), { recursive: true });
     await fs.mkdir(path.dirname(agentFile()), { recursive: true });
     await fs.writeFile(agentFile(), '---\nname: Code\nmodel: sonnet\n---\n');
@@ -784,8 +791,12 @@ describe('agents TUI saves and provider view', () => {
     const cliPath = path.resolve('dist/cli.js');
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath });
     const requests: unknown[][] = [];
+    const claimsAtLaunch: boolean[] = [];
+    const outputAtLaunch: string[] = [];
     vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, cwd, claudeDir, ifStale) => {
       requests.push([cli, cwd, claudeDir, ifStale, proxyLock.peekProxyUpdateLock(cwd)]);
+      claimsAtLaunch.push(existsSync(path.join(cwd, '.proxy-notice-seen', 'codex-pictures-v1')));
+      outputAtLaunch.push(stripAnsi(vi.mocked(process.stdout.write).mock.calls.map(([chunk]) => String(chunk)).join('')));
     });
     const result = await runTui(async state => {
       if (!enabled) await fs.writeFile(proxyFile(), '{"enabled":false}');
@@ -795,6 +806,30 @@ describe('agents TUI saves and provider view', () => {
     });
     expect(result.exitCode).toBeUndefined();
     expect(requests).toEqual(enabled ? [[cliPath, devflowDir(), path.join(os.homedir(), '.claude'), false, 'free']] : []);
+    expect(claimsAtLaunch).toEqual(enabled ? [true] : []);
+    const pictureNotice = 'External model routing now sends pictures';
+    expect(outputAtLaunch).toEqual(enabled ? [expect.stringContaining(pictureNotice)] : []);
+    expect(result.out.includes(pictureNotice)).toBe(enabled);
+    expect(existsSync(path.join(devflowDir(), '.proxy-notice-seen'))).toBe(enabled);
+  });
+
+  it.each([false, true])('keeps the save and shows the picture notice when no refresh starts (trusted CLI: %s)', async trusted => {
+    await signIn('signed_in');
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
+    const entries = trusted ? { nodePath: process.execPath, cliPath: path.resolve('dist/cli.js') } : { nodePath: null, cliPath: null };
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue(entries);
+    const attempt = vi.fn(() => { throw new Error('spawn failed'); });
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(attempt);
+
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row),
+    } }));
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model: 'kimi-test' });
+    expect(result.out).toContain('External model routing now sends pictures');
+    expect(result.out).not.toContain('Devflow requested a background refresh');
+    expect(attempt).toHaveBeenCalledTimes(trusted ? 1 : 0);
   });
 
   it('skips a TUI row if only its fallback changed after the editor opened', async () => {
@@ -955,7 +990,7 @@ describe('agents TUI saves and provider view', () => {
     const prepare = async (record?: object) => {
       vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.9'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-        value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+        value: { binPath: '/fixture', npxWarning: false, version: doctor.PINNED_RELAY_VERSION } });
       await fs.writeFile(proxyFile(), JSON.stringify({
         enabled: true, port: 49123, binPath: '/fixture', configPath: path.join(devflowDir(), 'proxy-routing.json'),
       }));
@@ -965,7 +1000,7 @@ describe('agents TUI saves and provider view', () => {
         await fs.writeFile(file, JSON.stringify(record), { mode: 0o600 });
       }
     };
-    const pair = { running: '0.14.9', installed: '0.16.0' };
+    const pair = { running: '0.14.9', installed: doctor.PINNED_RELAY_VERSION };
     const heldPickerHints = async () => {
       const seen = vi.fn<(hints: readonly string[]) => void>();
       const result = await runTui(async state => {
@@ -1086,6 +1121,8 @@ describe('agents TUI saves and provider view', () => {
     else await expect(fs.stat(record)).rejects.toHaveProperty('code', 'ENOENT');
 
     await signIn('signed_in');
+    // The picture notice was shown before, so only the restart line can print.
+    await fs.mkdir(path.join(dir, '.proxy-notice-seen', 'codex-pictures-v1'), { recursive: true, mode: 0o700 });
     const print = vi.fn();
     const spawnRefresh = vi.fn(() => ({ once: vi.fn(), unref: vi.fn() }));
     expect(await sessionStart.runSessionStart({ devflowDir: dir, print, spawnRefresh })).toBe(0);
@@ -1432,14 +1469,15 @@ describe('AC-P4: buildListRows makes 0 cache reads', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC-P9: --set path makes 0 spawns (cache-only, validateSetArgs is pure)
+// AC-P9: the --set validation and mapping steps make 0 spawns (both are pure)
 // ---------------------------------------------------------------------------
 
 describe('AC-P9: validateSetArgs and applySetMapping are synchronous (0 spawns)', () => {
-  // The --set code path calls: getExternalModelsCached (sync read, no spawn) →
-  // validateSetArgs (pure sync) → applySetMapping (pure sync). No process spawn
-  // is involved. Prove this by verifying that validateSetArgs and applySetMapping
-  // return non-Promise values — spawning requires async/callback, not sync return.
+  // Each --set try calls: getExternalModelsCached (sync read, no spawn) →
+  // validateSetArgs (pure sync) → applySetMapping (pure sync). The command itself can
+  // read the model list between two tries (D-SET-FILLS-LIST); these functions cannot.
+  // Prove this by verifying that validateSetArgs and applySetMapping return
+  // non-Promise values — spawning requires async/callback, not sync return.
 
   it('validateSetArgs returns synchronously (not a Promise)', () => {
     // A function that spawns must await the spawn result — it cannot return a
@@ -1462,7 +1500,7 @@ describe('AC-P9: validateSetArgs and applySetMapping are synchronous (0 spawns)'
   });
 
   it('spy: validateSetArgs and applySetMapping do not invoke discovery functions (0 spawns)', () => {
-    // AC-P9: --set must make 0 spawns. A source import-grep can be evaded if child_process
+    // AC-P9: these two functions must make 0 spawns. A source import-grep can be evaded if child_process
     // is imported conditionally or spawning is wrapped in a helper. A module-level spy on
     // the discovery entry points (which are the only spawn paths in agents.ts) catches that.
     const discoverSpy = vi.spyOn(modelDiscovery, 'discoverExternalModels');

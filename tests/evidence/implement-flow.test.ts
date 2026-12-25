@@ -372,6 +372,9 @@ describe('AC-11: the Test and Validate agents report what a claim needs', () => 
   })
 })
 
+/** The line of the Test agent that names its temporary files. */
+const TEST_AGENT_WRITES = /\*\*Filesystem writes restricted to:\*\*\n(- Temporary files[^\n]*)/
+
 const EXPECTED_EXIT_WORKTREE_CHECKS = [
   'Compare HEAD and `git status --porcelain` in the worktree before setup and after the run.',
   '`git diff --no-ext-diff --no-textconv --binary HEAD | shasum` with `pipefail`',
@@ -421,6 +424,12 @@ function collectExpectedExitDefects(test: string): string[] {
     ...(never.split('\n').filter(line => line === TEST_NEVER_LINE).length === 1 ? [] : [TEST_NEVER_LINE]),
   ]
 }
+
+it('the Test agent may write its log, and use a scratch folder that the session gives', () => {
+  const writes = TEST_AGENT_WRITES.exec(resolveAgentSource('test').content)?.[1] ?? ''
+  expect(writes).toContain('the `LOG` file below')
+  expect(writes).toContain('If the session gives a scratch folder, use it in place of `/tmp` in each `/tmp/devflow-tester-*` path.')
+})
 
 describe('the Test agent requires proof of a planned local failure', () => {
   it('requires the planned exit, output and unchanged worktree and confines mutations to a temporary copy', () => {

@@ -189,7 +189,7 @@ describe('uninstall', () => {
   it('a full uninstall removes the rule with the other devflow rules', async () => {
     runOk('init', '--recommended', '--behavior');
     expect(await exists(ruleFile())).toBe(true);
-    const { status, out } = run('uninstall', '--scope=user');
+    const { status, out } = run('uninstall', '--scope=user', '--yes');
     expect([0, 1], out).toContain(status);
     expect(await exists(ruleFile())).toBe(false);
     expect(await exists(rulesDir())).toBe(false);

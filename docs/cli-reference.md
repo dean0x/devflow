@@ -440,7 +440,7 @@ The output is titled `Gate Level Status`. The `Effective:` line is the level in 
 
 `--status` words its manifest warning one way for a manifest that devflow rejects and another way for one that `devflow gates` cannot read. If the manifest is valid JSON with a `features` object that devflow rejects, the warning says that `devflow init` will replace the file and keep a gate level stored in it, unless you choose another level or use `--reset`. If `devflow gates` cannot read the manifest (it is corrupt, has no `features` object, or is over 1 MiB), the warning says that `devflow init` will replace the file, and that init keeps a gate level stored in it only if init can read the file. If init reports that it could not read the level, set it again with `devflow gates --set <level>`. The two readers differ for a valid manifest over 1 MiB: `devflow gates` cannot read it, and init can read it and keeps its level. What init does in each case is in "Set it at init" above. `devflow init --hud-only` follows the same rules: it keeps the level it can read, and otherwise records no level, warns, and leaves the level to `devflow gates --set <level>`. A plain `devflow init` over a manifest that devflow reads keeps the level.
 
-**Reset, update and uninstall.** `devflow init --reset` removes the machine default, so the level reads `standard` again unless a personal level is set; a personal key in `config.json` survives the reset. An interactive `--reset` asks again, starting on `standard`, and `--reset --gate-level <full|standard|lean>` sets the new level after the reset. A `devflow init --recommended`, a non-interactive `devflow init`, `devflow init --hud-only` and every command that writes the manifest keep the stored value as it is. A manifest that cannot be read holds no value that devflow can keep (see "Set it at init"). An interactive re-init keeps a valid level when you accept the prompt as shown. Over a malformed or `null` value, accepting the prompt writes `full`. A full `devflow uninstall` removes the manifest, and the machine default with it; `devflow uninstall --plugin` keeps it. Your personal key lives in the repository's `.devflow/config.json`, which uninstall removes only if you accept the offer to remove that repository's `.devflow/`.
+**Reset, update and uninstall.** `devflow init --reset` removes the machine default, so the level reads `standard` again unless a personal level is set; a personal key in `config.json` survives the reset. An interactive `--reset` asks again, starting on `standard`, and `--reset --gate-level <full|standard|lean>` sets the new level after the reset. A `devflow init --recommended`, a non-interactive `devflow init`, `devflow init --hud-only` and every command that writes the manifest keep the stored value as it is. A manifest that cannot be read holds no value that devflow can keep (see "Set it at init"). An interactive re-init keeps a valid level when you accept the prompt as shown. Over a malformed or `null` value, accepting the prompt writes `full`. A full `devflow uninstall` removes the manifest, and the machine default with it, but the next `devflow init` takes it from the [saved choices](#uninstall); `devflow uninstall --plugin` keeps it. Your personal key lives in the repository's `.devflow/config.json`, which uninstall removes only if you accept the offer to remove that repository's `.devflow/`.
 
 **After an update, run `devflow init`.** The settings line gained the `GATE_LEVEL` field, and the installed command prompts must carry the matching pattern. `devflow init --hud-only` and a plugin-only update refresh the resolver script but not those prompts, so until a full `devflow init` every installed command that reads the settings line falls back to its fail-closed value. `devflow init --hud-only` prints one line when the installed prompts come from a different devflow version than the running CLI.
 
@@ -680,10 +680,10 @@ npx devflow-kit proxy --enable --port <n>
 |--------|-------------|
 | `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
 | `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop only a relay that it can verify as its own. |
-| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. When the Codex route is on, state that it sends pictures to OpenAI. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
 | `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
-| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `gemini`, or `cursor`. |
-| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. |
+| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, or `cursor`. |
+| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. `--off` names each agent that it cannot reset. See [Provider setup](reference/proxy.md#provider-setup) for the next step. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
 After a late handover, a relay can still answer on the port even if Devflow did not start it. `--disable` and `--status` report that fact, the port, and the PID if available. They leave the relay up.
@@ -737,7 +737,7 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 
 **Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names and [Known limits](reference/proxy.md#known-limits) for the pinned release.
 
-**`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cache and does not start discovery. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
+**`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cached model list. If the cache has no list for the relay that runs, the command reads the list and checks the input again. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
 
 | Input with `--set` | Result |
 |---|---|
@@ -747,10 +747,12 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 | `--provider codex --model astra` or `--model codex:astra` | Look up `astra` among the selectable Codex names. Save the catalog line `astra` and the provider `codex`. |
 | `--provider cursor --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
 | `--model default` with any `--provider` | Refuse the input. Omit `--provider` to restore the shipped model. |
-| A repeated or unknown provider, `together`, or a non-Claude provider on `memory` | Refuse the input. |
+| A repeated or unknown provider, `gemini`, `together`, or a non-Claude provider on `memory` | Refuse the input. |
 | `--model opus` | Save the bare Claude name with no provider value. |
-| `--model carbon` | Use the exact bare catalog line. `carbon` belongs to Gemini. Use a provider or qualifier to select a different copy, if the relay offers it. |
-| A name with no match, or an external name with no cache | Refuse the input. To fill the cache, run `devflow proxy --enable`. Then open `devflow agents`. |
+| `--model grok` | Use the exact bare catalog line. `grok` belongs to Cursor, so Devflow saves the provider `cursor`. |
+| `--model carbon` or `--model gemini:carbon` | Refuse the input. The name belongs to Gemini, which Devflow does not offer. See [Removed Gemini route](reference/proxy.md#removed-gemini-route). |
+| A name with no match | Refuse the input. |
+| An external name with no model list, while no relay runs | Refuse the input. Run `devflow proxy --enable`. Then run the command again. |
 
 A fresh catalog can mark an exact Cursor line as paid. The mark does not prevent a save. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
@@ -768,7 +770,7 @@ npx devflow-kit agents --set review --fallback default
 
 | Option | Effect |
 |---|---|
-| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
+| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. Each fallback provider that the relay tries receives the full request with its pictures. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
 | `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
 | `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
 
@@ -805,8 +807,13 @@ npx devflow-kit uninstall
 | `--scope <user\|local>` | Uninstall only the machine-wide install (`user`) or a legacy project-local install in the current repo (`local`; never touches your home directory, and exits 1 with "No legacy project-local install here" outside a git repository or in a repository rooted at your home directory) (default: auto-detect both) |
 | `--plugin <names>` | Selective uninstall by plugin name. Assets are retained on behalf of the plugins the **manifest** records as installed — not the whole registry — so removing a plugin removes exactly its own skills, agents and rules and keeps only what a plugin you actually installed still needs |
 | `--keep-docs` | Leave the repository's `.devflow/` project data untouched |
+| `--yes` | Permit a full uninstall when there is no terminal, for example in a script. In a terminal it changes nothing: the questions stay |
 | `--dry-run` | Show what would be removed |
 | `--verbose` | Show detailed output |
+
+**No terminal.** Without a terminal, a full uninstall needs `--yes`. If the flag is not there, uninstall changes nothing, names the flag and exits 1. `--plugin` and `--dry-run` do not need it.
+
+**Saved choices.** Before a full uninstall of the machine-wide install changes anything, it copies `manifest.json` and your Claude Code `settings.json` to `~/.devflow/uninstall-copy/`. Only your user can read the copies. If a file cannot be read or copied, uninstall removes nothing and exits 1. If there is no manifest, or devflow rejects it, uninstall makes no copy, and an older copy stays. When `devflow init` finds no manifest, it starts from the saved manifest and says so: the plugins, the features, the flags, the tracker and the gate level. A value of your own in `settings.json` wins over a saved flag. `devflow init --reset` ignores the copy. `devflow init --hud-only` does not use it, and writes a new manifest: run a plain `devflow init` first. Devflow does not put the saved `settings.json` back by itself. It is there for you to compare or copy. The copy does not hold the agent models and the routes of the model proxy. The next full uninstall replaces the copy. If you confirm the removal of the whole `~/.devflow` folder, no copy stays.
 
 **Bare legacy skill folders.** A full uninstall removes a bare legacy skill folder in the skills folder of the Claude directory, such as `skills/python` (a name from releases before v2), only when its `SKILL.md` is a copy that a release of devflow installed. The check is the one `devflow init` uses. A skill of your own with such a name stays where it is, byte for byte. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays. The output names each folder that stays (`Kept <path>: devflow did not make this folder`, or `...: devflow could not tell if it made this folder`), and `--dry-run` lists the same folders with `(kept: <reason>)`. A `devflow:`-prefixed skill folder is removed as before.
 

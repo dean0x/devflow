@@ -61,14 +61,14 @@
   },
   "homepage": "https://dean0x.github.io/x/devflow/",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.15.0 || >=24"
   },
   "dependencies": {
     "@clack/prompts": "^0.9.1",
     "@dean0x/tokenmeter": "0.9.0",
     "commander": "^15.1.0",
     "picocolors": "^1.1.1",
-    "subswitch": "0.15.1"
+    "subswitch": "0.17.0"
   },
   "devDependencies": {
     "@mdscript/mds": "0.9.0",

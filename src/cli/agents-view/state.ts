@@ -156,11 +156,12 @@ export function lockedProviderFor(row: AgentRow, picker: PickerAxes): RoutingPro
 }
 
 /**
- * D-LOCKED-MODEL-REASON: Name an old relay only when the relay proved its version. Otherwise name the sign-in state.
- * The next step stays with the relay-update notice in the footer (D-RELAY-COLD-SWAP), so this line gives none.
+ * D-LOCKED-MODEL-REASON: If the provider is unavailable, give the next step.
+ * For other providers, name a proved old relay or the sign-in state.
  */
 export function lockedReason(provider: RoutingProviderId, relayOutdated: boolean | undefined, signIn?: ProviderSignInLabel): string {
-  const { label } = ROUTING_PROVIDERS[provider];
+  const { label, activation } = ROUTING_PROVIDERS[provider];
+  if (activation === 'never') return `${label} is not available. Use the provider key to select another provider.`;
   if (relayOutdated === true) return `${label} models are locked until the relay update.`;
   return `${label} models are locked: devflow offers no ${label} choices${signIn === undefined ? '' : ` (${signIn})`}.`;
 }

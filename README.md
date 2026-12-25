@@ -124,7 +124,7 @@ It asks no questions and adds the language packs that fit your project. To choos
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 
-You need [Claude Code](https://claude.ai/download), Node.js 22 or later, git and the [`gh`](https://cli.github.com/) command.
+You need [Claude Code](https://claude.ai/download), Node.js 22.15 or later (not version 23), git and the [`gh`](https://cli.github.com/) command.
 
 ## Go deeper
 

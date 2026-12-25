@@ -198,7 +198,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
       fs.writeFileSync(path.join(dir, PROVIDER_STATE_FILE), '{', { mode: 0o600 });
       const wide = runInstalledHud(tmp, { ...opts, preload }).split('\n');
       expect(wide.slice(-2)).toEqual([
-        '2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.',
+        '2 held: 0.14.0; need 0.17.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.',
         'Test',
       ]);
       const observed: unknown = JSON.parse(fs.readFileSync(audit, 'utf8'));
@@ -216,7 +216,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
 
       seedHold({ ...hold, at: hold.at - 6 * 60 * 60_000 - 1 });
       expectHudWithoutHold();
-      seedHold({ ...hold, running: '0.15.1' });
+      seedHold({ ...hold, running: '0.17.0' });
       expectHudWithoutHold();
       seedHold({ ...hold, running: `0.14.0${String.fromCharCode(27)}` });
       expectHudWithoutHold();

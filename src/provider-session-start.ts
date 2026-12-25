@@ -13,10 +13,11 @@ import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
 import { verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
-import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from './core/relay-upgrade.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade, isConfigReason, isVersionHold } from './core/relay-upgrade.js';
 import { readOwnFileSync } from './core/read-own-file.js';
 import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
 import { clearRelayHold, hasRelayHoldForSavedPid, writeRelayHold } from './core/relay-hold-file.js';
+import { showRoutingNotices } from './core/routing-notices.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -182,19 +183,21 @@ async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecisio
 }
 
 /**
- * @D-RELAY-COLD-SWAP `devflow init` starts the refresh after it released its lock, so an old relay is swapped
- * without waiting for the next session. It starts nothing unless routing is on, the CLI is a trusted install, a swap
- * is due (the record allows an attempt) and no other swap holds a lock.
+ * @D-RELAY-COLD-SWAP After init releases its lock, show the notices if the relay update is due.
+ * Start the refresh only if the launch guards pass and the CLI path is trusted.
  */
 export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
-  spawnRefresh?: SessionStartDeps['spawnRefresh'], trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
+  print: (text: string) => void, spawnRefresh?: SessionStartDeps['spawnRefresh'],
+  trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
   readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision): Promise<'launched' | 'skipped' | 'failed'> {
   if (!proxyEnabled) return 'skipped';
-  const { cliPath } = trustedEntries();
-  if (cliPath === null) return 'skipped';
   try {
     const decision = await readDecision(devflowDir);
-    if ((decision !== 'cold' && decision !== 'restart') || !canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    if (decision !== 'cold' && decision !== 'restart') return 'skipped';
+    await showRoutingNotices(devflowDir, print);
+    if (!canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    const { cliPath } = trustedEntries();
+    if (cliPath === null) return 'skipped';
     launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, decision === 'cold');
     return 'launched';
   } catch {
@@ -228,14 +231,15 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { upgrade: { decision: skew, notice: upgradeNotice }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
+    let printed = false;
+    const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
+    await showRoutingNotices(devflowDir, printLine);
+    const { upgrade: { decision: skew, notice: upgradeNotice, reason }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
     const syncHold = (outcome?: HoldLaunchOutcome) => syncRelayHold(devflowDir, target, outcome, deps);
     const swapPending = skew === 'restart' || skew === 'cold';
     const upgrade = swapPending && canLaunchRelayUpgrade(devflowDir);
     const heldSwap = swapPending && target.holdWanted;
-    let printed = false;
     let upgradePrinted = false;
-    const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
     const printUpgradeNotice = () => {
       if (upgradePrinted || upgradeNotice === undefined) return;
       printLine(upgradeNotice);
@@ -259,8 +263,10 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       if (target.holdWanted) await syncHold('failed');
       await logFailure();
     };
+    // After a failed config check, the refresh checks the config again. It swaps only a relay that has no handover.
+    const swapRelay = skew === 'cold' || isConfigReason(reason);
     try {
-      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, !upgrade, () => { void reportLaunchFailure(); }, deps.spawnRefresh, swapRelay);
     } catch {
       await reportLaunchFailure();
     }

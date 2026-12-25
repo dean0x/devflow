@@ -280,7 +280,7 @@ describe('devflow init: the audit note (end to end)', () => {
     fs.writeFileSync(path.join(home, '.devflow', `${CLAUDE_MD_AUDIT_STAMP_FILE}.tmp.4242`), 'V 1\n');
     expect(fs.existsSync(stamp())).toBe(true);
 
-    const uninstall = spawnSync(process.execPath, [CLI, 'uninstall', '--scope', 'user'], {
+    const uninstall = spawnSync(process.execPath, [CLI, 'uninstall', '--scope', 'user', '--yes'], {
       cwd: plain, encoding: 'utf-8', timeout: INIT_TIMEOUT_MS, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'],
     });
     expect(uninstall.status, `${uninstall.stdout}${uninstall.stderr}`).toBe(0);

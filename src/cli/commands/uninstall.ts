@@ -12,6 +12,7 @@ import { isSameLocation } from '../../core/same-location.js';
 import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
 import { machineSwitches } from '../../core/curation-variants.js';
 import { readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
+import { saveUninstallCopy } from '../../core/uninstall-copy.js';
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { removeAmbientHook } from './ambient.js';
@@ -1840,6 +1841,16 @@ export async function runFullPhaseForScope(opts: {
   };
 
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
+    // D-UNINSTALL-COPY: before the first change. A confirmed wipe keeps nothing, so it makes no copy.
+    let copyDir: string | null = null;
+    if (!wipe) {
+      try {
+        copyDir = await saveUninstallCopy(devflowDir, getInstallTarget(claudeDir).settingsPath);
+      } catch (error) {
+        p.log.error(`Could not save a copy of your choices, so nothing was removed: ${error instanceof Error ? error.message : error}`);
+        return 'failed';
+      }
+    }
     const archive = await beginArchiveUninstall(devflowDir, handle.stillHeld);
     if (archive.kind === 'failed') return 'failed';
     const marker = peekDoctorMarker(devflowDir);
@@ -1851,7 +1862,9 @@ export async function runFullPhaseForScope(opts: {
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
     await remove(handle, false, wipe);
-    return handle.stillHeld() ? 'complete' : deferRemoval(undefined, 'busy', true);
+    if (!handle.stillHeld()) return deferRemoval(undefined, 'busy', true);
+    if (copyDir !== null) p.log.info(`Your choices are saved in ${copyDir}. To come back to them, run \`devflow init\`.`);
+    return 'complete';
   };
 
   if (scope === 'local') {
@@ -2511,6 +2524,7 @@ export const uninstallCommand = new Command('uninstall')
   .option('--keep-docs', 'Keep .devflow/ directory and project data')
   .option('--scope <type>', 'Uninstall from one scope only: user, or local to remove a legacy project-local install (default: auto-detect both)', /^(user|local)$/i)
   .option('--plugin <names>', 'Uninstall specific plugin(s), comma-separated (e.g., implement,code-review)')
+  .option('--yes', 'Permit a full uninstall when there is no terminal')
   .option('--verbose', 'Show detailed uninstall output')
   .option('--dry-run', 'Show what would be removed without actually removing anything')
   .action(async (options) => {
@@ -2522,7 +2536,8 @@ export const uninstallCommand = new Command('uninstall')
 
     // Parse plugin selection
     let selectedPluginNames: string[] = [];
-    if (options.plugin) {
+    // An empty list is an unknown plugin, never a full uninstall.
+    if (options.plugin !== undefined) {
       // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
       // Strip retired names, emit the notice, and continue with the remaining plugins so that a
       // mixed list like `devflow-implement,devflow-compliance` still uninstalls devflow-implement.
@@ -2548,6 +2563,10 @@ export const uninstallCommand = new Command('uninstall')
     const selectedPlugins = isSelectiveUninstall
       ? DEVFLOW_PLUGINS.filter(p => selectedPluginNames.includes(p.name))
       : [];
+
+    // D-UNINSTALL-NEEDS-YES: with no terminal nobody can be asked, so only --yes permits the
+    // removal of the whole install. The refusal comes after the read-only scope detection.
+    const needsYes = !isSelectiveUninstall && !dryRun && !process.stdin.isTTY && options.yes !== true;
 
     // Determine which scopes to uninstall
     let scopesToUninstall: UninstallScope[] = [];
@@ -2578,7 +2597,7 @@ export const uninstallCommand = new Command('uninstall')
         process.exit(1);
       }
 
-      if (scopesToUninstall.length > 1 && !dryRun) {
+      if (scopesToUninstall.length > 1 && !dryRun && !needsYes) {
         if (process.stdin.isTTY) {
           const scopeChoice = await p.select({
             message: 'Found Devflow in multiple scopes. Uninstall from:',
@@ -2601,6 +2620,11 @@ export const uninstallCommand = new Command('uninstall')
           p.log.info('Multiple scopes detected, uninstalling from both...');
         }
       }
+    }
+
+    if (needsYes) {
+      p.log.error('With no terminal, a full uninstall needs the --yes flag. Nothing was changed.');
+      process.exit(1);
     }
 
     // === DRY RUN: show plan and exit ===

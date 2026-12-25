@@ -10,6 +10,15 @@ const SECONDS_30_DAYS = 30 * SECONDS_PER_DAY;
 const SECONDS_90_DAYS = 90 * SECONDS_PER_DAY;
 const ARCHIVE_TRIM_THRESHOLD = 500;
 const CACHE_TTL_MS = 30_000;
+const SECONDS_1_MINUTE = 60;
+
+/**
+ * D-COST-FOLD: with more than MAX_SESSION_FILES session files, each draw moves at most FOLD_BATCH
+ * of them into the archive, which is one read. It omits the totals until the rest is small enough.
+ * So a draw opens a limited number of files, however many there are.
+ */
+export const MAX_SESSION_FILES = 500;
+export const FOLD_BATCH = 500;
 
 interface SessionEntry {
   session_id: string;
@@ -117,28 +126,41 @@ function cleanOrphanedTmpFiles(sessionsDir: string, nowSeconds: number, files: s
   }
 }
 
-/** Archive session JSON files older than 24 hours into the archive JSONL. */
-function archiveStaleSessionFiles(
+/**
+ * Move session files older than `minAgeSeconds` into the archive JSONL, and return how many moved.
+ * Looks at no more than FOLD_BATCH files. The random start keeps draws of parallel sessions apart.
+ * The append comes before the removal: a crash between them leaves a duplicate, which a read merges.
+ */
+function archiveSessionFiles(
   sessionsDir: string,
   archivePath: string,
   nowSeconds: number,
   files: string[],
-): void {
-  for (const filename of files) {
-    if (!filename.endsWith('.json')) continue;
+  minAgeSeconds: number,
+): number {
+  const jsonFiles = files.filter((f) => f.endsWith('.json'));
+  const start = jsonFiles.length > FOLD_BATCH ? Math.floor(Math.random() * jsonFiles.length) : 0;
+  const batch = [...jsonFiles.slice(start), ...jsonFiles.slice(0, start)].slice(0, FOLD_BATCH);
+
+  const lines: string[] = [];
+  const archived: string[] = [];
+  for (const filename of batch) {
     const filePath = path.join(sessionsDir, filename);
     try {
-      const raw = fs.readFileSync(filePath, 'utf-8');
-      const parsed: unknown = JSON.parse(raw);
-      if (!isSessionEntry(parsed)) continue;
-      const age = nowSeconds - parsed.timestamp;
-      if (age > SECONDS_PER_DAY) {
-        fs.mkdirSync(path.dirname(archivePath), { recursive: true });
-        fs.appendFileSync(archivePath, JSON.stringify(parsed) + '\n');
-        fs.unlinkSync(filePath);
-      }
+      const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      if (!isSessionEntry(parsed) || nowSeconds - parsed.timestamp <= minAgeSeconds) continue;
+      lines.push(JSON.stringify(parsed) + '\n');
+      archived.push(filePath);
     } catch { /* non-fatal: skip malformed files */ }
   }
+  if (lines.length === 0) return 0;
+
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  fs.appendFileSync(archivePath, lines.join(''));
+  for (const filePath of archived) {
+    try { fs.unlinkSync(filePath); } catch { /* race — already removed */ }
+  }
+  return archived.length;
 }
 
 /**
@@ -158,7 +180,7 @@ export function runCleanup(): void {
     }
 
     cleanOrphanedTmpFiles(sessionsDir, nowSeconds, sessionFiles);
-    archiveStaleSessionFiles(sessionsDir, archivePath, nowSeconds, sessionFiles);
+    archiveSessionFiles(sessionsDir, archivePath, nowSeconds, sessionFiles, SECONDS_PER_DAY);
 
     // Trim archive.jsonl when it exceeds threshold
     trimArchive(archivePath, nowSeconds);
@@ -195,22 +217,27 @@ function upsertMax(map: Map<string, SessionEntry>, entry: SessionEntry): void {
   }
 }
 
-/** Read all valid SessionEntry objects from the sessions directory. */
-function readSessionEntries(sessionsDir: string): Map<string, SessionEntry> {
-  const map = new Map<string, SessionEntry>();
+/** The names of the session files. Empty when the directory does not exist yet. */
+function listSessionFiles(sessionsDir: string): string[] {
   try {
-    const files = fs.readdirSync(sessionsDir);
-    for (const filename of files) {
-      if (!filename.endsWith('.json')) continue;
-      try {
-        const raw = fs.readFileSync(path.join(sessionsDir, filename), 'utf-8');
-        const parsed: unknown = JSON.parse(raw);
-        if (isSessionEntry(parsed)) {
-          upsertMax(map, parsed);
-        }
-      } catch { /* skip malformed */ }
-    }
-  } catch { /* sessions dir may not exist yet */ }
+    return fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return [];
+  }
+}
+
+/** Read all valid SessionEntry objects from the named session files. */
+function readSessionEntries(sessionsDir: string, files: string[]): Map<string, SessionEntry> {
+  const map = new Map<string, SessionEntry>();
+  for (const filename of files) {
+    try {
+      const raw = fs.readFileSync(path.join(sessionsDir, filename), 'utf-8');
+      const parsed: unknown = JSON.parse(raw);
+      if (isSessionEntry(parsed)) {
+        upsertMax(map, parsed);
+      }
+    } catch { /* skip malformed */ }
+  }
   return map;
 }
 
@@ -237,6 +264,7 @@ function readArchiveEntries(archivePath: string): SessionEntry[] {
  * The currentSessionId + currentCostUsd parameters are authoritative
  * (from stdin) and override any file-based entry for the same session.
  * Results are cached for CACHE_TTL_MS to avoid repeated filesystem reads.
+ * Returns null while too many session files wait for the archive (D-COST-FOLD).
  */
 export function aggregateCosts(
   currentSessionId: string,
@@ -250,7 +278,13 @@ export function aggregateCosts(
   try {
     const { sessionsDir, archivePath } = getCostFilePaths();
 
-    const sessionMap = readSessionEntries(sessionsDir);
+    let files = listSessionFiles(sessionsDir);
+    if (files.length > MAX_SESSION_FILES) {
+      const moved = archiveSessionFiles(sessionsDir, archivePath, nowEpoch(), files, SECONDS_1_MINUTE);
+      if (files.length - moved > MAX_SESSION_FILES) return null;
+      files = listSessionFiles(sessionsDir);
+    }
+    const sessionMap = readSessionEntries(sessionsDir, files);
 
     for (const entry of readArchiveEntries(archivePath)) {
       upsertMax(sessionMap, entry);

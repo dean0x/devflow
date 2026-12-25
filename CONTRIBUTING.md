@@ -4,7 +4,7 @@ Thanks for your interest in contributing to Devflow! This guide covers everythin
 
 ## Prerequisites
 
-- **Node.js 22+** ([download](https://nodejs.org/))
+- **Node.js 22.15 or later in version 22, or 24 and later** ([download](https://nodejs.org/))
 - **Claude Code** ([download](https://claude.ai/download))
 - **Git**
 

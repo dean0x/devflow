@@ -2764,7 +2764,7 @@ describe('full uninstall with a routing check', () => {
     return contents;
   }
 
-  async function runCommand(wipe: boolean, args: string[] = ['--scope', 'user']): Promise<number> {
+  async function runCommand(wipe: boolean, args: string[] = ['--scope', 'user', '--yes']): Promise<number> {
     const exitCode = process.exitCode;
     const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
     Object.defineProperty(process.stdin, 'isTTY', { value: wipe, configurable: true });
@@ -2852,7 +2852,7 @@ describe('full uninstall with a routing check', () => {
   it('finds a deferred proxy on retry when no agent directory remains', async () => {
     await fs.rm(path.dirname(agent), { recursive: true });
     await seedProxySettings();
-    expect(await runCommand(false, [])).toBe(0);
+    expect(await runCommand(false, ['--yes'])).toBe(0);
     expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
     await expect(fs.access(path.join(devflowDir, 'proxy.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });

@@ -502,6 +502,54 @@ describe('aggregateCosts', () => {
     expect(result!.weeklyCost).toBeCloseTo(3.00, 2);
   });
 
+  describe('with more session files than one draw reads', () => {
+    function writeSessions(count: number, ageSeconds: number): void {
+      fs.mkdirSync(getSessionsDir(), { recursive: true });
+      const timestamp = Math.floor(Date.now() / 1000) - ageSeconds;
+      for (let i = 0; i < count; i++) {
+        fs.writeFileSync(
+          path.join(getSessionsDir(), `s-${i}.json`),
+          JSON.stringify({ session_id: `s-${i}`, cost_usd: 1, timestamp, cwd: '/cwd' }),
+        );
+      }
+    }
+    const filesLeft = () => fs.readdirSync(getSessionsDir()).length;
+
+    it('moves one batch for each draw, and gives the full totals when the rest is small', async () => {
+      const { aggregateCosts, FOLD_BATCH, MAX_SESSION_FILES } = await importCostHistory();
+      const count = FOLD_BATCH + MAX_SESSION_FILES + 1;
+      writeSessions(count, 7200);
+
+      expect(aggregateCosts('current', 2)).toBeNull();
+      expect(filesLeft()).toBe(count - FOLD_BATCH);
+      expect(aggregateCosts('current', 2)).toEqual({ weeklyCost: count + 2, monthlyCost: count + 2 });
+      expect(filesLeft()).toBe(count - 2 * FOLD_BATCH);
+    });
+
+    it('gives the full totals in the first draw when one batch is sufficient', async () => {
+      const { aggregateCosts, MAX_SESSION_FILES } = await importCostHistory();
+      writeSessions(MAX_SESSION_FILES + 1, 7200);
+      expect(aggregateCosts('current', 2)?.weeklyCost).toBe(MAX_SESSION_FILES + 3);
+    });
+
+    it('does not move a file that a session wrote in the last minute', async () => {
+      const { aggregateCosts, MAX_SESSION_FILES } = await importCostHistory();
+      writeSessions(MAX_SESSION_FILES + 1, 0);
+      expect(aggregateCosts('current', 2)).toBeNull();
+      expect(filesLeft()).toBe(MAX_SESSION_FILES + 1);
+    });
+
+    it('counts a session one time when it is in the archive and in a file', async () => {
+      const { aggregateCosts, persistSessionCost, MAX_SESSION_FILES } = await importCostHistory();
+      writeSessions(MAX_SESSION_FILES + 1, 7200);
+      aggregateCosts('current', 2);
+      persistSessionCost('s-0', 5, '/cwd');
+      vi.resetModules();
+      const nextDraw = await importCostHistory();
+      expect(nextDraw.aggregateCosts('current', 2)?.weeklyCost).toBe(MAX_SESSION_FILES + 5 + 2);
+    });
+  });
+
   it('returns weeklyCost: null when no sessions in 7 days (only old archive entries)', async () => {
     const { aggregateCosts } = await importCostHistory();
 

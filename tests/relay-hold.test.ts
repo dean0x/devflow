@@ -134,9 +134,9 @@ it('accepts a live PID and rejects it after the test child exits by default', as
   expect(readRelayHold(dir, now)).toBeNull();
 });
 
-const fullRow = '2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.';
+const fullRow = '2 held: 0.14.0; need 0.17.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.';
 const compactRow = '2 held: see devflow agents.';
-const noCommandsRow = '2 held: older relay; need 0.15.1 or newer.';
+const noCommandsRow = '2 held: older relay; need 0.17.0 or newer.';
 
 it.each([
   { terminalWidth: 120, terminalWidthMeasured: true, hold: record, row: fullRow },
