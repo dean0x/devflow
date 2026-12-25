@@ -211,7 +211,7 @@ Every loop and read has a bound, each a named constant: in the store those its K
 | D-AGENT-OVERRIDE-CARRY | the converge keeps an installed agent's `model:` and `effort:` | `withInstalledState` (`curation-install.ts`), `carryAgentOverrides` | delivery |
 | D-DECISIONS-LEARNING-GATE | a decisions load skips on `CURATION=off` before it locates or reads | `decisions_gate()` (`_decisions.mds`) | delivery |
 | D-DECISIONS-DECLARED-ONLY | the index goes only to agents whose contract declares it | `decisions_load()` step 2 (`_decisions.mds`), `tests/decisions/decisions-seam.test.ts` | delivery |
-| D-DECISIONS-CHARTER-HANDOFF | the pass rule lives in the session-start decisions block | `DECISIONS_PASS_RULE` (`session-start-context`) | delivery |
+| `DECISIONS_PASS_RULE` | passes a slice at session start for direct delegations | `session-start-context` | delivery |
 | D-FEATURES-NARROW-ONLY, D-GATES-FAST-PATH, D-FEATURES-ABSENT-ON | machine switch, narrowing, fast paths | `isMachineFeatureOn`, `queue_read_gates`, `resolve-settings.cjs` | hub |
 
 ## Anti-Patterns

@@ -4,7 +4,7 @@ feature: resolve-pipeline
 title: Resolve Pipeline (Triage → Fix → Verify)
 description: "Use when changing /resolve triage or severity tiers, DUPLICATE collapsing, Code-family bodies, resolution-summary.md parser, Verification Gate, thread resolution or base resolver. Keywords: resolve, FIX_NOW, BASE_REF."
 tags: [architecture]
-directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/refactor.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
+directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
 updated: 2026-12-24
 ---
@@ -58,7 +58,7 @@ updated: 2026-12-24
 - **KB-AP-13** Never edit one curation arm and forget its pair: an item rewritten rather than removed needs both arms, and arms cannot nest.
 - **KB-AP-14** Never spawn the Git agent for `update-pr-evidence` or `check-merge-readiness` from /resolve: the script owns both end to end (markers, grammar, scrub), and a spawn only adds a model's turns.
 - **KB-AP-15** Never grow `resolve.md` past its byte ceilings (`command-resolve-max`, `command-resolve-curation-off-max`), a level or tier reference past `resolve-levels-ref-max`, `implement-levels-ref-max` or `triage-tiers-ref-max`, the Triage body past `triage-body-max` or `triage-body-curation-off-max`, or reword a line the frozen status-lines fixture samples: new text is paid for by condensing.
-- **KB-AP-16** Never add a line to a Code-family body without cutting one: `CODE_BODY_MAX_BYTES`, `FIX_BODY_MAX_BYTES`, `REFACTOR_BODY_MAX_BYTES` and the tdd-off pair leave little or no headroom, and the cut duplicate rules do not return.
+- **KB-AP-16** Never add a line to a Code-family body without cutting one: `CODE_BODY_MAX_BYTES`, `FIX_BODY_MAX_BYTES` and the tdd-off pair leave little or no headroom, and the cut duplicate rules do not return.
 - **KB-AP-17** Never give a prose-only issue its own spawn or fence in /resolve: Code gets the literal as its tier, and an unresolved one that Code names as needing a logic change, with a type other than `security`, moves to FIX_SEPARATE (`needs a logic change`) instead of Blocked.
 - **KB-AP-18** Never write a blocked Validate's cause or log path into `resolution-summary.md` or the `Final gate:` line: `VERIFICATION_BLOCKER` carries it to the local Phase 10 report only, because the summary is posted to the PR.
 - **KB-AP-19** Never add text to `implement.mds` without an equal cut. The small-plan case in `tests/context-budget.test.ts` has little room above its percent floor against the frozen baseline. `scripts/context-budget.ts` counts the command body.
@@ -188,7 +188,7 @@ Run the Effect Check last for SEVERE, BATCH and DEFER. Exclude security and comp
 
 ## Code Family Operating Modes
 
-Code, Fix and Refactor are built from `src/assets/agents/_partials/_code.mds` plus each host's mode sections and preloads; `CODE_OPERATIONS` in `tests/helpers.ts` maps the modes (KB-INV-13). Code defaults to `implement` and also runs `issue-fix`; Fix has no default (`validation-fix`, `alignment-fix`, `qa-fix`, `ci-fix`); Refactor runs `edit`. An unknown mode is BLOCKED. `ci-fix` gets failing-check names only and fetches the logs itself.
+Code and Fix are built from `src/assets/agents/_partials/_code.mds` plus each host's mode sections and preloads; `CODE_OPERATIONS` in `tests/helpers.ts` maps the modes (KB-INV-13). Code defaults to `implement` and also runs `issue-fix`; Fix has no default (`validation-fix`, `alignment-fix`, `qa-fix`, `ci-fix`). An unknown mode is BLOCKED. `ci-fix` gets failing-check names only and fetches the logs itself.
 
 **issue-fix**: Code owns the FIX_NOW scope, same-file commit and regression-test rules. The Phase 4 spawn supplies inputs. Code reads each report whole and blocks a mismatched id. It blocks a regression fix without a failing-then-passing test and makes no commit. It returns Status, fixed ids with commit SHAs, unresolved ids with blockers and a `## Verification` block. /resolve counts an issue as Fixed only with COMPLETE or PARTIAL, its id and commit SHA under fixed, and no unresolved entry for it. All others are Blocked, even with no Status, except the prose-only case in KB-AP-17.
 
@@ -268,7 +268,7 @@ Non-obvious points beyond the pins the Rules name:
 
 - `src/assets/commands/resolve.mds`, `src/assets/agents/triage.mds` — /resolve orchestration; Triage rules and ledger format
 - `src/assets/skills/agent-references/references/triage/severity-tiers.md` — the tier checklist; `references/commands/resolve-levels.md` holds the /resolve level rows and grammar
-- `src/assets/agents/code.mds`, `fix.mds`, `refactor.mds` — the Code-family hosts; `_partials/_code.mds` holds the shared text
+- `src/assets/agents/code.mds` and `fix.mds` — the Code-family hosts; `_partials/_code.mds` holds the shared text
 - `src/assets/agents/git.mds` — Git agent; each operation loads one reference: contracts and steps in `src/assets/mds/git/` (`_ops*.mds`, `_pr.mds`), PR-host mechanics in `references/pr/`
 - `src/assets/commands/_partials/_settings.mds`, `_compliance.mds` — `settings_resolve()`; `compliance_frameworks()` (/resolve) and `compliance_gate()` (/code-review and /plan)
 - `src/assets/scripts/verify-evidence.cjs` — the evidence script (`verify --stale-out`, `publish`, `readiness`)

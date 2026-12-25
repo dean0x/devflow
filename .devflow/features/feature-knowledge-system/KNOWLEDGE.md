@@ -59,7 +59,7 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 
 **Purpose.** Give agents pre-computed codebase context for their task area without exploring from scratch each session.
 
-**Role.** One of two persistence layers under `.devflow/`, beside the Decisions pipeline. Knowledge is not a Curation task; working memory is the background-memory-update worker's job.
+**Role.** Feature notes live under `.devflow/features/`. Knowledge write-back is separate from the Curation pipeline.
 
 **Dependencies.** The MDS compiler builds the partial and its hosts. The Knowledge agent uses Node to run the OKF helper, and the helper uses Git for migration.
 
@@ -144,7 +144,7 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 
 **KB-INV-13 and KB-AP-12, why write-back moved ahead of evidence.** Write-back used to close the report phase, after the evidence check, so the knowledge commit changed HEAD behind evidence that named the earlier head, and the branch carried an unpushed commit with no check. Now the knowledge commit is made first and the evidence is checked at the head that includes it. The Knowledge agent's Commit Protocol therefore ends "the command that spawned you pushes it, if at all, only after it checks it", not "the user's normal workflow pushes it". The write-back steps stay one shared definition (`knowledge_writeback_steps`); the three wrappers differ only in heading and root handling, so a change to the steps lands in every host. The re-validation path in `implement-revalidate.md` reaches the same write-back as the first step of Phase 11.
 
-**KB-AP-1, the pre-block shapes.** `read KNOWLEDGE.md in full`, `Concatenate under slug headers` and the `{full KNOWLEDGE.md content}` placeholder are banned across the compiled commands, the release source, the charter and the consumer skill by the delivery guard.
+**KB-AP-1, the pre-block shapes.** `read KNOWLEDGE.md in full`, `Concatenate under slug headers` and the `{full KNOWLEDGE.md content}` placeholder are banned across the compiled commands, the release source and the consumer skill by the delivery guard.
 
 ## Gotchas
 
@@ -177,5 +177,5 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — how the installer and the curation toggle consume `dist/curation-off/`
 - `.devflow/features/tracker-references/KNOWLEDGE.md`, `.devflow/features/tracker-feature/KNOWLEDGE.md` — reference-file content and the provider dimension
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the guard and golden conventions the knowledge tests build on
-- Working Memory (`.devflow/memory/WORKING-MEMORY.md`, the `background-memory-update` worker) and the Decisions pipeline (`.devflow/curation/`, `decisions-ledger.jsonl`) — sibling persistence layers, each with an independent toggle
+- The Decisions pipeline (`.devflow/curation/`, `decisions-ledger.jsonl`) — separate data and switch
 - `src/assets/scripts/hooks/ensure-root-gitignore` and `ensureDevflowGitignore` — the carve-out that makes `.devflow/features/` shared, amending the local-by-default rule
