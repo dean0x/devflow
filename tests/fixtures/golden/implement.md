@@ -388,7 +388,7 @@ Validate alignment with request and plan. Report ALIGNED or MISALIGNED with deta
 
 With `PLAN_SHA`, run the PLAN_SHA check alone when Evaluate returns; start no spawn until it passes.
 
-**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass. On MISALIGNED, replace steps 3 and 4 with one Fix. If Fix is not COMPLETE, report the misalignments for decision. On COMPLETE, take the initial security misalignments. Include uncertain items. With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6. Otherwise, run Evaluate once on the current diff with `RECHECK:` limited to those items. Do not retry or spawn Fix again. If a valid ALIGNED report has one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`. Otherwise set it to `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item. If the re-check fails, reports BLOCKED, lacks Status or is malformed, list every item instead. Then start Phase 6.
+**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass. On MISALIGNED, replace steps 3 and 4 with one Fix. If Fix is not COMPLETE, report the misalignments for decision. On COMPLETE, take initial security misalignments, also uncertain items. With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6. Otherwise run Evaluate once on the current diff with only those items in `RECHECK:`. No retry or second Fix. A valid ALIGNED report with one RESOLVED row per item sets `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`. Else set `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item. List all items if the re-check fails, reports BLOCKED, lacks Status or is malformed. Then start Phase 6.
 
 **If ALIGNED:** Continue to Phase 6
 
@@ -615,7 +615,7 @@ Run once, after Phase 10 or the re-validation path's Phase 9, under every strate
 
 At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.
 
-**First knowledge base.** After Step 1 allows write-back, Step 2 also passes if the project has no knowledge base. Confirm that no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or has no entries. A failed or cut load or a rejected entry is not proof of absence. For the first base, run Step 3 once with `FIRST_KB: true`. Scope the spawn to the main changed folder only. Give one line in the final report for the result. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
+**First knowledge base.** If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty. Failed or cut loads and rejected entries do not prove absence. Run Step 3 once with `FIRST_KB: true` for the main changed folder only. Give one result line in the final report. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
 
 **Feature Knowledge Write-Back (Conditional).**
 
@@ -684,7 +684,7 @@ If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "T
 
 Show the `Test plan:` line and the `**Body**:` / `**Comment**:` line of `EVIDENCE_RESULT` verbatim. Without a `Test plan:` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
-Under `### Traceability`, show `TRACEABILITY: DEGRADED ({reason})` lines verbatim if not shown in Phase 1. Sources: Git, Track, fresh base, Phase 10 push, Phase 11 push and script.
+If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
 
 If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report that QA passed.
 Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
