@@ -487,7 +487,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Held-agent state | `~/.devflow/proxy-relay-hold.json` | Session start records the hold for the HUD. The file has mode `0600` and does not control routes. |
 | Provider modes | `~/.devflow/proxy-providers.json` | Saves provider mode overrides. No override means `auto`. |
 | Fallback ownership | `~/.devflow/proxy-routing-owned.json` | Records the exact fallback values that Devflow wrote. |
-| Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each notice. |
+| Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each provider notice. It also records the one-time routing notices, which two sessions can both show if they start together. |
 | Provider check marker | `~/.devflow/.proxy-doctor.json` | Records a check reservation or the process for an active check. |
 | Routing update lock | `~/.devflow/.proxy-update.lock/` | Serializes changes to the config, provider records, and agent model files. |
 | Manifest lock | `~/.devflow/manifest.json.lock/`, `manifest.json.lock.stale-<pid>-<12 hex>/` | A lock directory (it holds one `holder` token file) that a crash, or a failed cleanup of a stale break, leaves behind. Only a real directory of exactly that name goes |

@@ -12,6 +12,7 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { QUALIFIED_MODEL_ID_RE } from '../src/core/routing-providers.js';
+import { showRoutingNotices } from '../src/core/routing-notices.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
@@ -5076,9 +5077,12 @@ describe('session-start-context never reads through a symbolic link under .devfl
 
 describe('ensure-proxy behavioral tests', () => {
   const PROXY_HOOK = path.join(HOOKS_DIR, 'ensure-proxy');
+  const pictureNotice = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
 
   let tmpDir: string;
   let homeDir: string;
+  const claimDir = () => path.join(homeDir, '.devflow', '.proxy-notice-seen');
+  const pictureClaim = () => path.join(claimDir(), 'codex-pictures-v1');
 
   /**
    * D-PROXY-EXEC-BARRIER: this group execs `node` (relay stubs, the CONS-5 health
@@ -5214,6 +5218,9 @@ describe('ensure-proxy behavioral tests', () => {
         const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
         fs.writeFileSync(entry, `printf '%s\\n' "$PWD" > entry-ran\nexec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
         const now = Date.now();
+        for (const name of ['codex-pictures-v1', 'gemini-removed-v1']) {
+          fs.mkdirSync(path.join(homeDir, '.devflow', '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
+        }
         fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
           schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
           notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
@@ -5253,13 +5260,65 @@ describe('ensure-proxy behavioral tests', () => {
             additionalContext: expect.stringContaining('Warning: relay binary not found'),
           },
         });
+      } else if (kind === 'prompt' || kind === 'disabled') {
+        expect(result.stdout).toBe('');
+        expect(fs.existsSync(claimDir())).toBe(false);
       } else {
-        expect(result.stdout).not.toContain('Provider notice');
+        expect(JSON.parse(result.stdout || '{}')).toMatchObject({ systemMessage: pictureNotice });
       }
     } finally {
       fs.rmSync(trusted, { recursive: true, force: true });
     }
   });
+
+  it('shows the same picture notice as TypeScript and suppresses it after a valid claim', async () => {
+    const typescriptDir = path.join(tmpDir, 'typescript');
+    fs.mkdirSync(typescriptDir, { mode: 0o700 });
+    const print = vi.fn();
+    await showRoutingNotices(typescriptDir, print);
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
+    writeProxyJson({ enabled: true, port: await allocateFreePort() });
+    const env = withoutRelayResolvers();
+
+    const first = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, env);
+    const second = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, env);
+
+    expect(first.exitCode).toBe(0);
+    expect(JSON.parse(first.stdout || '{}')).toMatchObject({ systemMessage: pictureNotice });
+    for (const folder of [claimDir(), pictureClaim()]) {
+      const entry = fs.lstatSync(folder);
+      expect(entry.isDirectory()).toBe(true);
+      expect(entry.mode & 0o7777).toBe(0o700);
+      expect(entry.uid).toBe(process.getuid?.());
+    }
+    expect(second.exitCode).toBe(0);
+    expect(JSON.parse(second.stdout)).not.toHaveProperty('systemMessage');
+  }, NODE_RUN_MS);
+
+  it.each(['parent link', 'claim link', 'parent mode', 'claim mode'] as const)('repeats the picture notice for a claim with %s', async fault => {
+    const bad = fault.startsWith('parent') ? claimDir() : pictureClaim();
+    const target = path.join(tmpDir, 'elsewhere');
+    const linked = fault.endsWith('link');
+    fs.mkdirSync(path.dirname(bad), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(target, { mode: 0o700 });
+    if (linked) fs.symlinkSync(target, bad);
+    else {
+      fs.mkdirSync(bad);
+      fs.chmodSync(bad, 0o750);
+    }
+    writeProxyJson({ enabled: true, port: await allocateFreePort() });
+    const env = withoutRelayResolvers();
+
+    for (let run = 0; run < 2; run++) {
+      const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, env);
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout || '{}')).toMatchObject({ systemMessage: pictureNotice });
+    }
+    if (linked) expect(fs.readlinkSync(bad)).toBe(target);
+    else expect(fs.lstatSync(bad).mode & 0o7777).toBe(0o750);
+    expect(fs.readdirSync(target)).toEqual([]);
+    if (fault.startsWith('parent')) expect(fs.existsSync(pictureClaim())).toBe(false);
+  }, NODE_RUN_MS);
 
   // ── No-op paths ─────────────────────────────────────────────────────────────
 
@@ -5302,6 +5361,7 @@ describe('ensure-proxy behavioral tests', () => {
     });
     expect(exitCode).toBe(0);
     expect(stdout).toBe('');
+    expect(fs.existsSync(claimDir())).toBe(false);
   });
 
   // ── Always exits 0 (never blocks Claude Code) ────────────────────────────────
@@ -5550,6 +5610,7 @@ describe('ensure-proxy behavioral tests', () => {
         // Deliberately DO NOT symlink curl → "command -v curl" will fail inside the hook
 
         writeProxyJson({ enabled: true, port: listenPort });
+        fs.mkdirSync(pictureClaim(), { recursive: true, mode: 0o700 });
 
         const result = spawnSync('bash', [PROXY_HOOK], {
           input: JSON.stringify(SESSION_INPUT),
@@ -5631,7 +5692,7 @@ describe('ensure-proxy behavioral tests', () => {
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
       const { exitCode, stdout } = runHook(PROXY_HOOK, { ...SESSION_INPUT, cwd: '' }, homeDir, { DEVFLOW_HOOK_DEBUG: '1' });
       expect(exitCode).toBe(0);
-      expect(JSON.parse(stdout)).toEqual({ systemMessage: restart });
+      expect(JSON.parse(stdout)).toEqual({ systemMessage: `${pictureNotice} ${restart}` });
       const trace = fs.readFileSync(path.join(homeDir, '.devflow', 'logs', '.hook-debug.log'), 'utf8');
       expect(trace).toContain(`port ${port} up`);
       expect(trace).not.toContain('"providers"');
@@ -5665,9 +5726,9 @@ describe('ensure-proxy behavioral tests', () => {
   });
 
   it.each([
-    'old', 'slow', 'current', 'failed', 'unproved below floor without curl (no notice)', 'unproved below floor with curl (floor notice)',
-  ] as const)('shows the exact hook restart notice for each foreground probe (%s)', async condition => {
-    const withCurl = condition === 'unproved below floor with curl (floor notice)';
+    'old', 'old with routing notices', 'slow', 'current', 'failed', 'unproved without curl', 'unproved with curl',
+  ] as const)('shows the exact hook notices for each foreground probe (%s)', async condition => {
+    const withCurl = condition === 'unproved with curl';
     const proved = !condition.startsWith('unproved');
     const installed = await resolveProxyBin();
     if (!installed.ok) throw new Error(installed.error);
@@ -5717,6 +5778,13 @@ describe('ensure-proxy behavioral tests', () => {
       }
       writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
       const dir = path.join(homeDir, '.devflow');
+      if (condition === 'old with routing notices') {
+        fs.writeFileSync(path.join(dir, 'agent-models.json'), '{"version":1,"agents":{"code":{"model":"gemini:fixture"}}}', { mode: 0o600 });
+      } else if (proved) {
+        for (const name of ['codex-pictures-v1', 'gemini-removed-v1']) {
+          fs.mkdirSync(path.join(dir, '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
+        }
+      }
       const now = Date.now();
       if (condition === 'failed') {
         fs.writeFileSync(path.join(dir, 'proxy-relay-upgrade.json'), JSON.stringify({
@@ -5735,8 +5803,17 @@ describe('ensure-proxy behavioral tests', () => {
       expect(healthRead).toHaveBeenCalledTimes(proved || withCurl ? 1 : 0);
       expect(healthTimedOut).not.toHaveBeenCalled();
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
-      const hasNotice = condition === 'old' || condition === 'slow' || condition === 'failed' || withCurl;
-      expect(stdout.trim()).toBe(hasNotice ? JSON.stringify({ systemMessage: restart }) : '');
+      if (condition === 'old with routing notices') {
+        const { systemMessage }: { systemMessage: string } = JSON.parse(stdout);
+        expect(systemMessage).toMatch(/^External model routing now sends pictures.*\. External model routing no longer offers Gemini\./);
+        expect(systemMessage.endsWith(` ${restart}`)).toBe(true);
+        expect(Buffer.byteLength(systemMessage) - Buffer.byteLength(restart)).toBeLessThanOrEqual(500);
+      } else if (!proved) {
+        expect(JSON.parse(stdout || '{}')).toEqual({ systemMessage: withCurl ? `${pictureNotice} ${restart}` : pictureNotice });
+      } else {
+        const hasNotice = condition === 'old' || condition === 'slow' || condition === 'failed';
+        expect(stdout.trim()).toBe(hasNotice ? JSON.stringify({ systemMessage: restart }) : '');
+      }
       const log = fs.readFileSync(path.join(dir, 'logs', 'proxy.log'), 'utf8');
       expect(log).toContain(withCurl ? 'healthy (correct identity)' : 'curl absent');
     } finally {
@@ -5908,7 +5985,8 @@ exec /usr/bin/mktemp "$@"
     it.each(['0.14.0', '0.14.1', '1.0.0'])(
       'starts in the machine folder and records the PID for version %s', async (version) => {
         const { result, machineDir, port, configPath, call, pid, log, elapsedMs } = await runRelayStart(version);
-        expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
+        expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(result.stdout || '{}')).toEqual({ systemMessage: pictureNotice });
         expect(call).toMatchObject({
           args: ['serve', '--detach', '--port', String(port)], cwd: fs.realpathSync(machineDir),
           config: configPath, home: homeDir, nodeOptions: null,
@@ -5942,9 +6020,16 @@ exec /usr/bin/mktemp "$@"
       expect(fs.existsSync(path.join(machineDir, 'proxy.pid'))).toBe(false);
     }, NODE_RUN_MS);
 
-    it('releases the spawn lock after detach', async () => {
-      const { result, machineDir } = await runRelayStart('0.14.0');
-      expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
+    it('starts the relay and releases the spawn lock if the picture claim fails', async () => {
+      fs.mkdirSync(claimDir(), { mode: 0o700 });
+      fs.mkdirSync(pictureClaim(), { mode: 0o750 });
+      const { result, machineDir, pid, log } = await runRelayStart('0.14.0');
+      if (/^[1-9][0-9]*$/.test(pid)) spawnedPid = Number(pid);
+
+      expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(JSON.parse(result.stdout || '{}')).toEqual({ systemMessage: pictureNotice });
+      expect(log).toContain('Cannot claim routing notice');
+      expect(spawnedPid).not.toBeNull();
       expect(fs.existsSync(path.join(machineDir, '.proxy-spawn.lock'))).toBe(false);
     }, NODE_RUN_MS);
 
@@ -5994,7 +6079,8 @@ exec /usr/bin/mktemp "$@"
       ['PID above 2147483647', '2147483648'],
     ])('keeps a ready relay without a PID file for %s', async (_label, reportedPid) => {
       const { result, pid } = await runRelayStart('0.14.0', 'success', reportedPid);
-      expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
+      expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(JSON.parse(result.stdout || '{}')).toEqual({ systemMessage: pictureNotice });
       expect(pid).toBe('');
     }, NODE_RUN_MS);
 
@@ -6005,7 +6091,8 @@ exec /usr/bin/mktemp "$@"
 
     it('uses detach without a PID file if mktemp fails', async () => {
       const { call, result, pid, launcherInheritedFd3 } = await runRelayStart('0.14.0', 'mktemp_failure');
-      expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
+      expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(JSON.parse(result.stdout || '{}')).toEqual({ systemMessage: pictureNotice });
       expect(call).toMatchObject({ args: ['serve', '--detach', '--port', expect.any(String)] });
       expect(launcherInheritedFd3).toBe(false);
       expect(pid).toBe('');
@@ -6020,7 +6107,7 @@ exec /usr/bin/mktemp "$@"
       expect(log).toContain('relay detach exit 0');
     }, NODE_RUN_MS);
 
-    it('spawns the relay on SessionStart when the port is down, and exits 0 silently', async () => {
+    it('starts the legacy relay, shows the picture notice, and exits 0', async () => {
       const port = await allocateFreePort();
       writeProxyJson({
         enabled: true,
@@ -6036,9 +6123,8 @@ exec /usr/bin/mktemp "$@"
         spawnedPid = parseInt(fs.readFileSync(pidFile, 'utf-8').trim(), 10);
       }
 
-      // Relay came up within the bounded wait → no warning is emitted.
       expect(exitCode).toBe(0);
-      expect(stdout).toBe('');
+      expect(JSON.parse(stdout || '{}')).toEqual({ systemMessage: pictureNotice });
       expect(stderr).toBe('');
     });
 

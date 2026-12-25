@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,7 @@ import {
 } from '../src/core/relay-upgrade.js';
 
 const old = { pid: 123, version: '0.14.0', nonce: 'a'.repeat(32) };
-const next = { pid: 456, version: '0.15.1', nonce: 'b'.repeat(32) };
+const next = { pid: 456, version: '0.17.0', nonce: 'b'.repeat(32) };
 const binPath = '/package/dist/cli.js';
 const port = 49124;
 const start = 1_800_000_000_000;
@@ -362,6 +362,140 @@ describe('cold swap of an old relay', () => {
       expect(events).toEqual([]);
     });
 
+    describe('after a refused config', () => {
+      const refused = () => {
+        const base = fixture();
+        base.deps.validConfig.mockImplementation(async (_target, bytes) => bytes.toString() !== '{');
+        writeFileSync(base.configPath, '{');
+        writeFileSync(base.recordPath, relayUpgradeRecordText(pair, 'failed', base.wall() - 1_000, 'config-invalid'), { mode: 0o600 });
+        return { ...base, saved: readFileSync(base.recordPath) };
+      };
+
+      it('swaps at the next refresh once the config is corrected, with one config check', async () => {
+        const { deps, swap, record, events, configPath } = refused();
+        writeFileSync(configPath, JSON.stringify({ port }));
+        expect(await swap()).toBe('done');
+        expect(deps.validConfig).toHaveBeenCalledOnce();
+        expect(events).toEqual([`SIGTERM:${old.pid}:reserved`, 'start']);
+        expect(record()).toMatchObject({ state: 'done', pair });
+        expect(record()).not.toHaveProperty('reason');
+      });
+
+      it('keeps the record and does not wait when the relay still refuses the config', async () => {
+        const { deps, swap, events, recordPath, saved, wall, elapsed } = refused();
+        expect(await swap()).toBeUndefined();
+        expect(deps.validConfig).toHaveBeenCalledOnce();
+        expect(deps.countConnections).not.toHaveBeenCalled();
+        expect(elapsed()).toBe(0);
+        expect(deps.writeFile).not.toHaveBeenCalled();
+        expect(readFileSync(recordPath)).toEqual(saved);
+        expect(notice(wall())).toMatchObject({ decision: 'hint', reason: 'config-invalid' });
+        expect(events).toEqual([]);
+      });
+
+      it('records an unavailable check in place of a prior refusal without a new wait', async () => {
+        const { deps, swap, record, events } = refused();
+        deps.validConfig.mockResolvedValue('unavailable');
+        expect(await swap()).toBeUndefined();
+        expect(record()).toMatchObject({ state: 'failed', reason: 'config-unchecked', pair });
+        expect(deps.countConnections).not.toHaveBeenCalled();
+        expect(events).toEqual([]);
+      });
+
+      it('does not wait if the checked config changes before the claim write', async () => {
+        const { deps, swap, recordPath, configPath, saved } = refused();
+        writeFileSync(configPath, JSON.stringify({ port }));
+        deps.writeFile.mockImplementationOnce((path, text, mode, guard) => {
+          writeFileSync(configPath, '{');
+          return writeFileAtomicExclusive(path, text, mode, guard);
+        });
+        expect(await swap()).toBeUndefined();
+        expect(deps.countConnections).not.toHaveBeenCalled();
+        expect(readFileSync(recordPath)).toEqual(saved);
+      });
+
+      it('stops nothing and checks no second time when the config changes during the wait', async () => {
+        const { deps, phaseA, phaseB, record, events, configPath } = refused();
+        writeFileSync(configPath, JSON.stringify({ port }));
+        const claim = await phaseA();
+        if (claim === undefined) throw new Error('Expected a claim');
+        writeFileSync(configPath, '{');
+        expect(await phaseB(claim)).toBe('skipped');
+        expect(deps.validConfig).toHaveBeenCalledOnce();
+        expect(record()).toBeUndefined();
+        expect(events).toEqual([]);
+      });
+
+      it.each(['lsof-unavailable', 'stop-failed', 'start-failed', 'owner-changed', 'pid-unsaved'] as const)(
+        'does not try again after %s', async reason => {
+          const { deps, swap, recordPath, wall } = fixture();
+          writeFileSync(recordPath, relayUpgradeRecordText(pair, 'failed', wall() - 1_000, reason), { mode: 0o600 });
+          expect(await swap()).toBeUndefined();
+          expect(deps.validConfig).not.toHaveBeenCalled();
+          expect(deps.countConnections).not.toHaveBeenCalled();
+        });
+    });
+
+    it.each(['no loader', 'missing file', 'linked file'] as const)(
+      'saves an unchecked config and waits again only after a valid check: %s', async scenario => {
+        const { deps, phaseA, phaseB, swap, record, events, configPath, wall } = fixture();
+        const claim = await phaseA();
+        if (claim === undefined) throw new Error('Expected a claim');
+        if (scenario === 'no loader') deps.validConfig.mockResolvedValue('unavailable');
+        else {
+          unlinkSync(configPath);
+          if (scenario === 'linked file') symlinkSync(join(root, 'absent'), configPath);
+        }
+        expect(await phaseB(claim)).toBe('failed');
+        expect(record()).toMatchObject({ state: 'failed', reason: 'config-unchecked', pair });
+        expect(notice(wall()).notice).toBe('The relay update failed: Devflow cannot check the relay config. Run devflow proxy --status.');
+        expect(events).toEqual([]);
+        deps.countConnections.mockClear();
+        expect(await swap()).toBeUndefined();
+        expect(deps.countConnections).not.toHaveBeenCalled();
+
+        if (scenario === 'linked file') unlinkSync(configPath);
+        writeFileSync(configPath, JSON.stringify({ port }), { mode: 0o600 });
+        deps.validConfig.mockResolvedValue(true);
+        expect(await swap()).toBe('done');
+      },
+    );
+
+    it.each(['bytes change', 'identity changes', 'file disappears'] as const)(
+      'gives back the claim if the config %s during the check', async change => {
+        const { deps, phaseA, phaseB, record, events, configPath } = fixture();
+        const claim = await phaseA();
+        if (claim === undefined) throw new Error('Expected a claim');
+        deps.validConfig.mockImplementation(async (_target, bytes) => {
+          if (change === 'bytes change') writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
+          if (change === 'identity changes') {
+            const replacement = join(root, 'replacement.json');
+            writeFileSync(replacement, bytes, { mode: 0o600 });
+            renameSync(replacement, configPath);
+          }
+          if (change === 'file disappears') unlinkSync(configPath);
+          return change === 'bytes change' ? false : 'unavailable';
+        });
+        expect(await phaseB(claim)).toBe('skipped');
+        expect(record()).toBeUndefined();
+        expect(events).toEqual([]);
+      },
+    );
+
+    it('gives back the claim if an unavailable check goes stale before the record write', async () => {
+      const { deps, phaseA, phaseB, record, events, configPath } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.validConfig.mockResolvedValue('unavailable');
+      deps.writeFile.mockImplementationOnce((path, text, mode, guard) => {
+        writeFileSync(configPath, JSON.stringify({ port, logLevel: 'debug' }));
+        return writeFileAtomicExclusive(path, text, mode, guard);
+      });
+      expect(await phaseB(claim)).toBe('skipped');
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
     it('does not stop when the relay became busy since the wait, and records busy', async () => {
       const { deps, phaseA, phaseB, record, events } = fixture();
       const claim = await phaseA();
@@ -376,7 +510,7 @@ describe('cold swap of an old relay', () => {
       const { deps, phaseA, phaseB, record, events } = fixture();
       const claim = await phaseA();
       if (claim === undefined) throw new Error('Expected a claim');
-      deps.resolveBin.mockResolvedValue(runtime('0.16.0'));
+      deps.resolveBin.mockResolvedValue(runtime('0.18.0'));
       expect(await phaseB(claim)).toBe('skipped');
       expect(record()).toBeUndefined();
       expect(events).toEqual([]);

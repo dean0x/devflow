@@ -680,10 +680,10 @@ npx devflow-kit proxy --enable --port <n>
 |--------|-------------|
 | `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
 | `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop only a relay that it can verify as its own. |
-| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. When the Codex route is on, state that it sends pictures to OpenAI. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
 | `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
-| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `gemini`, or `cursor`. |
-| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. |
+| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, or `cursor`. |
+| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. `--off` names each agent that it cannot reset. See [Provider setup](reference/proxy.md#provider-setup) for the next step. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
 After a late handover, a relay can still answer on the port even if Devflow did not start it. `--disable` and `--status` report that fact, the port, and the PID if available. They leave the relay up.
@@ -747,9 +747,10 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 | `--provider codex --model astra` or `--model codex:astra` | Look up `astra` among the selectable Codex names. Save the catalog line `astra` and the provider `codex`. |
 | `--provider cursor --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
 | `--model default` with any `--provider` | Refuse the input. Omit `--provider` to restore the shipped model. |
-| A repeated or unknown provider, `together`, or a non-Claude provider on `memory` | Refuse the input. |
+| A repeated or unknown provider, `gemini`, `together`, or a non-Claude provider on `memory` | Refuse the input. |
 | `--model opus` | Save the bare Claude name with no provider value. |
-| `--model carbon` | Use the exact bare catalog line. `carbon` belongs to Gemini. Use a provider or qualifier to select a different copy, if the relay offers it. |
+| `--model grok` | Use the exact bare catalog line. `grok` belongs to Cursor, so Devflow saves the provider `cursor`. |
+| `--model carbon` or `--model gemini:carbon` | Refuse the input. The name belongs to Gemini, which Devflow does not offer. See [Removed Gemini route](reference/proxy.md#removed-gemini-route). |
 | A name with no match | Refuse the input. |
 | An external name with no model list, while no relay runs | Refuse the input. Run `devflow proxy --enable`. Then run the command again. |
 
@@ -769,7 +770,7 @@ npx devflow-kit agents --set review --fallback default
 
 | Option | Effect |
 |---|---|
-| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
+| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. Each fallback provider that the relay tries receives the full request with its pictures. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
 | `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
 | `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
 

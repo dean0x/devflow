@@ -379,12 +379,11 @@ describe('provider hint and labels', () => {
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
 
-    expect(lines.slice(-4)).toEqual([
-      `  ${OFF_HINT[0]}`,
-      '  Gemini: sign-in status unknown.',
-      '  Devflow shows Gemini models after a check confirms sign-in: agy.',
-      `  ${OFF_HINT[2]}`,
+    expect(lines.slice(-2)).toEqual([
+      '  Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
+      '  Cursor: sign-in status unavailable.',
     ]);
+    expect(lines.join('\n')).not.toMatch(/Gemini|agy/);
   });
 
   it('prints no provider hint line when every provider is on', () => {
@@ -449,7 +448,7 @@ describe('provider hint and labels', () => {
   });
 
   it('keeps the held command pair whole at startup and on resize', async () => {
-    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.15.1 or newer).';
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.17.0 or newer).';
     const reason = 'The relay update failed: the new relay did not start.';
     const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
     const held = [count, 'This step affects all Claude Code sessions on this computer.',
@@ -487,7 +486,6 @@ describe('provider hint and labels', () => {
         expect(footer).toEqual([reason, ...(full ? [...held, first, second] : [count]),
           'Codex: sign-in status unknown.', 'Devflow shows Codex models after a check confirms sign-in: codex login.',
           'Kimi: sign-in status unknown.', 'Devflow shows Kimi models after a check confirms sign-in: kimi login.',
-          'Gemini: sign-in status unknown.', 'Devflow shows Gemini models after a check confirms sign-in: agy.',
           'Cursor: sign-in status unknown.', 'Devflow shows Cursor models after a check confirms sign-in: agent login.',
           warning]);
       }

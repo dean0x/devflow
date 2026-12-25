@@ -28,6 +28,7 @@ import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../.
 import { readOverride } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
+import { showRoutingNotices } from '../../core/routing-notices.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -882,6 +883,7 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
   if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
   if (!result.value.ok) return result.value;
   if (result.value.value.refresh) {
+    await showRoutingNotices(devflowDir, p.log.warn);
     /** D-FALLBACK-SAVE: The child takes its own lock and reads the latest data. Launch only after release. */
     const { cliPath } = recordTrustedEntries();
     if (cliPath !== null) {
@@ -1145,7 +1147,7 @@ export const agentsCommand = new Command('agents')
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
         if (options.fallback !== undefined) {
-          p.log.info('The fallback provider receives the full request.');
+          p.log.info('The fallback provider receives the full request, pictures too.');
           p.log.info('Overload and server_error make a fallback more frequent.');
           p.log.info('A clear stops the fallback for new sessions.');
           if (options.fallback !== 'default' && view.phase === 'disabled') p.log.info('The fallback turns on when the proxy is on.');

@@ -7,16 +7,22 @@ const routedCursor = (family: string, resolvedId: string, billing: unknown) => m
 });
 
 describe('buildModelChoices', () => {
+  it.each(['picker', 'routable'] as const)('excludes Gemini from %s choices in an old catalog', scope => {
+    const catalog = modelCatalog([modelRow('gemini', 'carbon')]);
+    expect(catalog.rows).toHaveLength(1);
+    expect(buildModelChoices(catalog, scope)).toEqual([]);
+  });
+
   it('keeps provider table order and relay order within each provider', () => {
     const catalog = modelCatalog([
-      routedCursor('astra', 'gpt-astra', 'included'), modelRow('gemini', 'neon', { resolvedId: 'gemini-neon' }),
+      routedCursor('astra', 'gpt-astra', 'included'), modelRow('kimi', 'neon', { resolvedId: 'kimi-neon' }),
       modelRow('codex', 'sol'), modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
-      routedCursor('neon', 'gemini-neon', 'included-quota'), modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }),
-      routedCursor('carbon', 'gemini-carbon', 'paid-only'),
+      routedCursor('neon', 'kimi-neon', 'included-quota'), modelRow('kimi', 'carbon', { resolvedId: 'kimi-carbon' }),
+      routedCursor('carbon', 'kimi-carbon', 'paid-only'),
     ]);
     expect(buildModelChoices(catalog).map(({ provider, name, modelLine }) => [provider, name, modelLine])).toEqual([
       ['codex', 'sol', 'sol'], ['codex', 'astra', 'astra'],
-      ['gemini', 'neon', 'neon'], ['gemini', 'carbon', 'carbon'],
+      ['kimi', 'neon', 'neon'], ['kimi', 'carbon', 'carbon'],
       ['cursor', 'astra', 'cursor:astra'], ['cursor', 'neon', 'cursor:neon'], ['cursor', 'carbon', 'cursor:carbon'],
     ]);
   });
@@ -24,7 +30,7 @@ describe('buildModelChoices', () => {
   it('keeps all billed choices and treats missing billing as paid-only', () => {
     const catalog = modelCatalog([
       modelRow('codex', 'sol', { billing: 'paid-only' }), modelRow('kimi', 'k3', { billing: undefined }),
-      modelRow('gemini', 'carbon', { billing: 'included' }), routedCursor('opus', 'claude-opus-test', 'included'),
+      modelRow('kimi', 'carbon', { billing: 'included' }), routedCursor('opus', 'claude-opus-test', 'included'),
       routedCursor('sonnet', 'claude-sonnet-test', 'included-quota'),
       routedCursor('haiku', 'claude-haiku-test', 'paid-only'), routedCursor('fable', 'claude-fable-test', undefined),
       modelRow('cursor', 'composer', { billing: 'unknown' }), modelRow('cursor', 'grok', { billing: 'subscription' }),

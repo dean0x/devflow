@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { agentsCommand } from '../src/cli/commands/agents.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import * as doctor from '../src/core/doctor-json.js';
 import * as atomic from '../src/core/fs-atomic.js';
@@ -12,6 +13,8 @@ import * as models from '../src/core/model-discovery.js';
 import * as proxy from '../src/core/proxy-state.js';
 import * as identity from '../src/core/relay-identity.js';
 import { readProviderState } from '../src/core/provider-state-file.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn() }));
 const { bindPid } = vi.hoisted(() => ({ bindPid: vi.fn<() => { stdout: string; code: number }>() }));
@@ -80,6 +83,53 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true });
+});
+
+it.each([
+  { kind: 'bare name', args: ['carbon'] },
+  { kind: 'qualified name', args: ['gemini:carbon'] },
+  { kind: 'provider flag', args: ['carbon', '--provider', 'gemini'] },
+])('agents refuses a new Gemini choice with a $kind', async ({ args }) => {
+  pin('sonnet');
+  vi.mocked(models.getExternalModelsCached).mockReturnValue(modelCatalog([modelRow('gemini', 'carbon')]));
+  vi.mocked(proxy.resolveProxyBin).mockResolvedValue({ ok: true,
+    value: { binPath: '/fixture/relay.js', npxWarning: false, version: doctor.PINNED_RELAY_VERSION } });
+  const before = [bytes(mapping), bytes(agent)];
+  for (const option of agentsCommand.options) agentsCommand.setOptionValue(option.attributeName(), undefined);
+  process.exitCode = 0;
+  await agentsCommand.parseAsync(['--set', 'explore', '--model', ...args], { from: 'user' });
+  expect(process.exitCode).toBe(1);
+  expect([bytes(mapping), bytes(agent)]).toEqual(before);
+  expect(output()).toMatch(/Unknown model|Provider gemini is not available/);
+  expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+});
+
+it('keeps the saved Gemini block and matching owned fallback during a normal refresh', async () => {
+  const block = '"gemini" : { "custom" : true }';
+  const fallbacks = { 'gemini:carbon': sonnet };
+  const ownership = JSON.stringify({ version: 1, authFallbacks: fallbacks });
+  seed(routing, `{ "providers": { ${block} }, "authFallbacks": ${JSON.stringify(fallbacks)} }\n`);
+  const savedMode = '{ "version": 1, "providers": { "gemini": "on", "codex": "off" } }\n';
+  seed(owned, ownership);
+  seed(override, savedMode);
+  seed(mapping, { version: 1, agents: {} });
+  const relay = { ok: true, value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } } as const;
+  expect(await refreshProviderState(join(home, '.devflow'), {}, { verifyIdentity: async () => relay })).toBe('ok');
+  expect(json(routing)).toMatchObject({ authFallbacks: fallbacks, hints: { notEnabled: expect.any(String) } });
+  expect(bytes(routing)).toContain(block);
+  expect(bytes(owned)).toBe(ownership);
+  expect(bytes(override)).toBe(savedMode);
+});
+
+it('refuses to stage a new Gemini block', async () => {
+  const base = '{"providers":{}}\n';
+  seed(routing, base);
+  const dir = join(home, '.devflow');
+  const change = { addBlocks: ['gemini'], authFallbacks: {} };
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+    Reflect.apply(proxy.writeRoutingConfigHot, undefined, [handle, change, proxy.readRoutingBase(dir)]));
+  expect(result).toEqual({ ok: true, value: { ok: false, error: 'invalid-hot-change' } });
+  expect(bytes(routing)).toBe(base);
 });
 
 describe('proxy provider modes', () => {
@@ -217,6 +267,28 @@ describe('explicit provider effects', () => {
     } });
     expect(bytes(mapping)).toBe(saved);
     expect(output()).toContain(`Turned off ${count} fallback ${count === 1 ? 'rule' : 'rules'}.`);
+  });
+
+  it('names unproved Codex choices and gives a command only for agents with a shipped model', async () => {
+    seed(routing, {});
+    const custom = '.claude/agents/devflow/custom.md';
+    seed(mapping, { version: 1, agents: {
+      explore: { model: 'gpt-fixture', provider: 'codex' }, ['custom\n\u009b']: { model: 'unknown-model' },
+    } });
+    seed(agent, '---\nname: Explore\nmodel: gpt-fixture\nprovider: codex\n---\n');
+    seed(custom, '---\nname: Custom\nmodel: unknown-model\n---\n');
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { relayClass: 'identity', version: '0.14.0', pid: 12, health: {} } });
+    vi.spyOn(models, 'discoverExternalModels').mockResolvedValue({ known: false });
+    const before = [bytes(agent), bytes(custom), bytes(mapping)];
+    await run('codex', '--off');
+
+    expect(process.exitCode).toBe(0);
+    expect([bytes(agent), bytes(custom), bytes(mapping)]).toEqual(before);
+    expect(output()).toContain('Devflow cannot prove the model provider of these agents: explore. They can still use Codex.');
+    expect(output()).toContain('run devflow agents --set explore --model default, then start a new session. This clears the saved model.');
+    expect(output()).toContain('Devflow cannot reset these agents: custom??. Check the model in each agent file before you use the agent.');
+    expect(output()).not.toMatch(/--set custom|\u009b/);
   });
 
   it('reports rule retirement without a block removal when that block is absent', async () => {
@@ -357,20 +429,15 @@ describe('explicit provider effects', () => {
     expect(json(routing)).toHaveProperty('providers.cursor', {});
   });
 
-  it('applies Gemini on without consent and clears only Gemini on auto', async () => {
-    vi.mocked(p.confirm).mockClear().mockRejectedValue(new Error('unexpected question'));
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'signed_in' }));
-    seed(override, { version: 1, providers: { cursor: 'off' } });
-    seed(routing, { providers: {} });
-    await run('gemini', '--on');
-    expect(process.exitCode).toBe(0);
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'off', gemini: 'on' } });
-    expect(json(routing)).toMatchObject({ providers: { gemini: {} } });
-    await run('gemini', '--auto');
-    expect(process.exitCode).toBe(0);
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'off' } });
-    expect(p.confirm).not.toHaveBeenCalled();
-    expect(output()).not.toMatch(/terms|consent/i);
+  it.each([[], ['--on'], ['--off'], ['--auto']])('refuses Gemini with flags %j without a write or a check', async (...flags) => {
+    seed(override, { version: 1, providers: { cursor: 'off', gemini: 'on' } });
+    seed(routing, '{ "providers" : { "gemini" : { "custom": true } } }\n');
+    const before = [bytes(override), bytes(routing)];
+    await run('gemini', ...flags);
+    expect(process.exitCode).toBe(1);
+    expect([bytes(override), bytes(routing)]).toEqual(before);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+    expect(output()).not.toMatch(/sign.in|agy/i);
   });
 
   it.each(['on', 'auto'] as const)('checks a Cursor %s candidate without claiming a reload for an adopted relay', async mode => {

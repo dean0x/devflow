@@ -88,7 +88,7 @@ export function decideDelivery(relay: LiveRelayClass, addBlocks: readonly OptInP
   return relay === 'capable' || relay === 'absent' ? { kind: 'propose', addBlocks } : { kind: 'none' };
 }
 
-export type FrontmatterGate = 'default' | 'keep' | 'external' | 'n/a';
+export type FrontmatterGate = 'default' | 'keep' | 'external';
 type ProviderOutputs = Readonly<{
   usable: boolean;
   gate: FrontmatterGate;
@@ -98,9 +98,7 @@ const hidden = { usable: false, segment: 'hidden' } as const;
 
 /** @D-PROVIDER-DECISION-ORDER O1–O8. Use the committed block, not an eligible add. */
 export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evidence, relayCapable = false): ProviderOutputs {
-  if (mode === 'off') return { ...hidden, gate: 'default' };
-  if (mode === 'never') return { ...hidden, gate: 'n/a' };
-  if (!active) return { ...hidden, gate: 'default' };
+  if (mode === 'off' || mode === 'never' || !active) return { ...hidden, gate: 'default' };
   if (mode === 'unknown') return { ...hidden, gate: 'keep', segment: 'unknown' };
   switch (evidence.kind) {
     case 'problem': return { ...hidden, gate: 'keep', segment: 'problem' };

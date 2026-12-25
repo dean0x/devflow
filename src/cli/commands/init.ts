@@ -3088,7 +3088,7 @@ export const initCommand = new Command('init')
     }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap.
-    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);
+    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {

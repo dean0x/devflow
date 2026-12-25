@@ -72,13 +72,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       schema: 1, version: VERSION, checkedAt: expect.any(String),
       providers: expect.arrayContaining([
         { id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false },
-        { id: 'gemini', enabled: false, state: expect.any(String), expiresAt: null, renewable: false },
+        { id: 'gemini', enabled: false, state: 'removed', expiresAt: null, renewable: false },
       ]),
     });
     expect(report !== null && typeof report === 'object' && 'checkedAt' in report && isCanonicalUtc(report.checkedAt)).toBe(true);
     const parsed = parseDoctorJson(Buffer.from(stdout), 0);
     expect(parsed).toMatchObject({ ok: true, value: { versionOk: true, providers: { codex: SIGNED_OUT } } });
-    if (parsed.ok) expect(Object.values(parsed.value.providers).every(row => row.valid)).toBe(true);
+    assert(parsed.ok);
+    // The relay reports its removed Gemini route with a state that is never sign-in evidence.
+    const { gemini, ...rest } = parsed.value.providers;
+    expect(gemini.valid).toBe(false);
+    expect(Object.values(rest).every(row => row.valid)).toBe(true);
   });
 
   it('accepts a devflow-built candidate with fallback entries and a hint (TP-77)', async () => {
