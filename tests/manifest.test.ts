@@ -4,7 +4,6 @@ import * as path from 'path';
 import * as os from 'os';
 import { readInstallManifest, readManifest, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
 import { writeMachineFeature } from '../src/core/feature-switch.js';
-import { readGateManifest } from '../src/core/gate-level.js';
 import * as files from '../src/core/read-file-bytes.js';
 import { getManifestLockPath } from '../src/core/manifest-lock.js';
 import { makeManifest } from './helpers.js';

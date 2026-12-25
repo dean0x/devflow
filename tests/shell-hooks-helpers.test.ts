@@ -10,26 +10,23 @@
  * and every case below is decided by the rule, never by scheduling.
  *
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { sandboxEnv } from './helpers.js';
 import {
-  FIFO_RUN_BOUND_MS,
   HOOK_BASH,
   HOOKS_DIR,
   bashFor,
   classifyStdinRun,
   execHook,
-  makeFifo,
   onRunPath,
-  releaseFifo,
   resolveOnPath,
   runHook,
   spawnWithStdin,
 } from './shell-hooks-helpers.js';
-import { isolatedEnv } from './setup/home-isolation.js';
 
 /** Several MiB: larger than any pipe buffer, so an unread write cannot complete. */
 const BIG = 'x'.repeat(8 * 1024 * 1024);
@@ -224,19 +221,35 @@ describe('classifyStdinRun — the rule, on every shape', () => {
   });
 });
 
-describe('json_extract_cwd_field', () => {
-  const hasJq = onRunPath('jq') !== undefined;
-  const extract = (useJq: boolean, event: object) => spawnSync(HOOK_BASH, [
-    '-e', '-c', 'source "$1"; _HAS_JQ="$2"; json_extract_cwd_field prompt', '_',
-    path.join(HOOKS_DIR, 'json-parse'), String(useJq),
-  ], { encoding: 'utf8', input: JSON.stringify(event), timeout: 30_000 });
+const JSON_PARSE_TIMEOUT_MS = 30_000;
 
-  for (const useJq of [true, false]) {
-    describe.skipIf(useJq && !hasJq)(useJq ? 'jq' : 'node fallback', () => {
+describe('json-parse stdin', { timeout: JSON_PARSE_TIMEOUT_MS }, () => {
+  const hasJq = onRunPath('jq') !== undefined;
+
+  for (const { name, useJq, parseError } of [
+    { name: 'jq', useJq: true, parseError: 5 },
+    { name: 'node fallback', useJq: false, parseError: 1 },
+  ]) {
+    describe.skipIf(useJq && !hasJq)(name, () => {
+      const runField = (input: string, ...args: string[]) => spawnSync(HOOK_BASH, [
+        '-e', '-c', 'source "$1"; _HAS_JQ="$2"; shift 2; "$@"', '_',
+        path.join(HOOKS_DIR, 'json-parse'), String(useJq), ...args,
+      ], { encoding: 'utf8', input, env: sandboxEnv(os.homedir()), timeout: JSON_PARSE_TIMEOUT_MS, killSignal: 'SIGKILL' });
+
+      it.each([
+        { fn: 'json_field', args: ['k', 'fallback'] },
+        { fn: 'json_extract_cwd_field', args: ['prompt'] },
+      ])('$fn fails without output for invalid JSON', ({ fn, args }) => {
+        const { status, stdout, stderr } = runField('not-json{{{', fn, ...args);
+
+        expect({ status, stdout, stderr }).toEqual({ status: parseError, stdout: '', stderr: '' });
+      });
+
+      const extract = (event: object) => runField(JSON.stringify(event), 'json_extract_cwd_field', 'prompt');
       it('keeps the path and the field bytes, with SOH as the first separator', () => {
         const cwd = '/project path';
         const prompt = 'tab\tbackslash\\ SOH\x01 DEL\x7f é\n';
-        const result = extract(useJq, { cwd, prompt });
+        const result = extract({ cwd, prompt });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toBe('');
@@ -244,14 +257,14 @@ describe('json_extract_cwd_field', () => {
       });
 
       it('uses empty fields for an absent path and a null value', () => {
-        const result = extract(useJq, { prompt: null });
+        const result = extract({ prompt: null });
 
         expect(result.status).toBe(0);
         expect(result.stdout).toBe('\x01');
       });
 
       it.each(['/project\x01part', '/project\0part'])('refuses a path with a separator or NUL: %j', cwd => {
-        const result = extract(useJq, { cwd, prompt: 'turn' });
+        const result = extract({ cwd, prompt: 'turn' });
 
         expect(result.status).not.toBe(0);
         expect(result.stdout).toBe('');

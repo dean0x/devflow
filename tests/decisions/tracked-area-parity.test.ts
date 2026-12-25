@@ -384,7 +384,6 @@ describe('the folder-to-area maps name the folders the leaf names', () => {
   type DataArea = 'curation' | 'memory';
   const DATA_AREAS: readonly DataArea[] = ['curation', 'memory'];
   const MEMORY_FOLDER = path.basename(getMemoryDir(path.sep));
-  const REPO = '/repo';
 
   /**
    * The folder names the leaf's pathspecs of an area cover under the plain `.devflow`

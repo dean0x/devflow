@@ -49,9 +49,6 @@ function seedFile(sb: Sandbox, rel: string, content: string): void {
   writeFileSync(abs, content)
 }
 
-const seedMemoryQueue = (sb: Sandbox): void =>
-  seedFile(sb, '.devflow/memory/.pending-turns.jsonl', `${JSON.stringify({ role: 'user', content: 'fence', ts: 1 })}\n`)
-
 const seedCurationState = (sb: Sandbox): void => {
   seedFile(sb, '.devflow/curation/decisions-log.jsonl', `${JSON.stringify({ id: 'obs_fence', type: 'decision' })}\n`)
   seedFile(sb, '.devflow/curation/.pending-turns.jsonl', `${JSON.stringify({ role: 'user', content: 'fence', ts: 1 })}\n`)

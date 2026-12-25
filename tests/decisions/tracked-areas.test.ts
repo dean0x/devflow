@@ -28,7 +28,6 @@ interface Inspection {
 }
 
 type Area = 'curation' | 'memory';
-/** The areas the leaf checks: the two data areas and their union. */
 
 /** What `trackedAreaCall` answers when no git call is due, or the call to make. */
 interface GitCall {
@@ -734,7 +733,6 @@ describe('checkTrackedAreas', () => {
 // ---------------------------------------------------------------------------
 
 const AREAS: readonly Area[] = ['curation', 'memory'];
-/** Every area the leaf answers for: the two data areas and their union. */
 const otherOf = (area: Area): Area => (area === 'curation' ? 'memory' : 'curation');
 
 /** The folders each area covers: git tracking an entry at or below one pauses that area only. */

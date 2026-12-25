@@ -15,7 +15,7 @@ import {
 } from '../src/core/agent-models.js';
 import { readFrontmatterEffort } from '../src/core/agent-frontmatter.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
-import { loadFile, resolveAgentSource } from './helpers.js';
+import { resolveAgentSource } from './helpers.js';
 import { AGENT_CONFIG } from './fixtures/agent-config.js';
 
 const file = (agents: AgentMappingFile['agents']): AgentMappingFile => ({ version: 1, agents });

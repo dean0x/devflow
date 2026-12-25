@@ -7,10 +7,9 @@
  * stages, commits or checks out. devflow's hooks, resolvers and HUD run inside
  * arbitrary repositories, so an unguarded index read there executes code the
  * repository chose. The override is `-c core.fsmonitor=false` before the
- * subcommand. The behavioural tests (
- * tests/decisions/ledger-ops.test.ts, tests/integration/hud-git.test.ts,
- * tests/evidence-policy/settings-mode.test.ts) prove the override holds at run
- * time; this guard stops a new call from forgetting it.
+ * subcommand. Behavioural tests in tests/decisions/ledger-ops.test.ts,
+ * tests/integration/hud-git.test.ts and tests/evidence-policy/settings-mode.test.ts
+ * show that the override works at run time. This guard checks new calls.
  *
  * What it asserts
  * ---------------

@@ -1,8 +1,8 @@
 /**
  * tests/queue-append.test.ts
  *
- * Tests for src/assets/scripts/hooks/queue-append — the shared dual-queue-append helper
- * used by capture-prompt, capture-turn, and capture-question.
+ * Tests for src/assets/scripts/hooks/queue-append, the curation queue helper
+ * for capture-prompt, capture-turn, and capture-question.
  *
  * Harness note: queue_append_row/queue_read_gates are bash
  * functions (sourced, not standalone executables), so each test sources
@@ -32,6 +32,7 @@ import {
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 const QUEUE_APPEND = path.join(HOOKS_DIR, 'queue-append');
+const QUEUE_RUN_TIMEOUT_MS = HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS;
 
 /** A bash script that sources the full dependency chain queue-append needs, then runs `script`. */
 function withQueueAppend(script: string, hooksDir = HOOKS_DIR): string {
@@ -51,7 +52,9 @@ ${script}
 function runWithQueueAppend(script: string, env?: NodeJS.ProcessEnv): { stdout: string; stderr: string; exitCode: number } {
   const full = withQueueAppend(script);
   try {
-    const result = execSync(`bash -c '${full.replace(/'/g, "'\\''")}'`, { stdio: ['pipe', 'pipe', 'pipe'], env: env ?? process.env });
+    const result = execSync(`bash -c '${full.replace(/'/g, "'\\''")}'`, {
+      stdio: ['pipe', 'pipe', 'pipe'], env: env ?? process.env, timeout: QUEUE_RUN_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
     return { stdout: result.toString(), stderr: '', exitCode: 0 };
   } catch (e: unknown) {
     const err = e as { stdout?: Buffer; stderr?: Buffer; status?: number };
@@ -595,6 +598,16 @@ describe('queue_append_row: the write rule (TP-41)', () => {
       });
     });
   }
+
+  it.each(['', '{}\n{}\n', '{}\n\n'])('writes no row when a successful builder prints %j', output => {
+    const { exitCode, stderr } = append(
+      '_HAS_JQ=true; jq() { printf "%s" "$QUEUE_TEST_ROWS"; }',
+      sandboxEnv(os.homedir(), { QUEUE_TEST_ROWS: output }),
+    );
+
+    expect(exitCode, stderr).toBe(0);
+    expect(fs.existsSync(queue)).toBe(false);
+  }, QUEUE_RUN_TIMEOUT_MS);
 
   it('a row that builds is written as exactly one newline-terminated line per call', () => {
     expect(append().exitCode).toBe(0);

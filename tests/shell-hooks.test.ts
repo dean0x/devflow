@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as net from 'net';
 import { createRequire } from 'module';
-import { requireBuiltCli } from './helpers.js';
+import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
@@ -31,7 +31,6 @@ import {
   HOOK_RUN_ALLOWANCE_MS,
   HOOKS_DIR,
   NODE_EXEC_STALL_MS,
-  execHook,
   makeFifo,
   releaseFifo,
   resolveOnPath,
@@ -1118,11 +1117,18 @@ describe('git-marker helper: df_has_git_marker', () => {
     expect(hasGitMarker(repoDir)).toBe(true);
   });
 
-  it('returns true for a nested subdirectory inside a git repo', () => {
+  it('finds a git marker above a nested directory without any program on PATH', () => {
     const subDir = path.join(repoDir, 'src', 'auth');
+    const emptyPath = path.join(repoDir, 'empty-bin');
     fs.mkdirSync(subDir, { recursive: true });
-    expect(hasGitMarker(subDir)).toBe(true);
-  });
+    fs.mkdirSync(emptyPath);
+
+    const { status, stdout, stderr } = spawnSync('/bin/bash', [
+      '-c', 'source "$1" && df_has_git_marker "$2"', '_', GIT_MARKER_SRC, subDir,
+    ], { encoding: 'utf8', env: sandboxEnv(os.homedir(), { PATH: emptyPath }), timeout: NODE_RUN_MS, killSignal: 'SIGKILL' });
+
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
+  }, NODE_RUN_MS);
 
   it('returns true when .git is a plain file (worktree / submodule style)', () => {
     const worktreeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-gm-wt-'));
@@ -1390,17 +1396,18 @@ describe('ensure-devflow-init behavioral', () => {
       const run = spawnSync(
         'bash',
         ['-c', 'set -e; log() { printf "%s\\n" "$1" >> "$HOOK_LOG"; }; source "$0" "$1" || { echo stopped; exit 0; }; echo continued', ENSURE_DEVFLOW, tmpDir],
-        { encoding: 'utf-8', env: { ...process.env, HOME: outside, HOOK_LOG: logFile } },
+        { encoding: 'utf-8', env: sandboxEnv(outside, { HOOK_LOG: logFile }), timeout: NODE_RUN_MS, killSignal: 'SIGKILL' },
       );
 
       expect({ status: run.status, out: run.stdout.trim() }).toEqual({ status: 0, out: 'continued' });
       expect(fs.readFileSync(target, 'utf-8'), 'nothing is written through the link').toBe(UNTOUCHED);
+      expect(fs.existsSync(path.join(tmpDir, '.devflow', 'docs')), 'the scaffold is still made').toBe(true);
       expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6')), 'no carve-out, no marker').toBe(false);
       expect(fs.readFileSync(logFile, 'utf-8').trim().split('\n'), 'the skip is logged once').toEqual([expect.stringContaining('symbolic link')]);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
-  });
+  }, NODE_RUN_MS);
 
   it('writes the .devflow/ carve-out to the project root .gitignore (creates it when absent)', () => {
     execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
