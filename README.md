@@ -122,9 +122,9 @@ Devflow offers 19 plugins (11 core and 8 optional). Install only what you need.
 npx devflow-kit init --recommended
 ```
 
-It asks no questions and adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init`.
+It asks no questions and keeps your saved selections. On a new install it adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init` in a terminal.
 
-**Upgrade from version 3.** Finish open Devflow commands. Run a full `devflow init` before any partial init or uninstall.
+**Upgrade from version 3.** If you installed only the HUD, run `devflow init --hud-only`. If you installed plugins, finish open Devflow commands and run a full `devflow init`. Run this update before you install or uninstall a specific plugin.
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 

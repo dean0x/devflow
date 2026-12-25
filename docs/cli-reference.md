@@ -12,7 +12,7 @@ The interactive wizard offers two modes:
 
 For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
-**Upgrade from version 3.** Finish open Devflow commands. Run a full `devflow init` before any partial init or partial uninstall. If Devflow cannot read the installed manifest, restore it from a backup, or use `devflow init --reset` to discard its saved choices.
+**Upgrade from version 3.** If you installed only the HUD, run `devflow init --hud-only`. If you installed plugins, finish open Devflow commands and run a full `devflow init`. Run this update before you install or uninstall a specific plugin. If Devflow cannot read the installed manifest, restore it from a backup, or use `devflow init --reset` to discard its saved choices.
 
 ### Init Options
 
@@ -30,8 +30,8 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
-| `--hud-only` | Install only the HUD (no plugins, hooks, or extras) |
-| `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
+| `--hud-only` | Install or update the HUD without adding plugins or hooks. On a HUD-only install, record the current version. On an install with plugins, keep the recorded prompt version. |
+| `--recommended` | Ask no question. Keep the saved settings and plugins. With no other install option or reset, keep a saved HUD-only install. On a new install, use the defaults and the language plugins that fit the project files. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
 | `--reset` | Restore factory defaults: curation off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
@@ -408,7 +408,7 @@ The output is titled `Gate Level Status`. The `Effective:` line is the level in 
 
 **Reset, update and uninstall.** `devflow init --reset` removes the machine default, so the level reads `standard` again unless a personal level is set; a personal key in `config.json` survives the reset. An interactive `--reset` asks again, starting on `standard`, and `--reset --gate-level <full|standard|lean>` sets the new level after the reset. A `devflow init --recommended`, a non-interactive `devflow init`, `devflow init --hud-only` and every command that writes the manifest keep the stored value as it is. A manifest that cannot be read holds no value that devflow can keep (see "Set it at init"). An interactive re-init keeps a valid level when you accept the prompt as shown. Over a malformed or `null` value, accepting the prompt writes `full`. A full `devflow uninstall` removes the manifest, and the machine default with it; `devflow uninstall --plugin` keeps it. Your personal key lives in the repository's `.devflow/config.json`, which uninstall removes only if you accept the offer to remove that repository's `.devflow/`.
 
-**After an update, run `devflow init`.** The settings line gained the `GATE_LEVEL` field, and the installed command prompts must carry the matching pattern. `devflow init --hud-only` and a plugin-only update refresh the resolver script but not those prompts, so until a full `devflow init` every installed command that reads the settings line falls back to its fail-closed value. `devflow init --hud-only` prints one line when the installed prompts come from a different devflow version than the running CLI.
+**After an update, refresh the installed prompts.** If you installed plugins, run a full `devflow init` to update their prompts. The resolver and prompts must use the same `GATE_LEVEL` field. `devflow init --hud-only` prints one line if the installed prompts have a different version than the running CLI. If you installed only the HUD, use `devflow init --hud-only` to update it.
 
 ## Rules
 

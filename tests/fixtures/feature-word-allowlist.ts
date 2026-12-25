@@ -175,23 +175,16 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'names are the ones an older release installed.',
   },
   {
-    path: 'src/cli/commands/init.ts',
-    pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
-    reason:
-      'LEGACY_HOOK_FILES and LEGACY_HOOK_SUFFIXES name the hook files and suffixes an older ' +
-      'release installed. Init deletes them on upgrade.',
-  },
-  {
     path: 'src/cli/commands/archive.ts',
     pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
     reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
   },
   {
     path: 'src/cli/commands/legacy-hooks.ts',
-    pattern: /'(?:stop-update|session-end)-learning'/,
+    pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
     reason:
-      'Init and uninstall sweep the retired hook suffixes that an older release registered ' +
-      'in the settings file.',
+      'Init and uninstall remove exact retired hook registrations from settings. Init also ' +
+      'removes exact retired hook files and libraries, with or without plugins installed.',
   },
   {
     path: 'src/core/agent-models.ts',

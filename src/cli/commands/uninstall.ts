@@ -6,7 +6,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget, isDevFlowInstalled, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
-import { partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
+import { inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
@@ -2458,7 +2458,10 @@ export const uninstallCommand = new Command('uninstall')
         if (requestedScope && requestedScope !== scope) continue;
         const paths = await scopeInstallPaths(scope, gitRoot);
         if (paths === null) continue;
-        const refusal = await partialInstallRefusal('uninstall', ['--plugin'], paths, await readInstallManifest(paths.devflowDir));
+        const state = await inspectInstallUpdate(paths, await readInstallManifest(paths.devflowDir));
+        const refusal = partialInstallRefusal('uninstall', ['--plugin'], {
+          ...state, hudOnly: scope === 'user' && state.hudOnly,
+        });
         if (refusal !== null) {
           p.log.error(refusal);
           if (scope === 'local') p.log.info(RETIRED_COMMAND_LINES.partialUninstallLocal);

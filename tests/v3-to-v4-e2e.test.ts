@@ -88,6 +88,138 @@ function readManifestJson(file: string) {
   return JSON.parse(readFileSync(file, 'utf-8'));
 }
 
+describe('HUD-only upgrades', () => {
+  const HUD = ['init', '--hud-only'];
+  const PLAIN_INIT = ['init'];
+  const RECOMMENDED = ['init', '--recommended'];
+  const keptHud = 'This install stays HUD-only. To add plugins, run devflow init in a terminal or name them with --plugin.';
+  let sb: Sandbox;
+  let manifest: string;
+  let settings: string;
+  let hud: string;
+  let legacyFiles: string[];
+
+  beforeEach(() => {
+    sb = createSandbox();
+    manifest = join(sb.home, '.devflow', 'manifest.json');
+    settings = join(sb.home, '.claude', 'settings.json');
+    hud = join(dirname(manifest), 'scripts', 'hud.sh');
+    legacyFiles = ['memory-worker', 'background-memory-update', 'preamble'].map(name =>
+      join(dirname(hud), 'hooks', name));
+    mkdirSync(dirname(legacyFiles[0]), { recursive: true });
+    writeFileSync(hud, 'version 3 HUD');
+  });
+  afterEach(() => removeSandbox(sb));
+
+  function seedHudOnly(memory?: true): void {
+    const data = JSON.parse(V3_BYTES);
+    data.plugins = [];
+    data.features.rules = false;
+    if (memory === undefined) delete data.features.memory;
+    writeFileSync(manifest, JSON.stringify(data));
+    writeFileSync(settings, JSON.stringify({ hooks: {
+      Stop: [{ hooks: [
+        { type: 'command', command: `${dirname(hud)}/hooks/run-hook memory-worker` },
+        { type: 'command', command: 'echo keep' },
+      ] }],
+      UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${dirname(hud)}/hooks/run-hook preamble` }] }],
+    } }));
+    for (const file of legacyFiles) writeFileSync(file, 'retired script');
+  }
+
+  function expectOnlyHud(): void {
+    const raw = readFileSync(settings, 'utf-8');
+    expect(installedHooks(raw).map(hook => hook.command)).toEqual(['echo keep']);
+    expect(readManifestJson(settings).statusLine.command).toContain('.devflow/scripts/hud.sh');
+    for (const folder of ['commands', 'agents', 'skills', 'rules']) {
+      expect(existsSync(join(sb.home, '.claude', folder)), folder).toBe(false);
+    }
+    expect(legacyFiles.filter(existsSync)).toEqual([]);
+  }
+
+  it.each([
+    { args: HUD, notice: false, memory: true as const },
+    { args: PLAIN_INIT, notice: true },
+    { args: RECOMMENDED, notice: true },
+  ])('updates as HUD-only twice with $args', ({ args, notice, memory }) => {
+    seedHudOnly(memory);
+    const old = readManifestJson(manifest);
+
+    for (const _ of [1, 2]) {
+      const { status, output } = runCli(sb, args);
+
+      expect(status, output).toBe(0);
+      expect(output.split('\n').filter(line => line.includes(keptHud))).toHaveLength(notice ? 1 : 0);
+      expect(output).not.toContain('The installed prompts come from');
+      expect(readManifestJson(manifest)).toEqual({
+        ...old, installFormat: 1, version: readPackageVersion(), updatedAt: expect.any(String),
+      });
+      expectOnlyHud();
+    }
+  }, 120_000);
+
+  it('updates the recorded version of a current HUD-only install without a prompt version line', () => {
+    seedHudOnly(true);
+    const old = { ...readManifestJson(manifest), installFormat: 1 };
+    writeFileSync(manifest, JSON.stringify(old));
+
+    const { status, output } = runCli(sb, HUD);
+
+    expect(status, output).toBe(0);
+    expect(output).not.toContain('The installed prompts come from');
+    expect(readManifestJson(manifest)).toEqual({ ...old, version: readPackageVersion(), updatedAt: expect.any(String) });
+  });
+
+  it('finishes a stopped first HUD-only install with no manifest', () => {
+    runCliOk(sb, HUD);
+
+    expect(readManifestJson(manifest)).toMatchObject({
+      installFormat: 1, version: readPackageVersion(), plugins: [], features: { hud: true },
+    });
+    expect(readFileSync(hud, 'utf-8')).not.toBe('version 3 HUD');
+  });
+
+  it('refuses an unreadable manifest even without installed prompts', () => {
+    writeFileSync(manifest, '{not JSON');
+    const before = readSandbox(sb);
+
+    const { status, output } = runCli(sb, HUD);
+
+    expect(status, output).toBe(1);
+    expect(output).toContain(INIT_REFUSAL);
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+  });
+
+  it('names the HUD-only remedy and accepts a plugin after the upgrade', () => {
+    seedHudOnly(true);
+    const before = readSandbox(sb);
+    for (const args of [PARTIALS[0], PARTIALS[2], ['memory', '--status'], ['ambient', '--status']]) {
+      const { status, output } = runCli(sb, args);
+
+      expect(status, output).toBe(1);
+      expect(output).toContain(args[0] === 'init' || args[0] === 'uninstall'
+        ? `${REFUSAL_START}Run devflow init --hud-only one time, then run this command again. Nothing was changed.`
+        : 'The version 3 parts still run until you run: devflow init --hud-only');
+      expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+    }
+    runCliOk(sb, HUD);
+    runCliOk(sb, PARTIALS[0]);
+    expect(readManifestJson(manifest).plugins).toContain('devflow-typescript');
+  }, 120_000);
+
+  it('keeps full init behavior when a promptless run supplies an install option', () => {
+    seedHudOnly(true);
+
+    const { status, output } = runCli(sb, [...RECOMMENDED, '--tracker', 'jira']);
+
+    expect(status, output).toBe(0);
+    expect(output).not.toContain(keptHud);
+    const saved = readManifestJson(manifest);
+    expect(saved.features.tracker.provider).toBe('jira');
+    expect(saved.plugins).toContain('devflow-plan');
+  }, 120_000);
+});
+
 // Each case gets a new HOME. Only the installed artifacts and machine choices come from v3.
 describe('version 3 installs', () => {
   let sb: Sandbox;

@@ -85,3 +85,54 @@ export async function removeRetiredAmbientFiles(
   }
   await remove(join(claudeDir, 'rules', 'devflow', 'commands.md'));
 }
+
+const LEGACY_HOOK_FILES = [
+  'background-memory-update',
+  'memory-worker',
+  'memory-permission',
+  'pre-compact-memory',
+  'session-start-memory',
+  'is-hex-sha',
+  'session-end-kb-refresh',
+  'background-kb-refresh',
+  'lib/feature-kb.cjs',
+  'background-learning',
+  'prompt-capture-memory',
+  'stop-update-memory',
+  'stop-update-learning',
+  'session-end-learning',
+  'session-end-decisions',
+  'session-end-knowledge-refresh',
+  'background-knowledge-refresh',
+  'eval-learning',
+  'eval-reinforce',
+  'dream-capture',
+  'dream-dispatch',
+  'dream-evaluate',
+  'eval-helpers',
+  'eval-decisions',
+  'eval-curation',
+  'dream-collect-tasks',
+  'dream-recover',
+  'lib/transcript-filter.cjs',
+  'lib/dream-ops.cjs',
+  'spawn-dream-worker',
+  'background-dream-update',
+  'dream-procedure.md',
+  'lib/staleness.cjs',
+  'dream-lock',
+  'decisions-usage-scan.cjs',
+  'learning-lock',
+  'lib/learning-store.cjs',
+] as const;
+
+/** Sweep exact hook scripts and libraries that the additive script copy leaves in place. */
+export async function removeLegacyHookFiles(
+  devflowDir: string,
+  remove: (file: string) => Promise<unknown>,
+): Promise<void> {
+  const hooksDir = join(devflowDir, 'scripts', 'hooks');
+  for (const file of LEGACY_HOOK_FILES) {
+    await remove(join(hooksDir, file));
+  }
+}

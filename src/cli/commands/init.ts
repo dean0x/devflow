@@ -50,7 +50,7 @@ import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafeDelete, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
-import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles } from './legacy-hooks.js';
+import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
@@ -64,8 +64,8 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
-import { readInstallManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
-import { INSTALL_FORMAT, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
+import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { INSTALL_FORMAT, inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
@@ -934,23 +934,21 @@ export async function settleManifestStep<T>(input: {
 /**
  * The manifest `devflow init --hud-only` writes. Pure — never mutates `existing`.
  *
- * D-HUD-ONLY-PRESERVE: over a prior install, --hud-only installs the HUD and
- * nothing else, so the manifest keeps every recorded value — plugins, version,
- * installedAt and every feature — and only `features.hud` turns on. The
- * version stays as recorded: --hud-only reinstalls no plugin, and a
- * bumped version would make the next init skip the upgrade it still owes.
- *
- * With no prior manifest, the fresh HUD-only record leaves the other features off
- * and records the current install format.
+ * D-HUD-ONLY-PRESERVE: keep the prior choices and turn on `features.hud`.
+ * Over a HUD-only install, record the current version and format. Over a
+ * plugin install, keep both values because the installed prompts do not change.
+ * A fresh HUD-only record leaves the other features off.
  */
 export function buildHudOnlyManifest(
   existing: ManifestData | null,
   version: string,
   now: string,
+  hudOnly = false,
 ): ManifestData {
   if (existing !== null) {
     return {
       ...existing,
+      ...(hudOnly ? { version, installFormat: INSTALL_FORMAT } : {}),
       features: { ...existing.features, hud: true },
       updatedAt: now,
     };
@@ -1186,10 +1184,11 @@ export const initCommand = new Command('init')
       }
     }
     const prior = await readInstallManifest(devflowDir, message => p.log.warn(message));
-    const refusal = await partialInstallRefusal('init', [
+    const updateState = await inspectInstallUpdate(resolvedPaths.value, prior);
+    const refusal = partialInstallRefusal('init', [
       ...(partialInstall ? ['--plugin' as const] : []),
       ...(options.hudOnly ? ['--hud-only' as const] : []),
-    ], resolvedPaths.value, prior);
+    ], updateState);
     if (refusal !== null) {
       p.log.error(refusal);
       process.exit(1);
@@ -1207,8 +1206,17 @@ export const initCommand = new Command('init')
     const existingManifest = prior.ok ? prior.value : null;
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
-    // --hud-only: install only HUD (skip plugins, hooks, extras)
-    if (options.hudOnly) {
+    // --recommended asks nothing, also in a terminal.
+    const canAsk = process.stdin.isTTY === true && !options.recommended;
+    const keepHudOnly = !canAsk && updateState.hudOnly && existingManifest?.features.hud === true &&
+      Object.keys(options).every(key => key === 'recommended' || key === 'verbose') &&
+      // The strict reader does not supply a default of true for an absent HUD choice.
+      (await readManifest(devflowDir, { heal: false }))?.features.hud === true;
+    if (keepHudOnly) {
+      p.log.info('This install stays HUD-only. To add plugins, run devflow init in a terminal or name them with --plugin.');
+    }
+
+    if (options.hudOnly || keepHudOnly) {
       // Save HUD config
       const existingHud = loadHudConfig();
       saveHudConfig({ ...existingHud, enabled: true });
@@ -1239,24 +1247,29 @@ export const initCommand = new Command('init')
       if (opened.ok) {
         backupReport.begin(opened.session);
         await removeRetiredAmbientFiles(claudeDir, devflowDir, file => opened.session.removeExact(file));
+        if (updateState.hudOnly) {
+          await removeLegacyHookFiles(devflowDir, file => opened.session.removeExact(file));
+        }
         await opened.session.removeExact(retiredHudReader);
         backupReport.print();
       } else {
-        p.log.warn('Could not remove retired files. Run devflow init again.');
+        p.log.warn('Could not remove retired files. Run devflow init --hud-only again.');
       }
 
       try {
-        await writeManifest(devflowDir, buildHudOnlyManifest(existingManifest, version, new Date().toISOString()));
+        await writeManifest(devflowDir, buildHudOnlyManifest(existingManifest, version, new Date().toISOString(), updateState.hudOnly));
       } catch (error) {
-        p.log.error(`Failed to write installation manifest: ${error instanceof Error ? error.message : error}. Run devflow init again.`);
+        p.log.error(`Failed to write installation manifest: ${error instanceof Error ? error.message : error}. Run devflow init --hud-only again.`);
         process.exitCode = 1;
         return;
       }
 
       await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
 
-      const hudOnlySkew = formatHudOnlySkew(existingManifest?.version ?? null, runningVersion);
-      if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
+      if (!updateState.hudOnly) {
+        const hudOnlySkew = formatHudOnlySkew(existingManifest?.version ?? null, runningVersion);
+        if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
+      }
 
       p.log.success('HUD installed');
       p.log.info(`Configure later: ${color.cyan('devflow hud --status')}`);
@@ -1326,9 +1339,6 @@ export const initCommand = new Command('init')
       p.log.error('Cannot use both --recommended and --advanced. Pick one.');
       process.exit(1);
     }
-    // --recommended asks nothing, also in a terminal.
-    const canAsk = process.stdin.isTTY === true && !options.recommended;
-
     // Select plugins to install
     let selectedPlugins: string[] = [];
     let projectLanguages: string[] = [];
@@ -2422,52 +2432,7 @@ export const initCommand = new Command('init')
       }
     }
 
-    // Clean up legacy hook scripts and lib files left by prior installs
-    // (paths relative to hooksDir; copyDirectory is additive, so stale files
-    // must be actively swept on init or they linger after upgrade)
-    const LEGACY_HOOK_FILES = [
-      'background-memory-update',
-      'memory-worker',
-      'memory-permission',
-      'pre-compact-memory',
-      'session-start-memory',
-      'is-hex-sha',
-      'session-end-kb-refresh',
-      'background-kb-refresh',
-      'lib/feature-kb.cjs',
-      'background-learning',
-      'prompt-capture-memory',
-      'stop-update-memory',
-      'stop-update-learning',
-      'session-end-learning',
-      'session-end-decisions',
-      'session-end-knowledge-refresh',
-      'background-knowledge-refresh',
-      'eval-learning',
-      'eval-reinforce',
-      'dream-capture',
-      'dream-dispatch',
-      'dream-evaluate',
-      'eval-helpers',
-      'eval-decisions',
-      'eval-curation',
-      'dream-collect-tasks',
-      'dream-recover',
-      'lib/transcript-filter.cjs',
-      'lib/dream-ops.cjs',
-      'spawn-dream-worker',
-      'background-dream-update',
-      'dream-procedure.md',
-      'lib/staleness.cjs',
-      'dream-lock',
-      'decisions-usage-scan.cjs',
-      'learning-lock',
-      'lib/learning-store.cjs',
-    ];
-    const hooksDir = path.join(devflowDir, 'scripts', 'hooks');
-    for (const legacy of LEGACY_HOOK_FILES) {
-      await backups.removeExact(path.join(hooksDir, legacy));
-    }
+    await removeLegacyHookFiles(devflowDir, file => backups.removeExact(file));
     await backups.removeExact(retiredHudReader);
 
     // Every step that moves or removes files in devflow's folders has run: name what the session
