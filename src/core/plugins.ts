@@ -144,7 +144,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // Phase 10 (D-EXPLORE-OVERRIDE and D-EXPLORE-NO-CLOBBER, targets/claude-code/agent-type-owner.ts).
     agents: ['track', 'skim', 'synthesize', 'design', 'architect', 'explore', 'plan'],
     skills: ['gap-analysis', 'design-review', 'patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
-    // D-CHARTER-BOUNDED-INLINE: /plan's main thread orchestrates and loads no
+    // D-COMMAND-ORCHESTRATION: /plan's main thread orchestrates and loads no
     // companion skills, so `requires:` lists only skills this plugin's command,
     // agents and skills reference. `software-design` and `test-driven-development`
     // have no reader here; the closure guard's reverse arm rejects an unread entry.
@@ -191,7 +191,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     commands: ['/code-review'],
     agents: ['git', 'review', 'synthesize'],
     skills: ['architecture', 'complexity', 'consistency', 'database', 'dependencies', 'documentation', 'performance', 'regression', 'reliability', 'review-methodology', 'security', 'testing', 'worktree-support', 'apply-feature-knowledge'],
-    // D-CHARTER-BOUNDED-INLINE: /code-review's main thread orchestrates and loads
+    // D-COMMAND-ORCHESTRATION: /code-review's main thread orchestrates and loads
     // no companion skills, so `requires:` lists only skills this plugin's command,
     // agents and skills reference. `quality-gates` and `software-design` have no
     // reader here; the closure guard's reverse arm rejects an unread entry.

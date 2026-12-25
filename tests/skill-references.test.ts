@@ -898,7 +898,7 @@ describe('Cross-component runtime alignment', () => {
   });
 
   /**
-   * D-CHARTER-BOUNDED-INLINE. A command's main thread orchestrates: it spawns
+   * D-COMMAND-ORCHESTRATION. A command's main thread orchestrates: it spawns
    * agents and gates them, and the agents that write code, tests and designs
    * carry the skills for that work themselves. Companion skills loaded on the
    * main thread are tokens paid on every turn of the command for work the

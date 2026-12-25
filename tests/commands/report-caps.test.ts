@@ -62,7 +62,7 @@ function readCompiled(): Map<string, string> {
   return new Map(Object.keys(REQUIRED_CAPS).map(command => [command, requireDistFile(`${command}.md`)]))
 }
 
-describe('report caps on Explore and Plan spawns (D-CHARTER-BOUNDED-INLINE)', () => {
+describe('report caps on Explore and Plan spawns (D-COMMAND-ORCHESTRATION)', () => {
   it('explore, debug and plan each carry their report caps with a token figure', () => {
     const shortfalls = collectReportCapShortfalls(readCompiled())
     expect(shortfalls, `Report-cap shortfalls:\n  ${shortfalls.join('\n  ')}`).toEqual([])
