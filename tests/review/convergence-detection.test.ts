@@ -70,38 +70,24 @@ describe('code-review.md — convergence gate', () => {
     expect(content).toMatch(/[Ll]oad [Pp]rior [Rr]esolution/)
   })
 
-  it('has Step 0e-ii (Convergence Assessment)', () => {
-    expect(content).toContain('Step 0e-ii')
-    expect(content).toMatch(/[Cc]onvergence [Aa]ssessment/)
+  it('has Step 0b-iii (Round Limit) before the first spawn, and Step 0e-i after Step 0d and before Phase 1', () => {
+    const order = ['#### Step 0b-iii: Round Limit', 'Agent(subagent_type="Git"', '#### Step 0d:', '#### Step 0e-i:', '### Phase 1:'].map(mark => content.indexOf(mark))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
   })
 
-  it('convergence steps (0e-i, 0e-ii) are after Step 0d and before Phase 1', () => {
-    const idx0d = content.indexOf('Step 0d')
-    const idx0ei = content.indexOf('Step 0e-i')
-    const idx0eii = content.indexOf('Step 0e-ii')
-    const idxPhase1 = content.indexOf('### Phase 1:')
-    expect(idx0d).not.toBe(-1)
-    expect(idx0ei).not.toBe(-1)
-    expect(idx0eii).not.toBe(-1)
-    expect(idxPhase1).not.toBe(-1)
-    expect(idx0ei).toBeGreaterThan(idx0d)
-    expect(idx0eii).toBeGreaterThan(idx0d)
-    expect(idx0ei).toBeLessThan(idxPhase1)
-    expect(idx0eii).toBeLessThan(idxPhase1)
-  })
-
-  it('Step 0e-ii documents fp_ratio formula with correct denominator', () => {
-    const step0d = extractSection(content, 'Step 0e-ii', '### Phase 1:')
-    expect(step0d).toMatch(/fp_count\s*\/\s*\(fp_count\s*\+\s*fixed_count\s*\+\s*deferred_count\)/)
+  it('the round limit shows the false-positive share with the correct denominator', () => {
+    const step = extractSection(content, 'Step 0b-iii', '#### Step 0c')
+    expect(step).toContain('add the share False Positive / (False Positive + Fixed + Deferred), unless the sum is 0.')
   })
 
   it('Step 0e-i documents --full loading PRIOR_RESOLUTIONS', () => {
-    const step0d = extractSection(content, 'Step 0e-i', 'Step 0e-ii')
+    const step0d = extractSection(content, 'Step 0e-i:', '### Phase 1:')
     expect(step0d).toContain('--full')
   })
 
   it('Step 0e-i documents (none) default for first review', () => {
-    const step0d = extractSection(content, 'Step 0e-i', 'Step 0e-ii')
+    const step0d = extractSection(content, 'Step 0e-i:', '### Phase 1:')
     expect(step0d).toContain('(none)')
   })
 
@@ -143,7 +129,7 @@ describe('synthesize review mode — convergence status', () => {
     expect(reviewMode).toMatch(/FP.*[Rr]atio|fp_ratio/)
   })
 
-  it('documents conditional merge note for high FP ratio', () => {
+  it('names a high FP ratio in the assessment', () => {
     const reviewMode = extractSection(content, '## Mode: Review', null)
     expect(reviewMode).toMatch(/[Ff]alse.positive.*ratio|FP ratio/)
     expect(reviewMode).toMatch(/manual|merge/i)
@@ -172,32 +158,20 @@ describe('Cross-cutting convergence consistency', () => {
     expect(codeReview).toMatch(/PRIOR_RESOLUTIONS.*\(none\)|set.*PRIOR_RESOLUTIONS.*\(none\)/is)
   })
 
-  it('FP ratio formula present in code-review', () => {
-    const formula = /fp_count\s*\/\s*\(fp_count\s*\+\s*fixed_count\s*\+\s*deferred_count\)/
-    expect(codeReview).toMatch(formula)
-  })
-
-  it('soft convergence threshold documented in code-review', () => {
-    expect(codeReview).toMatch(/CYCLE_NUMBER\s*>=?\s*3|cycle\s*>=?\s*3/i)
-  })
-
-  it('synthesize agent FP note threshold matches command surface (>= 3)', () => {
-    expect(synthesizeAgent).toMatch(/CYCLE_NUMBER\s*>=?\s*3/)
-  })
-
   it('review.md and synthesize.md both reference convergence concepts', () => {
     expect(reviewAgent).toMatch(/[Cc]onvergence|[Cc]ross.[Cc]ycle/)
     expect(synthesizeAgent).toMatch(/[Cc]onvergence/)
   })
 
   it('--full documented in Step 0e-i of code-review', () => {
-    const crStep0di = extractSection(codeReview, 'Step 0e-i', 'Step 0e-ii')
+    const crStep0di = extractSection(codeReview, 'Step 0e-i:', '### Phase 1:')
     expect(crStep0di).toContain('--full')
   })
 
-  it('no AskUserQuestion in convergence section of code-review', () => {
-    const crStep0dii = extractSection(codeReview, 'Step 0e-ii', '### Phase 1:')
-    expect(crStep0dii).not.toContain('AskUserQuestion')
+  it('the round limit asks no question', () => {
+    const limit = extractSection(codeReview, 'Step 0b-iii', '#### Step 0c')
+    expect(limit).toContain('Ask no question.')
+    expect(limit).not.toContain('AskUserQuestion')
   })
 })
 
@@ -232,10 +206,9 @@ describe('computeFpRatio — pure fp_ratio formula', () => {
     expect(computeFpRatio(0, 5, 3)).toBe(0)
   })
 
-  it('triggers warning threshold at > 0.7 (strict, not >=)', () => {
-    // Threshold is fp_ratio > 0.7, so exactly 0.7 should NOT trigger it
-    expect(computeFpRatio(7, 3, 0)).toBeCloseTo(0.7)  // boundary: no warning
-    expect(computeFpRatio(8, 2, 0)).toBeCloseTo(0.8)  // above boundary: warning
+  it('is high only above 0.7', () => {
+    expect(computeFpRatio(7, 3, 0)).toBeCloseTo(0.7)  // the boundary is not high
+    expect(computeFpRatio(8, 2, 0)).toBeCloseTo(0.8)
   })
 })
 
@@ -275,7 +248,7 @@ const PRIOR_SUMMARY_NEEDLES = [
   NEVER_COPY_NEEDLE,
 ] as const
 const POST_RULE_LABEL = '**Private sections:**'
-const FP_NOTE_CONDITION = 'CYCLE_NUMBER >= 3 and prior FP ratio > 70%'
+const FP_NOTE_CONDITION = 'High FP ratio (over 70%)'
 const STEP_4_OPENER = '4. Otherwise: set CYCLE_NUMBER = count + 1.'
 
 type PrivateMarkerKind = 'synthesize' | 'resolve' | 'code-review' | 'post-rule'
@@ -342,7 +315,7 @@ const KIND_RULES: Readonly<Record<PrivateMarkerKind, KindRule>> = {
     check: writerLineCheck(`${RESOLVE_TEMPLATE_LINE} ${WRITER_LINE}\n`),
   },
   'code-review': {
-    scope: { name: 'Step 0e-i', start: '#### Step 0e-i: Load Prior Resolution and Count Cycles', end: '#### Step 0e-ii: Convergence Assessment' },
+    scope: { name: 'Step 0e-i', start: '#### Step 0e-i: Load Prior Resolution and Count Cycles', end: '### Phase 1: Analyze Changed Files' },
     check: priorSummaryCheck,
   },
   'post-rule': {
@@ -447,7 +420,7 @@ describe('private sections stay out of posted summaries — writer lines and the
     },
   )
 
-  it('holds the high FP ratio note inside the Convergence Status block of the template, where a final Private notes section cannot take it', () => {
+  it('holds the high FP ratio outcome inside the Convergence Status block of the template, where a final Private notes section cannot take it', () => {
     const template = PRIVATE_MARKER_FILES.find(f => f.kind === 'synthesize')?.body ?? ''
     expect(collectConvergenceNoteDefects(template)).toEqual([])
   })
@@ -458,5 +431,46 @@ describe('private sections stay out of posted summaries — writer lines and the
     if (note === undefined) throw new Error('the template holds no high FP ratio note to move')
     const seeded = `${seedOnce(template, `${note}\n`, '')}\n${note}\n`
     expect(collectConvergenceNoteDefects(seeded)).toEqual(['the high FP ratio note is not under Convergence Status'])
+  })
+})
+
+// -------------------------------------------------------------------------
+// Group 9: a finding with a false location goes back once, then keeps its mark up to the fix
+// -------------------------------------------------------------------------
+
+type LocationReader = 'review' | 'triage' | 'synthesize' | 'resolve' | 'code'
+
+const LOCATION_CLAIMS: ReadonlyArray<readonly [LocationReader, string]> = [
+  ['review', `node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}'`],
+  ['review', '`{worktree}` is `WORKTREE_PATH`, else the repository root.'],
+  ['review', 'Correct each `needs a check` location once.'],
+  ['review', 'If a location still fails, keep the finding at original confidence.'],
+  ['triage', 'find the real one first and give it as File:Line.'],
+  ['synthesize', 'Copy a `Needs a check:` line with its finding, and count that finding as usual.'],
+  ['resolve', "If the ledger's File:Line differs from the ISSUES row, put it in the row. Batch only FIX_NOW by ISSUES location."],
+  ['resolve', 'plus file and line for a row that Phase 3 changed.'],
+  ['code', 'a given file and line replace those of the report'],
+]
+
+const LOCATION_READERS: Readonly<Record<LocationReader, string>> = {
+  review: resolveAgentSource('review').content,
+  triage: resolveAgentSource('triage').content,
+  synthesize: readAgentReference('synthesize/review.md'),
+  resolve: requireDistFile('resolve.md'),
+  code: resolveAgentSource('code').content,
+}
+
+function collectLocationDefects(readers: Readonly<Record<LocationReader, string>>): string[] {
+  return LOCATION_CLAIMS.filter(([reader, claim]) => !readers[reader].includes(claim)).map(([reader, claim]) => `${reader} lacks "${claim}"`)
+}
+
+describe('a finding with a false location', () => {
+  it('goes back once and keeps its mark and its real place up to the fix', () => {
+    expect(collectLocationDefects(LOCATION_READERS)).toEqual([])
+  })
+
+  it.each(LOCATION_CLAIMS)('known-bad probe: %s without "%s" is reported', (reader, claim) => {
+    expect(collectLocationDefects({ ...LOCATION_READERS, [reader]: seedOnce(LOCATION_READERS[reader], claim, 'x') }))
+      .toEqual([`${reader} lacks "${claim}"`])
   })
 })

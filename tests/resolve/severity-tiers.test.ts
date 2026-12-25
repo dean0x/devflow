@@ -27,12 +27,12 @@ const RESOLVE_OFF = resolveCurationOffSource('commands', 'resolve')
 if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md is absent: run `npm run build:mds`')
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
-/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. */
+/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10161, sha256: 'f5c43d00a3055bbeba9999b4646fd1ff89f94f13ef9c7cf361a756bfbaeebf29' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9426, sha256: '5d93f8b82eaffa56c7a08aea857f184898776608c3411076bfb77d23c056c632' },
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10357, sha256: '1e9254f36c6a47db203292ce2acf669dc2eb9607b3e02afad42be9950d31ce16' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9622, sha256: 'd74fe98558ae65454d3d34aaf2ca09cbc80d68ac8ea10f90f01305bfb099822e' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */

@@ -46,10 +46,10 @@ const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 const TRIAGE_TIERS_REF_MAX_BYTES = 6_284
 
 /** Triage body ceilings in bytes. The manifest records each change and its reason. */
-const TRIAGE_BODY_MAX_BYTES = 11_458
-const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_723
-const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_397
-const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_662
+const TRIAGE_BODY_MAX_BYTES = 11_654
+const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_919
+const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_593
+const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_858
 
 /** The Validate passed-alone re-run reference, in bytes. Registered as `validate-passed-alone-ref-max`; lowered, never raised. */
 const VALIDATE_PASSED_ALONE_REF_MAX_BYTES = 3_400

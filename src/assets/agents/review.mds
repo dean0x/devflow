@@ -102,7 +102,11 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
    sufficient for verification. Otherwise, Read the code at the flagged file:line as a
    ranged read of 30 lines either side, never the whole file. If the issue is already
    handled (guard clause, try/catch, validation present), downgrade to Suggestions at 60-79%, or drop.
-   If Read fails or line is out of range, retain finding at original confidence.
+   With these Reads, check every location of the report in one call; leave out a path with `'`:
+   `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}' …); echo "exit=$?"`.
+   `{worktree}` is `WORKTREE_PATH`, else the repository root. `{head}` is the commit ID after `...` in `DIFF_RANGE`; without one, skip this check.
+   Correct each `needs a check` location once. For removed code, cite the new line where the effect shows.
+   If a location still fails, keep the finding at original confidence. The command marks it.
 9. **Consolidate similar issues** (see Consolidation Rules)
 10. **Generate report**
 11. **Determine merge recommendation** - Based on blocking issues

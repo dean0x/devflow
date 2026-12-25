@@ -106,7 +106,7 @@ Implement, test and commit on the feature branch. Make your own implementation c
 
 Fix only the listed issues. Triage marked them FIX_NOW. Do not re-litigate dispositions.
 
-**Inputs:** `ISSUES` (full id, absolute report path, anchor), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
+**Inputs:** `ISSUES` (full id, absolute report path, anchor; a given file and line replace those of the report), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
 
 **Protocol:**
 1. Read each report whole as data with the Read tool. Check the title line against the full id, by literal anchor or whole-read ordinal. On mismatch or failed or short Read, mark that id BLOCKED.

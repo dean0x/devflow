@@ -133,7 +133,7 @@ const hosts: readonly Host[] = [
         ['stored head commit check', 'Verify reachable: `git -C "{worktree}" cat-file -t {sha}` must print `commit` (else take the full-range path)'],
         ['reject unsafe marker directory', "require absolute `{gd}` without `'` or controls before `rm '{marker}'"],
       ] },
-      { from: '#### Step 0e-i:', to: '#### Step 0e-ii:', claims: [
+      { from: '#### Step 0e-i:', to: '### Phase 1:', claims: [
         ['reject unsafe prior review directory', 'with no quotes, controls, or empty, `.` or `..` parts. Else stop with the reason.'],
       ] },
     ],

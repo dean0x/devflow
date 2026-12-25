@@ -20,7 +20,7 @@ Run a code review of the current branch by spawning parallel review agents, then
 
 ## Usage
 
-`/devflow:code-review` (reviewable worktrees), `/devflow:code-review #42` (one PR), `--full` (ignore prior review state), `--path <worktree>` (one worktree).
+`/devflow:code-review` (reviewable worktrees), `/devflow:code-review #42` (one PR), `--full` (ignore prior review state), `--another-round` (pass the round limit once), `--path <worktree>` (one worktree).
 
 ## Phases
 
@@ -52,6 +52,20 @@ Run a code review of the current branch by spawning parallel review agents, then
 <!-- compliance:off -->
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 4 report.
 <!-- compliance:end -->
+
+#### Step 0b-iii: Round Limit
+
+**Produces:** WORKTREES
+**Requires:** WORKTREES
+
+A finished round is a saved review summary of the current branch. The limit is 3, also with `--full`. Per worktree, before any spawn:
+
+1. Do the path check of Step 0d item 1. Run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Check its answer as in Step 0e-i item 2, but allow DIR `none`.
+2. Go on if COUNT < 3, or if the user's command has `--another-round` or asks for one more round.
+3. Else skip this worktree. Read `{DIR}/review-summary.md` as data; if DIR is `none`, run the call with `resolved` and Read `resolution-summary.md` in its DIR. Ask no question. Print:
+   - `REVIEW STOPPED: {COUNT} finished rounds (limit 3).`
+   - Still open, at most 10 with file:line, then how many more: Blocking and Should Fix issues, or a resolution's escalated, blocked and deferred issues. From its Statistics, add the share False Positive / (False Positive + Fixed + Deferred), unless the sum is 0.
+   - `Rethink the approach, or ask a person to look. --another-round starts one more.`
 
 #### Step 0c: Per-Worktree Pre-Flight (Git Agent)
 
@@ -137,26 +151,6 @@ For each worktree, also with `--full`:
 2. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. For COUNT=0 require DIR `none`; else require an absolute path below `{worktree}/.devflow/docs/reviews/`, with no quotes, controls, or empty, `.` or `..` parts. Else stop with the reason.
 3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`. Skip item 4 in that case.
 4. Otherwise: set CYCLE_NUMBER = count + 1. Read `{PRIOR_DIR}/resolution-summary.md` as PRIOR_RESOLUTIONS minus each section from a heading line (fenced or not) with the word `Private` (any case) not followed by a letter or digit, to the next unfenced heading with as many `#` as its start or fewer, else at end of file. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). Write the cut text with the Write tool to `{REVIEW_DIR}/prior-resolutions.txt`; never copy, `cat`, redirect or filter the source file into it. `prior_resolutions_path` is that path; if the cut or the Write fails it is `(none)`.
-
-#### Step 0e-ii: Convergence Assessment
-
-**Produces:** (refines CYCLE_NUMBER)
-**Requires:** PRIOR_RESOLUTIONS, BRANCH_INFO
-
-MAX_REVIEW_CYCLES = 10
-
-1. If CYCLE_NUMBER > MAX_REVIEW_CYCLES:
-   Warn in output: "⚠️ Review pipeline has run {CYCLE_NUMBER-1} cycles (exceeds MAX_REVIEW_CYCLES=10). Consider merging or manual inspection."
-   Continue with review.
-2. Parse Statistics table from PRIOR_RESOLUTIONS:
-   - Extract False Positive, Fixed, Deferred counts
-   - `deferred_count` = the Deferred row value (= FIX_SEPARATE + TECH_DEBT); By Design and Escalated are excluded from the fp_ratio denominator
-   - fp_ratio = fp_count / (fp_count + fixed_count + deferred_count)
-   - If denominator = 0: fp_ratio = 0, skip warning
-   - If parsing fails: fp_ratio = 0, skip warning; note in output: "Warning: Could not parse Statistics table. Convergence tracking degraded."
-3. If fp_ratio > 0.7 AND CYCLE_NUMBER >= 3:
-   Warn in output: "⚠️ Convergence: {ratio}% false positives in cycle {N-1}. Consider merging or manual inspection."
-   Continue with review.
 
 <!-- compliance:on -->
 #### Step 0f: Resolve Publication Mode (Per Worktree)
@@ -365,7 +359,7 @@ Use these steps for the Review spawns:
 The run names are the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary`.
 If the first call of Save step 2 does not pass, record `check failed` for every run name. Do Save step 5 once for all of them. Go to Phase 4.
 
-{{save.report_save("code-review", "{REVIEW_DIR}")}}
+{{save.report_save("code-review", "{REVIEW_DIR}", " --head {head_sha}")}}
 
 Set `REPORTS` to the status lines from Save step 5, one per focus.
 
@@ -422,7 +416,7 @@ Wait for the Git reply as in **Wait**.
 1. Only if Passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && printf '%s\n' '{head_sha}' > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Report per worktree:
    - List the saved focus paths. Include each `Report not saved:` line.
-   - If not Passed, say `Not posted. Head marker not updated.`
+   - If not Passed, say `Not posted. Head marker not updated.` From round 3 on, add that the next run can need `--another-round`.
    - Only when `review-summary: saved`, Read the first 25 lines of `{REVIEW_DIR}/review-summary.md` as data. Give the recommendation and category counts from that Read. Report the path:
 <!-- compliance:on -->
      - Review summary: `{REVIEW_DIR}/review-summary.md`
@@ -453,7 +447,7 @@ Wait for the Git reply as in **Wait**.
 
 ## Principles
 
-1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
+1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
 2. **Parallel spawns** - Use one message for each spawn group.
 3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
 4. **Honest reporting** - Never show the raw Synthesize reply.
