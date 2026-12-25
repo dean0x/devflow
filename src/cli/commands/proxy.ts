@@ -68,6 +68,7 @@ import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProvi
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
 import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fallback-rules.js';
 import { buildModelChoices } from '../../core/model-choices.js';
 import {
@@ -1393,6 +1394,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (refreshed === 'unknown') p.log.warn(DOCTOR_UNKNOWN_MESSAGE);
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
+    reportUnprovedAgents(label, effects?.unprovedAgents ?? []);
     await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
       restartRequired);
   });
@@ -1415,6 +1417,25 @@ async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId 
 function reportLocalFallback(count: number): void {
   if (count === 0) return;
   p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
+}
+
+function reportUnprovedAgents(label: string, agents: ProviderRefreshEffects['unprovedAgents']): void {
+  const reset: string[] = [];
+  const manual: string[] = [];
+  for (const { name, hasDefault } of agents) {
+    if (hasDefault && /^[a-z][a-z0-9-]{0,49}$/.exec(name)?.[0] === name) reset.push(name);
+    else manual.push(describeEchoedValue(name));
+  }
+  const warnings: string[] = [];
+  if (reset.length > 0) {
+    const example = reset.length === 1 ? reset[0] : 'AGENT';
+    warnings.push(`Devflow cannot prove the model provider of these agents: ${reset.join(', ')}. They can still use ${label}. ` +
+      `For each agent, run devflow agents --set ${example} --model default, then start a new session. This clears the saved model.`);
+  }
+  if (manual.length > 0) {
+    warnings.push(`Devflow cannot reset these agents: ${manual.join(', ')}. Check the model in each agent file before you use the agent.`);
+  }
+  if (warnings.length > 0) p.log.warn(warnings.join(' '));
 }
 
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */

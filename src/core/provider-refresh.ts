@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
-  reapplyAgentMappingLocked, type AgentMappingFile } from './agent-models.js';
+  reapplyAgentMappingLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
@@ -45,6 +45,7 @@ export interface ProviderRefreshEffects {
   readonly fellBack: number;
   readonly restored: number;
   readonly agentApplyFailed: boolean;
+  readonly unprovedAgents: readonly { readonly name: string; readonly hasDefault: boolean }[];
 }
 export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
@@ -289,6 +290,14 @@ function nextNotice(prior: ProviderNotice | null | undefined, items: readonly No
   return { occurrence: `${now.toString(36)}-${randomBytes(8).toString('hex')}`, items };
 }
 
+function unprovedOffAgents(choices: Readonly<Record<string, AgentMapping>>, provider: RoutingProviderId,
+  catalog: ExternalModelCatalog, version: string | null | undefined): readonly string[] {
+  return Object.entries(choices).filter(([, entry]) => {
+    const pair = providerOfEntry(catalog, entry, version);
+    return (pair.kind === 'unproven' && entry.provider === provider) || (pair.kind === 'legacy' && pair.provider === null);
+  }).map(([name]) => name);
+}
+
 async function applyAgentEffects(
   handle: ProxyUpdateLock, claudeDir: string, mapping: AgentMappingFile, shippedDefaults: Awaited<ReturnType<typeof loadShippedAgentDefaults>>,
   catalog: ExternalModelCatalog, relayVersion: string | null | undefined, gate: (provider: RoutingProviderId) => FrontmatterGate, log: Diagnostic,
@@ -361,14 +370,6 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let catalog = warmed?.known ? warmed : readCatalog(cacheDir);
   let defaults: ReturnType<typeof loadShippedAgentDefaults> | undefined;
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
-  const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources, retained = noSources) => {
-    if (opts.explicitOn && restartRequired) return { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: false };
-    const effects = mapping.ok && claudeDir !== undefined
-      ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, pairVersion(), gate, log, named, retained)
-      : { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: !mapping.ok };
-    opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed });
-    return effects;
-  };
   const base = opts.doctorBase ?? readRoutingBase(devflowDir);
   const routing = inspectRoutingBase(base);
   const identify: Identify = async (budget = HEALTH_READ_MS) => {
@@ -393,6 +394,29 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     const applicable = readCatalog(cacheDir, exact);
     if (applicable.known) catalog = applicable;
   }
+  const off = opts.explicitOff;
+  const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion());
+  if (initialListener.ok && exact != null && unproved().length > 0) {
+    if (!handle.stillHeld()) return 'failed';
+    const discovered = await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, {
+      requiredVersion: exact, resolveProxyBin: resolveBin,
+    });
+    if (discovered.known && discovered.source !== 'stale-cache' && discovered.subswitchVersion === exact) {
+      currentListener = await identify();
+      if (pairVersion() === exact) catalog = discovered;
+    }
+  }
+  const unprovedNames = unproved();
+  const unprovedDefaults = unprovedNames.length === 0 ? {} : await getDefaults();
+  const unprovedAgents = unprovedNames.map(name => ({ name, hasDefault: Object.hasOwn(unprovedDefaults, name) }));
+  const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources, retained = noSources) => {
+    if (opts.explicitOn && restartRequired) return { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: false };
+    const effects = mapping.ok && claudeDir !== undefined
+      ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, pairVersion(), gate, log, named, retained)
+      : { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: !mapping.ok };
+    opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed, unprovedAgents });
+    return effects;
+  };
   const observeListener: Identify = async budget => {
     currentListener = await identify(budget);
     if (relay === 'absent' && !currentListener.ok && currentListener.error === 'absent') {

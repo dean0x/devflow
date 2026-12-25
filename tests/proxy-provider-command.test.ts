@@ -269,6 +269,28 @@ describe('explicit provider effects', () => {
     expect(output()).toContain(`Turned off ${count} fallback ${count === 1 ? 'rule' : 'rules'}.`);
   });
 
+  it('names unproved Codex choices and gives a command only for agents with a shipped model', async () => {
+    seed(routing, {});
+    const custom = '.claude/agents/devflow/custom.md';
+    seed(mapping, { version: 1, agents: {
+      explore: { model: 'gpt-fixture', provider: 'codex' }, ['custom\n\u009b']: { model: 'unknown-model' },
+    } });
+    seed(agent, '---\nname: Explore\nmodel: gpt-fixture\nprovider: codex\n---\n');
+    seed(custom, '---\nname: Custom\nmodel: unknown-model\n---\n');
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { relayClass: 'identity', version: '0.14.0', pid: 12, health: {} } });
+    vi.spyOn(models, 'discoverExternalModels').mockResolvedValue({ known: false });
+    const before = [bytes(agent), bytes(custom), bytes(mapping)];
+    await run('codex', '--off');
+
+    expect(process.exitCode).toBe(0);
+    expect([bytes(agent), bytes(custom), bytes(mapping)]).toEqual(before);
+    expect(output()).toContain('Devflow cannot prove the model provider of these agents: explore. They can still use Codex.');
+    expect(output()).toContain('run devflow agents --set explore --model default, then start a new session. This clears the saved model.');
+    expect(output()).toContain('Devflow cannot reset these agents: custom??. Check the model in each agent file before you use the agent.');
+    expect(output()).not.toMatch(/--set custom|\u009b/);
+  });
+
   it('reports rule retirement without a block removal when that block is absent', async () => {
     seed(routing, { modelRedirects: { 'devflow-new': rule } });
     vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error: 'busy' });

@@ -2,7 +2,7 @@ import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { spawn } from 'node:child_process';
 import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
-import type { ClaudeModelsCatalog, ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { ClaudeModelsCatalog, discoverExternalModels, ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { countFallbackRuleSlots, deriveFallbackRules } from '../src/core/fallback-rules.js';
 import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
 import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -887,6 +887,45 @@ it.each([false, true])('rebuilds at most once when target authority changes twic
     expect.objectContaining({ id: 'kimi', state: twice ? 'signed_in' : 'unknown' }),
   ]) } });
 });
+
+it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'proved'] as const)(
+  'uses only fresh proof of the live relay version for explicit Codex off: %s', async scenario => {
+    const model = 'gpt-fixture';
+    const { claudeDir, path } = await agent(model, model);
+    const installed = `---\nname: Review\nmodel: ${model}\nprovider: codex\n---\nReview.\n`;
+    const mapping = { version: 1 as const, agents: { review: { model, provider: 'codex' as const } } };
+    writeFileSync(path, installed);
+    expect((await saveAgentMapping(dir, mapping)).ok).toBe(true);
+    const current = modelCatalog([modelRow('codex', model)]);
+    const old = { ...current, subswitchVersion: '0.14.0' };
+    const version = scenario === 'old listener' ? '0.13.0' : PINNED_RELAY_VERSION;
+    const discoverCatalog = vi.fn<typeof discoverExternalModels>();
+    discoverCatalog.mockImplementation(async (_cache, _log, settings) => {
+      expect(settings?.requiredVersion).toBe(version);
+      expect(await settings?.resolveProxyBin?.()).toMatchObject({ value: { version: PINNED_RELAY_VERSION } });
+      if (scenario === 'unavailable' || scenario === 'old listener') return { known: false };
+      if (scenario === 'wrong version') return old;
+      return { ...current, source: scenario === 'stale' ? 'stale-cache' : 'live' };
+    });
+    const onEffects = vi.fn();
+    await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+      expect((await writeOverride(handle, { codex: 'off' })).ok).toBe(true);
+      return refreshLocked(handle, { claudeDir, explicitOff: 'codex', onEffects }, {
+        ...hotDeps, verifyIdentity: identity(version), discoverCatalog,
+        readCatalog: (_, required) => scenario === 'proved' ? current : required === undefined ? old : { known: false },
+      });
+    });
+    const resets = scenario === 'fresh' || scenario === 'proved';
+    expect(discoverCatalog).toHaveBeenCalledTimes(scenario === 'proved' ? 0 : 1);
+    const agentBytes = readFileSync(path, 'utf8');
+    if (resets) {
+      expect(agentBytes).toContain('model: sonnet\n');
+      expect(agentBytes).not.toContain('provider:');
+    } else expect(agentBytes).toBe(installed);
+    expect(onEffects).toHaveBeenLastCalledWith(expect.objectContaining({ unprovedAgents: resets ? [] : [{ name: 'review', hasDefault: true }] }));
+    expect(JSON.parse(readFileSync(join(dir, 'agent-models.json'), 'utf8'))).toEqual(mapping);
+  },
+);
 
 it('does not add a rule or promote another provider when authority changes during explicit off', async () => {
   const { claudeDir, path, content } = await namedAgent();

@@ -500,6 +500,19 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await readMapping()).toMatchObject({ agents: { code: { model: 'custom', provider: 'cursor' } } });
     });
 
+    it('restores the shipped model for an unproved Codex pair without a catalog', async () => {
+      const agent = path.join(installDir, 'code.md');
+      await fs.writeFile(agent, '---\nname: Code\nmodel: gpt-test\nprovider: codex\n---\n');
+      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { code: { model: 'gpt-test', provider: 'codex' } } }));
+      const result = await run('--set', 'code', '--model', 'default');
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: {} } });
+      const content = await fs.readFile(agent, 'utf8');
+      expect(content).toMatch(/\nmodel: (?:claude-)?sonnet/);
+      expect(content).not.toContain('provider:');
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
     it('rejects an external model and accepts Claude without a cold discovery spawn', async () => {
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');
       const rejected = await run('--set', 'code', '--model', 'grok');
