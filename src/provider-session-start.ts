@@ -234,7 +234,7 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     let printed = false;
     const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
     await showRoutingNotices(devflowDir, printLine);
-    const { upgrade: { decision: skew, notice: upgradeNotice }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
+    const { upgrade: { decision: skew, notice: upgradeNotice, reason }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
     const syncHold = (outcome?: HoldLaunchOutcome) => syncRelayHold(devflowDir, target, outcome, deps);
     const swapPending = skew === 'restart' || skew === 'cold';
     const upgrade = swapPending && canLaunchRelayUpgrade(devflowDir);
@@ -263,8 +263,10 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       if (target.holdWanted) await syncHold('failed');
       await logFailure();
     };
+    // After a refused config, the refresh checks the config again. It swaps only a relay that has no handover.
+    const swapRelay = skew === 'cold' || reason === 'config-invalid';
     try {
-      launchProviderRefresh(cli, devflowDir, deps.claudeDir, !upgrade, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, !upgrade, () => { void reportLaunchFailure(); }, deps.spawnRefresh, swapRelay);
     } catch {
       await reportLaunchFailure();
     }

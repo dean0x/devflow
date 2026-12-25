@@ -362,6 +362,61 @@ describe('cold swap of an old relay', () => {
       expect(events).toEqual([]);
     });
 
+    describe('after a refused config', () => {
+      const refused = () => {
+        const base = fixture();
+        base.deps.validConfig.mockImplementation(async (_target, bytes) => bytes.toString() !== '{');
+        writeFileSync(base.configPath, '{');
+        writeFileSync(base.recordPath, relayUpgradeRecordText(pair, 'failed', base.wall() - 1_000, 'config-invalid'), { mode: 0o600 });
+        return { ...base, saved: readFileSync(base.recordPath) };
+      };
+
+      it('swaps at the next refresh once the config is corrected, with one config check', async () => {
+        const { deps, swap, record, events, configPath } = refused();
+        writeFileSync(configPath, JSON.stringify({ port }));
+        expect(await swap()).toBe('done');
+        expect(deps.validConfig).toHaveBeenCalledOnce();
+        expect(events).toEqual([`SIGTERM:${old.pid}:reserved`, 'start']);
+        expect(record()).toMatchObject({ state: 'done', pair });
+        expect(record()).not.toHaveProperty('reason');
+      });
+
+      it.each([['still refused', false], ['not checked', 'unavailable']] as const)(
+        'keeps the record and the message, and does not wait, while the config is %s', async (_name, answer) => {
+          const { deps, swap, events, recordPath, saved, wall, elapsed } = refused();
+          deps.validConfig.mockResolvedValue(answer);
+          expect(await swap()).toBeUndefined();
+          expect(deps.validConfig).toHaveBeenCalledOnce();
+          expect(deps.countConnections).not.toHaveBeenCalled();
+          expect(elapsed()).toBe(0);
+          expect(deps.writeFile).not.toHaveBeenCalled();
+          expect(readFileSync(recordPath)).toEqual(saved);
+          expect(notice(wall())).toMatchObject({ decision: 'hint', reason: 'config-invalid' });
+          expect(events).toEqual([]);
+        });
+
+      it('stops nothing and checks no second time when the config changes during the wait', async () => {
+        const { deps, phaseA, phaseB, record, events, configPath } = refused();
+        writeFileSync(configPath, JSON.stringify({ port }));
+        const claim = await phaseA();
+        if (claim === undefined) throw new Error('Expected a claim');
+        writeFileSync(configPath, '{');
+        expect(await phaseB(claim)).toBe('skipped');
+        expect(deps.validConfig).toHaveBeenCalledOnce();
+        expect(record()).toBeUndefined();
+        expect(events).toEqual([]);
+      });
+
+      it.each(['lsof-unavailable', 'stop-failed', 'start-failed', 'owner-changed', 'pid-unsaved'] as const)(
+        'does not try again after %s', async reason => {
+          const { deps, swap, recordPath, wall } = fixture();
+          writeFileSync(recordPath, relayUpgradeRecordText(pair, 'failed', wall() - 1_000, reason), { mode: 0o600 });
+          expect(await swap()).toBeUndefined();
+          expect(deps.validConfig).not.toHaveBeenCalled();
+          expect(deps.countConnections).not.toHaveBeenCalled();
+        });
+    });
+
     it('gives the claim back without a config refusal when the loader is unavailable', async () => {
       const { deps, phaseA, phaseB, record, events } = fixture();
       const claim = await phaseA();

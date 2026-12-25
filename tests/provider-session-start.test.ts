@@ -320,6 +320,22 @@ describe('cold swap at session start', () => {
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
+  it('shows a config refusal and asks a due background refresh for the swap', async () => {
+    saveAttempt('failed', Date.now() - 1_000, 'config-invalid');
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+    expect(spawnRefresh.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['--if-stale', '--swap-relay']));
+  });
+
+  it('asks a due background refresh for no swap after another failure', async () => {
+    saveAttempt('failed', Date.now() - 1_000, 'stop-failed');
+    await runSessionStart({ ...deps(), print: vi.fn() });
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+    expect(spawnRefresh.mock.calls[0]?.[1]).not.toContain('--swap-relay');
+  });
+
   it('shows a config refusal and still starts a due background refresh', async () => {
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
     vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,

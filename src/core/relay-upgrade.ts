@@ -126,7 +126,8 @@ export function attemptFor(record: ReturnType<typeof parseRecord>, running: stri
   return 'none';
 }
 
-function retryConfigCheck(record: ReturnType<typeof parseRecord>, running: string | null | undefined, installed: string | undefined): boolean {
+/** A refused config lets each later refresh check the same pair one more time. */
+export function retryConfigCheck(record: ReturnType<typeof parseRecord>, running: string | null | undefined, installed: string | undefined): boolean {
   return typeof record === 'object' && record.reason === 'config-invalid' &&
     record.pair.running === running && record.pair.installed === installed;
 }

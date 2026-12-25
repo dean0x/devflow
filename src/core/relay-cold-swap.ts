@@ -1,11 +1,12 @@
 import { join } from 'node:path';
 import { sameRoutingEntry } from './proxy-state.js';
 import { proxySwapWaitOptions, withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
+import type { OwnFileRead } from './read-own-file.js';
 import { coldSwapCandidate, ownsRoutingConfig, type ColdSwapRelay } from './relay-identity.js';
 import { parseRelayPid, realCountRelayConnections, RELAY_PID_POLICY, relayStartRecord, type ConnectionCount } from './relay-ownership.js';
 import {
   attemptFor, parseRecord, RECORD_POLICY, RELAY_COLD_WAIT_MAX_MS, RELAY_COLD_WAITING_AGE_MS, RELAY_UPGRADE_DEADLINE_MS,
-  RELAY_UPGRADE_FILE, realDeps, relayUpgradeRecordText, type ColdSwapReason, type RelayUpgradeDeps, type RelayUpgradeState, type Target,
+  RELAY_UPGRADE_FILE, realDeps, relayUpgradeRecordText, retryConfigCheck, type ColdSwapReason, type RelayUpgradeDeps, type RelayUpgradeState, type Target,
 } from './relay-upgrade.js';
 
 /**
@@ -13,7 +14,8 @@ import {
  * So Devflow swaps it only in an idle moment, in two phases:
  *   A. No update lock. Claim the attempt, then poll the relay's inbound connections until three polls in a row show none.
  *   B. Under the update and spawn locks. Recheck everything, stop the proved PID, start the installed relay, verify it.
- * Any doubt before the stop leaves the old relay running. Each version pair gets one attempt.
+ * Any doubt before the stop leaves the old relay running. Each version pair gets one attempt, but a refused config
+ * lets each later refresh check the config again before it waits.
  */
 const IDLE_POLL_MS = 5_000;
 const IDLE_POLLS_REQUIRED = 3;
@@ -32,6 +34,8 @@ export interface ColdSwapClaim {
   /** The exact bytes of the waiting record. Only a record with these bytes is this attempt's claim. */
   readonly record: string;
   readonly at: number;
+  /** The config that a retry checked before its wait. The swap accepts only this file and does not check it again. */
+  readonly checkedConfig?: OwnFileRead;
 }
 
 export interface ColdSwapDeps extends Pick<RelayUpgradeDeps, 'readState' | 'resolveBin' | 'identify' | 'proveOwner' | 'listeningPid' |
@@ -117,11 +121,16 @@ export async function waitForIdleRelay(dir: string, deps: ColdSwapDeps): Promise
   const claimed = await deps.takeUpdateLock(dir, { wait: 'none' }, async (handle): Promise<ColdSwapClaim | undefined> => {
     const prior = deps.readFile(recordPath, RECORD_POLICY);
     const at = deps.wallNow();
-    if (attemptFor(parseRecord(prior, at), relay.version, target.version, at) !== 'none') return undefined;
+    const attempt = parseRecord(prior, at);
+    let checkedConfig: OwnFileRead | undefined;
+    if (retryConfigCheck(attempt, relay.version, target.version)) {
+      checkedConfig = deps.readConfig(dir);
+      if (checkedConfig.kind !== 'ok' || await deps.validConfig(target, checkedConfig.bytes) !== true) return undefined;
+    } else if (attemptFor(attempt, relay.version, target.version, at) !== 'none') return undefined;
     const record = relayUpgradeRecordText({ running: relay.version, installed: target.version }, 'waiting', at);
     const saved = await deps.writeFile(recordPath, record, { exactMode: 0o600 },
       () => handle.stillHeld() && sameRoutingEntry(prior, deps.readFile(recordPath, RECORD_POLICY)));
-    return saved ? { relay, target, record, at } : undefined;
+    return saved ? { relay, target, record, at, ...(checkedConfig === undefined ? {} : { checkedConfig }) } : undefined;
   });
   if (!claimed.ok || claimed.value === undefined) return undefined;
   const claim = claimed.value;
@@ -252,7 +261,10 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
   const pidRecord = deps.readFile(pidPath, RELAY_PID_POLICY);
   if (pidRecord.kind !== 'ok' || parseRelayPid(pidRecord.bytes) !== relay.pid) return fail('owner-changed', 'The PID record does not name the relay. The relay stays.');
   const base = deps.readConfig(dir);
-  const config = base.kind === 'ok' ? await deps.validConfig(target, base.bytes) : 'unavailable';
+  if (claim.checkedConfig !== undefined && !sameRoutingEntry(claim.checkedConfig, base)) {
+    return retryLater('The config changed during the wait. The relay stays.');
+  }
+  const config = claim.checkedConfig !== undefined || (base.kind === 'ok' ? await deps.validConfig(target, base.bytes) : 'unavailable');
   if (config === 'unavailable' || !stillHeld() || !sameRoutingEntry(base, deps.readConfig(dir))) {
     return retryLater('Devflow cannot check the config. The relay stays.');
   }
