@@ -1009,7 +1009,7 @@ describe('the init copy for working memory', () => {
     const isTTY = Object.getOwnPropertyDescriptor(stdin, 'isTTY');
     Object.defineProperty(stdin, 'isTTY', { value: true, configurable: true });
     try {
-      await initCommand.parseAsync(['--advanced', '--plugin', 'devflow-implement', '--no-ambient'], { from: 'user' })
+      await initCommand.parseAsync(['--advanced', '--plugin', 'devflow-implement', '--no-ambient', '--no-archive'], { from: 'user' })
         .catch((error: unknown) => { if (error !== stop) throw error; });
       expect(confirm).toHaveBeenCalledWith({ message: 'Enable working memory?', initialValue: false });
     } finally {

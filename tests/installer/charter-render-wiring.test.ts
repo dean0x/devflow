@@ -386,7 +386,10 @@ async function makeCodexPackage(mode: number): Promise<string> {
   await fs.writeFile(path.join(pkg, entry), '', { mode: 0o600 });
   await fs.writeFile(path.join(pkg, 'package.json'), JSON.stringify({ bin: { tokenmeter: entry } }));
   await fs.chmod(pkg, mode);
-  vi.mocked(createRequire).mockReturnValueOnce(createRequire(path.join(fixture, 'package.json')));
+  const actual = await vi.importActual<typeof import('node:module')>('node:module');
+  const fixtureRequire = actual.createRequire(path.join(fixture, 'package.json'));
+  vi.mocked(createRequire).mockImplementation(from =>
+    String(from).endsWith('/tokenmeter-bin.ts') ? fixtureRequire : actual.createRequire(from));
   return path.join(pkg, entry);
 }
 

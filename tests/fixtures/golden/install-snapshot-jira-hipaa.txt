@@ -314,6 +314,8 @@ d .devflow/
 - .devflow/manifest.json
 - .devflow/migrations.json
 d .devflow/scripts/
+x .devflow/scripts/archive-start.cjs
+x .devflow/scripts/archive.mjs
 x .devflow/scripts/ci-wait.cjs
 x .devflow/scripts/claude-md-audit.cjs
 d .devflow/scripts/core/
@@ -424,6 +426,9 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/transcript.js
 x .devflow/scripts/knowledge-okf.cjs
 d .devflow/scripts/lib/
+x .devflow/scripts/lib/archive-consent.cjs
+x .devflow/scripts/lib/archive-runtime.cjs
+x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json

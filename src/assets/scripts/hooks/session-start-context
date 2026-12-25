@@ -40,8 +40,9 @@
 # into every thread's always-loaded context, once per finding, with a stamp that
 # makes an unchanged start free (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP,
 # D-SYSTEMMESSAGE-ENVELOPE).
+# Section 7: Optional session archive — without a consent file, no process or notice.
 #
-# Sections 5 and 6 add NO new exit path: neither calls `exit`, a failure in either
+# Sections 5–7 add NO new exit path: none calls `exit`, a failure in one
 # leaves the other sections and the directive intact, and the hook still exits as it
 # did before (the existing exits are the bad-CWD and re-entrancy returns, the
 # no-JSON-tool return at the top, and the two sourcing failures). With neither jq nor
@@ -1256,6 +1257,39 @@ if [ "$_HAS_NODE" = "true" ] && [ -d "$TRACKER_DEVFLOW_DIR" ]; then
     fi
   fi
 fi
+
+# --- Section 7: Optional session archive ---
+# The consent file is only a cheap gate. The detached helper checks its contents
+# and the committed project policy. A start without the file adds no process.
+_sc_archive_start() {
+  local _machine="$HOME/.devflow" _file="${DF_GIT_COMMON_DIR:-}/devflow-archive-code"
+  local _code="" _alphabet=ABCDEFGHIJKLMNOPQRSTUVWXYZ_
+  [ -n "$PROJECT_OK" ] && [ -n "${DF_GIT_COMMON_DIR:-}" ] || return 0
+  [ "${ARCHIVE_INTERNAL+x}" != x ] || return 0
+  [ ! -L "$_machine" ] && [ ! -L "$_machine/archive" ] || return 0
+  [ -f "$_machine/archive/consent.json" ] && [ ! -L "$_machine/archive/consent.json" ] || return 0
+  df_is_project_root "${DF_GIT_COMMON_DIR%/.git}" 2>/dev/null || return 0
+  [ ! -L "$DF_GIT_COMMON_DIR" ] && [ -d "$DF_GIT_COMMON_DIR" ] || return 0
+  [ -f "$SCRIPT_DIR/../archive-start.cjs" ] && command -v node >/dev/null 2>&1 || return 0
+  if [ -f "$_file" ] && [ ! -L "$_file" ]; then
+    # Success here means the read hit the byte limit or a NUL, not EOF.
+    if LC_ALL=C IFS= read -r -d '' -n 42 _code 2>/dev/null < "$_file"; then _code=""; fi
+    _code="${_code%$'\n'}"
+    case "$_code" in
+      ''|*[!$_alphabet]*) ;;
+      *)
+        if [ "${#_code}" -le 40 ]; then
+          SYSTEM_MESSAGE="${SYSTEM_MESSAGE:+$SYSTEM_MESSAGE$'\n'}Devflow archive: not ready in this project ($_code). Run: devflow archive --status"
+        fi
+        ;;
+    esac
+  fi
+  nohup node "$SCRIPT_DIR/../archive-start.cjs" "$_machine" "$PROJECT_ROOT" "$DF_GIT_COMMON_DIR" </dev/null >/dev/null 2>&1 & disown || true
+  return 0
+}
+case "$SESSION_SOURCE" in
+  startup|resume|clear) _sc_archive_start ;;
+esac
 
 # --- Output ---
 

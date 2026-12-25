@@ -63,6 +63,10 @@ This is the **orchestrated flow**. You stay in control at each step. With ambien
 
 **Curation is off by default.** Run `devflow curation --enable` to install the Curate agent. The agent finds decisions and pitfalls in your session text. It records them in `.devflow/curation/decisions.md` and `.devflow/curation/pitfalls.md` for later reviews and implementations.
 
+**Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Session Archive](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive).
+
+**Version 4.0.0 removes working memory, curation and ambient mode.** To keep the lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
+
 **Feature knowledge bases.** Share patterns, conventions, and pitfalls with your team through Git. The Open Knowledge Format (OKF) v0.3 bundle root is `.devflow/features/`. Each `KNOWLEDGE.md` holds the authoritative metadata in its frontmatter. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. The Knowledge agent uses `knowledge-okf.cjs`, which `devflow init` installs, to check the bundle before a write. On a clean branch, the helper converts eligible tracked files in a separate commit before the first normal write.
 
 **Always-on rules.** 13 ultra-condensed engineering principles (~10 lines each) load on every prompt — security, quality, and language-specific guidance (TypeScript, React, Go, Python, Java, Rust), plus a compliance rule when compliance is enabled. Rules install from your selected plugins only, so a Go project won't get React rules. Override any rule via `~/.devflow/rules/{name}.md` or `devflow rules shadow <name>`.
@@ -152,6 +156,8 @@ Everything Devflow generates lives under `.devflow/` — working memory, decisio
 The `!.devflow/policy.json` line keeps a retired policy file shared while teammates on an older devflow still read it (see [Evidence policy](#evidence-policy)). When your block predates a line, the next hook run or `devflow init` inserts the missing line inside the block, where a fresh block holds it — never at the end of the file, so a re-ignore of your own further down still wins. The paired lines — `!.devflow/features/` then `.devflow/features/*` — are required: git never descends into an excluded directory to reach a re-included file. The final `.claudeignore` line is left out when your `.gitignore` already has its own `.claudeignore` or `!.claudeignore` entry.
 
 To keep the knowledge bases or conventions local, add `.devflow/features/` or `.devflow/conventions.md` to your own `.gitignore`. A `/.devflow/` line of your own opts the whole project out: Devflow then leaves your `.gitignore` alone.
+
+**Session archive.** If you turn on the archive, it keeps its store outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
 
 ## Commands
 
@@ -281,6 +287,7 @@ npx devflow-kit init                    # Install (interactive wizard)
 npx devflow-kit init --plugin=implement # Install specific plugin
 npx devflow-kit init --ambient          # Install and turn on ambient mode
 npx devflow-kit curation --enable       # Turn on decision and pitfall capture
+npx devflow-kit archive --enable        # Keep a private copy of your sessions and learn from it
 npx devflow-kit compliance --enable     # Enable compliance (pick frameworks); prints the keys to add to .devflow/project.json
 npx devflow-kit compliance --status     # Show compliance state and this repo's evidence policy
 npx devflow-kit tracker --set jira       # Pick the machine's default tracker (github | jira | linear)

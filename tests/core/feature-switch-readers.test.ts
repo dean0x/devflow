@@ -290,6 +290,27 @@ describe('the settings resolver, through the evidence-policy seam', { timeout: 1
     fs.mkdirSync(path.join(repo, '.devflow'));
   });
 
+  it('narrows only curation from the linked worktree ledger config', () => {
+    const main = fs.mkdtempSync(path.join(tmp, 'main-'));
+    const linked = `${main}-linked`;
+    const git = (...args: string[]) => execFileSync('git', ['-C', main, ...args], {
+      timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
+    });
+    git('init', '-q');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'base');
+    git('worktree', 'add', '-q', '--detach', linked);
+    const config = path.join(main, '.devflow', 'config.json');
+    fs.mkdirSync(path.dirname(config));
+    fs.writeFileSync(config, '{"features":{"curation":false,"memory":false,"knowledge":false}}');
+    const read = () => settings.resolveSettings({ dir: linked, manifest: MACHINE_ON });
+    expect(read().switches).toMatchObject({ curation: { on: false }, memory: { on: true }, knowledge: { on: true } });
+    git('add', '--', '.devflow/config.json');
+    expect(read().switches.curation.on).toBe(true);
+    git('rm', '--cached', '--', '.devflow/config.json');
+    fs.writeFileSync(config, '{"features":{"curation":true}}');
+    expect(settings.resolveSettings({ dir: linked, manifest: { features: { curation: false } } }).switches.curation.on).toBe(false);
+  });
+
   it('follows the machine rule on every manifest', () => {
     for (const c of MACHINE_CASES) {
       const s = settings.resolveSettings({ dir: repo, manifest: c.manifest });
