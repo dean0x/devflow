@@ -23,12 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Devflow says so when the installed relay refuses the routing config** ([#943](https://github.com/dean0x/devflow/issues/943)). Session start and `devflow proxy --status` show the reason, and the old relay stays. After you correct the config, a later refresh does the update. A relay below 0.15.0 still needs the manual restart.
+- **Devflow says so when the installed relay refuses the routing config** ([#943](https://github.com/dean0x/devflow/issues/943)). Session start and `devflow proxy --status` show the reason, and the old relay stays. The check includes the fallback rules and the provider addresses. After you correct the config, a later refresh does the update. You need no other command.
 - **The hint for a provider that is not on is correct for each provider** ([#943](https://github.com/dean0x/devflow/issues/943)). A refresh replaces the older Devflow hints. Your own hint stays.
 
 ### Upgrade notes
 
-1. Remove each `gemini:` fallback from your own rules in `~/.devflow/proxy-routing.json`. The relay does not start with such an enabled rule.
+1. Remove each `gemini:` fallback from your own rules in `~/.devflow/proxy-routing.json`. The new relay does not start with such an enabled rule. If a rule stays, Devflow keeps an old relay that still runs and shows a message. After you remove the rule, a later refresh does the update.
 2. Update Devflow, then run `devflow init`. Init installs the current hook files. Then start a new Claude Code session.
 3. To stop pictures to OpenAI for Devflow agents and fallbacks, run `devflow proxy --provider codex --off`. Then start a new session. This stops all Codex use by these agents. Your own agents and rules do not change.
 4. If an agent used Gemini, run `devflow agents` to choose another model. An agent with an old bare Gemini name, for example `carbon`, can need a new choice by hand.

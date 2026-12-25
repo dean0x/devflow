@@ -61,7 +61,7 @@ To stop pictures to OpenAI for Devflow agents and fallbacks, run `devflow proxy 
 - To choose another model, run `devflow agents`. Then start a new session.
 - An agent with an old bare Gemini name, for example `carbon`, can keep that name in its file. Devflow resets it only if a cached model list proves its provider. If its requests fail, choose a new model by hand.
 - The relay refuses each request for a Gemini model name.
-- Remove each `gemini:` fallback from your own rules. The relay does not start with such an enabled rule. Status warns about the rule.
+- Remove each `gemini:` fallback from your own rules. The relay does not start with such an enabled rule. Devflow finds the rule before an update, and the old relay stays. Status warns about the rule.
 - Devflow keeps an old `providers.gemini` block. The relay accepts the block, but it cannot turn on the route.
 
 The HUD can still show Gemini quotas. They do not depend on the route.
@@ -219,7 +219,7 @@ At session start, or before Devflow starts a relay or an update, it shows each o
 
 If Devflow cannot record that it showed a notice, it shows the notice again.
 
-If the installed relay refuses the routing config, the old relay stays. Session start and status then show `The relay update failed: the relay config is not valid.` Correct `~/.devflow/proxy-routing.json` before you restart the relay. If the old relay supports handover, a later refresh does the update after you correct the file.
+If the installed relay refuses the routing config, the old relay stays. Session start and status then show `The relay update failed: the relay config is not valid.` Correct `~/.devflow/proxy-routing.json` before you restart the relay. The check includes the fallback rules and the provider addresses. After you correct the file, a later refresh does the update. This also applies to a relay below 0.15.0, which Devflow swaps when it is idle. Each refresh checks the file at most one time.
 
 A relay below 0.15.0 has no handover, and a stop cuts the requests that are open. So Devflow swaps this relay by itself, but only when the relay is idle. The swap has two phases.
 
@@ -229,7 +229,7 @@ A relay below 0.15.0 has no handover, and a stop cuts the requests that are open
 
 For about 1 to 2 seconds, new connections are refused. Claude Code retries a refused connection. A request that starts in the few milliseconds between the last count and the stop gets a reset. Claude Code retries a reset too.
 
-Each version pair gets one attempt. Any doubt before the stop leaves the old relay running. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
+Each version pair gets one attempt. A refused config is different: Devflow tries again after you correct the file. If the file changes during the wait, Devflow does not swap and tries again at a later session start. Any doubt before the stop leaves the old relay running. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
 
 When no agents are held and the update waits, the picker and session start show `The relay update waits for an idle moment.` If the automatic update fails, they show `The relay update failed: <reason>. Run devflow proxy --status.`
 
