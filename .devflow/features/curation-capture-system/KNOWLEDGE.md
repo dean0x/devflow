@@ -124,7 +124,7 @@ This hub holds what they share: the data files and the naming boundary, the mach
 - The CLI's `--status` calls `readMachineFeature`, plus `Effective here: disabled (<file>)` when a repository file narrows.
 - The installer reads the MACHINE value alone, to pick which compiled prompt variant to install (D-LEARNING-VARIANT-INSTALL, in the delivery KB): `devflow init` passes its settled value and `devflow curation --enable/--disable` passes the value it just wrote. A repository's narrowing never changes an installed file, which is why the curation-on variants keep the run-time `CURATION` gate.
 
-Rules: **D-GATES-FAST-PATH**: each repository file gets a bounded builtin read (`read -r -d '' -n`, one byte past the limit so a cut-short read shows); a cut-short read (NUL, or over the limit) is invalid and narrows nothing; text with no `\u` and no `"features"…{…"curation|learning"…false` sequence cannot narrow, so zero forks. Otherwise exactly ONE `node` fork runs `resolve-settings.cjs`'s `readRepoLayers` + `foldSettings`, so every file rule (symlink, size, BOM, UTF-8, duplicate keys) is the parser's. **D-FEATURES-ABSENT-ON** (KB-INV-5, KB-INV-6): the no-jq path of `queue_read_gates` calls the resolver's `machineSwitchOn`, so the rule is not copied in shell; `readManifest()` returns null for a manifest missing required fields and writes heals to disk, so no gate uses it. `writeMachineFeature` writes ONLY the feature's keys and `updatedAt` and answers `{ok:false, error:'not-installed'}` when no manifest exists. It reads and writes under the manifest lock (KB-INV-23) and waits at most `MANIFEST_LOCK_WAIT_MS`, longer than `MANIFEST_LOCK_STALE_MS`, so a dead holder's lock is broken inside the wait; a lock still held after it is passed over rather than refusing an explicit switch.
+Rules: **D-GATES-FAST-PATH**: each repository file gets a bounded builtin read (`read -r -d '' -n`, one byte past the limit so a cut-short read shows); a cut-short read (NUL, or over the limit) is invalid and narrows nothing; text with no `\u` and no `"features"…{…` followed by a curation key and `false` cannot narrow, so zero forks. Otherwise exactly ONE `node` fork runs `resolve-settings.cjs`'s `readRepoLayers` + `foldSettings`, so every file rule (symlink, size, BOM, UTF-8, duplicate keys) is the parser's. **D-FEATURES-ABSENT-ON** (KB-INV-5, KB-INV-6): the no-jq path of `queue_read_gates` calls the resolver's `machineSwitchOn`, so the rule is not copied in shell; `readManifest()` returns null for a manifest missing required fields and writes heals to disk, so no gate uses it. `writeMachineFeature` writes ONLY the feature's keys and `updatedAt` and answers `{ok:false, error:'not-installed'}` when no manifest exists. It reads and writes under the manifest lock (KB-INV-23) and waits at most `MANIFEST_LOCK_WAIT_MS`, longer than `MANIFEST_LOCK_STALE_MS`, so a dead holder's lock is broken inside the wait; a lock still held after it is passed over rather than refusing an explicit switch.
 
 ### Roots and gates (D-HOOKS-GIT-ONLY, D-LEDGER-MAIN-WORKTREE)
 
@@ -148,7 +148,7 @@ All three hooks (`capture-prompt`, `capture-turn`, `capture-question`) source `q
 
 | What | File | Contains |
 |---|---|---|
-| Feature on/off | `~/.devflow/manifest.json` | `{features: {curation, learning, knowledge, …}}` |
+| Feature on/off | `~/.devflow/manifest.json` | `{features: {curation, knowledge, …}}`; the mirror key is in KB-INV-15 |
 | Team narrowing and facts | `.devflow/project.json` (committed, never devflow-written) | `{version, evidence, compliance, tracker, reviewPublication, features}`; `reviewPublication` only lowers |
 | Personal per-repo facts | `.devflow/config.json` | `{reviewPublication, tracker?, gateLevel?, features?}` |
 | Agent tuning | `.devflow/curation/curation.json`, then (for the model only) the `devflow agents` Curate mapping in `~/.devflow/agent-models.json`, then `~/.devflow/curation.json` | `{model, debug}` |
@@ -220,7 +220,7 @@ Every loop and read has a bound, each a named constant: in the store those its K
 
 ## Gotchas
 
-- **KB-INV-6: the legacy key wins only when no current key is a boolean** (`"decisions": false` with no `"curation"` or `"learning"` switches curation off).
+- **KB-INV-6: the legacy key wins only when no current key is a boolean** (`"decisions": false` with no boolean in either current key switches curation off).
 - **KB-AP-4** holds for tests too: a test for a linked worktree session seeds main's queue (`DF_LEDGER_ROOT`).
 
 ## Key Files
