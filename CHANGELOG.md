@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A command stops when it gets a word that it does not take.** For example, `devflow uninstall hud` now prints an error and changes nothing. Before, devflow ignored the word `hud` and started the full uninstall.
+- **The stated Node.js minimum is now correct.** Devflow needs Node.js 22.15 or later in version 22, or version 24 and later. Before, the package said 22.0, but two of its packages need a newer version. The session archive still needs 22.22 or later.
 
 ---
 

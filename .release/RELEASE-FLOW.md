@@ -6,7 +6,7 @@ Learned by `/release` on 2026-08-23 from: `package.json`, `.github/workflows/rel
 ## Packages
 
 - Single package: `devflow-kit` (npm), version source of truth: `package.json`
-- Node >= 22, `bin: devflow`, publishes `dist/` + `src/assets/` + templates
+- Node ^22.15.0 or >= 24, `bin: devflow`, publishes `dist/` + `src/assets/` + templates
 
 ## Version Strategy
 

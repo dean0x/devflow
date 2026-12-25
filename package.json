@@ -61,7 +61,7 @@
   },
   "homepage": "https://dean0x.github.io/x/devflow/",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.15.0 || >=24"
   },
   "dependencies": {
     "@clack/prompts": "^0.9.1",
