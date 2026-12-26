@@ -114,8 +114,9 @@ export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
 export const OLD_NOT_ENABLED_HINTS = [
   'Run `devflow proxy --provider {id} --on`.',
   'Devflow enables this provider after a check confirms sign-in.',
+  'Devflow adds a provider only if it supports it and a check confirms sign-in.',
 ] as const;
-export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check confirms sign-in.';
+export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check passes.';
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 /** The text that opens every message about a failed relay swap. The renderer wraps after the reason. */
 export const RELAY_FAILED_PREFIX = 'The relay update failed: ';

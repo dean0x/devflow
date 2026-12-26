@@ -876,13 +876,14 @@ it('keeps an enabled rule and its installed use after sign-out', async () => {
 it.each([
   ['Run `devflow proxy --provider {id} --on`.', true],
   ['Devflow enables this provider after a check confirms sign-in.', true],
+  ['Devflow adds a provider only if it supports it and a check confirms sign-in.', true],
   ['Ask your administrator.', false],
 ] as const)('refreshes a Devflow hint but keeps a user hint: %s', async (previous, replace) => {
   const base = JSON.stringify({ port, hints: { notEnabled: previous } });
   writeFileSync(config, base);
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
   if (replace) {
-    expect(routingData()).toHaveProperty('hints.notEnabled', 'Devflow adds a provider only if it supports it and a check confirms sign-in.');
+    expect(routingData()).toHaveProperty('hints.notEnabled', 'Devflow adds a provider only if it supports it and a check passes.');
   } else expect(readFileSync(config, 'utf8')).toBe(base);
 });
 

@@ -141,7 +141,7 @@ it.each(['agy', 'devin'] as const)('says that %s is still on in the relay, also 
 });
 
 it('uses a neutral hint with no provider command', () => {
-  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check confirms sign-in.');
+  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check passes.');
 });
 
 it('reserves the re-enable notice for the old relay (TP-192)', () => {
