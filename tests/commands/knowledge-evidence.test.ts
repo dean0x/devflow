@@ -270,6 +270,25 @@ describe('knowledge write-back prompt gates', () => {
     expect(check(`${POINTER}.\n${spawn}\n${POINTER}.`)).toEqual(['expected one knowledge reference'])
   })
 
+  /** /implement stops on a failed reference Read, so the knowledge read must be left out of that stop. */
+  const FAILED_READ = `${POINTER}; on a failed Read, skip Step 3.`
+  const READ_STOP = 'A failed or empty reference Read, except the Gate level and knowledge reads, stops the run'
+  const collectFailedReadDefects = (md: string): string[] => [
+    ...before(part(md, ...IMPLEMENT_WRITE_BACK), FAILED_READ, 'Agent(subagent_type="Validate"):', 'a failed knowledge Read leads on to Validate'),
+    ...(count(md, READ_STOP) === 1 ? [] : ['the knowledge read is not excepted from the reference stop']),
+  ]
+
+  it.each(implement)('$label goes on to Validate after a failed Read of the reference', ({ text }) => {
+    expect(collectFailedReadDefects(text)).toEqual([])
+  })
+
+  it('reports a failed Read that stops the run or does not lead on to Validate', () => {
+    const md = implement[0].text
+    expect(collectFailedReadDefects(seedOnce(md, '; on a failed Read, skip Step 3.', '.'))).toEqual(['a failed knowledge Read leads on to Validate'])
+    expect(collectFailedReadDefects(seedOnce(md, 'except the Gate level and knowledge reads', 'except the Gate level read')))
+      .toEqual(['the knowledge read is not excepted from the reference stop'])
+  })
+
   it.each(resolve)('$label gates its push, claim and report in Phase 9b', ({ text, key }) => {
     expect(collectResolveDefects(text, key === 'compliance-off' || key === 'both-off')).toEqual([])
   })
@@ -322,7 +341,7 @@ describe('knowledge write-back prompt gates', () => {
   it('reports missing push status, missing reference, and a private field in the output artifact', () => {
     const phase7 = part(onResolve, '### Phase 7: Verification Gate', '### Phase 8: CI Status Gate')
     expect(collectResolveDefects(seedOnce(onResolve, phase7, seedOnce(phase7, PUSH_CALL, 'git -C {worktree} push')))).toEqual(['Phase 7 push prints status once'])
-    expect(collectPointerDefects(seedOnce(implement[0].text, POINTER, ''), '### Phase 11: Evidence', '### Phase 12: Report'))
+    expect(collectPointerDefects(seedOnce(implement[0].text, POINTER, ''), ...IMPLEMENT_WRITE_BACK))
       .toEqual(['expected one knowledge reference', 'shared reference precedes the spawn'])
     const artifact = part(onResolve, '## Output Artifact')
     expect(collectResolveDefects(seedOnce(onResolve, artifact, `${artifact}\nKB_COMMIT: {FEATURE_SLUG}`))).toEqual(['no knowledge fields in the output artifact'])

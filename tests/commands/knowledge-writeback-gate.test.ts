@@ -119,17 +119,24 @@ const FIRST_BASE_CLAUSES = [
   'If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty.',
   'Failed or cut loads and rejected entries do not prove absence.',
   'Run Step 3 once with `FIRST_KB: true` for the main changed folder only.',
-  'Give one result line in the final report.',
   'On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."',
 ] as const;
 const FIRST_BASE_RULE = ['**First knowledge base.**', ...FIRST_BASE_CLAUSES].join(' ');
 const FIRST_BASE_STOP = 'With `FIRST_KB: true`, check the scoped change for durable knowledge before any write or migration. If none, write and commit nothing. Return `KB_STATUS: skipped` and `KB_COMMIT: skipped (nothing durable)`. Otherwise write at most one KB.';
 
 function collectFirstBaseDefects(commandText: string, expected: boolean): string[] {
-  const phase = sectionBetween(commandText, '### Phase 11: Evidence', '### Phase 12: Report') ?? '';
+  const phase = sectionBetween(commandText, '### Phase 6: Validate', '### Phase 7: QA Testing') ?? '';
   if (!expected) return /First knowledge base|FIRST_KB:/.test(commandText) ? ['first-base rule outside implement'] : [];
   return commandText.split(FIRST_BASE_RULE).length === 2 && phase.includes(`${FIRST_BASE_RULE}\n\n**${STEP_HEADING}.**`)
     ? [] : ['missing first-base rule before write-back'];
+}
+
+const RESULT_LINE = 'Give one result line in the local final report:';
+
+/** Named collector: a write-back reference whose Report section does not order the result line. */
+function collectResultLineDefects(reference: string): string[] {
+  const at = reference.indexOf('\n## Report\n');
+  return at !== -1 && reference.slice(at).includes(RESULT_LINE) ? [] : ['no result line in the Report section'];
 }
 
 /** Every compiled command that carries the write-back step (by its heading). */
@@ -204,6 +211,13 @@ describe('the first knowledge base', () => {
     const changedRule = FIRST_BASE_RULE.replace(clause, '');
     expect(text.includes(FIRST_BASE_RULE)).toBe(true);
     expect(collectFirstBaseDefects(text.replace(FIRST_BASE_RULE, changedRule), true)).toEqual(['missing first-base rule before write-back']);
+  });
+
+  it('gets the one result line in the final report from the reference of the write-back', () => {
+    const reference = readFileSync(join(ROOT, 'src/assets/skills/agent-references/references/commands/knowledge-evidence.md'), 'utf8');
+    expect(collectResultLineDefects(reference)).toEqual([]);
+    expect(collectResultLineDefects(reference.replace(RESULT_LINE, 'Give a result'))).toEqual(['no result line in the Report section']);
+    expect(collectResultLineDefects(`${RESULT_LINE}\n## Report\n`)).toEqual(['no result line in the Report section']);
   });
 
   it('detects a first-base rule in the wrong host', () => {
