@@ -20,7 +20,7 @@ import {
 import { TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(),
-  intro: vi.fn(), note: vi.fn(), spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn() }),
+  intro: vi.fn(), note: vi.fn(), spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn(), clear: vi.fn() }),
 }));
 
 /** Real relays and real lsof calls. A cold Node start on a loaded machine is slow. */

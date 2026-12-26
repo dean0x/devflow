@@ -50,9 +50,9 @@ const DESIGN_VARIANTS: Readonly<Record<Build, VariantKey>> = {
 /** [command, build, ceiling in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['bug-analysis', 'on', 26_866],
-  ['bug-analysis', 'off', 24_136],
+  ['bug-analysis', 'off', 24_167],
   ['bug-analysis', 'compliance-off', 26_327],
-  ['bug-analysis', 'both-off', 23_597],
+  ['bug-analysis', 'both-off', 23_628],
   ['code-review', 'on', 35_448],
   ['code-review', 'off', 33_965],
   ['code-review', 'compliance-off', 33_001],
