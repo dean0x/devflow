@@ -100,6 +100,27 @@ const UNGATED_825077E = {
     "(and `PLAN_ARTIFACT_PATH` if provided) and capture the returned key for step 3's `{type}/{KEY}-{slug}`.",
 } as const
 
+/** The rules of step 3 that make a branch name from `TASK_DESCRIPTION`, in the order an agent applies them. */
+const DESCRIPTION_NAME_RULES = [
+  'Infer type from keywords only for the description name, then drop a leading type label such as `fix:` from its text.',
+  'Lowercase text, replace non-alphanumeric runs with `-`, cap at 40 and trim hyphens.',
+  'If the cap cuts a word, drop that word, unless it is the only one.',
+] as const
+
+/** Named collector: name rules that step 3 lost, or states before the rule they depend on. */
+export function collectDescriptionNameGaps(ref: string): string[] {
+  const step = stepBlock(ref, '3. ')
+  if (step === null) return ['no step 3']
+  const out: string[] = []
+  let from = 0
+  for (const rule of DESCRIPTION_NAME_RULES) {
+    const at = step.head.indexOf(rule, from)
+    if (at === -1) out.push(rule)
+    else from = at + rule.length
+  }
+  return out
+}
+
 describe('Track prepares issue facts and Git uses them to set up the branch', () => {
   it('spawns prepare-task-issue before setup-task, which accepts facts but does not read the tracker', () => {
     expect(TRACKER_OPS).toContain('prepare-task-issue')
@@ -114,6 +135,23 @@ describe('Track prepares issue facts and Git uses them to set up the branch', ()
     expect(setup).toContain('`ISSUE_ID`, `ISSUE_TYPE`, `ISSUE_SLUG` (optional): Issue facts from the caller')
     expect(setup).toContain('For absent or invalid facts, leave the template file empty')
     expect(setup).toContain('{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}')
+  })
+
+  it('a labelled task description gives one type prefix and whole words in the branch name', () => {
+    const setup = requireRef('setup-task.md')
+    expect(collectDescriptionNameGaps(setup)).toEqual([])
+    expect(requireDistFile('debug.md'), 'the debug fix is the caller that sends the label')
+      .toContain('\nTASK_DESCRIPTION: fix: {the cause:')
+  })
+
+  it('known-bad probe: a name rule that is lost or out of order is reported', () => {
+    const setup = requireRef('setup-task.md')
+    for (const rule of DESCRIPTION_NAME_RULES) {
+      expect(collectDescriptionNameGaps(setup.replace(rule, ''))).toContain(rule)
+    }
+    const [label, slug, whole] = DESCRIPTION_NAME_RULES
+    expect(collectDescriptionNameGaps(`3. ${slug} ${whole} ${label}`)).toEqual([slug, whole])
+    expect(collectDescriptionNameGaps('no numbered step')).toEqual(['no step 3'])
   })
 
   it.each(PROVIDERS)('%s returns the facts and no branch token', provider => {
