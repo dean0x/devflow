@@ -56,7 +56,7 @@ const TDD_SKILL_TEXT: ReadonlyArray<readonly [label: string, re: RegExp]> = [
 
 const PRELOAD_LINE = `  - devflow:${TDD_GATED_SKILLS[0]}\n`
 const STEP3_ON =
-  '3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name). Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.'
+  '3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name). Report each as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.'
 const STEP3_OFF =
   '3. **Write tests**: Write one test for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name), with the code. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths. For a bug fix, first add a test that fails without the fix.'
 const BUG_FIX_RULE = 'For a bug fix, first add a test that fails without the fix.'
@@ -103,6 +103,7 @@ export function collectTddOffDefects(text: string): string[] {
   if (/test first, fix/i.test(text)) out.push('says "test first, fix"')
   if (/\bTDD\b/.test(text)) out.push('names TDD')
   if (/test-driven/i.test(text)) out.push('names test-driven development')
+  if (/red run/i.test(text)) out.push('asks for a Red run line')
   for (const [label, kept] of KEPT_TEXT) {
     if (!text.includes(kept)) out.push(`lost ${label}`)
   }
@@ -161,6 +162,7 @@ describe('the tdd-off Code file (#758)', () => {
     expect(collectTddOffDefects(off.replace(GATE_OFF_PHRASE, GATE_ON_PHRASE))).toEqual(['names TDD'])
     expect(collectTddOffDefects(off.replace(STEP3_OFF, STEP3_ON))).toEqual([
       'says "failing test first"',
+      'asks for a Red run line',
       'lost the bug-fix test rule (a /debug fix has no skill to carry it)',
       'lacks the tdd-off step 3',
     ])

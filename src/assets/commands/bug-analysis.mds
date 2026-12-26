@@ -2,7 +2,7 @@
 description: Proactive bug finding in changed code before merge, with static and semantic analysis
 output-dir: dist/commands
 ---
-@import { knowledge_load } from "./_partials/_knowledge.mds"
+@import { knowledge_load, knowledge_report_line } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
@@ -293,6 +293,7 @@ REPORTS:
 2. Report to user:
    - Only if Passed, show `## Bug Analysis Complete`.
    - List the saved focus paths. Include each `Report not saved:` line.
+   - {{knowledge_report_line()}}
    - If not Passed, say `Head marker not updated.`
    - Include these status lines:
 
@@ -313,17 +314,12 @@ REPORTS:
    - Without `bug-analysis-summary: saved`, give no risk, counts or top findings.
    - Only if Passed and the saved summary names CRITICAL or HIGH bugs, suggest `/devflow:resolve`.
 
-## Architecture
-
-Seven phases: Phase 1 to Phase 7.
-
 ## Edge Cases
 
 | Case | Handling |
 |------|----------|
 | Rebase invalidates `.last-analysis-head` SHA | `git cat-file -t` check fails → fallback to full diff |
 | Zero changed files in DIFF_RANGE with exit 0 | Stop: "No changes to analyze." |
-| `--full` flag | Step 2a takes the full-range path |
 | A scanner did not run or did not complete | Name the tool and why in `STATIC_FINDINGS`, not `(none)`; a tool that did not complete keeps the marker |
 
 ## Resolve Compatibility

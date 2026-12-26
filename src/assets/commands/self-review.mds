@@ -2,7 +2,7 @@
 description: Polish (code clarity), then Harden (9-pillar quality gate)
 output-dir: dist/commands
 ---
-@import { knowledge_load, knowledge_writeback_after_load } from "./_partials/_knowledge.mds"
+@import { knowledge_load, knowledge_report_line, knowledge_writeback_after_load } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import "./_partials/_settings.mds" as settings
@@ -89,12 +89,13 @@ FILES_CHANGED: {output of `git -c core.quotePath=false diff --name-only --no-ren
 Run build, typecheck, lint and the tests that cover these files."
 
 **If FAIL:** Report validation failures to user and halt
-**If PASS:** Continue to report
 **Any other or missing Status** (BLOCKED included): report the status or "none", its cause and log path if any, then halt.
 
 ### Phase 4: Report
 
 **Requires:** HARDEN_STATUS, VALIDATION_RESULT
+
+{{knowledge_report_line()}}
 
 ## Self-Review Complete
 
@@ -104,7 +105,7 @@ Run build, typecheck, lint and the tests that cover these files."
 ### Polish agent
 - {n} files refined for clarity
 
-### Harden agent (9-Pillar Evaluation)
+### Harden agent
 | Pillar | Status |
 |--------|--------|
 | Design | {status} |

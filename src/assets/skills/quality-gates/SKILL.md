@@ -22,7 +22,7 @@ Self-review for the Harden agent: evaluate the implementation against 9 pillars,
 |----------|--------|---------|
 | **P0** | MUST fix | Design, Functionality, Security |
 | **P1** | SHOULD fix | Complexity, Error Handling, Tests |
-| **P2** | FIX if straightforward | Documentation (Naming and Consistency belong to the Polish agent: report them as SKIP) |
+| **P2** | FIX if straightforward | Documentation (Naming and Consistency are not graded here: report them as SKIP) |
 
 ### P0 - Design
 Does the implementation fit the architecture? Follows existing patterns, respects layer boundaries, dependencies injected.

@@ -24,6 +24,9 @@ and so does `knowledge_writeback()`, which a host with no load step uses. A host
 A host that resolves `{worktree}` with `docs_root()` can call `knowledge_load_after_root()`
 (implement does), which carries the load steps without a second root block.
 
+A host that loads knowledge and knows its changed or planned files calls `knowledge_report_line()`
+in its report step, so the user sees an entry that the pick step missed.
+
 The import is selective and takes `root_paths` alone: that define has no imports of its own, so
 it adds one node to the scope of each define here.
 
@@ -78,6 +81,12 @@ A KB with no Rules section uses `Rules ({section name}):` (no ID). `FEATURE_KNOW
 
 @export knowledge_load
 @export knowledge_load_after_root
+
+@define knowledge_report_line(files = "changed files"):
+Print `Feature knowledge: used {slugs}; covers {{files}} but not used: {slugs}`. An index entry covers a file under one of its areas. Per part: at most 5 slugs, then `+{n}`; `none` if empty.
+@end
+
+@export knowledge_report_line
 
 @define knowledge_writeback_result():
 Report any `KB_COMMIT: skipped (check: …)` and `KB_MIGRATION:` in one line each. Confirm a write only on `KB_STATUS: created` or `KB_STATUS: refreshed` with `KB_CHECK: ok (…)`. If a migration ran, require `KB_MIGRATION: done (…)`. Otherwise report skipped.
