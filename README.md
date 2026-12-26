@@ -19,7 +19,7 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 npx devflow-kit init --recommended
 ```
 
-Have a branch open now? Run `/devflow:code-review` on it and see what your last review missed.
+Have a branch open now? Open a new Claude Code session, run `/devflow:code-review` and see what your last review missed.
 
 ## It catches the bug before you merge it
 
@@ -31,7 +31,7 @@ HIGH   src/collect.ts:1331
        Fixed in 85f37b8
 ```
 
-One unreadable file stopped every session task. The same review found 11 more problems, and all 12 were fixed before the merge.
+One unreadable file stopped every session task. The same review found 11 more blocking problems, and all 12 were fixed before the merge.
 
 Across the six projects, Devflow has judged **9,721 review findings and fixed 6,733**.
 
@@ -96,7 +96,7 @@ See every step in the [command guide](https://github.com/dean0x/devflow/blob/mai
 
 Let Claude plan, Codex review and Kimi test. Choose the provider, the model and the effort for each agent, with Cursor models too. Claude hits its limit? Your agents move to the fallback you picked and keep working.
 
-Connect your other providers, then pick a model for each agent:
+Sign in to your other providers (`codex login`, `kimi login`, or `agent login` for Cursor). Then turn on the relay, pick a model for each agent, and open a new session:
 
 ```bash
 npx devflow-kit proxy --enable
@@ -108,7 +108,7 @@ npx devflow-kit agents
 Turn it on once with `npx devflow-kit compliance --enable`, and your factory works to the rules of your industry.
 
 - **Six frameworks.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. A compliance reviewer steps in when a change touches regulated code.
-- **Evidence on the pull request.** Test results, findings and fixes, tied to the exact commit. Your auditor reads what your team reads.
+- **Evidence on the pull request.** Test results, findings and fixes, tied to the exact commit. In your private repositories, your auditor reads what your team reads.
 - **A real definition of ready.** A linked issue, a checked test plan and an approval from someone other than the author.
 - **No branch can lower your evidence bar.** Commit your policy, and the one on your default branch decides.
 - **It fits your team.** Work from GitHub, [Jira or Linear](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#issue-tracker) issues, with [team settings](https://github.com/dean0x/devflow/blob/main/docs/team-settings.md) in git.
@@ -117,7 +117,7 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 
 - **Feature knowledge.** Devflow writes down how the parts of your code work and shares it with your team through git. The next plan starts from it.
 - **Session archive, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
-- **42 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
+- **More than 40 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
 ## Start the factory
 
@@ -135,6 +135,6 @@ You need [Claude Code](https://claude.ai/download), Node.js 22.15 or later (not 
 
 [Commands](https://github.com/dean0x/devflow/blob/main/docs/commands.md) · [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) · [What init sets up, your data and uninstall](https://github.com/dean0x/devflow/blob/main/docs/privacy.md) · [Architecture](https://github.com/dean0x/devflow/blob/main/docs/reference/architecture.md) · [Contributing](https://github.com/dean0x/devflow/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/dean0x/devflow/blob/main/CHANGELOG.md)
 
-Built by [Dean Sharon](https://github.com/dean0x). Works great with [Skim](https://github.com/dean0x/skim), the context optimizer for coding agents. Devflow's prompts are written in [MDS](https://github.com/dean0x/markdown-script).
+Built by [Dean Sharon](https://github.com/dean0x). Works great with [Skim](https://github.com/dean0x/skim), the context optimizer for coding agents. Devflow's commands are written in [MDS](https://github.com/dean0x/markdown-script).
 
 MIT license.
