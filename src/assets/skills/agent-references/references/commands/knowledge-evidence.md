@@ -42,7 +42,11 @@ The state read is valid only when both calls are valid.
 3. Run the command of step 2 once with `migrate` in place of `check '{FEATURE_SLUG}'`. Never repeat it.
    - On `KB_MIGRATION: done (…)` and `exit=0`, report the line. Go to step 4.
    - On any other result, do not spawn Knowledge. Do a state read. If the call printed an `exit=` line, and the state read is valid and equal to step 1, report the `KB_MIGRATION:` line and `Knowledge write-back: SKIPPED (migration)`, and go on. If not: Failed check.
-4. Do a new state read. If it is not valid: Failed check. If it is valid, PRE is now its SHA.
+4. Do a new state read. Go to step 5 only when it is valid, its status output equals that of step 1 and its SHA fits the printed `KB_MIGRATION:` line:
+   - `done (N files, commit {12 hex})`: the SHA starts with those 12 hex characters.
+   - `done (nothing to convert)`: the SHA equals PRE.
+
+   Then PRE is this SHA. In all other cases: Failed check.
 5. Spawn Knowledge now, as Step 3 of the write-back says.
 
 ## After the spawn
@@ -73,8 +77,11 @@ If one result is different: Failed check. The `KB_COMMIT:` line of the agent doe
 ## Failed check
 
 1. Do not push this worktree. Do not change or remove the commit. Do not retry or resume Knowledge, and do not offer it.
-2. Do one more state read, for the report only. Show its SHA, or `unreadable`. Show the paths from the commit check or from the status output, or `unknown`.
-3. If that SHA equals PRE, show this text: "Files changed during the knowledge step. They are not checked. Look at them first. A later run can commit and push them. Restore them first if you do not accept them." In all other cases, show this text: "This commit is not checked and not pushed. Look at it first. Any later run or push from this branch sends it. Remove it first if you do not accept it."
+2. Do one more state read, for the report only. Show its SHA, or `unreadable`. Show the paths from the commit check, or only the status lines that differ from the read that gave PRE, or `unknown`.
+3. Show the first text that fits:
+   - The SHA is valid and differs from PRE: "This commit is not checked and not pushed. Look at it first. Any later run or push from this branch sends it. Remove it first if you do not accept it."
+   - The SHA equals PRE and a valid status output differs from that read: "Files changed during the knowledge step. They are not checked. Look at them first. A later run can commit and push them. Restore them first if you do not accept them."
+   - All other cases: "The state after the knowledge step is not known. Nothing was pushed from this worktree. Look at `git status` and `git log` first. Changes that you made before this run can be there."
 4. In `/devflow:implement`: start no agent. Record `TRACEABILITY: DEGRADED (knowledge check failed)` for `### Traceability`. Go to Phase 12 now. Do not run Phases 6 to 11.
 5. In `/devflow:resolve`: set `PUSH_RESULT` of this worktree to `DEGRADED (knowledge check failed)`. Say that the fixes of this run are not pushed. Go to **Route after push**. The later phases run as written. Start no Code, Fix or Polish agent for this worktree.
 

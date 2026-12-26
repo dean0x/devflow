@@ -94,9 +94,14 @@ const referenceRules: ReadonlyArray<readonly [ReferenceSection, string, string]>
   ['Before the spawn', 'one migration, never repeated', MIGRATE_RULE],
   ['Before the spawn', 'done migration leads on', 'On `KB_MIGRATION: done (…)` and `exit=0`, report the line. Go to step 4.'],
   ['Before the spawn', 'a failed migration needs an exit line and an unchanged state', 'On any other result, do not spawn Knowledge. Do a state read. If the call printed an `exit=` line, and the state read is valid and equal to step 1, report the `KB_MIGRATION:` line and `Knowledge write-back: SKIPPED (migration)`, and go on. If not: Failed check.'],
-  ['Before the spawn', 'PRE is read again after a migration', 'Do a new state read. If it is not valid: Failed check. If it is valid, PRE is now its SHA.'],
+  ['Before the spawn', 'PRE is read again after a migration', 'Do a new state read. Go to step 5 only when it is valid, its status output equals that of step 1 and its SHA fits the printed `KB_MIGRATION:` line:'],
+  ['Before the spawn', 'a migration commit must be the new HEAD', '- `done (N files, commit {12 hex})`: the SHA starts with those 12 hex characters.'],
+  ['Before the spawn', 'a migration with no commit leaves HEAD', '- `done (nothing to convert)`: the SHA equals PRE.'],
+  ['Before the spawn', 'every other migration state fails', 'Then PRE is this SHA. In all other cases: Failed check.'],
   ['After the spawn', 'the agent has ended', 'Wait until Knowledge has returned. If you cannot tell that it has ended: Failed check.'],
   ['After the spawn', 'invalid POST fails', 'Do a state read, also when the agent failed. If it is not valid: Failed check. POST is its SHA.'],
+  ['After the spawn', 'the status baseline', 'Compare its status output with the last status output from before the spawn.'],
+  ['After the spawn', 'an unchanged status leads on', '- Equal: next.'],
   ['After the spawn', 'only the two files may be left uncommitted', 'Only new lines, each for `.devflow/features/index.md` or `.devflow/features/{FEATURE_SLUG}/KNOWLEDGE.md`: name these files in the report as not committed. Next.'],
   ['After the spawn', 'a foreign change fails', 'Any other difference: Failed check.'],
   ['After the spawn', 'a moved HEAD needs the commit check', 'If POST equals PRE, there is no knowledge commit. Skip the commit check and go to **End**. If POST differs, do the commit check.'],
@@ -106,9 +111,11 @@ const referenceRules: ReadonlyArray<readonly [ReferenceSection, string, string]>
   ['End', 'implement goes on', '- In `/devflow:implement`: go on.'],
   ['End', 'resolve reads HEAD again before its push', 'In `/devflow:resolve`: just before the Phase 7 push, run call 1 of the state read again. If it is valid and equal to POST, go on. If not: Failed check.'],
   ['Failed check', 'nothing leaves the machine and nothing changes', 'Do not push this worktree. Do not change or remove the commit. Do not retry or resume Knowledge, and do not offer it.'],
-  ['Failed check', 'the report shows what is there', 'Do one more state read, for the report only. Show its SHA, or `unreadable`. Show the paths from the commit check or from the status output, or `unknown`.'],
-  ['Failed check', 'text for changed files', 'If that SHA equals PRE, show this text: "Files changed during the knowledge step. They are not checked. Look at them first. A later run can commit and push them. Restore them first if you do not accept them."'],
-  ['Failed check', 'text for an unchecked commit', 'In all other cases, show this text: "This commit is not checked and not pushed. Look at it first. Any later run or push from this branch sends it. Remove it first if you do not accept it."'],
+  ['Failed check', 'the report shows what is there', 'Do one more state read, for the report only. Show its SHA, or `unreadable`. Show the paths from the commit check, or only the status lines that differ from the read that gave PRE, or `unknown`.'],
+  ['Failed check', 'one text, chosen by what was read', 'Show the first text that fits:'],
+  ['Failed check', 'text for changed files', '- The SHA equals PRE and a valid status output differs from that read: "Files changed during the knowledge step. They are not checked. Look at them first. A later run can commit and push them. Restore them first if you do not accept them."'],
+  ['Failed check', 'text for an unchecked commit', '- The SHA is valid and differs from PRE: "This commit is not checked and not pushed. Look at it first. Any later run or push from this branch sends it. Remove it first if you do not accept it."'],
+  ['Failed check', 'text for an unknown state', '- All other cases: "The state after the knowledge step is not known. Nothing was pushed from this worktree. Look at `git status` and `git log` first. Changes that you made before this run can be there."'],
   ['Failed check', 'implement stops at the report', 'In `/devflow:implement`: start no agent. Record `TRACEABILITY: DEGRADED (knowledge check failed)` for `### Traceability`. Go to Phase 12 now. Do not run Phases 6 to 11.'],
   ['Failed check', 'resolve records the failed value', 'In `/devflow:resolve`: set `PUSH_RESULT` of this worktree to `DEGRADED (knowledge check failed)`. Say that the fixes of this run are not pushed. Go to **Route after push**.'],
   ['Failed check', 'resolve starts no writer', 'The later phases run as written. Start no Code, Fix or Polish agent for this worktree.'],
@@ -332,6 +339,13 @@ describe('knowledge write-back prompt gates', () => {
     ['validated heads and every call', 'Require `exit=0` for each call', 'Require `exit=0` for one call'],
     ['resolve reads HEAD again before its push', 'valid and equal to POST', 'valid'],
     ['the agent line does not decide', 'does not decide.', 'decides.'],
+    ['PRE is read again after a migration', 'its status output equals that of step 1 and ', ''],
+    ['a migration commit must be the new HEAD', 'starts with those 12 hex characters', 'is valid'],
+    ['a migration with no commit leaves HEAD', 'the SHA equals PRE.', 'any SHA is valid.'],
+    ['the status baseline', 'from before the spawn.', 'from after the spawn.'],
+    ['the report shows what is there', 'only the status lines that differ', 'the status lines'],
+    ['text for changed files', ' and a valid status output differs from that read', ''],
+    ['text for an unchecked commit', 'is valid and differs from PRE', 'does not equal PRE'],
   ])('reports a weakened reference gate: %s (%s → %s)', (label, clause, replacement) => {
     expect(collectReferenceDefects(seedOnce(reference, clause, replacement))).toEqual([label])
   })
@@ -589,6 +603,7 @@ function scriptFixture(root: string) {
     migrate: () => run(migrateMode),
     head: () => git(home, repo, 'rev-parse', 'HEAD'),
     detach: () => git(home, repo, 'switch', '-q', '--detach'),
+    status: () => git(home, repo, 'status', '--porcelain', '--untracked-files=all'),
   }
 }
 
@@ -609,18 +624,42 @@ describe('knowledge write-back desk checks with the real knowledge script', { ti
     expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: ok', line: expect.stringContaining('ok (existing)') })
   }))
 
+  it('the reference names each success line of the migration', () => {
+    const script = readFileSync(join(ROOT, 'src/assets/scripts/knowledge-okf.cjs'), 'utf8')
+    const forms = [...script.matchAll(/migrationResult\([`'](done \([^`']*\))[`']/g)].map(m => m[1]
+      .replace('${names.length}', 'N').replace('${head.base.slice(0, 12)}', '{12 hex}'))
+    expect(forms).toEqual(['done (N files, commit {12 hex})', 'done (nothing to convert)'])
+    for (const form of forms) expect(referenceSection(reference, 'Before the spawn')).toContain(`- \`${form}\`: the SHA`)
+  })
+
   it('old files lead to one migration, which moves HEAD, and the next check is ok', () => isolated('migrate', root => {
-    const { home, repo, commitKnowledge, check, migrate, head } = scriptFixture(root)
+    const { home, repo, write, commitKnowledge, check, migrate, head, status } = scriptFixture(root)
     commitKnowledge(legacyKb, legacyIndex)
+    write('notes.txt', 'mine\n')
     const before = head()
+    const statusBefore = status()
+    expect(statusBefore).toBe('?? notes.txt')
     expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: migrate' })
-    expect(migrate()).toMatchObject({ leadsOn: 'KB_MIGRATION: done' })
+    const migration = migrate()
+    expect(migration).toMatchObject({ leadsOn: 'KB_MIGRATION: done' })
     const pre = head()
     expect(pre, 'PRE must be read again after a migration').not.toBe(before)
+    const printed = /^KB_MIGRATION: done \(\d+ files, commit ([0-9a-f]{12})\)$/.exec(migration.line)?.[1] ?? 'absent'
+    expect(pre.startsWith(printed), migration.line).toBe(true)
+    expect(status(), 'the migration leaves the status of step 1').toBe(statusBefore)
     expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: ok' })
     commitKnowledge(`${completeKb}a new fact\n`, completeIndex)
     expect(commitCheckAccepts(home, repo, pre, head())).toBe(true)
     expect(commitCheckAccepts(home, repo, before, head()), 'the PRE from before the migration sees two commits').toBe(false)
+  }))
+
+  it('a migration with nothing to convert prints no commit and leaves HEAD', () => isolated('nothing', root => {
+    const { commitKnowledge, migrate, head, status } = scriptFixture(root)
+    commitKnowledge(completeKb, completeIndex)
+    const before = head()
+    expect(migrate()).toMatchObject({ exit: 0, leadsOn: 'KB_MIGRATION: done', line: 'KB_MIGRATION: done (nothing to convert)' })
+    expect(head()).toBe(before)
+    expect(status()).toBe('')
   }))
 
   it('a migration that the repository refuses is a closed answer that leaves HEAD and the files', () => isolated('refused', root => {
@@ -652,6 +691,22 @@ describe('knowledge write-back desk checks with the real knowledge script', { ti
     write(featurePath, legacyKb)
     detach()
     expect(check()).toMatchObject({ exit: 2, leadsOn: 'closed', line: expect.stringContaining('refused (cannot convert: detached HEAD)') })
+  }))
+
+  it('the status comparison shows a foreign file beside the knowledge file', () => isolated('foreign', root => {
+    const statusCall = gitRecipes('State read')[1]
+    const status = (): string[] => recipeResult(root, root, statusCall).stdout.split('\n').filter(Boolean)
+    const allowed = (line: string): boolean => line.endsWith(` ${featurePath}`) || line.endsWith(' .devflow/features/index.md')
+    git(root, root, 'init', '-q')
+    git(root, root, 'commit', '-qm', 'base', '--allow-empty')
+    const before = status()
+    mkdirSync(join(root, '.devflow/features/x'), { recursive: true })
+    writeFileSync(join(root, featurePath), 'knowledge\n')
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src/other.ts'), 'export const x = 1\n')
+    const added = status().filter(line => !before.includes(line))
+    expect(added).toEqual([`?? ${featurePath}`, '?? src/other.ts'])
+    expect(added.filter(line => !allowed(line)), 'a foreign line is a failed check').toEqual(['?? src/other.ts'])
   }))
 
   it('the state read calls reject a repository with no commit and list each new knowledge file', () => isolated('state', root => {
