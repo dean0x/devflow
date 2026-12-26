@@ -24,6 +24,7 @@ import color from 'picocolors';
 import {
   readProxyState,
   applyExplicitBlockChange,
+  readRoutingProviders,
   readRoutingBase,
   readRoutingRules,
   userRuleConflict,
@@ -1378,6 +1379,11 @@ function formatProviderSignIn(row: ProviderViewRow): string {
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
 
+/** A failed off leaves the provider on in the relay, so each surface says so. */
+export function stillOnMessage(id: OptInProviderId | 'codex', error: string): string {
+  return `${ROUTING_PROVIDERS[id].label} is still on. Devflow could not write the routing config (${error}).`;
+}
+
 type OverrideProvider = OptInProviderId | 'codex';
 type OverrideMode = 'on' | 'off' | 'auto';
 
@@ -1390,7 +1396,7 @@ function proxyUpdateError(message: string): void {
 async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
   const devflowDir = getDevFlowDirectory();
   const { claudeDir } = getInstallTarget();
-  const { label } = ROUTING_PROVIDERS[id];
+  const { label, offKey } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
     const row = view.providers[id];
@@ -1406,7 +1412,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (offBase !== undefined) {
       const rules = readRoutingRules(devflowDir, offBase);
       const conflict = rules.ok ? userRuleConflict(rules.value, id) : undefined;
-      if (conflict !== undefined) return proxyUpdateError(conflict);
+      if (conflict !== undefined) return proxyUpdateError(offKey === 'write' ? `${conflict} ${label} is still on.` : conflict);
     }
     const override = readOverride(devflowDir);
     if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
@@ -1415,15 +1421,25 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     else next[id] = mode;
     const saved = await writeOverride(handle, next);
     if (!saved.ok) return proxyUpdateError('Cannot save provider settings. No change was made.');
-    if (!proxy.value.enabled) {
-      p.log.info(`${label}: saved mode ${mode}; applies when the proxy is enabled.`);
-      return;
-    }
-    p.log.info(`${label}: saved mode ${mode}.`);
+    // D-PROVIDER-OFF-KEY: A relay can run with the proxy disabled, so this config write does not wait for enable.
+    const proxyOn = proxy.value.enabled;
+    const writesNow = proxyOn || (offKey !== 'none' && readRoutingBase(devflowDir).kind !== 'absent');
+    const deferred = !proxyOn && !(writesNow && mode === 'off');
+    p.log.info(`${label}: saved mode ${mode}${deferred ? '; applies when the proxy is enabled' : ''}.`);
+    if (!writesNow) return;
 
     const block = isOptInProviderId(id) ? id : undefined;
     // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
     const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
+    let turnedOn = false;
+    if (mode !== 'off' && block !== undefined && offKey !== 'none') {
+      const restored = await applyExplicitBlockChange(handle, { turnOn: block }, readRoutingBase(devflowDir));
+      if (restored.ok) turnedOn = restored.value.kind === 'switched';
+      else await reportStillOff(devflowDir, block, restored.error);
+    }
+    const blocks = (changed: boolean) => changed && block !== undefined ? [block] : [];
+    const changes = { removed: blocks(removed === 'removed'), off: blocks(removed === 'switched'), on: blocks(turnedOn) };
+    if (!proxyOn) return reportBlockEffects(devflowDir, proxy.value.port, changes, { proxyOn });
     let effects: ProviderRefreshEffects | undefined;
     let restartRequired = false;
     const refreshed = await refreshLocked(handle, {
@@ -1438,14 +1454,13 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
     reportUnprovedAgents(label, effects?.unprovedAgents ?? []);
-    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
-      restartRequired);
+    await reportBlockEffects(devflowDir, proxy.value.port, { ...changes, added: effects?.added }, { restartRequired });
   });
 }
 
 async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true,
   base = readRoutingBase(handle.devflowDir),
-): Promise<'removed' | 'unchanged' | 'failed'> {
+): Promise<'removed' | 'switched' | 'unchanged' | 'failed'> {
   const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, base);
   if (removed.ok) {
     if (removed.value.warning !== undefined) p.log.warn(removed.value.warning);
@@ -1453,8 +1468,16 @@ async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId 
     if (!storedOff && retiredRules !== undefined) p.log.info(`Turned off ${retiredRules} fallback ${retiredRules === 1 ? 'rule' : 'rules'}.`);
     return removed.value.kind;
   }
-  proxyUpdateError(`Cannot remove the ${ROUTING_PROVIDERS[id].label} routing block (${removed.error}).`);
+  const { label, offKey } = ROUTING_PROVIDERS[id];
+  proxyUpdateError(offKey === 'none' ? `Cannot remove the ${label} routing block (${removed.error}).` : stillOnMessage(id, removed.error));
   return 'failed';
+}
+
+/** A failed on or auto says that the route is still off only if the config says so. */
+async function reportStillOff(devflowDir: string, id: OptInProviderId, error: string): Promise<void> {
+  const { turnedOff } = await readRoutingProviders(devflowDir);
+  const state = turnedOff.has(id) ? `${ROUTING_PROVIDERS[id].label} is still off. ` : '';
+  proxyUpdateError(`${state}Devflow could not write the routing config (${error}).`);
 }
 
 function reportLocalFallback(count: number): void {
@@ -1481,20 +1504,35 @@ function reportUnprovedAgents(label: string, agents: ProviderRefreshEffects['unp
   if (warnings.length > 0) p.log.warn(warnings.join(' '));
 }
 
+const BLOCK_CHANGE_TEXT = {
+  removed: 'saved routing block removal.',
+  off: 'saved the route as off in the routing config.',
+  on: 'removed the off setting from the routing config.',
+  added: 'saved routing block addition.',
+} as const;
+type BlockChanges = Readonly<Partial<Record<keyof typeof BLOCK_CHANGE_TEXT, readonly OptInProviderId[]>>>;
+
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
 async function reportBlockEffects(
-  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[], restartRequired = false,
-  disableStopsRelay = true,
+  devflowDir: string, port: number, changes: BlockChanges,
+  { restartRequired = false, disableStopsRelay = true, proxyOn = true } = {},
 ): Promise<void> {
-  for (const id of removed) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block removal.`);
-  for (const id of added) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block addition.`);
+  let count = 0;
+  for (const kind of ['removed', 'off', 'on', 'added'] as const) {
+    for (const id of changes[kind] ?? []) {
+      p.log.info(`${ROUTING_PROVIDERS[id].label}: ${BLOCK_CHANGE_TEXT[kind]}`);
+      count++;
+    }
+  }
   if (restartRequired) {
     if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
     return;
   }
-  if (removed.length + added.length === 0) return;
+  if (count === 0) return;
 
   const listener = await verifyRelayIdentity(port);
+  // With the proxy disabled, no listener means that no running relay waits for this change.
+  if (!proxyOn && !listener.ok && listener.error === 'absent') return;
   if (listener.ok && (listener.value.relayClass === 'old' || listener.value.relayClass === 'identity')) {
     if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
     return;
@@ -1622,6 +1660,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   const override = readOverride(devflowDir);
   const removed: OptInProviderId[] = [];
+  const switchedOff: OptInProviderId[] = [];
   let removalFailed = false;
   if (override.kind === 'valid') {
     // D-FALLBACK-REFRESH: A stored off keeps blocks that enabled user rules need.
@@ -1629,12 +1668,13 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
       if ((id !== 'codex' && !isOptInProviderId(id)) || override.map[id] !== 'off') continue;
       const change = await removeProviderBlock(handle, id, true);
       if (change === 'removed' && isOptInProviderId(id)) removed.push(id);
+      if (change === 'switched' && isOptInProviderId(id)) switchedOff.push(id);
       if (change === 'failed') removalFailed = true;
     }
   }
   if (removalFailed) {
     s.stop('');
-    await reportBlockEffects(devflowDir, port, removed, []);
+    await reportBlockEffects(devflowDir, port, { removed, off: switchedOff });
     return;
   }
 
@@ -1847,8 +1887,9 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     s.stop(color.green('External model routing enabled'));
   }
   const added = effects?.added ?? [];
-  if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
-  await reportBlockEffects(devflowDir, port, removed, added, restartRequired, unrecorded?.startedPid !== null);
+  if (removed.length + switchedOff.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
+  await reportBlockEffects(devflowDir, port, { removed, off: switchedOff, added },
+    { restartRequired, disableStopsRelay: unrecorded?.startedPid !== null });
   if (unrecorded !== undefined) p.log.warn(unrecordedRelayNotice(port, unrecorded, '--enable', true));
   if (effects?.agentApplyFailed) return;
 

@@ -17,14 +17,14 @@ import {
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
-      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false },
-      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true },
-      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true },
-      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
+      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
+      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false, offKey: 'none' },
     });
   });
 

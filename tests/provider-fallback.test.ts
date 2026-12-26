@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
-import { OVERRIDE_FILE, readOverride } from '../src/core/proxy-providers-override.js';
+import { OVERRIDE_FILE, readOverride, withBlockOff } from '../src/core/proxy-providers-override.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
@@ -484,4 +484,18 @@ it('makes only a Codex, Kimi or Cursor model a sign-in fallback source', () => {
   const proposed = new Set<RoutingProviderId>(['codex', 'kimi', 'cursor', 'agy', 'devin', 'zai']);
   expect(Object.keys(buildAuthFallbacks(proposed, rows, { known: false }, absent)))
     .toEqual(['codex:sol', 'kimi:kimi-k2', 'cursor:example']);
+});
+
+it.each([
+  ['auto', { kind: 'absent' }], ['stored on', { kind: 'valid', map: { devin: 'on' } }],
+  ['unreadable', { kind: 'unreadable', reason: 'invalid' }],
+] as const)('reads a block turned off in the config as off over %s', (_name, override) => {
+  const read = withBlockOff(override, new Set(['devin']));
+  expect(decideMode('devin', read)).toEqual({ mode: 'off', source: 'config' });
+  expect(decideMode('agy', read)).toEqual(decideMode('agy', override));
+});
+
+it('changes no saved mode when the config turns nothing off', () => {
+  const override = { kind: 'absent' } as const;
+  expect(withBlockOff(override, new Set())).toBe(override);
 });

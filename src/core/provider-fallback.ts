@@ -4,7 +4,7 @@ import { isDormantExternalModel } from './external-models.js';
 import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
 import { INSTALLED_LABEL, type ProviderSignInState } from './provider-sign-in.js';
-import { readOverride, type OverrideRead } from './proxy-providers-override.js';
+import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
 import { FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
@@ -62,11 +62,12 @@ export function normalizeEvidence(id: RoutingProviderId, context: ProviderContex
     segment: pending && providers.length === 0 ? 'checking' : 'stale' };
 }
 
-export type ModeDecision = Readonly<{ mode: ProviderMode; source: 'stored' | 'default' | 'unreadable' | 'policy' }>;
+export type ModeDecision = Readonly<{ mode: ProviderMode; source: 'config' | 'stored' | 'default' | 'unreadable' | 'policy' }>;
 
 /** @D-PROVIDER-DECISION-ORDER M1–M6. Block presence does not change the default mode. */
 export function decideMode(id: RoutingProviderId, override: OverrideRead): ModeDecision {
   if (ROUTING_PROVIDERS[id].activation === 'never') return { mode: 'never', source: 'policy' };
+  if (override.kind !== 'absent' && override.blockOff?.has(id)) return { mode: 'off', source: 'config' };
   if (override.kind === 'unreadable') return { mode: 'unknown', source: 'unreadable' };
   if (override.kind === 'valid' && id !== 'together' && Object.hasOwn(override.map, id)) {
     const mode = override.map[id];
@@ -188,9 +189,9 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   readonly forPicker: (time: number, relayCapable: boolean, result?: DoctorResult) => PickerProviderView;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
-  const { enabled: configured } = await readRoutingProviders(devflowDir);
+  const { enabled: configured, turnedOff } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
-  const override = readOverride(devflowDir);
+  const override = withBlockOff(readOverride(devflowDir), turnedOff);
   const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
   const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
     const context = { kind: 'picker', snapshot, relayCapable, result } as const;

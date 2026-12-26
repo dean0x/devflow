@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { directProviderState, loadConfig } from 'subswitch/dist/config.js';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentsCommand } from '../src/cli/commands/agents.js';
@@ -488,5 +489,232 @@ describe('explicit provider effects', () => {
     expect(output()).not.toContain('next reload');
     if (relayClass === 'capable') expect(output()).not.toMatch(/restart/i);
     expect(signal).not.toHaveBeenCalled();
+  });
+});
+
+/** The pinned relay loads the written file and says if a direct request gets through. */
+function relayState(provider: string): string {
+  const loaded = loadConfig({ configPath: join(home, routing) });
+  if (!loaded.ok) throw new Error(loaded.error.message);
+  return directProviderState(loaded.value.config, provider).kind;
+}
+
+/** Each provider has its proof: the program for agy and devin, a signed-in plan key for zai. */
+function provenDoctor(): ReturnType<typeof doctor.parseDoctorJson> {
+  const row = { expiresAt: null, renewable: false };
+  return doctor.parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
+    { id: 'agy', state: 'not_checked', program: 'found', ...row }, { id: 'devin', state: 'signed_in', program: 'found', ...row },
+    { id: 'zai', state: 'signed_in', ...row },
+  ] })), 0);
+}
+
+const capable = () => vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+  value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+const disabled = () => seed('.devflow/proxy.json', { enabled: false, port });
+const occurrences = (text: string) => output().split(text).length - 1;
+const STILL_OFF = 'saved the route as off in the routing config.';
+const REMOVED_OFF = 'removed the off setting from the routing config.';
+
+describe('off, on and auto change the relay config', () => {
+  const labels = { agy: 'Antigravity', devin: 'Devin', zai: 'GLM' } as const;
+  const kept = '"binaryPath" :   "/opt/a tool"';
+
+  it.each(['agy', 'devin'] as const)('writes the %s off, keeps the other keys, and the relay then refuses it', async id => {
+    seed(routing, `{ "port": ${port}, "providers": { "${id}": { ${kept} } } }\n`);
+    expect(relayState(id)).toBe('configured');
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(bytes(routing)).toContain(kept);
+    expect(json(routing)).toMatchObject({ providers: { [id]: { enabled: false } } });
+    expect(relayState(id)).toBe('off');
+    expect(output()).toContain(`${labels[id]}: ${STILL_OFF}`);
+    expect(output()).not.toContain('saved routing block removal');
+
+    const after = bytes(routing);
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(bytes(routing)).toBe(after);
+  });
+
+  it.each(['agy', 'devin'] as const)('creates the %s block when the config has no providers', async id => {
+    seed(routing, { port });
+    expect(relayState(id)).toBe('auto');
+    await run(id, '--off');
+    expect(json(routing)).toEqual({ port, providers: { [id]: { enabled: false } } });
+    expect(relayState(id)).toBe('off');
+  });
+
+  it('removes the zai block, and the relay then reports the route off', async () => {
+    seed(routing, { port, providers: { zai: {} } });
+    expect(relayState('zai')).toBe('configured');
+    await run('zai', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(json(routing)).toEqual({ port, providers: {} });
+    expect(relayState('zai')).toBe('off');
+    expect(output()).toContain('GLM: saved routing block removal.');
+  });
+
+  it.each(['agy', 'devin', 'zai'] as const)('writes the %s off with the proxy disabled when the config exists', async id => {
+    disabled();
+    seed(routing, { port, providers: { [id]: {} } });
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(relayState(id)).toBe('off');
+    expect(output()).toContain(`${labels[id]}: saved mode off.`);
+    expect(output()).not.toMatch(/applies when the proxy is enabled|running relay/);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+  });
+
+  it.each([['agy', '--off'], ['devin', '--off'], ['agy', '--on'], ['devin', '--auto'], ['zai', '--off']] as const)(
+    'saves only the mode for %s %s with the proxy disabled and no config', async (id, mode) => {
+      disabled();
+      await run(id, mode);
+      expect(process.exitCode).toBe(0);
+      expect(() => bytes(routing)).toThrow(/ENOENT/);
+      expect(output()).toContain(`${labels[id]}: saved mode ${mode.slice(2)}; applies when the proxy is enabled.`);
+    });
+
+  it('says that a running relay cannot be confirmed with the proxy disabled', async () => {
+    disabled();
+    seed(routing, { port });
+    capable();
+    await run('devin', '--off');
+    expect(output()).toContain(unconfirmed);
+  });
+
+  it.each(['agy', 'devin', 'zai'] as const)('removes the %s off key on on and auto, also with the proxy disabled', async id => {
+    disabled();
+    for (const mode of ['--on', '--auto']) {
+      seed(routing, `{ "port": ${port}, "providers": { "${id}": { ${kept}, "enabled": false }, "kimi": {} } }\n`);
+      await run(id, mode);
+      expect(process.exitCode).toBe(0);
+      expect(bytes(routing)).toContain(kept);
+      expect(json(routing)).toMatchObject({ providers: { [id]: { binaryPath: '/opt/a tool' }, kimi: {} } });
+      expect(json(routing)).not.toHaveProperty(`providers.${id}.enabled`);
+      expect(output()).toContain(`${labels[id]}: ${REMOVED_OFF}`);
+    }
+    seed(routing, { port, providers: { [id]: { enabled: false } } });
+    await run(id, '--auto');
+    expect(json(routing)).toEqual({ port, providers: {} });
+    const after = bytes(routing);
+    await run(id, '--auto');
+    expect(process.exitCode).toBe(0);
+    expect(bytes(routing)).toBe(after);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+  });
+
+  it.each([['--on'], ['--auto']] as const)('keeps enabled true on %s', async mode => {
+    disabled();
+    const source = `{ "providers": { "devin": { "enabled": true } } }\n`;
+    seed(routing, source);
+    await run('devin', mode);
+    expect(bytes(routing)).toBe(source);
+  });
+
+  it.each([
+    ['agy', '--on'], ['agy', '--auto'], ['devin', '--on'], ['devin', '--auto'],
+  ] as const)('turns %s back on with %s and adds one block after proof', async (id, mode) => {
+    seed(routing, { port, providers: { [id]: { enabled: false } } });
+    seed(override, { version: 1, providers: { [id]: 'off' } });
+    vi.mocked(doctor.runDoctorJson).mockImplementation(async (_, { configPath }) => {
+      // Each check reads a config with no off key left.
+      expect(readFileSync(configPath, 'utf8')).not.toContain('false');
+      return provenDoctor();
+    });
+    capable();
+    await run(id, mode);
+    expect(process.exitCode).toBe(0);
+    expect(json(routing)).toMatchObject({ providers: { [id]: {} } });
+    expect(json(routing)).not.toHaveProperty(`providers.${id}.enabled`);
+    expect(relayState(id)).toBe('configured');
+    expect(occurrences(`${labels[id]}: ${REMOVED_OFF}`)).toBe(1);
+    expect(occurrences(`${labels[id]}: saved routing block addition.`)).toBe(1);
+    expect(output()).not.toContain('saved routing block removal');
+  });
+
+  it.each(['link', 'write error', 'changed', 'array block', 'providers null'])(
+    'says that the provider is still on when the off write fails: %s', async kind => {
+      let source = `{ "port": ${port}, "providers": { "devin": {} } }\n`;
+      if (kind === 'array block') source = '{ "providers": { "devin": [] } }\n';
+      if (kind === 'providers null') source = '{ "providers": null }\n';
+      if (kind === 'link') {
+        seed('target', source);
+        symlinkSync(join(home, 'target'), join(home, routing));
+      } else seed(routing, source);
+      const write = atomic.writeFileAtomicExclusive;
+      const other = `{ "port": ${port} }\n`;
+      vi.spyOn(atomic, 'writeFileAtomicExclusive').mockImplementation(async (file, content, ...rest) => {
+        if (file === join(home, routing) && kind === 'write error') throw new Error('fixture write failure');
+        if (file === join(home, routing) && kind === 'changed') seed(routing, other);
+        return write(file, content, ...rest);
+      });
+      await run('devin', '--off');
+      expect(process.exitCode).toBe(1);
+      expect(bytes(kind === 'link' ? 'target' : routing)).toBe(kind === 'changed' ? other : source);
+      expect(output()).toContain('Devin is still on. Devflow could not write the routing config (');
+      expect(output()).not.toContain(STILL_OFF);
+      expect(output()).not.toContain('saved routing block');
+      expect(json(override)).toEqual({ version: 1, providers: { devin: 'off' } });
+    });
+
+  it.each(['agy', 'devin', 'zai'] as const)('keeps the config bytes and says %s is still on with the proxy disabled', async id => {
+    disabled();
+    mkdirSync(join(home, routing), { recursive: true });
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(output()).toContain(`${labels[id]} is still on.`);
+  });
+
+  it.each([['--on', true], ['--auto', false]] as const)('says that the route is still off when %s cannot write (proxy on: %s)',
+    async (mode, enabled) => {
+      seed('.devflow/proxy.json', { enabled, port });
+      const source = `{ "port": ${port}, "providers": { "devin": { "enabled": false } } }\n`;
+      seed(routing, source);
+      const write = atomic.writeFileAtomicExclusive;
+      vi.spyOn(atomic, 'writeFileAtomicExclusive').mockImplementation(async (file, content, ...rest) => {
+        if (file === join(home, routing)) throw new Error('fixture write failure');
+        return write(file, content, ...rest);
+      });
+      await run('devin', mode);
+      expect(process.exitCode).toBe(1);
+      expect(bytes(routing)).toBe(source);
+      expect(output()).toContain('Devin is still off. Devflow could not write the routing config (write-failed).');
+      expect(output()).not.toContain(REMOVED_OFF);
+    });
+
+  it('does not say still off when the failed on leaves no off setting', async () => {
+    seed(routing, '{ "providers": { "devin": [] } }\n');
+    await run('devin', '--on');
+    expect(process.exitCode).toBe(1);
+    expect(output()).toContain('Devflow could not write the routing config (invalid-config).');
+    expect(output()).not.toContain('still off');
+  });
+
+  it.each(['agy', 'devin'] as const)('says that %s is still on when a user rule refuses the off', async id => {
+    seed(routing, { modelRedirects: { opus: { target: `${id}:model` } } });
+    const before = bytes(routing);
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`Your routing rule opus uses ${labels[id]}. ` +
+      `Remove or disable that rule, then run the command again. ${labels[id]} is still on.`);
+    expect(bytes(routing)).toBe(before);
+    expect(() => bytes(override)).toThrow(/ENOENT/);
+  });
+
+  it.each(['agy', 'devin', 'zai'] as const)('keeps a hand-written %s off through a refresh, and status says off', async id => {
+    const block = `"${id}" : { "enabled" : false }`;
+    seed(routing, `{ "port": ${port}, "providers": { ${block} } }\n`);
+    seed(mapping, { version: 1, agents: {} });
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(provenDoctor());
+    capable();
+    expect(await refreshProviderState(join(home, '.devflow'), {})).toBe('ok');
+    expect(bytes(routing)).toContain(block);
+    for (const other of ['agy', 'devin', 'zai'].filter(name => name !== id)) {
+      expect(json(routing)).toHaveProperty(`providers.${other}`, {});
+    }
+    expect(readProviderState(join(home, '.devflow'))).toMatchObject({ kind: 'valid',
+      value: { providers: expect.arrayContaining([expect.objectContaining({ id, active: false })]) } });
+    await run(id);
+    expect(output()).toContain(`${labels[id]}: mode off (config)`);
   });
 });

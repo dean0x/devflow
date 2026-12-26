@@ -17,7 +17,7 @@ import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode,
 import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
-import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
+import { OVERRIDE_FILE, readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
@@ -355,7 +355,6 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (peekDoctorMarker(devflowDir) === 'free') pruneAbandonedRoutingCandidates(handle);
 
   const log: Diagnostic = message => (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
-  const override = readOverride(devflowDir);
   const mapping = await readAgentMapping(devflowDir);
   const cacheDir = modelCacheDir(devflowDir);
   const logPath = join(devflowDir, 'logs', 'proxy.log');
@@ -372,6 +371,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
   const base = opts.doctorBase ?? readRoutingBase(devflowDir);
   const routing = inspectRoutingBase(base);
+  const override = withBlockOff(readOverride(devflowDir), routing.ok ? routing.value.turnedOff : new Set());
   const identify: Identify = async (budget = HEALTH_READ_MS) => {
     const port = proxy.value.port;
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'unreadable' };

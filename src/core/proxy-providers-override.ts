@@ -8,8 +8,10 @@ import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '
 export const OVERRIDE_FILE = 'proxy-providers.json';
 const policy = { maxBytes: 4 * 1024, mode: 'private' } as const;
 export type OverrideMap = Readonly<Partial<Record<Exclude<RoutingProviderId, 'together'>, 'on' | 'off'>>>;
-export type OverrideRead = { kind: 'absent' } | { kind: 'valid'; map: OverrideMap } |
-  { kind: 'unreadable'; reason: Extract<OwnFileRead, { kind: 'rejected' }>['reason'] | 'invalid' };
+/** `blockOff` names the providers whose routing block says off. Only `withBlockOff` sets it. */
+type BlockOff = { blockOff?: ReadonlySet<RoutingProviderId> };
+export type OverrideRead = { kind: 'absent' } | ({ kind: 'valid'; map: OverrideMap } & BlockOff) |
+  ({ kind: 'unreadable'; reason: Extract<OwnFileRead, { kind: 'rejected' }>['reason'] | 'invalid' } & BlockOff);
 export type OverrideWriteError = 'lock-lost' | 'unreadable-override' | 'invalid-override' | 'override-changed' | 'override-io';
 /** One saved mode for each provider of the table, except Together. */
 const MAX_SAVED_MODES = Object.keys(ROUTING_PROVIDERS).filter(id => id !== 'together').length;
@@ -44,6 +46,15 @@ function parseOverride(read: OwnFileRead): OverrideRead {
 /** @D-PROVIDER-OVERRIDE Absence means auto. A file that cannot be read never means auto. */
 export function readOverride(devflowDir: string): OverrideRead {
   return parseOverride(readOwnFileSync(join(devflowDir, OVERRIDE_FILE), policy));
+}
+
+/**
+ * @D-PROVIDER-OFF-KEY A block that says off wins over each saved mode, also when
+ * the modes cannot be read. Each reader of the modes uses this result.
+ */
+export function withBlockOff(override: OverrideRead, turnedOff: ReadonlySet<RoutingProviderId>): OverrideRead {
+  if (turnedOff.size === 0) return override;
+  return override.kind === 'absent' ? { kind: 'valid', map: {}, blockOff: turnedOff } : { ...override, blockOff: turnedOff };
 }
 
 /** @D-PROVIDER-OVERRIDE Only the provider command writes this file. Require the lock and a readable base. */

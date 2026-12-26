@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { readOverride } from './proxy-providers-override.js';
 import { displayRuleSource, FALLBACK_SOURCE_PREFIX, isOwnedRedirectRule, MAX_ROUTING_RULES,
   removeRulesForProvider, retireOwnedRedirects, userRuleTargets, type RedirectRule } from './fallback-rules.js';
 import { getPackageRoot } from './paths.js';
@@ -135,28 +136,35 @@ export async function readProxyState(devflowDir: string, requireManagedPort = fa
 
 /**
  * D-PROVIDER-OPT-IN: A provider with block activation needs its own object
- * in the routing config. Do not check its contents or sign-in state.
+ * in the routing config. Do not check its sign-in state. Of its contents, only
+ * an `enabled: false` that `offKey` admits counts: that block is turned off.
  * An unreadable or invalid config keeps only the always-on provider.
  */
 export async function readRoutingProviders(devflowDir: string): Promise<{
   enabled: ReadonlySet<RoutingProviderId>;
+  turnedOff: ReadonlySet<RoutingProviderId>;
 }> {
   const bytes = await readFileBytes(join(devflowDir, 'proxy-routing.json'), MAX_PROXY_FILE_BYTES);
   const config = typeof bytes === 'string' ? {} : (decodeRoutingObject(bytes)?.config ?? {});
   return routingProviderFlags(Object.hasOwn(config, 'providers') && isPlainObject(config.providers) ? config.providers : {});
 }
 
+function hasOffSwitch(block: Record<string, unknown>): boolean {
+  return Object.hasOwn(block, 'enabled') && block.enabled === false;
+}
+
 function routingProviderFlags(providers: Record<string, unknown>) {
   const enabled = new Set<RoutingProviderId>();
+  const turnedOff = new Set<RoutingProviderId>();
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    const { activation } = ROUTING_PROVIDERS[id];
+    const { activation, offKey } = ROUTING_PROVIDERS[id];
     if (activation === 'always') enabled.add(id);
     if (activation !== 'block' || !Object.hasOwn(providers, id)) continue;
     const block = providers[id];
     if (!isPlainObject(block)) continue;
-    enabled.add(id);
+    (offKey !== 'none' && hasOffSwitch(block) ? turnedOff : enabled).add(id);
   }
-  return { enabled };
+  return { enabled, turnedOff };
 }
 
 /**
@@ -326,8 +334,12 @@ export type HotChange = Readonly<{
 export type CandidateCommitError = 'live-changed' | 'premise-changed' | 'not-held' | 'candidate-changed' | 'write-failed';
 export type HotWriteError = RoutingConfigWriteError | 'invalid-hot-change';
 export type HotWriteOutcome = RoutingCandidate | { readonly kind: 'unchanged' };
-type BlockRemoval = { readonly remove: OptInProviderId | 'codex'; readonly add?: never; readonly storedOff?: true };
-export type ExplicitBlockChange = { readonly add: OptInProviderId; readonly remove?: never } | BlockRemoval;
+type BlockRemoval = {
+  readonly remove: OptInProviderId | 'codex'; readonly add?: never; readonly turnOn?: never; readonly storedOff?: true;
+};
+type BlockTurnOn = { readonly turnOn: OptInProviderId; readonly add?: never; readonly remove?: never };
+export type ExplicitBlockChange = { readonly add: OptInProviderId; readonly remove?: never; readonly turnOn?: never } |
+  BlockRemoval | BlockTurnOn;
 type UserRuleConflict = `Your routing rule ${string} uses ${string}. Remove or disable that rule, then run the command again.`;
 export type ExplicitBlockError = HotWriteError | OwnedWriteError | 'restore-failed' | UserRuleConflict;
 const unchanged = { kind: 'unchanged' } as const;
@@ -351,7 +363,8 @@ function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
 
 /** Read decisions from the same no-follow bytes that a hot edit would replace. */
 export function inspectRoutingBase(base: OwnFileRead): Result<{
-  enabled: ReadonlySet<RoutingProviderId>; authFallbacks: LiveFallbacks; modelRedirects?: unknown;
+  enabled: ReadonlySet<RoutingProviderId>; turnedOff: ReadonlySet<RoutingProviderId>;
+  authFallbacks: LiveFallbacks; modelRedirects?: unknown;
   providerAliases: ReadonlySet<string>; codexIngressAliases: ReadonlySet<string>; routes: ReadonlySet<string>;
 }, HotWriteError> {
   const parsed = decodeRoutingBase(base);
@@ -364,7 +377,7 @@ export function inspectRoutingBase(base: OwnFileRead): Result<{
   const ingress = isPlainObject(config.codexIngress) ? config.codexIngress.claude : undefined;
   const keys = (value: unknown) => isPlainObject(value) ? Object.keys(value) : [];
   // D-FALLBACK-REFRESH: Use the loader's collision domains from the exact candidate base.
-  return Ok({ enabled: routingProviderFlags(providers).enabled, authFallbacks: fallbacks,
+  return Ok({ ...routingProviderFlags(providers), authFallbacks: fallbacks,
     providerAliases: new Set(Object.values(providers).flatMap(block => isPlainObject(block) ? keys(block.aliases) : [])),
     codexIngressAliases: new Set(isPlainObject(ingress) ? keys(ingress.aliases) : []),
     routes: new Set(keys(config.routes)),
@@ -450,6 +463,23 @@ function providerPatch(source: string, ids: readonly OptInProviderId[]): string 
   if (providers === null) return null;
   const adds = new Map(ids.filter(id => !Object.hasOwn(providers.values, id)).map(id => [id, '{}']));
   return adds.size === 0 ? source : patchObject(source, new Map([['providers', patchObject(providers.source, adds)]]));
+}
+
+/**
+ * @D-PROVIDER-OFF-KEY The one edit of the `enabled` key of a provider block. Off
+ * adds the block if it is absent. On removes only `enabled: false`, then the
+ * block if that left it empty.
+ * @returns the patch of the config, empty if the key needs no change, or null if
+ * `providers` or the block is not an object.
+ */
+function offKeyPatch(source: string, id: OptInProviderId, off: boolean): ReadonlyMap<string, string> | null {
+  const providers = memberObject(source, 'providers');
+  if (providers === null) return null;
+  const block = memberObject(providers.source, id);
+  if (block === null) return null;
+  if (hasOffSwitch(block.values) === off) return new Map();
+  const next = patchObject(block.source, new Map([['enabled', off ? 'false' : undefined]]));
+  return new Map([['providers', patchObject(providers.source, new Map([[id, next === '{}' ? undefined : next]]))]]);
 }
 
 function fallbackPatch(source: string, next: LiveFallbacks): string | null {
@@ -545,7 +575,10 @@ export async function commitCandidate(
   }
 }
 
-type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed'; readonly warning?: UserRuleConflict; readonly retiredRules?: number };
+/** `switched` says that the block stayed, or left only with its `enabled` key. */
+type ExplicitRemovalOutcome = {
+  readonly kind: 'unchanged' | 'removed' | 'switched'; readonly warning?: UserRuleConflict; readonly retiredRules?: number;
+};
 
 /** D-ROUTING-REDIRECTS-CARRY: Check user rules before an explicit off or a block removal. */
 export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'codex'): UserRuleConflict | undefined {
@@ -563,7 +596,7 @@ export function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: { readonly add: OptInProviderId }, base: OwnFileRead, hot?: HotChange,
 ): Promise<Result<HotWriteOutcome, HotWriteError>>;
 export function applyExplicitBlockChange(
-  handle: ProxyUpdateLock, change: BlockRemoval, base: OwnFileRead,
+  handle: ProxyUpdateLock, change: BlockRemoval | BlockTurnOn, base: OwnFileRead,
 ): Promise<Result<ExplicitRemovalOutcome, ExplicitBlockError>>;
 export async function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead, hot?: HotChange,
@@ -583,6 +616,19 @@ export async function applyExplicitBlockChange(
     return next === null ? Err('invalid-config') : stageCandidate(handle, base, source, next);
   }
 
+  if (change.turnOn !== undefined) {
+    const id = change.turnOn;
+    if (Object.keys(change).length !== 1 || !isRoutingProviderId(id) || !isOptInProviderId(id) ||
+        ROUTING_PROVIDERS[id].offKey === 'none') return Err('invalid-hot-change');
+    if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
+    const restore = offKeyPatch(source, id, false);
+    if (restore === null) return Err('invalid-config');
+    if (restore.size === 0) return Ok(unchanged);
+    const next = patchObject(source, restore);
+    const write = await writeRoutingBytes(handle, join(handle.devflowDir, ROUTING_CONFIG), next, base);
+    return write.ok ? Ok({ kind: 'switched' }) : write;
+  }
+
   const id = change.remove;
   if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) ||
       !Object.keys(change).every(key => key === 'remove' || (key === 'storedOff' && change.storedOff === true))) return Err('invalid-hot-change');
@@ -591,7 +637,12 @@ export async function applyExplicitBlockChange(
   const warning = id === 'codex' && change.storedOff ? undefined : userRuleConflict(redirects?.values, id);
   if (warning !== undefined && change.storedOff !== true) return Err(warning);
 
+  const { offKey } = ROUTING_PROVIDERS[id];
   const providers = memberObject(source, 'providers');
+  // The relay keeps its old config if this file is wrong, so the provider would stay on.
+  if (offKey !== 'none' && providers === null) return Err('invalid-config');
+  const switched = offKey === 'write' && isOptInProviderId(id) ? offKeyPatch(source, id, true) : undefined;
+  if (switched === null) return Err('invalid-config');
   const fallbacks = memberObject(source, 'authFallbacks');
   const owned = readOwned(handle.devflowDir);
   const released: string[] = [];
@@ -606,7 +657,10 @@ export async function applyExplicitBlockChange(
     retiredRules = changed.size;
     if (retiredRules > 0) patch.set('modelRedirects', patchObject(redirects.source, changed));
   }
-  if (warning === undefined && id !== 'codex' && providers !== null && Object.hasOwn(providers.values, id)) {
+  if (switched !== undefined) {
+    // A user rule does not stop this off: the key leaves the block that the rule needs.
+    for (const [key, value] of switched) patch.set(key, value);
+  } else if (warning === undefined && id !== 'codex' && providers !== null && Object.hasOwn(providers.values, id)) {
     patch.set('providers', patchObject(providers.source, new Map([[id, undefined]])));
   }
   if (warning === undefined && id !== 'codex' && owned.kind === 'valid' && fallbacks !== null && Object.keys(owned.map).length > 0) {
@@ -626,7 +680,9 @@ export async function applyExplicitBlockChange(
   if (!release.ok) return release;
   if (next === source) return Ok(warning === undefined ? unchanged : { ...unchanged, warning });
   const write = await writeRoutingBytes(handle, join(handle.devflowDir, ROUTING_CONFIG), next, base);
-  if (write.ok) return Ok({ kind: patch.has('providers') || patch.has('authFallbacks') ? 'removed' : 'unchanged',
+  const changed = switched !== undefined ? (patch.has('providers') ? 'switched' : 'unchanged')
+    : (patch.has('providers') || patch.has('authFallbacks') ? 'removed' : 'unchanged');
+  if (write.ok) return Ok({ kind: changed,
     ...(warning === undefined ? {} : { warning }), ...(retiredRules > 0 ? { retiredRules } : {}) });
   const fresh = parseRoutingBase(readRoutingBase(handle.devflowDir));
   if (owned.kind === 'valid' && released.length > 0 && fresh.ok) {
@@ -634,6 +690,27 @@ export async function applyExplicitBlockChange(
     if (current !== null && !(await restoreAfterFailure(handle, released, owned.map, current.values)).ok) return Err('restore-failed');
   }
   return write;
+}
+
+/**
+ * @D-PROVIDER-OFF-KEY Write each saved off that only the key can hold. Call it
+ * before routing starts: with no key, the relay keeps these providers on.
+ * Try each one: a failure for one provider does not leave another one on.
+ * @returns the user-rule warnings, or each provider that stays on.
+ */
+export async function applySavedOffKeys(handle: ProxyUpdateLock,
+): Promise<Result<readonly UserRuleConflict[], readonly { readonly id: OptInProviderId; readonly error: ExplicitBlockError }[]>> {
+  const override = readOverride(handle.devflowDir);
+  const warnings: UserRuleConflict[] = [];
+  const failed: { id: OptInProviderId; error: ExplicitBlockError }[] = [];
+  if (override.kind !== 'valid') return Ok(warnings);
+  for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
+    if (!isOptInProviderId(id) || ROUTING_PROVIDERS[id].offKey !== 'write' || override.map[id] !== 'off') continue;
+    const change = await applyExplicitBlockChange(handle, { remove: id, storedOff: true }, readRoutingBase(handle.devflowDir));
+    if (!change.ok) failed.push({ id, error: change.error });
+    else if (change.value.warning !== undefined) warnings.push(change.value.warning);
+  }
+  return failed.length > 0 ? Err(failed) : Ok(warnings);
 }
 
 // ---------------------------------------------------------------------------

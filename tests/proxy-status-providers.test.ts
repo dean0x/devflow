@@ -351,3 +351,18 @@ it('prints the same status when a check proved none of Antigravity, Devin and GL
   stateRows([['agy', 'not_checked', false], ['devin', 'signed_out', false], ['zai', 'not_checked', false]]);
   expect((await statusInfo(null)).join('\n')).toBe(without.join('\n'));
 });
+
+it.each([
+  ['agy', 'Antigravity', 'installed'], ['devin', 'Devin', 'signed_in'], ['zai', 'GLM', 'signed_in'],
+] as const)('says that %s is off, not on, when its block sets enabled false', async (id, label, state) => {
+  stateRows([[id, state, true]]);
+  const output = stripVTControlCharacters((await statusInfo({ [id]: { enabled: false } })).join('\n'));
+  expect(output).toMatch(new RegExp(`^${label}: routing off, mode off \\(config\\), provisioned no, authorized no,`, 'm'));
+  expect(output).toContain(`${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`);
+  expect(output).not.toMatch(new RegExp(`${label}: routing on|adds the routing block`));
+});
+
+it('keeps the status of a Kimi block that sets enabled false', async () => {
+  const output = (await statusInfo({ kimi: { enabled: false } })).join('\n');
+  expect(output).toMatch(/Kimi: routing \w+, mode auto \(default\), provisioned yes/);
+});
