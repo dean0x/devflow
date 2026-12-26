@@ -45,7 +45,7 @@ const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = 
 
 /**
  * The fence table of the four compiled files as last pinned, from the parser below.
- * Knowledge moves to Implement Phase 11 and Resolve Phase 9b so evidence follows write-back.
+ * The Knowledge spawn sits in Implement Phase 6 and Resolve Phase 7. In Implement, Validate, CI and evidence see its commit.
  * At those phase keys the OKF index line changes the on digest from bed1e6fb to 53e748a4,
  * and the curation-off digest from 0796535f to 884b91b7, in both commands.
  * Triage takes the PR body path and keeps its input rules in the agent body.
@@ -72,7 +72,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ['Phase 11: Evidence', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
+    ['Phase 6: Validate', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
   ],
   'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -82,8 +82,8 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, '4e19778bd39a814eb121710156a3bc4303ef77218d8effab634e9516bfedfa10'],
+    ['Phase 7: Verification Gate', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'ea0cc2b7017d9fae7428a8da2327021f3d9ee75b31f90088353e5db2d0f25f9e'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
@@ -109,7 +109,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ['Phase 11: Evidence', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
+    ['Phase 6: Validate', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
   ],
   'dist/curation-off/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -119,8 +119,8 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, '6cf4b7ef63e35230adbbe18e1de67d18c2b72899a439fbc38f21592944eb6de6'],
+    ['Phase 7: Verification Gate', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'ea0cc2b7017d9fae7428a8da2327021f3d9ee75b31f90088353e5db2d0f25f9e'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
@@ -340,7 +340,7 @@ describe('every fenced Agent( spawn equals its pinned sha256 (AC-2)', () => {
   })
 
   it.each(FILES)('$label: removing the Knowledge fence fails its phase pin', ({ label, text }) => {
-    const heading = label.endsWith('/implement.md') ? 'Phase 11: Evidence' : 'Phase 9b: Thread Resolution + Resolution Comment'
+    const heading = label.endsWith('/implement.md') ? 'Phase 6: Validate' : 'Phase 7: Verification Gate'
     const fence = fenceOf(text, heading, 'Knowledge')
     expect(collectFenceDigestDefects(label, seed(text, fence, ''), PINNED_FENCES[label]))
       .toEqual([`${label}: the fence under "${heading}", Knowledge #1 is gone. Repin: ${REPIN_COMMAND}`])

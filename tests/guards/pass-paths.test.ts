@@ -102,7 +102,7 @@ const TEST_CHECK =
 const ALIGNMENT_FIX = 'OPERATION: alignment-fix'
 const QA_FIX = 'OPERATION: qa-fix'
 const PHASE_2 = '### Phase 2: Implement'
-const PRINCIPLE_BASE = 'Inline calls: the fresh base step\'s resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims'
+const PRINCIPLE_BASE = 'Inline calls: the fresh base step\'s resolver calls (Phase 1, re-validation), Phase 9 and 10 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims'
 const PRINCIPLE_HASH = 'and the evidence and plan hash script checks'
 const EVIDENCE_STAYS = 'it stays after the PR exists'
 

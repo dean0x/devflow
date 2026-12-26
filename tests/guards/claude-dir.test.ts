@@ -178,14 +178,15 @@ const IMPLEMENT_READS_COMPLIANCE_ON: readonly string[] = ['implement-evidence-as
  * is not in view (a session resumes from the current phase heading after a compaction, and the paragraph above `## Phases`
  * is then out of view). The second print is the same line, so the sanctioned-line count stays at one. The paragraph also
  * ends with the stop: a failed or empty reference Read halts the run with a message that names the file and the fix. The
- * Gate level read is the one exception, because it fails closed (no row applied, Harden runs).
+ * Gate level read and the knowledge read are the two exceptions, because each fails closed (no row applied and Harden
+ * runs; no write-back and the run goes on).
  */
 const IMPLEMENT_BINDER_PARTS: ReadonlyArray<readonly [label: string, text: string]> = [
   ['say to print the directory once, before the first reference Read', 'Print the config directory once, before the first reference Read'],
   [`name the case that a re-print answers: ${IMPLEMENT_REF_DIR} is not in view`, `When \`${IMPLEMENT_REF_DIR}\` is not in view`],
   ['say to print the directory again', 'print the directory again'],
   ['say to print it again with the same line', 'with the same line'],
-  ['stop the run on a failed or empty reference Read, except the Gate level read', 'A failed or empty reference Read, except the Gate level read, stops the run'],
+  ['stop the run on a failed or empty reference Read, except the Gate level and knowledge reads', 'A failed or empty reference Read, except the Gate level and knowledge reads, stops the run'],
   ['name the file and the fix in the stop message', '`implement: reference file <name> unreadable; run devflow init.`'],
 ]
 
@@ -885,17 +886,18 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     ])
   })
 
-  it('red probes: a binder that does not stop the run on a failed reference Read, or stops it for the Gate level read too, is reported in /implement', () => {
+  it('red probes: a binder that does not stop the run on a failed reference Read, or stops it for an excepted read too, is reported in /implement', () => {
     const implement = corpusFile('dist/commands/implement.md').content
     const seed = (from: string, to: string): string => seedOnce(implement, from, to)
     const defects = (text: string): string[] => collectImplementDirReadDefects(text, IMPLEMENT_READS_COMPLIANCE_ON)
     const lead = 'the paragraph with the sanctioned line does not'
-    const stops = `${lead} stop the run on a failed or empty reference Read, except the Gate level read`
+    const stops = `${lead} stop the run on a failed or empty reference Read, except the Gate level and knowledge reads`
     const names = `${lead} name the file and the fix in the stop message`
-    const stop = ' A failed or empty reference Read, except the Gate level read, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
+    const stop = ' A failed or empty reference Read, except the Gate level and knowledge reads, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
     expect(defects(implement), 'the real command stays clean').toEqual([])
     expect(defects(seed(stop, '')), 'the stop sentence deleted').toEqual([stops, names])
-    expect(defects(seed('except the Gate level read, ', '')), 'the Gate level read no longer excepted').toEqual([stops])
+    expect(defects(seed('except the Gate level and knowledge reads, ', '')), 'the two reads no longer excepted').toEqual([stops])
+    expect(defects(seed('except the Gate level and knowledge reads', 'except the Gate level read')), 'the knowledge read stops the run').toEqual([stops])
     expect(defects(seed('stops the run:', 'goes on:')), 'a stop that does not stop').toEqual([stops])
     expect(defects(seed('A failed or empty reference Read', 'A failed reference Read')), 'an empty file no longer a failure').toEqual([stops])
     expect(defects(seed('implement: reference file <name> unreadable; run devflow init.', 'implement: file missing.')), 'a message with no file name and no fix').toEqual([names])

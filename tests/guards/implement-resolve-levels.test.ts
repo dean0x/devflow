@@ -67,8 +67,8 @@ import { DECIDED_ROWS, FULL_LOOP_LINES, LEVELS, LEVEL_CELL_INDEX, OPEN, POLISH_S
 const LEVEL_DIR = 'skills/devflow:agent-references/references/commands'
 /** The placeholder `/implement` reads its references through, and the one paragraph that binds it. */
 const IMPLEMENT_REF_DIR = '{ref_dir}'
-/** The stop that ends the binder: a failed or empty reference Read halts the run, except the Gate level read, which fails closed (no row applied, Harden runs). */
-const IMPLEMENT_STOP = 'A failed or empty reference Read, except the Gate level read, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
+/** The stop that ends the binder: a failed or empty reference Read halts the run. Two reads are left out: the Gate level read (no row applied, Harden runs) and the knowledge read (no write-back, the run goes on). */
+const IMPLEMENT_STOP = 'A failed or empty reference Read, except the Gate level and knowledge reads, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
 const IMPLEMENT_BINDER = `**Agent references.** Print the config directory once, before the first reference Read: run \`${SANCTIONED_RESOLUTION_PRINT}\` in Bash. \`${IMPLEMENT_REF_DIR}\` is \`<that directory>/${LEVEL_DIR}\`. Read each reference with the Read tool. When \`${IMPLEMENT_REF_DIR}\` is not in view (for example after a compaction), print the directory again with the same line. ${IMPLEMENT_STOP}`
 const TABLE_HEADER = '| Phase | standard | lean |'
 
@@ -300,7 +300,7 @@ const IMPLEMENT_REPORT = "Display completion summary with phase status, `Gate le
 const RESOLVE_DISPLAY = '**Total Issues**: {n}\n**Gate level**: {GATE_LEVEL, with any level note}\n\n### Results'
 const RESOLVE_HEADER = '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
-const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
+const ROUTE_PUSH = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9 and the later phases in order.'
 /** The phases that the empty route names, in the order it names them. The comparison sorts both sides. */
 const ROUTE_EMPTY_PHASES = ['5', '9', '9b', '9c', '10']
 const EDGE_EMPTY_PARSE_CASE = 'No issues parsed'
@@ -1935,7 +1935,7 @@ describe('the command carries one Gate level block, closed and in its place (AC-
     expect(defects(seed(body, binder, loosePrint))).toEqual([binderNotPinned(loosePrint), 'the command holds 0 sanctioned resolution lines, expected 1'])
     const looseFolder = binder.replace(`<that directory>/${LEVEL_DIR}`, '$HOME/.claude/skills')
     expect(defects(seed(body, binder, looseFolder))).toEqual([binderNotPinned(looseFolder)])
-    for (const phrase of ['before the first reference Read', 'in Bash', `\`${IMPLEMENT_REF_DIR}\` is`, 'with the Read tool', 'is not in view', 'print the directory again with the same line', 'except the Gate level read', 'stops the run']) {
+    for (const phrase of ['before the first reference Read', 'in Bash', `\`${IMPLEMENT_REF_DIR}\` is`, 'with the Read tool', 'is not in view', 'print the directory again with the same line', 'except the Gate level and knowledge reads', 'stops the run']) {
       const edited = binder.replace(phrase, 'removed')
       expect(edited, `"${phrase}" is in the reference-folder paragraph`).not.toBe(binder)
       expect(defects(seed(body, binder, edited)), `removing "${phrase}"`).toEqual([binderNotPinned(edited)])
@@ -2501,8 +2501,8 @@ describe('a failed level-file Read leaves Harden to run at lean (X1)', () => {
   it.each(implementBuilds)('$label: the only skip of Harden is in the level file, a failed Read applies no row, and the stop for a failed reference Read leaves that Read out', ({ spec, body }) => {
     expect(countOf(REFS.implement, 'Skip Harden only when'), 'the level file holds the one skip of Harden').toBe(1)
     expect(collectFailClosedBulletDefects(body, spec), 'a failed Read applies no row and keeps the level').toEqual([])
-    expect(collectReferenceBinderDefects(body, spec), 'the binder stops the run for a failed Read, except the Gate level read').toEqual([])
-    expect(IMPLEMENT_STOP).toContain('except the Gate level read')
+    expect(collectReferenceBinderDefects(body, spec), 'the binder stops the run for a failed Read, except the Gate level and knowledge reads').toEqual([])
+    expect(IMPLEMENT_STOP).toContain('except the Gate level and knowledge reads')
   })
 
   it.each(implementBuilds)('$label: known-bad probes: a command text that skips Harden without the level file, or that stops the run for the failed Gate level Read, is reported', ({ spec, body }) => {
@@ -2518,7 +2518,7 @@ describe('a failed level-file Read leaves Harden to run at lean (X1)', () => {
     expect(collectHardenAlwaysDefects(seedOnce(body, 'Harden never reviews a deleted file', 'At `lean`, do not spawn Harden agent.\n\nHarden never reviews a deleted file')), 'a second spawn line').toEqual([noSpawnLine])
     expect(collectHardenAlwaysDefects(seedOnce(body, `${HARDEN_SPAWN_LINE}\n\n`, '')), 'no spawn line').toEqual([noSpawnLine])
     // A binder that stops the run for the failed Gate level Read too would end the run before Harden.
-    const stopsForGateRead = IMPLEMENT_BINDER.replace(', except the Gate level read,', '')
+    const stopsForGateRead = IMPLEMENT_BINDER.replace(', except the Gate level and knowledge reads,', '')
     expect(stopsForGateRead, 'the seed changes the binder').not.toBe(IMPLEMENT_BINDER)
     expect(collectReferenceBinderDefects(seedOnce(body, IMPLEMENT_BINDER, stopsForGateRead), spec), 'the binder stops the run for the Gate level Read').toEqual([binderNotPinned(stopsForGateRead)])
   })
