@@ -1205,6 +1205,13 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
 
+    // --reset + --hud-only: --hud-only keeps every recorded value (D-HUD-ONLY-PRESERVE), so the
+    // pair is refused before anything is written rather than --reset silently ignored.
+    if (options.reset && options.hudOnly) {
+      p.log.error('--reset cannot be used with --hud-only, which installs only the HUD. To restore defaults, run init --reset without --hud-only.');
+      process.exit(1);
+    }
+
     // Parse --gate-level at the boundary, before anything is written (--hud-only writes early).
     // Strict — reject, never repair — so a typo'd level exits here rather than being ignored.
     let cliGateLevel: GateLevel | undefined;
@@ -1284,8 +1291,8 @@ export const initCommand = new Command('init')
       await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
 
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
-      // stored there: --hud-only keeps it and says so, as the full init does. --reset does not
-      // apply here, so nothing asks to forget it.
+      // stored there: --hud-only keeps it and says so, as the full init does. --reset with
+      // --hud-only is refused above, so nothing asks to forget it.
       const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
 
       let hudManifestWritten = false;

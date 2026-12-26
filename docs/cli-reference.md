@@ -30,10 +30,10 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
-| `--hud-only` | Install only the HUD (no plugins, hooks, or extras) |
+| `--hud-only` | Install only the HUD (no plugins, hooks, or extras). With `--reset` or `--gate-level`, init exits 1 before anything is written |
 | `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
+| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
 | `--verbose` | Show detailed output |
 
