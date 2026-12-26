@@ -528,7 +528,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       expect.objectContaining({ id: 'cursor', state: 'signed_in', active: existing }),
     ]) } });
     expect(state).not.toHaveProperty('value.relayCapable');
-    expect(warn.mock.calls.flat().filter(line => line.includes('Restart external model routing:'))).toHaveLength(1);
+    // This listener has no PID record, and Devflow did not start it. Disable could not stop it, so the text gives the step.
+    const warnings = warn.mock.calls.flat();
+    expect(warnings.filter(line => line.includes('Restart external model routing:'))).toEqual([]);
+    expect(warnings.filter(line => line.includes(`To stop it: kill ${process.pid}.`))).toHaveLength(1);
   });
 
   it.each(['link', 'directory', 'wrong root', 'malformed lock'])('refuses enable before preflight for %s', async (kind) => {
@@ -629,7 +632,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('checks the adopted relay and uses one live doctor plus the changed candidate check', async () => {
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { adopted: true });
-    expect(result.healthReads).toBe(4);
+    expect(result.healthReads).toBe(5);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
     expect(process.exitCode).toBe(originalExitCode);
