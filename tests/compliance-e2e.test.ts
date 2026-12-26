@@ -1575,3 +1575,50 @@ describe('T3: --hud-only preserves the tracker selection it did not ask about', 
     expect((await readManifest(devflowDir)).plugins).toEqual(prior.plugins);
   });
 });
+
+// ── #556 ──────────────────────────────────────────────────────────────────────
+describe('#556: --hud-only with --reset exits 1 and writes nothing', () => {
+  const HUD_FILES = ['.devflow/manifest.json', '.devflow/hud.json', '.claude/settings.json'];
+  let tmpHome: string;
+  let run: ReturnType<typeof makeRunner>;
+
+  /** Every file under the temp HOME with its content, keyed by relative path. */
+  async function snapshotHome(): Promise<Record<string, string>> {
+    const files = await listDir(tmpHome);
+    return Object.fromEntries(await Promise.all(
+      files.map(async (file) => [file, await fs.readFile(path.join(tmpHome, file), 'base64')] as const),
+    ));
+  }
+
+  function expectConflict(result: RunResult): void {
+    const output = result.stdout + result.stderr;
+    expect(result.status, output).toBe(1);
+    expect(output).toContain('--reset cannot be used with --hud-only');
+    expect(output).not.toContain('HUD installed');
+  }
+
+  beforeEach(async () => {
+    tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'df-e2e-556-'));
+    await fs.mkdir(path.join(tmpHome, '.claude'), { recursive: true });
+    run = makeRunner(tmpHome);
+  });
+
+  afterEach(async () => { await fs.rm(tmpHome, { recursive: true, force: true }); });
+
+  it('over a prior install, leaves every file as it was', async () => {
+    // --no-hud, so an accepted --hud-only run would change all three HUD files.
+    expect(run('init', '--recommended', '--no-hud', '--gate-level', 'lean').status).toBe(0);
+    const before = await snapshotHome();
+    expect(Object.keys(before)).toEqual(expect.arrayContaining(HUD_FILES));
+
+    expectConflict(run('init', '--hud-only', '--reset'));
+
+    expect(await snapshotHome()).toEqual(before);
+  });
+
+  it('on a new machine, creates no file', async () => {
+    expectConflict(run('init', '--hud-only', '--reset'));
+
+    expect(await snapshotHome()).toEqual({});
+  });
+});
