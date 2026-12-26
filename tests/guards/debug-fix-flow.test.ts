@@ -481,6 +481,9 @@ describe.each(compiledBuilds('commands', 'debug'))('debug fix flow: $label', ({ 
       ['no issue text', 'with the issue text', BRANCH_DEFECT],
       ['APPLY_CONVENTIONS: false', 'APPLY_CONVENTIONS: true', BRANCH_DEFECT],
       ['APPLY_CONVENTIONS: false', 'ISSUE_ID: {ISSUE_ID}\nAPPLY_CONVENTIONS: false', BRANCH_DEFECT],
+      ['BASE_BRANCH: {START_BRANCH, or the `HEAD=` value if empty}\n', '', BRANCH_DEFECT],
+      ['TASK_DESCRIPTION: fix: {the cause: one line, at most 8 of your own words, no issue text; for a security bug, only its effect}\n', '', BRANCH_DEFECT],
+      ['\nAPPLY_CONVENTIONS: false"', '"', BRANCH_DEFECT],
       [PRINCIPLES, `\`\`\`\nAgent(subagent_type="Git"):\n"OPERATION: setup-task"\n\`\`\`\n${PRINCIPLES}`, 'expected exactly one Git spawn'],
     ])
     const [code] = parseFences(fixPhase(text)).filter(block => isAgentBlock(block, 'Code'))
