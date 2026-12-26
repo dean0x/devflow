@@ -668,6 +668,29 @@ describe('off, on and auto change the relay config', () => {
     expect(json(override)).toEqual({ version: 1, providers: { [id]: 'off' } });
   });
 
+  it.each([
+    ['agy', '--on', {}], ['devin', '--auto', { devin: {} }], ['zai', '--on', { zai: {} }], ['zai', '--auto', {}],
+  ] as const)('accepts %s %s when a linked config has no off setting to remove', async (id, mode, providers) => {
+    const source = `${JSON.stringify({ port, providers })}\n`;
+    seed('target', source);
+    symlinkSync(join(home, 'target'), join(home, routing));
+    await run(id, mode);
+    expect(process.exitCode).toBe(0);
+    expect(bytes('target')).toBe(source);
+    expect(output()).not.toContain('could not write');
+  });
+
+  it.each([['off', { devin: { enabled: false } }], ['wrong', { devin: [] }]] as const)(
+    'refuses on when the block of a linked config is %s', async (_, providers) => {
+      const source = `${JSON.stringify({ port, providers })}\n`;
+      seed('target', source);
+      symlinkSync(join(home, 'target'), join(home, routing));
+      await run('devin', '--on');
+      expect(process.exitCode).toBe(1);
+      expect(bytes('target')).toBe(source);
+      expect(output()).toContain('Devflow could not write the routing config (linked-config).');
+    });
+
   it.each(['agy', 'devin', 'zai'] as const)('keeps the config bytes and says %s is still on with the proxy disabled', async id => {
     disabled();
     mkdirSync(join(home, routing), { recursive: true });

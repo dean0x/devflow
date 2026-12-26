@@ -591,20 +591,30 @@ export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'code
   return undefined;
 }
 
-/**
- * @D-PROVIDER-OFF-KEY Says that the config already turns the provider off. It
- * follows a link, as the relay does. A config that it cannot read proves nothing.
- */
+/** The provider blocks that the relay sees. It follows a link. A config that Devflow cannot read proves nothing. */
+async function followedProviders(devflowDir: string): Promise<Record<string, unknown> | undefined> {
+  const bytes = await readFileBytes(join(devflowDir, ROUTING_CONFIG), MAX_PROXY_FILE_BYTES);
+  const config = typeof bytes === 'string' ? undefined : decodeRoutingObject(bytes)?.config;
+  if (config === undefined) return undefined;
+  const providers = Object.hasOwn(config, 'providers') ? config.providers : {};
+  return isPlainObject(providers) ? providers : undefined;
+}
+
+/** @D-PROVIDER-OFF-KEY Says that the config already turns the provider off. */
 async function configTurnsOff(devflowDir: string, id: OptInProviderId | 'codex'): Promise<boolean> {
   const { offKey } = ROUTING_PROVIDERS[id];
   if (offKey === 'none') return false;
-  const bytes = await readFileBytes(join(devflowDir, ROUTING_CONFIG), MAX_PROXY_FILE_BYTES);
-  const config = typeof bytes === 'string' ? undefined : decodeRoutingObject(bytes)?.config;
-  if (config === undefined) return false;
-  const providers = Object.hasOwn(config, 'providers') ? config.providers : {};
-  if (!isPlainObject(providers)) return false;
+  const providers = await followedProviders(devflowDir);
+  if (providers === undefined) return false;
   // With no block, a `read` provider is off. A `write` provider stays on.
   return routingProviderFlags(providers).turnedOff.has(id) || (offKey === 'read' && !Object.hasOwn(providers, id));
+}
+
+/** @D-PROVIDER-OFF-KEY Says that the config has no off setting that an on must remove. */
+async function configHasNoOff(devflowDir: string, id: OptInProviderId): Promise<boolean> {
+  const providers = await followedProviders(devflowDir);
+  if (providers === undefined) return false;
+  return !Object.hasOwn(providers, id) || routingProviderFlags(providers).enabled.has(id);
 }
 
 /** An off that the config already holds needs no write. Keep its user-rule warning. */
@@ -635,6 +645,8 @@ export async function applyExplicitBlockChange(
   }
   const parsed = parseRoutingBase(base);
   if (!parsed.ok) {
+    if (change.turnOn !== undefined && parsed.error === 'linked-config' &&
+        await configHasNoOff(handle.devflowDir, change.turnOn)) return Ok(unchanged);
     // An off that a linked config already holds needs no write, so this refusal is no failure.
     const held = change.remove !== undefined && parsed.error === 'linked-config'
       ? await heldSavedOff(handle, change.remove, base) : undefined;
