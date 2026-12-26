@@ -6,8 +6,9 @@
  * four fixed words from the PR head facts of Phase 0:
  *
  *   current   no facts, or the PR head has the name of the local branch.
- *   simple    the same, on a cross-repository PR: Git refuses a push that would make
- *             a branch outside the PR head.
+ *   simple    the same, on a cross-repository PR or a branch that tracks a remote
+ *             other than origin: Git's own default, which refuses a branch that
+ *             tracks another name in the repository it pushes to.
  *   upstream  the local branch tracks a remote branch with the name of the PR head,
  *             and that name is not the base branch.
  *   nothing   each other case: Git refuses the push.
@@ -37,7 +38,7 @@ const PUSH_FENCE = `\`\`\`bash\n${PUSH_CALL}\n\`\`\``
 /** The rule that picks the word: [its exact text, the defect when it is gone]. */
 const RULE = [
   ['`{PUSH_DEFAULT}`, from the PR head facts (never put `headRefName` in a command):', 'the word has no source, or the head name may reach a command'],
-  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository`.', 'no word for a PR head with the name of the branch'],
+  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a remote other than `origin`.', 'no word for a PR head with the name of the branch'],
   ['- Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name \'@{upstream}\'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.', 'no word for a PR head with another name, or the base branch is not barred'],
 ] as const
 
@@ -218,6 +219,20 @@ describe('the push fence of the build, against a bare repository', () => {
       expect(repo.push('simple')).toBe(0)
       expect(repo.onRemote('feat', 'fork')).toBe(head)
       expect(repo.onRemote('feat')).toBe('')
+    })
+  })
+
+  it('simple: a branch that tracks a second remote makes no branch there', () => {
+    withRepo(repo => {
+      repo.git('clone', '--bare', join(repo.root, 'origin.git'), join(repo.root, 'second.git'))
+      repo.git('remote', 'add', 'second', join(repo.root, 'second.git'))
+      repo.git('fetch', 'second')
+      const head = branchWithWork(repo, 'feat', 'second/main', true)
+      expect(repo.push('simple')).not.toBe(0)
+      expect(repo.onRemote('feat', 'second')).toBe('')
+      // Probe: `current` would make that branch.
+      expect(repo.push('current')).toBe(0)
+      expect(repo.onRemote('feat', 'second')).toBe(head)
     })
   })
 
