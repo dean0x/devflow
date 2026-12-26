@@ -1383,7 +1383,7 @@ describe('0b: Phase 9 pushes the work branch before the PR opens', () => {
 
   it('the Report names the pushes that can leave a DEGRADED line, and Principle 1 names the pushes the command runs', () => {
     const md = implementMd()
-    expect(phaseSection(md, H.p12)).toContain("If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, Phase 10's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.")
+    expect(phaseSection(md, H.p12)).toContain("If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, the knowledge check, Phase 10's push or Phase 11's script did, add it verbatim under a `### Traceability` subsection unless shown in Phase 1.")
     expect(md).toContain('Phase 9 and 10 pushes, Phase 10 ci-wait call')
   })
 

@@ -298,6 +298,22 @@ describe('knowledge write-back prompt gates', () => {
     expect(check(`${POINTER}.\n${spawn}\n${POINTER}.`)).toEqual(['expected one knowledge reference'])
   })
 
+  /** The Phase 12 list of sources is closed, so a degraded knowledge check that it does not name can be lost. */
+  const KNOWLEDGE_SOURCE = 'the knowledge check, '
+  const collectTraceabilitySourceDefects = (md: string): string[] => {
+    const lines = md.split('\n').filter(line => line.includes('under a `### Traceability` subsection'))
+    return lines.length === 1 && lines[0].includes(KNOWLEDGE_SOURCE) ? [] : ['the Traceability list does not name the knowledge check']
+  }
+
+  it.each(implement)('$label names the knowledge check as a source of the Phase 12 Traceability lines', ({ text }) => {
+    expect(collectTraceabilitySourceDefects(text)).toEqual([])
+  })
+
+  it('reports a Traceability list without the knowledge check', () => {
+    expect(collectTraceabilitySourceDefects(seedOnce(implement[0].text, KNOWLEDGE_SOURCE, '')))
+      .toEqual(['the Traceability list does not name the knowledge check'])
+  })
+
   /** /implement stops on a failed reference Read, so the knowledge read must be left out of that stop. */
   const FAILED_READ = `${POINTER}; on a failed Read, skip Step 3.`
   const READ_STOP = 'A failed or empty reference Read, except the Gate level and knowledge reads, stops the run'
