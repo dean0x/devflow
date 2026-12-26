@@ -5,8 +5,8 @@
  * whatever the project's test command was, so a single ticket paid for the whole
  * suite from Code, Harden, Test and Validate in turn. Each of the eight agent
  * bodies now carries one `**Gate ownership:**` line that says which checks that
- * agent runs, and Validate runs the full suite once per HEAD and is the only
- * agent that does.
+ * agent runs. Only Validate runs the full suite: once per HEAD, at `full` scope.
+ * At `changed-only` scope it runs only the tests that cover the changed files.
  *
  * What this holds:
  *
@@ -14,6 +14,8 @@
  *   - every body but Validate's also says that only Validate runs the full suite;
  *   - no body but Validate's instructs a full-suite run, and Polish and
  *     Evaluate instruct no build, test or lint command at all;
+ *   - Validate orders the full suite only at `full` scope, the default, and says
+ *     what `changed-only` runs and how a run with no affected test is reported;
  *   - the TDD skill defines affected tests and orders one affected-tests run
  *     after the last edit. Its cycle orders targeted tests.
  *
@@ -51,7 +53,11 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
   evaluate: 'Run no build, test or lint command. Git read commands only.',
   harden: 'Run only a test file you added or changed, once.',
   test: 'Run the scenario commands. Never the full suite.',
-  validate: 'Run the full suite once per HEAD. You are the only agent that does.',
+  validate:
+    'At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: ' +
+    "run only the tests that cover FILES_CHANGED, by the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), " +
+    'else by owning package or path. Single-quote paths. ' +
+    'If none, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
 }
 
 const GATE_BODIES = Object.keys(GATE_ROWS)
@@ -101,6 +107,32 @@ function collectFullSuiteDefects(name: string, content: string): string[] {
     .split('\n')
     .filter(l => FULL_SUITE_RUN.test(l) && !FORBIDS_OR_ASSIGNS.test(l))
     .map(l => `${name}: instructs a full-suite run: ${l.trim()}`)
+}
+
+/** The scope input: `full` is the default, so a caller that sends no scope keeps the full run. */
+const SCOPE_INPUT = '- **VALIDATION_SCOPE**: `full` (default) | `changed-only`'
+
+/** What Validate's gate line must say of a `changed-only` run, one clause each. */
+const CHANGED_ONLY_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]> = [
+  ['changed-only never runs the full suite, unless the caller sends a TEST_COMMAND', 'At `changed-only` with no `TEST_COMMAND`, never run it:'],
+  ['changed-only runs the tests that cover the changed files', 'run only the tests that cover FILES_CHANGED'],
+  ['the related-test option selects them', "by the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`)"],
+  ['a runner without that option uses the owning package or path', 'else by owning package or path'],
+  ['a path reaches the command single-quoted', 'Single-quote paths.'],
+  ['a run with no affected test is reported and does not fail', 'the Test row is `SKIPPED (no affected tests)` and counts as passed'],
+]
+
+/** Named collector (#855): full-suite orders in Validate that no `full` scope limits, and lost `changed-only` rules. */
+function collectScopeDefects(content: string): string[] {
+  const lines = content.split('\n')
+  const gate = lines.find(l => l.startsWith(LABEL)) ?? ''
+  return [
+    ...lines.flatMap(l => l.split(/(?<=\.) /)).map(s => s.replace(LABEL, '').trim())
+      .filter(s => FULL_SUITE_RUN.test(s) && !FORBIDS_OR_ASSIGNS.test(s) && !s.startsWith('At `full`, '))
+      .map(s => `orders the full suite at any scope: ${s}`),
+    ...(lines.includes(SCOPE_INPUT) ? [] : ['the scope input does not make full the default']),
+    ...CHANGED_ONLY_CLAUSES.filter(([, clause]) => !gate.includes(clause)).map(([label]) => `lost: ${label}`),
+  ]
 }
 
 /** A shell command that builds, tests or lints. */
@@ -166,6 +198,26 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
 
   it('no body but Validate\'s instructs a full-suite run', () => {
     for (const name of GATE_BODIES) expect(collectFullSuiteDefects(name, body(name))).toEqual([])
+  })
+
+  it('Validate runs the full suite at full scope only, and states what changed-only runs', () => {
+    expect(collectScopeDefects(body('validate'))).toEqual([])
+  })
+
+  it('known-bad probe: an unscoped full-suite order in Validate is reported, in the gate line or outside it', () => {
+    const real = body('validate')
+    const order = 'Run the full suite once per HEAD.'
+    expect(collectScopeDefects(seedOnce(real, 'At `full`, run the full suite once per HEAD.', order))).toEqual([`orders the full suite at any scope: ${order}`])
+    expect(collectScopeDefects(`${real}\n${order}\n`)).toEqual([`orders the full suite at any scope: ${order}`])
+  })
+
+  it.each(CHANGED_ONLY_CLAUSES)('known-bad probe: Validate without the rule is reported: %s', (label, clause) => {
+    expect(collectScopeDefects(seedOnce(body('validate'), clause, ''))).toEqual([`lost: ${label}`])
+  })
+
+  it('known-bad probe: a scope that is only a hint is reported', () => {
+    expect(collectScopeDefects(seedOnce(body('validate'), SCOPE_INPUT, '- **VALIDATION_SCOPE**: `full` | `changed-only` (a test-filter hint)')))
+      .toEqual(['the scope input does not make full the default'])
   })
 
   it('Polish and Evaluate instruct no build, test or lint command', () => {

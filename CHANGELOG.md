@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A changed-only validation no longer runs the full test suite** ([#855](https://github.com/dean0x/devflow/issues/855)). After a QA fix in `/devflow:implement`, and in `/devflow:self-review`, the Validate agent ran each test of the project. It now runs the build, the typecheck, the lint and only the tests that cover the changed files. If no test covers them, the report shows `SKIPPED (no affected tests)`. The main validation of `/devflow:implement` and `/devflow:resolve` still runs the full suite.
+
 ---
 
 ## [3.34.1] - 2026-12-26

@@ -814,11 +814,11 @@
     },
     {
       "id": "validate-body-max",
-      "ceiling": 7560,
-      "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_560",
+      "ceiling": 7783,
+      "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_783",
       "occurrences": 1,
       "sourceFile": "tests/guards/validate-lint-pack.test.ts",
-      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes)."
+      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes). Old value: 7,560. New value: 7,783, the measured size with no headroom. Reason: the gate line limits the full suite to `full` scope and states what `changed-only` runs (#855), after cuts to the inputs, the examples, the TEST_COMMAND rule and the report cap."
     },
     {
       "id": "review-body-max",
