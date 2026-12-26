@@ -1,7 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'fs';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
 
 // Mock child_process before importing git.ts
 vi.mock('child_process', () => ({
@@ -29,72 +26,13 @@ vi.mock('util', async (importOriginal) => {
 
 import { exec } from 'child_process';
 import { getGitRoot, TRUNK_BRANCHES, TRUNK_BRANCH_PREFIXES, isTrunkBranch } from '../src/core/git.js';
+import { parseSkillMdBranches } from './helpers.js';
 
 const mockedExec = vi.mocked(exec);
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Parses the Protected Branches canonical list from the worktree-support
- * SKILL.md at test time so the guard test is driven by the actual source of
- * truth rather than a third hardcoded copy.
- *
- * Locates the heading `## Protected Branches (Canonical List)`, takes the
- * first non-empty line after it, and extracts all backtick-delimited tokens.
- * Tokens without a trailing `*` are literals; tokens with a trailing `*` are
- * wildcard prefixes (stripped: `release/*` → `release/`).
- *
- * Throws with a descriptive message when the heading or list line is absent —
- * a structural change in SKILL.md should be a loud, actionable failure.
- */
-function parseSkillMdBranches(): { literals: string[]; prefixes: string[] } {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-  const skillPath = resolve(
-    __dirname,
-    '../src/assets/skills/worktree-support/SKILL.md',
-  );
-  const lines = readFileSync(skillPath, 'utf-8').split('\n');
-
-  const headingIndex = lines.findIndex(
-    line => line === '## Protected Branches (Canonical List)',
-  );
-  if (headingIndex === -1) {
-    throw new Error(
-      'SKILL.md is missing "## Protected Branches (Canonical List)" heading — ' +
-        'update this test to match the new section structure',
-    );
-  }
-
-  // First non-empty line after the heading is the canonical list line.
-  const relativeIndex = lines
-    .slice(headingIndex + 1)
-    .findIndex(line => line.trim() !== '');
-  if (relativeIndex === -1) {
-    throw new Error(
-      'SKILL.md "## Protected Branches (Canonical List)" section has no ' +
-        'content line after the heading',
-    );
-  }
-  const listLine = lines[headingIndex + 1 + relativeIndex];
-
-  const literals: string[] = [];
-  const prefixes: string[] = [];
-  const tokenRe = /`([^`]+)`/g;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRe.exec(listLine)) !== null) {
-    const token = match[1];
-    if (token.endsWith('*')) {
-      prefixes.push(token.slice(0, -1)); // 'release/*' → 'release/'
-    } else {
-      literals.push(token);
-    }
-  }
-
-  return { literals, prefixes };
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
