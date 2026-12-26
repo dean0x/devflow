@@ -118,6 +118,9 @@ export const GIT_NO_BACKGROUND_ENV = {
   GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0',
 } as const;
 
+/** The lines of `git config --list --show-origin` for `GIT_NO_BACKGROUND_ENV`. A check for foreign settings leaves out only these. */
+export const GIT_NO_BACKGROUND_LINES: readonly string[] = ['command line:\tmaintenance.auto=false', 'command line:\tgc.auto=0'];
+
 /**
  * A copy of `env` that lets a git call read only the settings the test sets up and act only on
  * the repositories the test makes: no `GIT_*` key and none of `GIT_SETTINGS_ENV_VARS`, and

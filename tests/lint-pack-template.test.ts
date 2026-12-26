@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ROOT, sandboxEnv } from './helpers.js';
-import { GIT_NO_BACKGROUND_ENV } from './setup/home-isolation.js';
+import { GIT_NO_BACKGROUND_ENV, GIT_NO_BACKGROUND_LINES } from './setup/home-isolation.js';
 
 /** One fixture runs a dozen git commands and one script of ~40 more; a loaded machine outruns vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -2295,7 +2295,7 @@ describe('lint-pack template: fixture isolation and CI wiring', () => {
     expect(run('add', '-A').status).toBe(0);
     const committed = run('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'm');
     expect(committed.status, committed.stderr).toBe(0);
-    const origins = run('config', '--list', '--show-origin').stdout.split('\n').filter(Boolean);
+    const origins = run('config', '--list', '--show-origin').stdout.split('\n').filter(line => line !== '' && !GIT_NO_BACKGROUND_LINES.includes(line));
     expect(origins.length).toBeGreaterThan(0);
     for (const line of origins) expect(line, 'only the repository config may be read').toMatch(/^file:\.git\/config\t/);
   });

@@ -37,6 +37,7 @@ import {
   GIT_BIN_KEY,
   GIT_BIN_PREFIX,
   GIT_NO_BACKGROUND_ENV,
+  GIT_NO_BACKGROUND_LINES,
   ORIGINAL_HOME_VAR,
   REDIRECT_ENV_VARS,
   RUN_TMP_KEY,
@@ -633,12 +634,9 @@ function freshRepo(): string {
   return repo;
 }
 
-/** What git prints for the settings of `GIT_NO_BACKGROUND_ENV`. Another setting from the env still counts. */
-const SUITE_GIT_LINES = ['command line:\tmaintenance.auto=false', 'command line:\tgc.auto=0'];
-
 /** The origin of every setting git reads in `cwd` under `env`, without those of the suite: `file:<path>`, `command line:` and the like. */
 function settingOrigins(cwd: string, env: NodeJS.ProcessEnv): string[] {
-  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t') && !SUITE_GIT_LINES.includes(line));
+  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t') && !GIT_NO_BACKGROUND_LINES.includes(line));
   return [...new Set(lines.map(line => line.slice(0, line.indexOf('\t'))))];
 }
 
