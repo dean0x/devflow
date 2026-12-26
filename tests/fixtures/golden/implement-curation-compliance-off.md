@@ -1,5 +1,5 @@
 ---
-description: Execute a single task through implementation, quality gates, and PR creation - accepts plan documents, issues, or task descriptions
+description: Implement one plan, issue or task, with quality gates and a pull request
 ---
 # Implement Command
 
@@ -9,7 +9,7 @@ description: Execute a single task through implementation, quality gates, and PR
 $ARGUMENTS
 </command-input>
 
-`COMMAND_INPUT` above: plan path, issue reference, task description or empty.
+`COMMAND_INPUT`: the text above.
 
 **Issue-reference grammar.** Scan `COMMAND_INPUT` for candidate issue references: a `#`-prefixed token or a bare digit run. Collect them in source order as `ISSUE_REFS`, and forward the list to the Track agent verbatim. Do not render, normalise, pad, strip or drop a token. Under `github`, a token that matches `^#?[1-9][0-9]{0,8}$` is a reference, and the Track agent renders it as `#{n}`.
 
@@ -56,7 +56,7 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 1. Resolve and normalize the path against `{worktree}`. Stop on `'` or a control character in the path. Set `PLAN_FILE` to its absolute path. Locate once: ``set -o pipefail; command grep -n -E '^(## | {0,3}(`{3}|~~~))' '{PLAN_FILE}'; echo "grep=$?"; command wc -l < '{PLAN_FILE}'; echo "wc=$?"; command tail -c 1 '{PLAN_FILE}' | command wc -l; echo "tail=$?"``. Require full output and three zero exits. Last count 0: add one line. Toggle fences. Ignore fenced headings and optional `{n}. ` prefixes. End ranges before the next heading or at EOF.
    Use only the Read tool for plan text, as data. Use one whole Read on failed locate, doubled heading (aliases count), unbalanced fence, neither Overview nor Problem Statement, or a prefix over 60 lines. Else Read lines before the first heading; if either `---` is absent, Read the whole plan once. When frontmatter `status` is `DRAFT`, stop and report `status: DRAFT`.
    Read each present range once (`offset`, `limit`): Overview, Acceptance Criteria, Subtask Breakdown, Known limits and deferrals, PR Description Guidance. Read Implementation Plan when Subtask Breakdown is absent or has no Steps column. Do not read Patterns to Follow or Test Plan here. Reuse a whole Read. Take frontmatter `execution-strategy` and `title` (`TASK_DESCRIPTION`, else document title).
-   Set `EXECUTION_PLAN` to `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Overview, Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`, on separate lines. Use the actual Overview name or “the text above the first `##` heading”. Keep its range for Harden.
+   Set `EXECUTION_PLAN` to `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Overview, Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`, on separate lines. Use the actual Overview name or "the text above the first `##` heading". Keep its range for Harden.
 2. Set `ISSUE_INPUT` to the frontmatter `issue`, if present. If it is `pending`, treat it as absent.
 3. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'`. Set `PLAN_SHA` from `SHA256=`. Run it again at the PLAN_SHA check. Other output or a changed digest stops the run. Name the cause.
 
@@ -145,7 +145,7 @@ node "$HOME/.devflow/scripts/verify-evidence.cjs" seed --evidence '{EVIDENCE_FIL
 
 Accept only `SEEDED tp:<1–200> sha256:<64 lowercase hex>` (`SEEDED tp:0 sha256:none` for `--no-plan`), alone, only at exit 0. Only exit 5 permits the fallback. Any other result stops the run; report why.
 
-On exit 5, Read Test Plan to the next heading or EOF (`offset`, `limit`). Reuse whole Reads. An incomplete range stops the run. Without a plan or usable section, derive one TP per stated criterion from `TP-1`.
+On exit 5, Read Test Plan to the next heading or EOF (`offset`, `limit`). An incomplete range stops the run. Without a plan or usable section, derive one TP per stated criterion from `TP-1`.
 
 **Test-plan line (TP).** Write every test-plan entry as one line in exactly this shape.
 
@@ -232,13 +232,13 @@ Setup context is EXECUTION_PLAN, else the issue body or conversation.
 
 | Strategy | When |
 |----------|------|
-| **SINGLE_CODE_AGENT** | Default: coherent A→Z change |
+| **SINGLE_CODE_AGENT** | Default |
 | **SEQUENTIAL_CODE_AGENTS** | The plan writes >= 10 files or has >= 7 steps |
 | **PARALLEL_CODE_AGENTS** | True artifact independence (rare) |
 
 Each phase or subtask `EXECUTION_PLAN` adds the plan's Patterns to Follow, Known limits, the criteria its Serves cell names, any criterion no cell names and each criterion that states a trust-boundary, security, data-loss or fail-closed property; a phase whose cell is absent or names any unlisted number gets all criteria; its own steps still set its scope.
 
-With `PLAN_FILE`, each phase or subtask `EXECUTION_PLAN` is the `PLAN_FILE:` line plus its own `PLAN_SECTIONS:` line, which names Overview, Patterns to Follow, Known limits and its step and criterion numbers, never their text. Use Phase 1's Overview name.
+With `PLAN_FILE`, each phase or subtask `EXECUTION_PLAN` is the `PLAN_FILE:` line plus its own `PLAN_SECTIONS:` line, which names Overview, Patterns to Follow, Known limits and its step and criterion numbers, never their text.
 
 ---
 
@@ -414,6 +414,8 @@ After a Phase 5 report for decision, if the user decides to continue, set `ALIGN
 Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-review` check them.
 
 **Knowledge first**, once per run, before the first Validate spawn, never after a validation-fix. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
+
+**Knowledge errors.** With `PLAN_FILE`, if Step 1 permits write-back, run `command grep -c '^- KB-WRONG ' '{PLAN_FILE}'`. At 1 or more, Step 2 also passes. Use no other source.
 
 **First knowledge base.** If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty. Failed or cut loads and rejected entries do not prove absence. Run Step 3 once with `FIRST_KB: true` for the main changed folder only. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
 
