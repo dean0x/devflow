@@ -56,7 +56,7 @@ const TDD_SKILL_TEXT: ReadonlyArray<readonly [label: string, re: RegExp]> = [
 
 const PRELOAD_LINE = `  - devflow:${TDD_GATED_SKILLS[0]}\n`
 const STEP3_ON =
-  '3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name). Report each as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.'
+  '3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name). Report each inline in the Implementation Report as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.'
 const STEP3_OFF =
   '3. **Write tests**: Write one test for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name), with the code. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths. For a bug fix, first add a test that fails without the fix.'
 const BUG_FIX_RULE = 'For a bug fix, first add a test that fails without the fix.'

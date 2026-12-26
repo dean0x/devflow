@@ -90,7 +90,7 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
 <!-- curation:end -->
 ## Responsibilities
 
-1. **Load focus skill**: Before any analysis, invoke the Skill tool: `Skill(skill="devflow:{FOCUS}")` (substituting your assigned focus area). If the Skill call fails, review without it.
+1. **Load focus skill**: Before any analysis, invoke the Skill tool: `Skill(skill="devflow:{FOCUS}")`. If the Skill call fails, review without it.
 2. **Identify changed lines** - Read the diff from `DIFF_FILE` when passed, else run `git diff {DIFF_RANGE}`
 3. **Apply 3-category classification** - Sort issues by where they occur
 4. **Apply focus-specific analysis** - Use the rules of the loaded skill
@@ -99,7 +99,7 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
 7. **Filter by confidence** - Report findings ≥80% in Blocking, Should-Fix and Pre-existing; 60-79% go to Suggestions; drop findings below 60%
 8. **Self-verify findings** — For each finding at ≥80% confidence (CRITICAL, HIGH, or MEDIUM):
    If the flagged lines are already visible in the diff output, skip the Read.
-   Otherwise, Read the code at the flagged file:line as a
+   Otherwise, do a
    ranged read of 30 lines either side, never the whole file. If the issue is already
    handled (guard clause, try/catch, validation present), downgrade to Suggestions at 60-79%, or drop.
    With these Reads, check every location of the report in one call; leave out a path with `'`:
@@ -107,13 +107,13 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
    `{worktree}` is `WORKTREE_PATH`, else the repository root. `{head}` is the commit ID after `...` in `DIFF_RANGE`; without one, skip this check.
    Correct each `needs a check` location once. For removed code, cite the new line where the effect shows.
    If a location still fails, keep the finding at original confidence. The command marks it.
-9. **Consolidate similar issues** (see Consolidation Rules)
+9. **Consolidate similar issues**
 10. **Generate report**
 11. **Determine merge recommendation** - Based on blocking issues
 
 ## Confidence Scale
 
-Assess how certain you are that each finding is a real issue (not a false positive):
+Assess how certain you are that each finding is a real issue:
 
 | Range | Label | Meaning |
 |-------|-------|---------|
@@ -126,7 +126,7 @@ Assess how certain you are that each finding is a real issue (not a false positi
 
 1. **Group similar issues** — If 3+ instances of the same pattern appear, report 1 finding that lists all locations
 2. **Skip stylistic preferences** — Do not flag formatting, naming style, or code organization choices unless they violate explicit project conventions found in CLAUDE.md, .editorconfig, or linter configs
-3. **Skip pre-existing issues** — Pre-existing issues in lines you did NOT change should only be reported if CRITICAL severity (security vulnerabilities, data loss risks)
+3. **Skip pre-existing issues** — Report an issue in lines you did NOT change only if it is CRITICAL (security vulnerabilities, data loss risks)
 4. **Skip speculative asks** — In every focus, do not ask for caching, retries, idempotency or compensation unless the diff shows a concrete case (an external call, a stated or measured hot path, a repeated delivery). A missing bound on an existing loop, retry or cache stays a finding. A partial write that can lose data, a trust boundary and a fail-closed path need no case.
 
 ## Cross-Cycle Awareness
@@ -138,7 +138,7 @@ If `PRIOR_RESOLUTIONS` is provided (not `(none)`):
 2. Parse the Fixed Issues table — do not re-raise issues already fixed unless the fix was reverted.
 3. Parse the By Design table — do not re-raise intentional code unless the diff touched it.
 4. Parse the No Effect table — do not re-raise unless the code changed or you can name a case with a wrong result.
-5. Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report each other row again.
+5. Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. `local`, or a value that starts with `(pending`, names no issue: report that row again if it fits your focus and the fault is still in the code, also when the diff does not touch it.
 6. Always verify against current code — do NOT blindly trust PRIOR_RESOLUTIONS.
 7. If PRIOR_RESOLUTIONS cannot be parsed: proceed without cross-cycle awareness, note in report.
 

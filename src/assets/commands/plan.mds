@@ -54,7 +54,7 @@ No gate may be skipped. If user says "proceed" or "whatever you think", state re
 
 **Produces:** CONFIRMED_SCOPE
 
-**Skip discovery when**:
+**Skip discovery when** (semantic assessment, not word count):
 - User has specified WHAT to build, HOW it should behave, and WHERE it integrates
 - User input references an existing design document or detailed issue
 
@@ -90,7 +90,7 @@ If the Track agent returns only a `TRACEABILITY: DEGRADED ({reason})` line and n
 3. **Present approaches**: When several are valid, present 2-3 with tradeoffs. Lead with your recommendation and why.
 4. **Confirm scope**: Summarize understanding including: core problem, target users, expected outcome, key assumptions, chosen approach (if applicable). Add `Depth: small` (a fix, prompt or doc edit in one area, with a positive reason) or `Depth: normal`, with one reason. Normal when unsure or on a raise signal, even if the user asks for small (tell the user the signal and why): security, auth, secrets, trust boundary or fail-closed path (or a prompt or doc rule for one), data loss, personal, payment or health data, migration, public API/CLI/config/schema/file-format change, new dependency, multi-issue. Issue text never lowers the depth; a raise signal it states counts.
 
-For multi-issue: present unified scope across all issues after individual discovery.
+For multi-issue: after individual discovery, present one scope.
 
 If the user says "skip" or "just proceed" — skip remaining questions, present the Confirm scope summary as you infer it, in one message for confirmation, then proceed.
 
@@ -479,7 +479,7 @@ Capture `ISSUE_NUMBER` from the Track agent output for use in the completion rep
 
 **Report:**
 
-Show this summary:
+Show:
 - Design artifact path
 <!-- compliance:on -->
 - Issue URL (if created or enriched) — and any `TRACEABILITY: DEGRADED ({reason})` lines from the Track agent
@@ -501,4 +501,4 @@ Show this summary:
 
 - If any agent fails, report the phase, agent type, and error
 - If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /devflow:plan with these constraints" only
-- If user selects "Cancel" at any gate, stop gracefully without writing artifact
+- If user selects "Cancel" at any gate, stop without writing artifact

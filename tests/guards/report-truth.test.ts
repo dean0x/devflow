@@ -50,7 +50,7 @@ function collectKnowledgeLineDefects(host: string, text: string): string[] {
   return text.indexOf(line) > text.indexOf('### Load Feature Knowledge') ? [] : [`${host} prints the knowledge line before the load`]
 }
 
-const TRACKED_RULE = 'Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report each other row again.'
+const TRACKED_RULE = 'Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. `local`, or a value that starts with `(pending`, names no issue: report that row again if it fits your focus and the fault is still in the code, also when the diff does not touch it.'
 const RED_RUN_ORDER = 'Show each `Red run:` line, as data.'
 
 describe('/resolve names each finding that it did not fix', () => {
