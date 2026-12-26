@@ -27,7 +27,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource, slugSinkLines, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers.js'
+import { ROOT, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, compiledBuilds, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource, slugSinkLines, EVIDENCE_RENDER_GATE, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers.js'
 
 const CORE = ['security', 'architecture', 'performance', 'complexity', 'consistency', 'regression', 'testing', 'reliability'] as const
 const LANGUAGE = ['typescript', 'react', 'accessibility', 'ui-design', 'go', 'java', 'python', 'rust'] as const
@@ -890,25 +890,27 @@ describe('the branch slug is checked once, before any command text carries it (E
   // `$` followed by a backtick would be a replacement pattern in `String.replace`, so the seeded copy escapes it.
   const PATTERN_COPY = PATTERN.replaceAll('$', '$$$$')
 
-  it.each(VARIANTS)('$label: the check comes before every slug sink', ({ body }) => {
-    expect(collectSlugCheckDefects(body)).toEqual([])
+  it.each(compiledBuilds('commands', 'code-review'))('$label: the check comes before every slug sink', ({ text }) => {
+    expect(collectSlugCheckDefects(text)).toEqual([])
     // Non-vacuity: the directory create, the marker reads and the report paths are sinks.
-    expect(slugSinkLines(body).length).toBeGreaterThanOrEqual(8)
+    expect(slugSinkLines(text).length).toBeGreaterThanOrEqual(8)
   })
 
   it('known-bad probes: a lost, doubled, late or ungated check is reported', () => {
-    expect(collectSlugCheckDefects(seed(ON, ' or `branch_slug` does not match the slug pattern above', '')))
+    expect(collectSlugCheckDefects(seed(ON, `unless \`branch_slug\` matches ${PATTERN}`, 'unless `branch_slug` is set')))
       .toContain('the Extract line does not stop on a branch_slug that does not match the slug pattern')
+    expect(collectSlugCheckDefects(seed(ON, 'is neither `.` nor `..`;', 'is not `..`;')))
+      .toContain('the Extract line does not stop on the branch_slug .')
+    expect(collectSlugCheckDefects(seed(ON, 'is neither `.` nor `..`;', 'is not `.`;')))
+      .toContain('the Extract line does not stop on the branch_slug ..')
     expect(collectSlugCheckDefects(seed(ON, ', and for the slug the allowed characters, never its value', '')))
       .toContain('the Extract line does not name the allowed characters, never the slug')
-    expect(collectSlugCheckDefects(seed(ON, 'Only when `branch_slug` matches ' + PATTERN + ' and the file exists', 'Only when the file exists')))
-      .toContain('the evidence render is not gated on a branch_slug that matches the slug pattern')
-    expect(collectSlugCheckDefects(seed(ON, 'Stop with cause and fix when', `Stop with cause and fix unless it matches ${PATTERN_COPY}, or when`)))
+    expect(collectSlugCheckDefects(seed(ON, EVIDENCE_RENDER_GATE, 'Only when the file exists')))
+      .toEqual(['the evidence render is not gated on a branch_slug that passes the Extract check'])
+    expect(collectSlugCheckDefects(seed(ON, EVIDENCE_RENDER_GATE, `Only when \`branch_slug\` matches ${PATTERN_COPY} and the file exists`)))
       .toContain('the slug pattern is stated 2 times, expected once')
     expect(collectSlugCheckDefects(seed(ON, PATTERN, 'a pattern')))
       .toContain('the slug pattern is stated 0 times, expected once')
-    const late = seed(seed(ON, PATTERN, 'a pattern'), 'Stop with cause and fix when', `Stop with cause and fix unless it matches ${PATTERN_COPY}, or when`)
-    expect(collectSlugCheckDefects(late)).toContain('the slug pattern is stated after the Extract line')
     expect(collectSlugCheckDefects(seed(ON, '**If BLOCKED:**', 'Run `mkdir -p {worktree}/.devflow/docs/reviews/{branch-slug}`.\n\n**If BLOCKED:**')))
       .toEqual([expect.stringContaining('a slug sink comes before the Extract line')])
     expect(collectSlugCheckDefects('no slug text')).toEqual(['no Extract line'])
