@@ -25,7 +25,7 @@ NF>1 && $1 in known {
 END { for (i=1;i<=n;i++) print p[i] "/",count[p[i]]+0; print "-",sep["-"]+0; print "_",sep["_"]+0 }'
 ```
 
-3. Write `{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}` to `{template file}`. Write `{prefix}{slug}` from `TASK_DESCRIPTION` to `{description file}`. Use a new file in its own `mktemp -d` folder for each. Use the validated `ISSUE_TYPE` for the template prefix. Infer type from keywords only for the description name. Lowercase text, replace non-alphanumeric runs with `-`, cap at 40 and trim hyphens. Omit newlines. Leave absent names empty.
+3. Write `{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}` to `{template file}`. Write `{prefix}{slug}` from `TASK_DESCRIPTION` to `{description file}`. Use a new file in its own `mktemp -d` folder for each. Use the validated `ISSUE_TYPE` for the template prefix. Infer type from keywords only for the description name, then drop a leading type label such as `fix:` from its text. Lowercase text, replace non-alphanumeric runs with `-`, cap at 40 and trim hyphens. If the cap cuts a word, drop that word, unless it is the only one. Omit newlines. Leave absent names empty.
 4. **Create the branch.** Run in the task worktree. Substitute only file paths. Use only `DEVFLOW_BRANCH=` for the branch.
 
 ```bash

@@ -13,7 +13,7 @@ const RECIPIENTS: Readonly<Record<string, readonly string[]>> = {
   implement: ['Code', 'Harden', 'Fix', 'Knowledge'],
   resolve: ['Triage', 'Code', 'Fix', 'Knowledge'],
   'self-review': ['Harden', 'Knowledge'],
-  debug: ['Code', 'Knowledge'],
+  debug: ['Code', 'Fix', 'Knowledge'],
   plan: ['Design'],
   'code-review': ['Review'],
   research: ['Research'],

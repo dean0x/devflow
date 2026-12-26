@@ -294,7 +294,7 @@ beforeAll(() => {
 describe('Git and Track spawn counts (TP-37)', () => {
   it.each([
     ['plan', [0, 3], [0, 3]],
-    ['debug', [0, 1], [0, 1]],
+    ['debug', [1, 1], [1, 1]],
     ['implement', [2, 1], [2, 1]],
     ['resolve', [4, 1], [1, 0]],
     ['release', [1, 3], [2, 0]],
