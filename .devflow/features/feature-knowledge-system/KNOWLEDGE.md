@@ -14,7 +14,7 @@ directories:
   - tests/guards/feature-knowledge-delivery.test.ts
   - tests/guards/kb-shape.test.ts
 created: 2026-06-21
-updated: 2026-12-20
+updated: 2026-12-26
 ---
 
 # Feature Knowledge Base System
@@ -92,6 +92,7 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 3. **Select relevant KBs.** Prefer the most specific entries.
 4. **Read each selected KB's Rules, never the whole file.** List its `##` headings with line numbers through Bash (`command grep -n '^## '`, a locator only), Read the `## Rules` range with `offset`/`limit`, and choose one to three bullets by judgment, per KB. A legacy KB with no `## Rules` yields one to three entries from its Anti-Patterns or Gotchas range instead (D-KB-LEGACY-FALLBACK). On any mismatch with the code, trust the code.
 5. **Set the two variables**, one block per KB: `--- Feature knowledge: {slug} ---`, a `KB:` path line, the `Rules:` bullets verbatim with their IDs (a legacy KB's entries sit under `Rules ({section name}):` with no ID), and a `Headings:` line (`L5 Rules · L40 Overview · …`). `FEATURE_KNOWLEDGE` is the blocks; `FEATURE_KNOWLEDGE_RULES` is the same blocks without the `Headings:` line; both are `(none)` if no KB is relevant. Bullets are pasted from the Read view, never a shell view.
+6. **Report the use.** `knowledge_report_line()` prints one line in the final report of each load host that knows its changed or planned files: bug-analysis, code-review, implement, plan, resolve and self-review. It names the KBs used, and the KBs whose index areas cover the files but were not used, so a user sees a miss of step 3 (`tests/guards/report-truth.test.ts`).
 
 **Delivery is by tier (D-KB-DELIVERY-TIERS).** Every spawn line keeps the input name `FEATURE_KNOWLEDGE:` and names the variable its recipient's tier takes: Rules plus heading index (`{feature_knowledge}`) for Review, Triage, Design, Code, Debug, Research and plan's Explore; Rules only (`{feature_knowledge_rules}`) for Evaluate and Harden; nothing for Validate, Git and Test. Every `**Produces:**` line that lists `FEATURE_KNOWLEDGE` lists `FEATURE_KNOWLEDGE_RULES` too. `tests/guards/feature-knowledge-delivery.test.ts` holds all of it, in both curation variants, through named collectors with known-bad probes (`LOAD_HOSTS` names the load hosts; release loads by the same delivery but spawns nothing that takes the variables). The orchestrator charter's Feature knowledge bullet hands a direct delegation the same block by hand (owned by `ambient-orchestrator`).
 

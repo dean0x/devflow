@@ -2,7 +2,7 @@
 description: Polish (code clarity), then Harden (9-pillar quality gate)
 output-dir: dist/commands
 ---
-@import { knowledge_load, knowledge_writeback_after_load } from "./_partials/_knowledge.mds"
+@import { knowledge_load, knowledge_report_line, knowledge_writeback_after_load } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import "./_partials/_settings.mds" as settings
@@ -96,6 +96,8 @@ Run build, typecheck, lint and the tests that cover these files."
 
 **Requires:** HARDEN_STATUS, VALIDATION_RESULT
 
+{{knowledge_report_line()}}
+
 ## Self-Review Complete
 
 **Files Reviewed**: {n}
@@ -104,7 +106,7 @@ Run build, typecheck, lint and the tests that cover these files."
 ### Polish agent
 - {n} files refined for clarity
 
-### Harden agent (9-Pillar Evaluation)
+### Harden agent
 | Pillar | Status |
 |--------|--------|
 | Design | {status} |

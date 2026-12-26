@@ -158,7 +158,6 @@ function collectLocalReportDefects(md: string): string[] {
     if (!report.includes(line)) out.push(`the report does not name ${what} as local and not posted`)
   }
   if (!report.includes('It stays local and is not posted.')) out.push('the report does not say the summary is not posted')
-  if (!report.includes('(Tracked: local)')) out.push('the deferred line does not state Tracked: local')
   if (!md.includes('Give FIX_SEPARATE and TECH_DEBT items the `Tracked` value `local`: no backlog entry is created.')) out.push('Phase 5 does not set Tracked to local')
   if (!report.includes('- Traceability: {the compliance-off line Step 0d recorded, when it did}')) out.push('the report does not carry the Step 0d line')
   return out
@@ -359,7 +358,6 @@ describe('#648 AC-23, AC-18: the compliance-off builds report local files as not
     expect(collectLocalReportDefects(seedOnce(md, `- Readiness file: {${READINESS_FILE} (local; not posted) | SKIPPED (reason)}`, `- Readiness file: ${READINESS_FILE} (local; not posted)`))).toEqual(['the report does not name the readiness file as local and not posted'])
     expect(collectLocalReportDefects(seedOnce(md, `- Evidence result: {${RESULT_FILE} (local; not posted) | SKIPPED (reason)}`, `- Evidence result: ${RESULT_FILE} (local; not posted), when Step 9b-3 ran`))).toEqual(['the report does not name the evidence result as local and not posted'])
     expect(collectReadinessDefects(seedOnce(md, 'The script writes the local file (on exit 0 or 2) and', 'The script writes the local file and'))).toEqual(['the phase does not say when the local readiness file is written'])
-    expect(collectLocalReportDefects(seedOnce(md, '(Tracked: local)', '(Tracked: ledger)'))).toEqual(['the deferred line does not state Tracked: local'])
     expect(collectLocalReportDefects(seedOnce(md, 'the `Tracked` value `local`: no backlog entry is created.', 'the `Tracked` value `deferred`.'))).toEqual(['Phase 5 does not set Tracked to local'])
     expect(collectPolicyLineDefects(`${md}\n${OFF_POLICY_LINE}`)[0]).toContain('2 times')
     expect(collectPolicyLineDefects(seedOnce(md, 'When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off', 'Record `TRACEABILITY: DEGRADED (compliance off')).some(d => d.includes('only under `required`'))).toBe(true)

@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A changed-only validation no longer runs the full test suite** ([#855](https://github.com/dean0x/devflow/issues/855)). After a QA fix in `/devflow:implement`, and in `/devflow:self-review`, the Validate agent ran each test of the project. It now runs the build, the typecheck, the lint and only the tests that cover the changed files. These include each changed test file, and the tests that name a changed or deleted file, such as a Markdown file that a test reads. If there are none, the report shows `SKIPPED (no affected tests)`. The gate claim of `/devflow:implement` states `scope:changed-only` after such a run. The build step for Gradle and Maven no longer runs the tests. For Gradle, the lint step runs the other checks. A file path with non-ASCII letters keeps its name in the list of changed files. The main validation of `/devflow:implement` and `/devflow:resolve` still runs the full suite.
+- **`/devflow:resolve` names each finding that it did not fix.** The final report gave only a number. It now lists each blocked and deferred finding with its title, `file:line` and reason. It shows at most 20, then a count and the path of `resolution-summary.md`.
+- **The next review does not repeat a finding that an issue already tracks** ([#634](https://github.com/dean0x/devflow/issues/634), [#329](https://github.com/dean0x/devflow/issues/329)). Each deferred finding in `resolution-summary.md` now shows its issue. `/devflow:code-review` leaves such a finding out, unless the code there changed or it is a security finding. With compliance off there is no issue, so the next review reports the finding again if the fault is still in the code.
+- **The Harden report no longer names an agent that did not run** ([#568](https://github.com/dean0x/devflow/issues/568)). For naming and consistency it said `SKIP (Polish agent)`, but in `/devflow:implement` Polish runs only at the gate level `full`. It now says `SKIP (not graded here)`.
+- **The docs say when deferred findings go to a backlog issue.** This occurs only with compliance on. With compliance off, the default, they stay in the final report and in `resolution-summary.md` on your machine. `devflow gates` now says the same.
+
+### Added
+
+- **The final report says which feature knowledge the run used.** One line names the knowledge bases that the command used, and those that cover the changed or planned files but were not used. It is in `/devflow:plan`, `/devflow:implement`, `/devflow:code-review`, `/devflow:resolve`, `/devflow:self-review` and `/devflow:bug-analysis`.
+- **`/devflow:implement` shows the first failing run of each new test.** With TDD on, the Code agent reports the test name and the failure that it saw, or `no failing run` with the reason. This is the word of the agent: no script checks it.
+- **A table of the gate levels.** The [CLI reference](docs/cli-reference.md#gate-level) now shows what each command does at `full`, `standard` and `lean`.
 
 ---
 

@@ -67,9 +67,7 @@ Hand each agent that takes `DECISIONS_CONTEXT` a slice, not the whole index: the
 
 The index is one direct file read.
 
-**Step 2 — Slice the index, then hand it on:**
-
-When `DECISIONS_CONTEXT` is not `(none)`, hand it only to the agents whose contract declares it.
+**Step 2 — Slice the index, only for the agents that take it:**
 
 {{decisions_slice()}}
 

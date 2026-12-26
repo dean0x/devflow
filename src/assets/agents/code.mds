@@ -75,7 +75,7 @@ Implement, test and commit on the feature branch. Make your own implementation c
 
 ## Responsibilities
 
-1. **Orient on branch state** (always, first): If FEATURE_KNOWLEDGE is provided, follow `devflow:apply-feature-knowledge` on it.
+1. **Orient on branch state**: If FEATURE_KNOWLEDGE is provided, follow `devflow:apply-feature-knowledge` on it.
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
    - Match changes to EXECUTION_PLAN. Read the relevant files once for interfaces, types, conventions, errors and tests.
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
@@ -84,7 +84,7 @@ Implement, test and commit on the feature branch. Make your own implementation c
 2. **Implement the plan**: Match existing patterns. Type everything. Use Result types if the project uses them.
 
 <!-- tdd:on -->
-3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps' Must lines name). Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.
+3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps' Must lines name). Report each inline in the Implementation Report as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.
 <!-- tdd:off -->
 3. **Write tests**: Write one test for each acceptance-criterion behaviour (else each behaviour your steps' Must lines name), with the code. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths. For a bug fix, first add a test that fails without the fix.
 <!-- tdd:end -->

@@ -100,8 +100,8 @@ Code-scanning runs in the Code agent; do not scan here.
 - Tests: PASS | FIXED (description)
 
 ### P2 Pillars
-- Naming: SKIP (Polish agent)
-- Consistency: SKIP (Polish agent)
+- Naming: SKIP (not graded here)
+- Consistency: SKIP (not graded here)
 - Documentation: PASS | FIXED (description)
 
 ### Files Modified
