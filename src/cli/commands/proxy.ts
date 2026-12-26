@@ -43,7 +43,8 @@ import {
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps, type RelayProbe } from '../../core/relay-identity.js';
-import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
+import { proveOwnedRelay, readPidFile, realResolveListeningPid, RELAY_PID_POLICY, relayStartRecord } from '../../core/relay-ownership.js';
+import { findStartedRelay, restoreRelayPidRecord } from '../../core/relay-pid-record.js';
 import { realColdSwapDeps, releaseColdSwapClaim, runColdSwapLocked, waitForIdleRelay, type StartResult } from '../../core/relay-cold-swap.js';
 import { RELAY_WAIT_NOTICE, recordedRelayUpgrade, relayFailedReason, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked,
   type Target } from '../../core/relay-upgrade.js';
@@ -952,6 +953,30 @@ async function unownedRelayNotice(port: number, recordedPid: number, identity: R
   return `A relay still answers on port ${port}${pidLabel}. Devflow did not start it.`;
 }
 
+/** A relay that answers on the port while Devflow has no PID record. startedPid is set when Devflow can restore the record. */
+type UnrecordedRelay = { readonly pid: number | null; readonly startedPid: number | null };
+
+async function readUnrecordedRelay(devflowDir: string, port: number, identity: RelayProbe): Promise<UnrecordedRelay | undefined> {
+  const pidPath = path.join(devflowDir, 'proxy.pid');
+  if (!identity.ok || await readPidFile(pidPath) !== null) return undefined;
+  // The repair never replaces a file, so an unreadable record stays.
+  const startedPid = readOwnFileSync(pidPath, RELAY_PID_POLICY).kind === 'absent' ? await findStartedRelay(devflowDir, port) : null;
+  return { pid: startedPid ?? await realResolveListeningPid(port), startedPid };
+}
+
+const findListenerStep = (port: number): string => `Find its PID with: lsof -nP -iTCP:${port} -sTCP:LISTEN`;
+
+/** Without proof, Devflow must not signal this relay, so the text gives the user the step. */
+function unrecordedRelayNotice(port: number, { pid, startedPid }: UnrecordedRelay, retry: '--enable' | '--disable', restart: boolean): string {
+  const relay = `A relay answers on port ${port}${pid === null ? '' : ` (pid ${pid})`}.`;
+  if (startedPid !== null) return `${relay} Devflow could not save its PID record. Run devflow proxy ${retry} again. ` +
+    `If this text comes back, stop the relay: kill ${startedPid}. Open replies through this relay end then.`;
+  const stop = pid === null ? `${findListenerStep(port)}. Then stop it with: kill <pid>` : `To stop it: kill ${pid}`;
+  return `${relay} Devflow has no PID record for it and cannot confirm that Devflow started it. ` +
+    `Devflow does not update or stop this relay. ${stop}. Open replies through this relay end then.` +
+    (restart ? ' After that, start the installed relay: devflow proxy --enable' : '');
+}
+
 /** Resolve process state from the TCP and health probe, even when routing is off. */
 function resolveProcessState(identity: RelayProbe): ProcessState {
   if (identity.ok) return 'running-ours';
@@ -1128,6 +1153,9 @@ export const proxyCommand = new Command('proxy')
         ...(claim === undefined ? {} : { lockWait: proxySwapWaitOptions() }),
         ...(options.backgroundRefresh ? {
           beforeRefresh: async (handle: ProxyUpdateLock) => {
+            // Both updates below need the PID record as a part of their proof.
+            const state = await readProxyState(devflowDir);
+            if (state.ok) await restoreRelayPidRecord(handle, state.value.port);
             if (claim === undefined || swapDeps === undefined) return runRelayUpgradeLocked(handle);
             swapRan = true;
             return runColdSwapLocked(handle, claim, swapDeps);
@@ -1207,8 +1235,14 @@ async function runStatus(): Promise<void> {
 
   const pidFromFile = await readPidFile(pidPath);
   const unownedNotice = pidFromFile === null ? null : await unownedRelayNotice(port, pidFromFile, identity);
+  const unrecorded = await readUnrecordedRelay(devflowDir, port, identity);
   if (unownedNotice !== null) {
     p.log.warn(`Process: ${unownedNotice}`);
+  } else if (unrecorded?.startedPid === null) {
+    p.log.warn(`Process: ${unrecordedRelayNotice(port, unrecorded, '--enable', stateEnabled)}`);
+  } else if (unrecorded !== undefined && stateEnabled) {
+    p.log.warn(`Process: ${color.green('running')} (pid ${unrecorded.startedPid}). Its PID record is missing. ` +
+      'To restore the record: devflow proxy --enable');
   } else {
     if (!stateEnabled && processState === 'running-ours') {
       p.log.warn(
@@ -1225,7 +1259,7 @@ async function runStatus(): Promise<void> {
     const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
     if (processLine !== null) p.log[processLine.level](processLine.msg);
   }
-  reportRelayUpgrade(devflowDir, identity);
+  reportRelayUpgrade(devflowDir, identity, unrecorded?.startedPid !== null);
 
   // Env state
   const env = await readSettingsEnv(settingsPath);
@@ -1301,12 +1335,15 @@ async function runStatus(): Promise<void> {
   }
 }
 
-/** @D-RELAY-COLD-SWAP Show the state of the automatic relay update. A failure also gives the manual restart. */
-function reportRelayUpgrade(devflowDir: string, identity: RelayProbe): void {
+/**
+ * @D-RELAY-COLD-SWAP Show the state of the automatic relay update. A failure also gives the manual restart,
+ * but only if disable can stop the relay.
+ */
+function reportRelayUpgrade(devflowDir: string, identity: RelayProbe, disableStopsRelay: boolean): void {
   const recorded = recordedRelayUpgrade(devflowDir, identity);
   if (recorded?.kind === 'failed') {
     p.log.warn(relayFailedReason(recorded.reason));
-    p.log.warn(OLD_RELAY_NOTICE);
+    if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
   } else if (recorded?.kind === 'waiting') {
     p.log.info(RELAY_WAIT_NOTICE);
   }
@@ -1445,18 +1482,19 @@ function reportUnprovedAgents(label: string, agents: ProviderRefreshEffects['unp
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
 async function reportBlockEffects(
   devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[], restartRequired = false,
+  disableStopsRelay = true,
 ): Promise<void> {
   for (const id of removed) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block removal.`);
   for (const id of added) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block addition.`);
   if (restartRequired) {
-    p.log.warn(OLD_RELAY_NOTICE);
+    if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
     return;
   }
   if (removed.length + added.length === 0) return;
 
   const listener = await verifyRelayIdentity(port);
   if (listener.ok && (listener.value.relayClass === 'old' || listener.value.relayClass === 'identity')) {
-    p.log.warn(OLD_RELAY_NOTICE);
+    if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
     return;
   }
   if (listener.ok && listener.value.relayClass === 'capable') {
@@ -1776,6 +1814,11 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   if (savedPid && spawnedPid !== undefined) {
     await retireRelayUpgradeAfterEnableLocked(handle, port, installedVersion, spawnedPid);
   }
+  let unrecorded: UnrecordedRelay | undefined;
+  if (adopted) {
+    await restoreRelayPidRecord(handle, port);
+    unrecorded = await readUnrecordedRelay(devflowDir, port, await verifyRelayIdentity(port));
+  }
 
   // Step 8: Sync manifest
   if (!handle.stillHeld()) {
@@ -1803,7 +1846,8 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const added = effects?.added ?? [];
   if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
-  await reportBlockEffects(devflowDir, port, removed, added, restartRequired);
+  await reportBlockEffects(devflowDir, port, removed, added, restartRequired, unrecorded?.startedPid !== null);
+  if (unrecorded !== undefined) p.log.warn(unrecordedRelayNotice(port, unrecorded, '--enable', true));
   if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions
@@ -1837,7 +1881,6 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   const userClaudeDir = getClaudeDirectory();
   const settingsPath = path.join(userClaudeDir, 'settings.json');
   const { agentsDir: installDir } = getInstallTarget();
-  const pidPath = path.join(devflowDir, 'proxy.pid');
 
   // Read prior state FIRST (before settings pass) to determine managed port.
   // applyDisableToSettings strips ANTHROPIC_BASE_URL only when the URL
@@ -1918,7 +1961,8 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   }
 
   // Step 5: Stop only a relay that Devflow can prove it started.
-  await reportRelayStop(pidPath, path.join(devflowDir, '.proxy-spawn.lock'), managedPort);
+  await restoreRelayPidRecord(handle, managedPort);
+  await reportRelayStop(devflowDir, managedPort);
 
   // Existing sessions keep the relay URL that they read at start.
   p.log.warn(
@@ -1927,10 +1971,11 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   );
 }
 
-async function reportRelayStop(pidPath: string, spawnLockPath: string, managedPort: number): Promise<void> {
+async function reportRelayStop(devflowDir: string, managedPort: number): Promise<void> {
+  const pidPath = path.join(devflowDir, 'proxy.pid');
   const recordedPid = await readPidFile(pidPath);
+  const identity = await verifyRelayIdentity(managedPort);
   if (recordedPid !== null) {
-    const identity = await verifyRelayIdentity(managedPort);
     const unownedNotice = await unownedRelayNotice(managedPort, recordedPid, identity);
     if (unownedNotice !== null) {
       // Keep the record for status. Do not signal either process on this path.
@@ -1938,8 +1983,18 @@ async function reportRelayStop(pidPath: string, spawnLockPath: string, managedPo
       return;
     }
   }
+  const unrecorded = await readUnrecordedRelay(devflowDir, managedPort, identity);
+  if (unrecorded !== undefined) {
+    p.log.warn(unrecordedRelayNotice(managedPort, unrecorded, '--disable', false));
+    return;
+  }
+  if (recordedPid === null && !identity.ok && identity.error === 'unreadable') {
+    p.log.warn(`Devflow has no PID record and cannot verify the listener on port ${managedPort}. A relay can still run there. ` +
+      `${findListenerStep(managedPort)}. Check that process before you stop it.`);
+    return;
+  }
 
-  const terminateResult = await terminateRelay(pidPath, spawnLockPath, managedPort);
+  const terminateResult = await terminateRelay(pidPath, path.join(devflowDir, '.proxy-spawn.lock'), managedPort);
   switch (terminateResult) {
     case 'killed':
       p.log.info('Relay process stopped.');

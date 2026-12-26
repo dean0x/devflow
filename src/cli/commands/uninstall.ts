@@ -26,6 +26,8 @@ import { readProxyState, proxyJsonExists, ROUTING_CANDIDATE_PREFIX, routingCandi
 import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { RELAY_HOLD_FILE } from '../../core/relay-hold-file.js';
+import { verifyRelayIdentity } from '../../core/relay-identity.js';
+import { proveOwnedRelay, readPidFile, realResolveListeningPid } from '../../core/relay-ownership.js';
 import { RELAY_UPGRADE_FILE } from '../../core/relay-upgrade.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
@@ -1054,7 +1056,7 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     { relPath: 'proxy.json' },
     { relPath: 'proxy-routing.json' },
     { relPath: ROUTING_CANDIDATE_PREFIX, isPrefix: true, realFileOnly: true, shape: isRoutingCandidateName },
-    { relPath: 'proxy.pid' },
+    { relPath: RELAY_PID_FILE },
     { relPath: RELAY_UPGRADE_FILE },
     { relPath: '.proxy-spawn.lock', isDir: true },
     { relPath: PROVIDER_STATE_FILE },
@@ -1109,6 +1111,44 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
   ];
 }
 
+const RELAY_PID_FILE = 'proxy.pid';
+
+/**
+ * @D-RELAY-RECORD-KEEP Return the live process of the PID record if the record must stay.
+ * Without the record, a new install could not update or stop a relay that still runs.
+ * The record goes only when its process is gone or the port shows that this process is not the relay.
+ */
+async function findRecordedRelay(devflowDir: string): Promise<{ pid: number; confirmed: boolean } | undefined> {
+  const pidPath = path.join(devflowDir, RELAY_PID_FILE);
+  const pid = await readPidFile(pidPath);
+  if (pid === null) return undefined;
+  try { process.kill(pid, 0); } catch { return undefined; }
+
+  // Without a port in proxy.json, nothing here can prove or disprove the relay.
+  const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir, true) : undefined;
+  if (!state?.ok) return { pid, confirmed: false };
+  const { port } = state.value;
+  if ((await proveOwnedRelay(pidPath, port)).ok) return { pid, confirmed: true };
+  const identity = await verifyRelayIdentity(port);
+  if (!identity.ok && identity.error !== 'unreadable') return undefined;
+  const listener = await realResolveListeningPid(port);
+  return listener === null || listener === pid ? { pid, confirmed: false } : undefined;
+}
+
+/** Uninstall never stops the relay. Say what still runs, and return true if the PID record stays. */
+async function reportRecordedRelay(devflowDir: string): Promise<boolean> {
+  const relay = await findRecordedRelay(devflowDir);
+  if (relay === undefined) return false;
+  const { pid, confirmed } = relay;
+  const pidPath = path.join(devflowDir, RELAY_PID_FILE);
+  p.log.warn(confirmed
+    ? `The proxy relay (PID ${pid}) still runs. It runs until you stop it: kill ${pid}. Open replies through the relay end then. ` +
+      `Devflow keeps ${pidPath}, so that a new install can manage the relay.`
+    : `The process with PID ${pid} is alive, but Devflow cannot confirm that it is the proxy relay. Devflow keeps ${pidPath}. ` +
+      `Check the process before you stop it: ps -p ${pid}`);
+  return true;
+}
+
 /**
  * Remove the manifest and the files and directories in {@link installArtifactPaths}.
  * The scripts/ directory is already removed by removeAllDevFlow.
@@ -1149,27 +1189,15 @@ export async function removeDevFlowInstallArtifacts(
     }
   }
 
-  // Proxy install artifacts — remove non-fatally (per-item failure isolation)
-  // Inform the user if a proxy relay process is still running (never kill — informational only).
-  try {
-    const pidContent = await fs.readFile(path.join(devflowDir, 'proxy.pid'), 'utf-8');
-    const pid = parseInt(pidContent.trim(), 10);
-    if (!isNaN(pid) && pid > 0) {
-      try {
-        process.kill(pid, 0); // existence check — throws if process is gone
-        p.log.warn(
-          `Proxy relay process (PID ${pid}) is still running — it will exit when ` +
-          `Claude Code closes, or stop it manually: kill ${pid}`,
-        );
-      } catch { /* process is gone — nothing to report */ }
-    }
-  } catch { /* proxy.pid absent or unreadable — non-fatal */ }
+  // Read the port from proxy.json before the sweep removes that file.
+  const keepRelayRecord = await reportRecordedRelay(devflowDir);
 
   // All install artifacts removed non-fatally. Resolved against
   // disk first, so a per-run staging basename is a real path by the time the
   // containment guard below sees it.
   for (const artifact of await resolveInstallArtifactPaths(devflowDir)) {
     const { relPath } = artifact;
+    if (relPath === RELAY_PID_FILE && keepRelayRecord) continue;
     // The admission and lock owners remove these entries, not the artifact sweep.
     if (relPath === PROXY_UPDATE_LOCK_NAME || relPath === DOCTOR_MARKER_NAME) continue;
     if (relPath.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) &&
@@ -1340,7 +1368,8 @@ export async function enumerateDryRunExtras(
     const fullPath = path.join(devflowDir, artifact.relPath);
     try {
       await fs.access(fullPath);
-      extras.push(fullPath);
+      const kept = artifact.relPath === RELAY_PID_FILE && await findRecordedRelay(devflowDir) !== undefined;
+      extras.push(kept ? `${fullPath} (kept: its process still runs)` : fullPath);
     } catch { /* absent — omit from dry-run preview */ }
   }
 
@@ -1781,7 +1810,7 @@ export async function runFullPhaseForScope(opts: {
 
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   const writerPaths = new Set([
-    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', 'proxy.pid', RELAY_UPGRADE_FILE,
+    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', RELAY_PID_FILE, RELAY_UPGRADE_FILE,
     '.proxy-spawn.lock', PROVIDER_STATE_FILE, RELAY_HOLD_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 
@@ -1919,7 +1948,8 @@ export async function runFullPhaseForScope(opts: {
   });
   if (!applied.ok) return lockFailure(applied.error);
   if (applied.value.status === 'complete' && applied.value.wipe &&
-    !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
+    !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) &&
+    !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
     p.log.success(`${devflowDir} removed`);
   }
   return applied.value.status;
@@ -2221,10 +2251,12 @@ async function removeArchiveFiles(
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep the lock's parent until all recursive removals finish. */
 async function wipeDevflowChildren(handle: ProxyUpdateLock): Promise<void> {
+  const keepRelayRecord = await reportRecordedRelay(handle.devflowDir);
   try {
     for (const name of await fs.readdir(handle.devflowDir)) {
       if (!handle.stillHeld()) return;
       if (name === PROXY_UPDATE_LOCK_NAME || name === DOCTOR_MARKER_NAME || name === ARCHIVE_DIR) continue;
+      if (name === RELAY_PID_FILE && keepRelayRecord) continue;
       if (name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) && !canRemoveMovedProxyLock(handle, name)) continue;
       try {
         await fs.rm(path.join(handle.devflowDir, name), { recursive: true, force: true });
