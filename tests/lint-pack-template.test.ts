@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ROOT, sandboxEnv } from './helpers.js';
+import { GIT_NO_BACKGROUND_ENV } from './setup/home-isolation.js';
 
 /** One fixture runs a dozen git commands and one script of ~40 more; a loaded machine outruns vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -2285,7 +2286,7 @@ describe('lint-pack template: fixture isolation and CI wiring', () => {
     fs.writeFileSync(path.join(home, '.gitconfig'), '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/gpg\n[core]\n\thooksPath = /nonexistent/hooks\n');
     const env = isolatedEnv(home);
     expect(env.HOME).toBe(home);
-    expect(Object.keys(env).filter(k => k.startsWith('GIT_')).sort()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+    expect(Object.keys(env).filter(k => k.startsWith('GIT_')).sort()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', ...Object.keys(GIT_NO_BACKGROUND_ENV)].sort());
 
     const dir = tempDir('lint-pack-repo-');
     const run = (...args: string[]) => spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS });

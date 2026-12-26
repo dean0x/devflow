@@ -108,9 +108,21 @@ export const GIT_ENV_PREFIX = 'GIT_';
 export const GIT_SETTINGS_ENV_VARS = ['XDG_CONFIG_HOME'] as const;
 
 /**
+ * Turns off the background jobs of git. A commit can start `git maintenance run --auto --detach`, which goes on
+ * after the commit ends. It then writes into a repository that the test copies or removes. A test env that does
+ * not start from the worker env or from `sandboxEnv` adds these keys itself.
+ */
+export const GIT_NO_BACKGROUND_ENV = {
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false',
+  GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0',
+} as const;
+
+/**
  * A copy of `env` that lets a git call read only the settings the test sets up and act only on
  * the repositories the test makes: no `GIT_*` key and none of `GIT_SETTINGS_ENV_VARS`, and
- * `GIT_CONFIG_NOSYSTEM=1` so the system config is not read. The global config stays: with HOME
+ * `GIT_CONFIG_NOSYSTEM=1` so the system config is not read. The only settings it adds are those of
+ * `GIT_NO_BACKGROUND_ENV`. The global config stays: with HOME
  * pinned to the temp HOME (`isolatedEnv`), `~/.gitconfig` is the file a test writes itself. The
  * input is not touched.
  */
@@ -119,7 +131,7 @@ export function gitIsolatedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(
     Object.entries(env).filter(([key]) => !key.toUpperCase().startsWith(GIT_ENV_PREFIX) && !settings.has(key)),
   );
-  return { ...kept, GIT_CONFIG_NOSYSTEM: '1' };
+  return { ...kept, GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV };
 }
 
 /** Every per-run temp root is created with this prefix, directly under the real temp root. */

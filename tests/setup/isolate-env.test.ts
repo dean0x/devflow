@@ -36,6 +36,7 @@ import { chmodOwnDirs, gitSpawnEnv } from './global-setup.js';
 import {
   GIT_BIN_KEY,
   GIT_BIN_PREFIX,
+  GIT_NO_BACKGROUND_ENV,
   ORIGINAL_HOME_VAR,
   REDIRECT_ENV_VARS,
   RUN_TMP_KEY,
@@ -579,9 +580,13 @@ const LEAKY_ENV: NodeJS.ProcessEnv = {
   GIT_CONFIG_NOSYSTEM: '0',
 };
 
-/** The keys of `env` that can move git's settings or repository. GIT_CONFIG_NOSYSTEM is the one key the worker sets. */
+/** The keys and values of `GIT_NO_BACKGROUND_ENV`. Another value under the same key is a leak. */
+const SUITE_GIT_ENV = new Map<string, string>(Object.entries(GIT_NO_BACKGROUND_ENV));
+
+/** The keys of `env` that can move git's settings or repository. The worker sets only GIT_CONFIG_NOSYSTEM and `GIT_NO_BACKGROUND_ENV`. */
 function leakedGitKeys(env: NodeJS.ProcessEnv): string[] {
   return Object.keys(env)
+    .filter(key => !SUITE_GIT_ENV.has(key) || SUITE_GIT_ENV.get(key) !== env[key])
     .filter(key => key === 'XDG_CONFIG_HOME' || (key.toUpperCase().startsWith('GIT_') && key !== 'GIT_CONFIG_NOSYSTEM'))
     .sort();
 }
@@ -594,12 +599,12 @@ describe('git settings isolation: gitIsolatedEnv', () => {
   it('drops every git variable and XDG_CONFIG_HOME, sets GIT_CONFIG_NOSYSTEM=1, and keeps the rest', () => {
     const env = gitIsolatedEnv(LEAKY_ENV);
     expect(leakedGitKeys(env)).toEqual([]);
-    expect(env).toEqual({ PATH: '/usr/bin', LANG: 'C', HOME: '/home/someone', GIT_CONFIG_NOSYSTEM: '1' });
+    expect(env).toEqual({ PATH: '/usr/bin', LANG: 'C', HOME: '/home/someone', GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV });
   });
 
   it('drops a git variable it has no name for, in any letter case', () => {
     const env = gitIsolatedEnv({ PATH: '/usr/bin', GIT_SOMETHING_NEW: '1', git_dir: '/canary' });
-    expect(env).toEqual({ PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1' });
+    expect(env).toEqual({ PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV });
   });
 
   it('leaves its input untouched', () => {
@@ -628,9 +633,12 @@ function freshRepo(): string {
   return repo;
 }
 
-/** The origin of every setting git reads in `cwd` under `env`: `file:<path>`, `command line:` and the like. */
+/** What git prints for the settings of `GIT_NO_BACKGROUND_ENV`. Another setting from the env still counts. */
+const SUITE_GIT_LINES = ['command line:\tmaintenance.auto=false', 'command line:\tgc.auto=0'];
+
+/** The origin of every setting git reads in `cwd` under `env`, without those of the suite: `file:<path>`, `command line:` and the like. */
 function settingOrigins(cwd: string, env: NodeJS.ProcessEnv): string[] {
-  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t'));
+  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t') && !SUITE_GIT_LINES.includes(line));
   return [...new Set(lines.map(line => line.slice(0, line.indexOf('\t'))))];
 }
 

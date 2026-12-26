@@ -19,7 +19,7 @@ import {
   type VariantKey,
   type VariantKind,
 } from '../src/core/curation-variants.js'
-import { assertTempHome } from './setup/home-isolation.js'
+import { assertTempHome, GIT_NO_BACKGROUND_ENV } from './setup/home-isolation.js'
 
 export const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -268,7 +268,7 @@ export const SANDBOX_ENV_ALLOWLIST = [
  * `CLAUDE_CONFIG_DIR` cannot reach the child. Throws when `home` is a real home or
  * lies outside `os.tmpdir()` (asserted, not trusted). The allowlist holds no `GIT_*` key and no
  * `XDG_CONFIG_HOME`, and `GIT_CONFIG_NOSYSTEM=1` keeps a git call from reading the system config, so
- * git reads only the settings the test sets up in `home` and the repository. `extra` is applied
+ * git reads only the settings the test sets up in `home` and the repository, plus `GIT_NO_BACKGROUND_ENV`. `extra` is applied
  * last, so a caller that deliberately sets a variable does so in plain sight.
  */
 export function sandboxEnv(home: string, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
@@ -279,7 +279,8 @@ export function sandboxEnv(home: string, extra: Readonly<Record<string, string>>
     if (value !== undefined) inherited[key] = value
   }
   return {
-    ...inherited, HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', GIT_CONFIG_NOSYSTEM: '1', ...extra,
+    ...inherited, HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', GIT_CONFIG_NOSYSTEM: '1',
+    ...GIT_NO_BACKGROUND_ENV, ...extra,
   }
 }
 
