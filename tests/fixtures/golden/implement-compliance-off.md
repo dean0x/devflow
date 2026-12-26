@@ -473,7 +473,7 @@ Run build, typecheck, lint, test."
    {COMPLIANCE_DIRECTIVE}"
    ```
    - Loop back to Phase 6 (re-validate at the new HEAD, full scope)
-3. Else report failures to user and halt
+3. Else report and halt
 
 **If BLOCKED:** report its cause and log path, then halt.
 
