@@ -1,12 +1,17 @@
-# Devflow
+# Devflow: the state-of-the-art meta harness for Claude Code
 
 [![npm version](https://img.shields.io/npm/v/devflow-kit)](https://www.npmjs.com/package/devflow-kit)
 [![CI](https://github.com/dean0x/devflow/actions/workflows/ci.yml/badge.svg)](https://github.com/dean0x/devflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/dean0x/devflow/blob/main/LICENSE)
 
-**Claude Code gives you one brilliant engineer. Devflow gives you the whole engineering organization.**
+**The engine of your enterprise-grade dark factory.**
 
-23 agents plan, code, test, attack, judge and fix, to bring your pull request to enterprise standards. You approve the plan. Devflow runs your dark software factory: the agents do the work, and the lights stay off.
+Any agent can write code. Devflow gets you code you can put your name on, and the longer you build with it, the better it knows your project.
+
+- **Built for the audit.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. Turn on the ones you answer to, and a compliance reviewer steps in when a change touches regulated code.
+- **Proof on the pull request.** With compliance on, test results land there, tied to the exact commit. Set your evidence bar once, and no feature branch can lower it.
+- **One teammate learns it, everyone has it.** What Devflow learns about your code goes into git, so the next plan starts from it, on every machine.
+- **It learns from its mistakes.** Turn on the archive, and a correction you repeat becomes a lesson that later sessions start with.
 
 **More than 600 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
 
