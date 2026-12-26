@@ -40,14 +40,14 @@ From the same line: {{compliance.compliance_frameworks()}}
 
 {{decisions_load()}}
 <!-- curation:on -->
-The orchestrator uses `DECISIONS_CONTEXT` locally when generating hypotheses (Phase 2) — prior pitfalls and decisions can suggest specific root causes to investigate. Follow `devflow:apply-decisions` to Read full entry bodies on demand. **Do NOT pass `DECISIONS_CONTEXT` to Explore investigators** — decisions context stays in the orchestrator; investigators examine code directly.
+Use `DECISIONS_CONTEXT` yourself for the Phase 2 hypotheses: prior pitfalls and decisions can suggest root causes. Follow `devflow:apply-decisions` to Read full entry bodies on demand. **Do NOT pass `DECISIONS_CONTEXT` to Explore investigators** — decisions context stays in the orchestrator; investigators examine code directly.
 
 <!-- curation:end -->
 {{notes_load()}}
 
 Use the notes in this session to form hypotheses (Phase 2). Give none to the Explore investigators.
 
-**No up-front feature knowledge load** — debug investigation workers read code directly to avoid confirmation bias. Write back only if the investigation found durable, cross-cutting knowledge.
+**No up-front feature knowledge load**: investigators read code directly, to avoid confirmation bias. Write back only if the investigation found durable, cross-cutting knowledge.
 
 ### Phase 2: Context Gathering
 
@@ -69,19 +69,16 @@ Return issue title, body, labels, and any linked error logs."
 
 {{issue_capture_contract()}}
 
-If the Track agent returns only a TRACEABILITY: DEGRADED line and no issue content, report that line verbatim to the user and use AskUserQuestion to request the bug description before generating any hypotheses — do not fabricate a description from the raw candidate token alone.
+If the Track agent returns only a TRACEABILITY: DEGRADED line and no issue content, report that line verbatim to the user and ask for the bug description with AskUserQuestion before you form any hypothesis. Never fabricate one from the raw candidate token.
 
-Analyze the bug description (from arguments or issue) and identify 3-5 plausible hypotheses (2 if you find no more; say so). Each hypothesis must be:
-- **Specific**: Points to a concrete mechanism (not "something is wrong")
-- **Testable**: Can be confirmed or disproved by reading code/logs
-- **Distinct**: Does not overlap significantly with other hypotheses
+From the bug description (arguments or issue), identify 3-5 plausible hypotheses (2 if you find no more; say so). Each must be **specific** (a concrete mechanism, not "something is wrong"), **testable** (code or logs can confirm or disprove it) and **distinct** (no large overlap with another).
 
 ### Phase 3: Investigate (Parallel)
 
 **Produces:** INVESTIGATION_RESULTS
 **Requires:** HYPOTHESES
 
-Spawn one Explore agent per hypothesis in a **single message** (parallel execution):
+Spawn one Explore agent per hypothesis in a **single message**:
 
 ```
 Agent(subagent_type="Explore"):
@@ -93,8 +90,7 @@ Focus area: {specific code area, mechanism, or condition}
 Steps:
 1. Read relevant code files in your focus area
 2. Trace data flow related to this hypothesis
-3. Collect evidence FOR this hypothesis (with file:line references)
-4. Collect evidence AGAINST this hypothesis (with file:line references)
+3. Collect evidence FOR and AGAINST this hypothesis
 
 Return a structured report:
 - Hypothesis: {restate}
@@ -108,7 +104,7 @@ Agent(subagent_type="Explore"):
 "Investigate this bug: {bug_description}
 
 Hypothesis: {hypothesis B description}
-Focus area: {specific code area, mechanism, or condition}
+Focus area: {...}
 
 [same steps and return format; the whole report at most about 1,500 tokens]"
 
@@ -116,11 +112,11 @@ Agent(subagent_type="Explore"):
 "Investigate this bug: {bug_description}
 
 Hypothesis: {hypothesis C description}
-Focus area: {specific code area, mechanism, or condition}
+Focus area: {...}
 
 [same steps and return format; the whole report at most about 1,500 tokens]"
 
-(Add more investigators if bug complexity warrants 4-5 hypotheses)
+(One more for each further hypothesis)
 ```
 
 If an investigator fails, go on and name the gap.
@@ -165,8 +161,8 @@ Produce the final report:
 | Hypothesis | Status | Key Evidence |
 |-----------|--------|-------------|
 | A: {description} | CONFIRMED/DISPROVED/PARTIAL | {file:line + summary} |
-| B: {description} | CONFIRMED/DISPROVED/PARTIAL | {file:line + summary} |
-| C: {description} | CONFIRMED/DISPROVED/PARTIAL | {file:line + summary} |
+| B: … | … | … |
+| C: … | … | … |
 
 ### Key Findings
 {2-3 most important discoveries across all investigators}
@@ -188,7 +184,7 @@ State call, run it now: `git status --short; echo "BRANCH=$(git branch --show-cu
 
 Ask user via AskUserQuestion: "Want me to implement this fix?" If the call lists files, add: "A commit takes each file that the fix changes whole, also your open edits in it."
 
-- **NO** → Done. Report stands as documentation.
+- **NO** → Done.
 - **YES** → Do steps 1-5. Change no code in this thread.
 
 `{COMMIT_RULE}`: Commit your edits, and only files you change: `git add -- '{path}'`, then `git commit --only -m '{message}' -- '{path}'`. Skip and report a path with `'` or a control character. Never push.
@@ -286,5 +282,4 @@ Only print this command. Never run it.
 
 ## Principles
 
-1. **Competing hypotheses** - Never investigate a single theory; always have alternatives
-2. **Evidence-based** - Every claim requires file:line references
+**Evidence-based**: every claim requires file:line references.
