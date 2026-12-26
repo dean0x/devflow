@@ -397,10 +397,8 @@ describe('bug-analysis.md — the stored analysis head sits under the git direct
   });
 });
 
-describe('bug-analysis.md — the branch slug is checked once, before any command text carries it (Extract line)', () => {
+describe('bug-analysis.md — the branch slug is checked before any command text carries it (Extract line)', () => {
   const PATTERN = '`^[A-Za-z0-9._-]{1,200}$`';
-  // `$` followed by a backtick would be a replacement pattern in `String.replace`, so the seeded copy escapes it.
-  const PATTERN_COPY = PATTERN.replaceAll('$', '$$$$');
   const seed = (from: string, to: string): string => {
     const next = content.replace(from, to);
     expect(next, `the seed ${from} must change the text`).not.toBe(content);
@@ -416,6 +414,8 @@ describe('bug-analysis.md — the branch slug is checked once, before any comman
   it('known-bad probes: a lost, doubled, late or ungated check is reported', () => {
     expect(collectSlugCheckDefects(seed(`unless \`branch_slug\` matches ${PATTERN}`, 'unless `branch_slug` is set')))
       .toContain('the Extract line does not stop on a branch_slug that does not match the slug pattern');
+    expect(collectSlugCheckDefects(seed(' or unless `branch_slug` matches', '. Go on unless `branch_slug` matches')), 'the condition stands in the next sentence')
+      .toContain('the Extract line does not stop on a branch_slug that does not match the slug pattern');
     expect(collectSlugCheckDefects(seed('is neither `.` nor `..`;', 'is not `..`;')))
       .toContain('the Extract line does not stop on the branch_slug .');
     expect(collectSlugCheckDefects(seed('is neither `.` nor `..`;', 'is not `.`;')))
@@ -423,11 +423,16 @@ describe('bug-analysis.md — the branch slug is checked once, before any comman
     expect(collectSlugCheckDefects(seed(', and for the slug the allowed characters, never its value', '')))
       .toContain('the Extract line does not name the allowed characters, never the slug');
     expect(collectSlugCheckDefects(seed(EVIDENCE_RENDER_GATE, 'Only when the file exists')))
-      .toEqual(['the evidence render is not gated on a branch_slug that passes the Extract check']);
-    expect(collectSlugCheckDefects(seed(EVIDENCE_RENDER_GATE, `Only when \`branch_slug\` matches ${PATTERN_COPY} and the file exists`)))
-      .toContain('the slug pattern is stated 2 times, expected once');
-    expect(collectSlugCheckDefects(seed(PATTERN, 'a pattern')))
-      .toContain('the slug pattern is stated 0 times, expected once');
+      .toEqual([
+        'the slug pattern is stated 1 times, expected 2',
+        'the evidence render is not gated on a branch_slug that matches the slug pattern',
+      ]);
+    expect(collectSlugCheckDefects(seed(EVIDENCE_RENDER_GATE, 'Only when it passes the slug check below and the file exists')), 'the gate points to the check')
+      .toContain('the evidence render is not gated on a branch_slug that matches the slug pattern');
+    expect(collectSlugCheckDefects(`${content}\n${PATTERN}\n`))
+      .toEqual(['the slug pattern is stated 3 times, expected 2']);
+    expect(collectSlugCheckDefects(seed(EVIDENCE_RENDER_LINE, '')), 'a build with no render states it once')
+      .toEqual(['the slug pattern is stated 2 times, expected 1']);
     expect(collectSlugCheckDefects(seed('Spawn Git agent:', 'Run `mkdir -p {worktree}/.devflow/docs/bug-analysis/{branch-slug}`.\n\nSpawn Git agent:')))
       .toEqual([expect.stringContaining('a slug sink comes before the Extract line')]);
     expect(collectSlugCheckDefects('no slug text')).toEqual(['no Extract line']);

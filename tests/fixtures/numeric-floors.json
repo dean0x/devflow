@@ -934,19 +934,19 @@
     },
     {
       "id": "command-bug-analysis-max",
-      "ceiling": 26876,
-      "pattern": "['bug-analysis', 'on', 26_876],",
+      "ceiling": 26893,
+      "pattern": "['bug-analysis', 'on', 26_893],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 26,438 to 26,168. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 26168. New value: 26223. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 26,223. New value: 26,293. Reason: Use full Devflow command names and show save failures for every reason. Old value: 26293. New value: 26862. Reason: Search the notes of past sessions and pass them to the agents. Old value: 26862. New value: 26876. Reason: The slug check refuses `.` and `..`, and it is in every build."
+      "description": "Measured ceiling: 26,438 to 26,168. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 26168. New value: 26223. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 26,223. New value: 26,293. Reason: Use full Devflow command names and show save failures for every reason. Old value: 26293. New value: 26862. Reason: Search the notes of past sessions and pass them to the agents. Old value: 26862. New value: 26893. Reason: The slug check refuses `.` and `..` and is in every build, and the evidence render step states the slug pattern itself."
     },
     {
       "id": "command-bug-analysis-curation-off-max",
-      "ceiling": 24150,
-      "pattern": "['bug-analysis', 'off', 24_150],",
+      "ceiling": 24167,
+      "pattern": "['bug-analysis', 'off', 24_167],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 23,712 to 23,442. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 23442. New value: 23497. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 23,497. New value: 23,567. Reason: Use full Devflow command names and show save failures for every reason. Old value: 23567. New value: 24136. Reason: Search the notes of past sessions and pass them to the agents. Old value: 24136. New value: 24150. Reason: The slug check refuses `.` and `..`, and it is in every build."
+      "description": "Measured ceiling: 23,712 to 23,442. Reason: collect saves the reports from the hook copies, and the save steps no longer hold the boundary table. Old value: 23442. New value: 23497. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 23,497. New value: 23,567. Reason: Use full Devflow command names and show save failures for every reason. Old value: 23567. New value: 24136. Reason: Search the notes of past sessions and pass them to the agents. Old value: 24136. New value: 24167. Reason: The slug check refuses `.` and `..` and is in every build, and the evidence render step states the slug pattern itself."
     },
     {
       "id": "command-code-review-max",
