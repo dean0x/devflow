@@ -13,13 +13,13 @@ updated: 2026-12-26
 
 ## Rules
 
-- **KB-INV-1** No agent grades its own homework: Triage (opus) judges and never edits code, Code fixes only the FIX_NOW issues it is given and never re-litigates, Fix repairs only the failures a gate lists, Validate (haiku) verifies before any push.
+- **KB-INV-1** No agent grades its own homework: Triage (opus) judges and never edits code, Code fixes only the FIX_NOW issues it is given and never re-litigates, Fix repairs only the failures a gate lists, Validate (haiku) checks code before the Phase 7 push, not the knowledge or ci-fix commit.
 - **KB-INV-2** Every Phase 1 issue lands in exactly one verdict bucket; a vanished id, or a DUPLICATE whose `duplicate_of` is missing or names another DUPLICATE, is a Triage failure (retry once, then abort).
 - **KB-INV-3** The duplicate pre-pass runs first and the matrix sees group primaries only; the security member is always primary and the Security Gate covers its group.
 - **KB-INV-4** The parser contract is byte-stable: the `Fixed`, `False Positive`, `Deferred` row labels and the `## Fixed Issues` / `## False Positives` layouts never change; additions only.
 - **KB-INV-5** Statistics rows between `Total Issues` and `Duplicates Collapsed` count unique (non-DUPLICATE) issues, so duplicates never inflate `fp_ratio`.
 - **KB-INV-6** FALSE_POSITIVE needs a cited grep or file:line; BY_DESIGN needs a read decision stated in words, or an inline comment/doc.
-- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so unvalidated commits never reach the remote, FAILED gets a blocking callout, never a silent pass, and a failed knowledge check pushes nothing.
+- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so no Code or Fix commit of Phases 4 to 7 reaches the remote before the gate. Two commits get no local Validate: the knowledge commit, made after it (only its commit check covers it), and a Phase 8 ci-fix commit (CI checks it). FAILED gets a blocking callout, never a silent pass, and a failed knowledge check pushes nothing in that worktree.
 - **KB-INV-8** Resolve only when verification is PASS, the verdict is FIXED and `commit_sha` is non-empty. Other eligible threads get a reply only. Route unmatched and NO_EFFECT threads to ESCALATED for human review.
 - **KB-INV-9** Phases 1b and 9b-1 need `EVIDENCE_POLICY` required, 9b-2 runs whenever a PR is known, 9c needs `REQUIRE_NON_AUTHOR_APPROVAL`; the compliance-off build has no 1b, 9, 9b-1 or 9b-2 and runs 9c for every known PR; /resolve has no compliance gate.
 - **KB-INV-10** Spawn↔op enums match on both sides: the DUPLICATE verdict is pinned by `tests/resolve/duplicate-verdict.test.ts` (producer) and `tests/build-mds.test.ts` §16b (consumer).
@@ -67,7 +67,7 @@ updated: 2026-12-26
 
 ## Overview
 
-`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
+`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks code before the Phase 7 push, not the knowledge or ci-fix commit. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
 
 ## System Context
 
