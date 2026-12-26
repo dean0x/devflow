@@ -1,5 +1,5 @@
 ---
-description: Design planning - requirements discovery, gap analysis, implementation plan and design review in one workflow
+description: Plan a change - requirements, gap analysis, implementation plan and design review
 output-dir: dist/commands
 ---
 @import { knowledge_load, knowledge_report_line } from "./_partials/_knowledge.mds"
@@ -18,19 +18,15 @@ output-dir: dist/commands
 ```
 /devflow:plan <feature description>
 /devflow:plan #42 (GitHub issue)
-/devflow:plan #12 #15 #18 (multi-issue)
-/devflow:plan (use conversation context)
 ```
 
 ## Input
-
-What follows `/devflow:plan` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS
 </command-input>
 
-`COMMAND_INPUT` is one of:
+`COMMAND_INPUT` is the text above, one of:
 - Opens with a candidate issue reference → issue mode (one candidate = single-ref, more than one = multi-issue)
 - Path to existing `.md` file → **error**: "Use /devflow:implement with plan documents"
 - Other text → feature description
@@ -54,21 +50,18 @@ No gate may be skipped. If user says "proceed" or "whatever you think", state re
 
 **Produces:** CONFIRMED_SCOPE
 
-**Skip discovery when** (semantic assessment, not word count):
+**Skip discovery when**:
 - User has specified WHAT to build, HOW it should behave, and WHERE it integrates
 - User input references an existing design document or detailed issue
 
-**Process:**
+**Step 0 — Fetch issue(s)** (issue mode only):
 
-**Step 0 — Fetch issue(s)** (issue mode only; skip for feature-description and empty modes):
-
-- **Single-ref** (one candidate ref in `COMMAND_INPUT`):
+- **Single-ref** (one candidate ref):
 
   ```
   Agent(subagent_type="Track"):
   "OPERATION: fetch-issue
-  ISSUE_INPUT: {ref}
-  Return issue title, body, labels, acceptance criteria, and dependencies."
+  ISSUE_INPUT: {ref}"
   ```
 
 - **Multi-ref** (more than one candidate ref):
@@ -76,8 +69,7 @@ No gate may be skipped. If user says "proceed" or "whatever you think", state re
   ```
   Agent(subagent_type="Track"):
   "OPERATION: fetch-issues-batch
-  ISSUE_REFS: {space-separated refs}
-  Return issue titles, bodies, labels, acceptance criteria, and cross-issue relationships."
+  ISSUE_REFS: {space-separated refs}"
   ```
 
 {{issue_capture_contract()}}
@@ -122,7 +114,7 @@ REPORT_PATH: {run}/skim-{k}.md (omit without {run})
 <!-- curation:on -->
 CURATION: {CURATION from the settings line}
 <!-- curation:end -->
-Report patterns, module boundaries, similar implementations and test patterns for requirements analysis."
+Report patterns, module boundaries, similar implementations and test patterns."
 ```
 
 {{docs_root()}}
@@ -184,20 +176,20 @@ Combine into: user needs, similar features, constraints, failure modes"
 
 **Single-issue**: Spawn 4 Design agents **in a single message** (**5 when COMPLIANCE_ACTIVE**):
 
-| Focus | What it checks |
+| Focus | Note |
 |---|---|
-| completeness | Missing AC, undefined error states, vague requirements |
-| architecture | Pattern violations, missing integration points, layering issues |
-| security | Auth gaps, input validation, secret handling, OWASP |
-| performance | N+1 patterns, missing caching (only with a concrete case), concurrency, query patterns |
+| completeness | |
+| architecture | |
+| security | |
+| performance | |
 | compliance | Regulatory gaps security doesn't cover: retention/erasure, audit-trail completeness, segregation of duties, IaC exposure (only when COMPLIANCE_ACTIVE) |
 
 **Multi-issue**: Spawn 6 Design agents **in a single message** (**7 when COMPLIANCE_ACTIVE**; same 4/5 plus):
 
-| Focus | What it checks |
-|---|---|
-| consistency | Cross-issue contradictions, duplicate requirements, conflicting scope |
-| dependencies | Inter-issue ordering, shared resources, breaking change propagation |
+| Focus |
+|---|
+| consistency |
+| dependencies |
 
 {{compliance_focus_inject()}}
 
@@ -302,8 +294,7 @@ Spawn 3 `Agent(subagent_type="Plan")` agents **in a single message**, each with 
 Agent(subagent_type="Synthesize"):
 "Synthesize PLANNING outputs for: {feature/issues}
 Mode: planning
-Planner outputs: {all 3 outputs}
-Combine into: execution plan with strategy decision, gap mitigations integrated"
+Planner outputs: {all 3 outputs}"
 ```
 
 #### Phase 12: Design Review
@@ -362,7 +353,7 @@ User can:
 
 **Store design artifact:**
 
-**Load `devflow:docs-framework`** — Load via Skill tool: `devflow:docs-framework`, here and not earlier. If it fails to load, continue with the paths below.
+**Load `devflow:docs-framework`** — Load via Skill tool: `devflow:docs-framework`. If it fails to load, continue with the paths below.
 
 **Pre-compute the artifact path** by the skill's rules: `{topic-slug}` is its topic slug of the feature title, the same value as the artifact's `slug:` frontmatter, made in prose; no shell call takes the title. Use the slug only when it matches `^[a-z0-9-]{1,50}$`, else use `untitled`. `{YYYY-MM-DD_HHMM}` is the local time, computed once:
 - If one issue: `{worktree}/.devflow/docs/design/{ISSUE_ID}-{topic-slug}.{YYYY-MM-DD_HHMM}.md` (e.g. `42-jwt-auth.2026-04-07_1430.md`)
@@ -433,7 +424,7 @@ Stop on `'` or a control character in the artifact path. Check it first: `(cd '{
 node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{the artifact path}' --section; echo "exit=$?"
 ```
 
-Only `exit=0` passes. On refusal, Edit the TP lines once as the line and code on stderr indicate. Check again. If still refused, keep the section and report the warning. `/devflow:implement` re-checks it before any Code spawn.
+Only `exit=0` passes. On refusal, Edit the TP lines once as the line and code on stderr indicate. Check again. If still refused, keep the section and report the warning.
 
 Run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"`. Only `exit=0` passes. On refusal, Edit the part the reason names once and run the check again. If the Overview still fails, stop. Leave DRAFT, do not spawn Track, and report the path and reason. For any other second refusal, keep the file and report the warning.
 
@@ -444,9 +435,7 @@ Edit only the leading frontmatter status from `status: DRAFT` to `status: APPROV
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the report below.
 <!-- compliance:end -->
 
-**Create or enrich tracker issue:**
-
-Issue linking is MANDATORY only when `EVIDENCE_POLICY` is `required` — proceed to the spawn below. DEGRADED states are exempt, with a warning in the final summary: `/devflow:implement` asks about the missing ticket before it spawns any Code agent.
+Issue linking is MANDATORY only when `EVIDENCE_POLICY` is `required` — proceed to the spawn below. DEGRADED states are exempt, with a warning in the final summary.
 
 When `EVIDENCE_POLICY` is `standard`, issue linking is optional. Prompt the user first via AskUserQuestion: "Create or enrich a tracker issue for this plan?" — skip the spawn entirely if the user declines.
 
@@ -473,13 +462,12 @@ The Track agent will create a tracker issue (or enrich an existing one) using th
 Return the issue number."
 ```
 
-Capture `ISSUE_NUMBER` from the Track agent output for use in the completion report and the `/devflow:implement` hand-off suggestion.
+Capture `ISSUE_NUMBER` from the Track agent output.
 
 **Patch the frontmatter `issue:` line in place** — when it still reads `issue: pending` and the spawn returned an issue (`CREATED` or `ENRICHED`), replace only that one line inside the leading `---` block with `issue: {ISSUE_NUMBER}` — bare, no `#` (`issue: #42` parses as YAML null) — using the Edit tool. Never rename the artifact, never rewrite it, never spawn `ensure-traceable-issue` again. Declined or DEGRADED ⇒ leave `issue: pending`.
 
 **Report:**
 
-Show:
 - Design artifact path
 <!-- compliance:on -->
 - Issue URL (if created or enriched) — and any `TRACEABILITY: DEGRADED ({reason})` lines from the Track agent
@@ -501,4 +489,3 @@ Show:
 
 - If any agent fails, report the phase, agent type, and error
 - If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /devflow:plan with these constraints" only
-- If user selects "Cancel" at any gate, stop without writing artifact
