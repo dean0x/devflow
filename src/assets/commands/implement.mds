@@ -552,12 +552,12 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **Produces:** REVALIDATION_RESULT
 **Requires:** QA_RESULT, VALIDATED_HEAD, BASE_REF, GATE_LEVEL
 
-Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`); else skip to Phase 9. Spawn Validate:
+Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`). Spawn:
 
 ```
 Agent(subagent_type="Validate"):
 "VALIDATION_SCOPE: changed-only
-FILES_CHANGED: {output of `git diff --name-only --no-renames VALIDATED_HEAD..HEAD`}
+FILES_CHANGED: {output of `git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`}
 Run build, typecheck, lint and the tests that cover these files."
 ```
 

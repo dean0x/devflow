@@ -174,7 +174,8 @@ function collectScopePromptDefects(label: string, md: string): string[] {
     return [
       ...(scope !== -1 && scope < files ? [] : [`${at}: VALIDATION_SCOPE does not come before FILES_CHANGED`]),
       ...(changedOnly && !prompt.includes('the tests that cover these files') ? [`${at}: does not ask for the tests that cover these files`] : []),
-      ...(changedOnly && !prompt.includes('`git diff --name-only --no-renames ') ? [`${at}: the file list hides a deleted or renamed path`] : []),
+      ...(changedOnly && !/`git [^`\n]*diff --name-only --no-renames /.test(prompt) ? [`${at}: the file list hides a deleted or renamed path`] : []),
+      ...(changedOnly && !prompt.includes('`git -c core.quotePath=false diff ') ? [`${at}: the file list escapes a path with non-ASCII letters`] : []),
     ]
   })
 }
@@ -288,12 +289,13 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
     expect(collectScopePromptDefects(label, md)).toEqual([])
   })
 
-  it('known-bad probe: a late scope, a prompt for the modified files only and a list without deleted files are reported', () => {
+  it('known-bad probe: a late scope, a prompt for the modified files only and a list without deleted files or with escaped paths are reported', () => {
     const bad = 'Agent(subagent_type="Validate"):\n"FILES_CHANGED: {output of `git diff --name-only --diff-filter=d A..HEAD`}\nVALIDATION_SCOPE: changed-only\nRun build, typecheck, lint, test on modified files"\n'
     expect(collectScopePromptDefects('x', bad)).toEqual([
       'x Validate #1: VALIDATION_SCOPE does not come before FILES_CHANGED',
       'x Validate #1: does not ask for the tests that cover these files',
       'x Validate #1: the file list hides a deleted or renamed path',
+      'x Validate #1: the file list escapes a path with non-ASCII letters',
     ])
   })
 

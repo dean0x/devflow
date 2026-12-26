@@ -1728,7 +1728,7 @@ function collectPhase8Defects(md: string): string[] {
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('the condition (only if a qa-fix committed)', text.includes('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)'))
-  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
+  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
   need('the FAIL arm (report and halt)', /\*\*If FAIL:\*\* Report the failures to user and halt\./.test(text))
   need('the PASS arm appends the second claim, with its scope', text.includes('**If PASS:** append a `gate:validate` claim with `gate:changed-only`.'))
   need('any other or missing Status halts, once, after the PASS arm', haltFollowsPass(text))
@@ -1743,7 +1743,7 @@ describe('#421 AC-4: Phase 8 states its condition, its scope and its FAIL arm in
   it('known-bad probes: each lost statement is reported by name', () => {
     const md = implementMd()
     expect(collectPhase8Defects(md.replace('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)', 'always'))).toEqual(['the condition (only if a qa-fix committed)'])
-    expect(collectPhase8Defects(md.replace('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
+    expect(collectPhase8Defects(md.replace('`git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
     expect(collectPhase8Defects(md.replace('**If FAIL:** Report the failures to user and halt.', '**If FAIL:** carry on.'))).toEqual(['the FAIL arm (report and halt)'])
     expect(collectPhase8Defects(md.replace('claim with `gate:changed-only`.', 'claim.'))).toEqual(['the PASS arm appends the second claim, with its scope'])
     expect(collectPhase8Defects(md.replace(H.p8, '### Phase 8 gone'))).toEqual(['no Phase 8 section'])
@@ -2070,7 +2070,7 @@ function collectFilesChangedDefects(md: string): string[] {
   else if (!md.includes(BRANCH_DIFF_COMMAND + BRANCH_DIFF_EXIT)) out.push('the branch diff does not say that a non-zero exit stops and an empty list counts only on exit 0')
   else if (md.indexOf(BRANCH_DIFF) !== -1 && md.indexOf(BRANCH_DIFF) < defined) out.push('the branch diff is used before it is defined')
   // Phase 8 lists deleted paths on purpose: Validate searches for the tests that name them (#855).
-  const unfiltered = (md.match(/git diff --name-only (?!--diff-filter=d |--no-renames VALIDATED_HEAD\.\.HEAD)/g) ?? []).length
+  const unfiltered = (md.match(/git (?:-c \S+ )?diff --name-only (?!--diff-filter=d |--no-renames VALIDATED_HEAD\.\.HEAD)/g) ?? []).length
   if (unfiltered > 0) out.push(`${unfiltered} git diff --name-only site(s) list deleted paths: no --diff-filter=d`)
   return md.includes(CODE_AGENT_LIST) ? [...out, 'a spawn still takes the Code agent\'s file list'] : out
 }

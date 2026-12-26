@@ -68,7 +68,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     // Pass the test plan by path and digest.
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'f9f74798fa080320ef76f2b865da6e7a3c26ca9a574db0dc4853dac91aaaf26f'],
-    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'bb34b726c10c9c1f41ae5e29466976af3d5e5ff78d2e496c83e9b23df2f6de8d'],
+    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, '8f188438e234571d700338e08b96a744ef4406b5cc96ef64df841edbd660d888'],
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
@@ -105,7 +105,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     // Pass the test plan by path and digest.
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'ef5701ccb2702459356f4cd1e12db88f19713b777485afbbbe3591d73ee65661'],
-    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'bb34b726c10c9c1f41ae5e29466976af3d5e5ff78d2e496c83e9b23df2f6de8d'],
+    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, '8f188438e234571d700338e08b96a744ef4406b5cc96ef64df841edbd660d888'],
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
