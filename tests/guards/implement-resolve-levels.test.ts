@@ -22,7 +22,7 @@
  *      outside every curation arm of the source. `/implement` reads its file under a placeholder, so it also pins the
  *      one paragraph that binds the placeholder: the sanctioned print, run once before the first reference Read and again
  *      when the placeholder is out of view, and the references folder.
- *   b. The data flow: `GATE_LEVEL` in the Produces and Requires lines that carry it.
+ *   b. The data flow: `GATE_LEVEL` in the pinned Produces and Requires lines, and in the Requires line of each phase that uses it.
  *   c. The fail-closed bullet: no row applied, the level kept, and the Phase 6 Validate prompt still carries it.
  *   d. The reference grammar: title, headings, header, closed phase set, cell grammar (a never-skip phase takes no
  *      `skip`, and a phase with no spawn takes only `-`) and Rules bullets, and the decided rows and bullets.
@@ -57,7 +57,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, compiledBuilds, isAgentBlock,parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, compiledBuilds, isAgentBlock, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
 import { DECIDED_ROWS, FULL_LOOP_LINES, LEVELS, LEVEL_CELL_INDEX, OPEN, POLISH_SPAWN, REFS, RULES_INTRO, TABLE_SEPARATOR, countOf, headingSection, parseRef, referenceRows, rowCells, sectionOf, seed, seedOnce, tableLines, tableRowLines, withRows, type LevelCmd, type ParsedRef } from './level-guard-helpers.js'
 
 // ---------------------------------------------------------------------------
