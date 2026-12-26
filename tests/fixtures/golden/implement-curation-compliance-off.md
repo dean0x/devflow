@@ -366,7 +366,7 @@ Harden never reviews a deleted file or the old path of a rename; an empty list i
 ### Phase 5: Alignment Check
 
 **Produces:** ALIGNMENT_RESULT
-**Requires:** BASE_REF, EXECUTION_PLAN
+**Requires:** BASE_REF, EXECUTION_PLAN, GATE_LEVEL
 
 ```
 Agent(subagent_type="Evaluate"):
@@ -475,7 +475,7 @@ Run build, typecheck, lint, test."
 **If FAIL:**
 1. Increment `validation_retry_count`
 2. If `validation_retry_count <= 2`:
-   - Spawn Fix agent:
+   - Spawn Fix:
    ```
    Agent(subagent_type="Fix"):
    "OPERATION: validation-fix
@@ -539,7 +539,7 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **If FAIL:**
 1. Increment `qa_retry_count`
 2. If `qa_retry_count <= 2`:
-   - Spawn Fix agent:
+   - Spawn Fix:
    ```
    Agent(subagent_type="Fix"):
    "OPERATION: qa-fix
