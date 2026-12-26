@@ -1462,7 +1462,7 @@ describe('the built Phase 9 push against a local bare remote', { timeout: SUBPRO
     return fences[0]
   }
 
-  it.each(PROTECTED_BRANCHES.map(name => name.replace('*', '1.0')))('sends nothing from %s, although the remote has that branch', name => {
+  it.each(PROTECTED_BRANCHES.map(name => name.replaceAll('*', '1.0')))('sends nothing from %s, although the remote has that branch', name => {
     const f = fixture()
     if (name !== 'main') {
       f.git(f.repo, 'switch', '-q', '-c', name)
