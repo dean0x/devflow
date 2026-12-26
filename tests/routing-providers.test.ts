@@ -11,20 +11,21 @@ import {
   buildRelayHoldText,
   isRoutingProviderId,
   parseQualifiedModel,
+  providerSetupLine,
   providerSetupLines,
 } from '../src/core/routing-providers.js';
 
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
-      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
-      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
-      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false, offKey: 'none' },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
+      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
+      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false, offKey: 'none' },
     });
   });
 
@@ -86,14 +87,33 @@ describe('lines of a quiet provider', () => {
   it.each([
     ['agy', 'Antigravity: Devflow shows Antigravity models after a check finds the program.'],
     ['devin', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
-    ['zai', 'GLM: sign-in status unknown. Devflow shows GLM models after a check confirms sign-in.'],
+    ['zai', 'GLM: key status unknown. Devflow shows GLM models after a check finds the key.'],
   ] as const)('shows the line of %s when the routing config has its block, and names no empty command', (id, line) => {
     expect(providerSetupLines(new Set([id]), { [id]: unproven })).toContain(line);
   });
 
-  it('asks for a sign-in without a command when the table has none', () => {
-    expect(providerSetupLines(new Set(['zai']), { zai: { mode: 'auto', evidence: { kind: 'problem' } } }))
-      .toContain('GLM: sign-in required.');
+  it.each([
+    ['agy', 'Antigravity: Sign in to the Antigravity CLI, then open a new session.'],
+    ['devin', 'Devin: To sign in, run devin auth login.'],
+    ['zai', 'GLM: Add a GLM API key to the macOS Keychain.'],
+  ] as const)('gives the step of %s as the table words it', (id, line) => {
+    expect(providerSetupLines(new Set([id]), { [id]: { mode: 'auto', evidence: { kind: 'problem' } } })).toContain(line);
+  });
+
+  it('speaks of a key, never of a sign-in, on each GLM line', () => {
+    for (const kind of ['unknown', 'not_checked', 'norun', 'nodata', 'problem'] as const) {
+      const lines = providerSetupLines(new Set(['zai']), { zai: { mode: 'auto', evidence: { kind } } })
+        .filter(line => line.startsWith('GLM'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/key/i);
+      expect(lines[0]).not.toMatch(/sign|login|subswitch/i);
+    }
+  });
+
+  it('gives a quiet provider that the command names its line, with no block, mode or proof', () => {
+    expect(providerSetupLine('devin', false, unproven)).toBeNull();
+    expect(providerSetupLine('devin', false, unproven, true))
+      .toBe('Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.');
   });
 
   it('names no sign-in for a provider that only its program proves', () => {

@@ -332,13 +332,13 @@ function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, vi
   const { provider } = owner;
   const row = view.providers[provider];
   if (row.usable || row.mode === 'never') return warnings;
-  const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
+  const { label, activation, signIn, quiet } = ROUTING_PROVIDERS[provider];
   const configured = view.configured.has(provider);
-  const setup = providerSetupLine(provider, configured, row);
+  const setup = providerSetupLine(provider, configured, row, true);
   if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
   else if (setup !== null) warnings.push(setup);
   else if (!configured) warnings.push(`${label} has no routing block yet.`);
-  else if (view.phase === 'disabled' && activation === 'block' && signIn !== null) {
+  else if (view.phase === 'disabled' && activation === 'block' && !quiet && signIn !== null) {
     warnings.push(`${label} sign-in is required. To sign in, run ${signIn}.`);
   }
   return warnings;
@@ -737,7 +737,7 @@ async function buildTuiState(
     viewportHeight: computeViewportHeight(terminalRows, wrapProviderHints(providerHint, process.stdout.columns ?? 80, terminalRows).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
-    providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    providerSignIn: provider => providerSignInLabel(provider, view.providers[provider].evidence),
     ...(proxyEnabled && relayOutdated ? { relayOutdated } : {}),
     picker,
     providerHint,
@@ -1188,7 +1188,7 @@ export const agentsCommand = new Command('agents')
           mapping, view, catalog, readFallbackRouting(devflowDir, installDir)), relayVersion }) : undefined;
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
-        providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+        providerSignIn: provider => providerSignInLabel(provider, view.providers[provider].evidence),
         catalog, relayVersion, fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');

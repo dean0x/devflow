@@ -77,3 +77,17 @@ it('shows Antigravity as installed and claims no sign-in', async () => {
   expect(stripAnsi(output)).toBe('Providers: Antigravity (installed, sign-in not checked), Devin, GLM');
   expect(output).toContain(dim('(installed, sign-in not checked)'));
 });
+
+it('speaks of a key, not of a sign-in, for GLM', async () => {
+  const output = stripAnsi(await show({ ...fresh, providers: [row('zai', 'signed_out')] }));
+  expect(output).toBe('Providers: GLM no key');
+  expect(stripAnsi(await show({ ...fresh, providers: [row('zai', 'signed_out')] }, 99))).toBe('Providers: GLM no key');
+});
+
+it('keeps each byte for a user with none of Antigravity, Devin and GLM', async () => {
+  const none = [row('agy', 'not_checked', { active: false }), row('devin', 'signed_out', { active: false }),
+    row('zai', 'signed_out', { active: false })];
+  for (const width of [99, 120]) {
+    expect(await show({ ...fresh, providers: [...fresh.providers, ...none] }, width)).toBe(await show(fresh, width));
+  }
+});

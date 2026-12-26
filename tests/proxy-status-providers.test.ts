@@ -362,6 +362,19 @@ it.each([
   expect(output).not.toMatch(new RegExp(`${label}: routing on|adds the routing block`));
 });
 
+it.each([
+  ['no key', [['zai', 'signed_out', true]] as const, /^GLM: routing \w+, .*, no key \(\d+s ago\)$/m, 'GLM: Add a GLM API key to the macOS Keychain.'],
+  ['a key', [['zai', 'signed_in', true]] as const, /^GLM: routing on, .*, key found \(\d+s ago\)$/m, null],
+  ['no check yet', [] as const, /^GLM: routing off, .*, key status unavailable$/m, 'GLM: key status unknown. Devflow shows GLM models after a check finds the key.'],
+])('speaks of a key on each GLM status line with %s', async (_name, rows, statusLine, setupLine) => {
+  stateRows(rows);
+  const output = stripVTControlCharacters((await statusInfo({ zai: {} })).join('\n'));
+
+  expect(output).toMatch(statusLine);
+  if (setupLine !== null) expect(output).toContain(setupLine);
+  expect(output.split('\n').filter(line => line.startsWith('GLM')).join('\n')).not.toMatch(/sign|login/i);
+});
+
 it('keeps the status of a Kimi block that sets enabled false', async () => {
   const output = (await statusInfo({ kimi: { enabled: false } })).join('\n');
   expect(output).toMatch(/Kimi: routing \w+, mode auto \(default\), provisioned yes/);

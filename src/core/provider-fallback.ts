@@ -7,7 +7,7 @@ import { INSTALLED_LABEL, type ProviderSignInState } from './provider-sign-in.js
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
-import { FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+import { ACCESS_WORDS, FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
   type ProviderMode, type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
@@ -113,18 +113,20 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
 }
 
 export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
-export type ProviderSignInLabel = 'signed in' | 'signed out' | 'sign-in expired' | 'sign-in unknown' | 'sign-in stale' |
+type AccessWords = (typeof ACCESS_WORDS)[keyof typeof ACCESS_WORDS];
+export type ProviderSignInLabel = AccessWords['held' | 'missing'] | `${AccessWords['noun']} ${'expired' | 'unknown' | 'stale'}` |
   typeof INSTALLED_LABEL;
 
 /** D-PROVIDER-AUTHORITY: Show the evidence, even when the saved route cannot be offered. */
-export function providerSignInLabel(evidence: EvidenceDetail): ProviderSignInLabel {
+export function providerSignInLabel(id: RoutingProviderId, evidence: EvidenceDetail): ProviderSignInLabel {
+  const { noun, held, missing } = ACCESS_WORDS[ROUTING_PROVIDERS[id].access];
   switch (evidence.kind) {
-    case 'ok': return evidence.state === 'installed' ? INSTALLED_LABEL : 'signed in';
-    case 'problem': return evidence.state === 'expired' ? 'sign-in expired' : 'signed out';
-    case 'nodata': return evidence.segment === 'stale' ? 'sign-in stale' : 'sign-in unknown';
+    case 'ok': return evidence.state === 'installed' ? INSTALLED_LABEL : held;
+    case 'problem': return evidence.state === 'expired' ? `${noun} expired` : missing;
+    case 'nodata': return evidence.segment === 'stale' ? `${noun} stale` : `${noun} unknown`;
     case 'unknown':
     case 'not_checked':
-    case 'norun': return 'sign-in unknown';
+    case 'norun': return `${noun} unknown`;
   }
 }
 export interface ProviderView {
@@ -261,12 +263,17 @@ function agentCount(count: number | undefined): number {
   return count !== undefined && Number.isSafeInteger(count) ? Math.max(0, Math.min(count, MAX_NOTICE_AGENTS)) : 0;
 }
 
+/** A quiet provider changes with no notice of any kind. A provider that Devflow never offers has none either. */
+function announces(id: RoutingProviderId): boolean {
+  const { activation, quiet } = ROUTING_PROVIDERS[id];
+  return activation !== 'never' && !quiet;
+}
+
 /** @D-NOTICE-TEMPLATES Report only committed effects and explicit off defaults. */
 export function buildNoticeItems(effects: NoticeEffects): readonly NoticeItem[] {
   const items: NoticeItem[] = [];
   for (const provider of providerIds) {
-    const { activation } = ROUTING_PROVIDERS[provider];
-    if (activation === 'never') continue;
+    if (!announces(provider)) continue;
     if (isOptInProviderId(provider) && effects.committedAdds.has(provider) && effects.authorized.has(provider)) items.push({ kind: 'turned-on', provider, agents: 0 });
     const writtenBack = agentCount(effects.writtenBack[provider]);
     if (writtenBack > 0) items.push({ kind: 'written-back', provider, agents: writtenBack });
@@ -283,9 +290,8 @@ export function renderNotice(items: readonly NoticeItem[]): string {
   const lines: string[] = [];
   let bytes = 0;
   for (const { kind, provider, agents } of items.slice(0, MAX_NOTICE_ITEMS)) {
-    if (!isRoutingProviderId(provider)) continue;
-    const { label, signIn } = ROUTING_PROVIDERS[provider];
-    if (signIn === null || agentCount(agents) !== agents) continue;
+    if (!isRoutingProviderId(provider) || !announces(provider) || agentCount(agents) !== agents) continue;
+    const { label } = ROUTING_PROVIDERS[provider];
     const stop = `To turn it off, run devflow proxy --provider ${provider} --off.`;
     let line: string;
     switch (kind) {

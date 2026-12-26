@@ -86,7 +86,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine,
+import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine,
   type OptInProviderId, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1311,7 +1311,7 @@ async function runStatus(): Promise<void> {
     if (activation === 'always') provisioned = 'not required';
     const authorized = view.authorized.has(id);
     const on = row.active && authorized;
-    p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(row)}`);
+    p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(id, row)}`);
     if (featureEnabled && id === 'codex' && on) {
       p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
     }
@@ -1370,11 +1370,13 @@ function formatProviderMode(row: ProviderViewRow): string {
   return `mode ${row.mode} (${row.source})`;
 }
 
-function formatProviderSignIn(row: ProviderViewRow): string {
-  if (row.evidence.ageMs === null) return 'sign-in status unavailable';
+function formatProviderSignIn(id: RoutingProviderId, row: ProviderViewRow): string {
+  const { noun, held, missing } = ACCESS_WORDS[ROUTING_PROVIDERS[id].access];
+  if (row.evidence.ageMs === null) return `${noun} status unavailable`;
   const age = Math.floor(row.evidence.ageMs / 1000);
-  const state = row.evidence.state === 'installed' ? INSTALLED_LABEL : row.evidence.state.replace('_', ' ');
-  return `${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
+  const words = { installed: INSTALLED_LABEL, signed_in: held, signed_out: missing,
+    expired: 'expired', unknown: 'unknown', not_checked: 'not checked' } as const;
+  return `${words[row.evidence.state]} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
 }
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
@@ -1400,7 +1402,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
     const row = view.providers[id];
-    p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(row)}`);
+    p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(id, row)}`);
     return;
   }
   if (mode !== 'off' && !(await checkEnableCodeMode(getClaudeDirectory(), devflowDir))) return;
