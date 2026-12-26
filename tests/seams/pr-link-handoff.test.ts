@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { ROOT, buildCommittedTree, cleanupCommittedTree, collectCodeSpawnSites, collectOrderViolations, ensurePrReadyReference, gitOperationReferenceCorpus, JUDGE_BY_READING, NAME_FILE_REMOVAL, PR_ONLY_KEYS, requireDistFile, resolveVariantOffSource, walkFiles, WRITE_FAILURE } from '../helpers.js'
+import { EVIDENCE_RENDER_GATE, ROOT, buildCommittedTree, cleanupCommittedTree, collectCodeSpawnSites, collectOrderViolations, ensurePrReadyReference, gitOperationReferenceCorpus, JUDGE_BY_READING, NAME_FILE_REMOVAL, PR_ONLY_KEYS, requireDistFile, resolveVariantOffSource, walkFiles, WRITE_FAILURE } from '../helpers.js'
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 
 /** The generated `devflow:git` reference tree — the providers' own mechanics. */
@@ -1199,7 +1199,7 @@ function collectTestPlanRenderDefects(file: string, source: string): string[] {
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(`${file}: ${what}`) }
   need('the block comes from /implement\'s evidence file alone', text.includes("from `/devflow:implement`'s evidence file, and from nothing else"))
-  need('the slug is shape-gated', text.includes('Only when `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$`'))
+  need('the slug is shape-gated', text.includes(EVIDENCE_RENDER_GATE))
   need('the evidence path is double-quoted', QUOTED_RENDER_RE.test(text))
   need('only `exit=0` yields the block, else `(none)`',
     text.includes('On `exit=0`, `PR_TEST_PLAN_BLOCK` is its stdout byte for byte without that `exit=` line; in every other case it is `(none)`'))
@@ -1296,7 +1296,7 @@ describe('PR_TEST_PLAN_BLOCK forwarding — every ensure-pr-ready spawn carries 
     expect(unquoted, 'the unquoting seed must land').not.toBe(real)
     expect(collectTestPlanRenderDefects('code-review.md', unquoted)).toEqual(['code-review.md: the evidence path is double-quoted'])
 
-    const ungated = real.replace('Only when `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$` and', 'When')
+    const ungated = real.replace(EVIDENCE_RENDER_GATE, 'When the file exists')
     expect(ungated, 'the gate seed must land').not.toBe(real)
     expect(collectTestPlanRenderDefects('code-review.md', ungated)).toEqual(['code-review.md: the slug is shape-gated'])
 

@@ -31,7 +31,7 @@ export function assertTemplateCopyable(root: string): void {
       const entry = path.join(dir, name);
       const info = fs.lstatSync(entry);
       if (info.isSymbolicLink()) throw new Error(`git template holds a symbolic link: ${entry}`);
-      if (name === 'index.lock') throw new Error(`git template holds a lock file: ${entry}`);
+      if (name.endsWith('.lock')) throw new Error(`git template holds a lock file: ${entry}`);
       if (info.isDirectory()) pending.push(entry);
     }
   }

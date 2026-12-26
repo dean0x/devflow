@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 import { ROOT, resolveAgentSource, walkFiles } from '../helpers.js';
+import { GIT_NO_BACKGROUND_ENV } from '../setup/home-isolation.js';
 
 /**
  * A `git … commit` command in which a message option follows the `--` separator.
@@ -140,7 +141,7 @@ it('migrates with a literal two-path argv and counts hostile folders without usi
     const home = path.join(base, 'home');
     mkdirSync(cwd);
     mkdirSync(home);
-    const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...GIT_NO_BACKGROUND_ENV };
     const git = (...args: string[]) => execFileSync('git', args, { cwd, env, timeout: 4_000 }).toString();
     const hostile = ['$(printf literal)', `has'quote"`, 'glob[?]*', 'two words', 'Upper', 'a'.repeat(51)];
     const fieldBytes = 'resource: ../../note.md\nsources: [../../note.md]\nsuperseded_by: ../../note.md\nlicense: ../../note.md\nother: ../../note.md\n';

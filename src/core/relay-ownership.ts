@@ -1,4 +1,5 @@
 import { spawn as cpSpawn } from 'child_process';
+import { statSync } from 'fs';
 import { readOwnFileSync } from './read-own-file.js';
 import type { Result } from './proxy-state.js';
 import { parseRelayPid, RELAY_PID_POLICY } from './relay-facts.js';
@@ -83,6 +84,15 @@ export async function proveOwnedRelay(
     }
   }
 
+  return proveListeningRelay(pid, port, resolveListeningPid);
+}
+
+/** The proof without a record: this PID holds the port and the relay answers there. */
+export async function proveListeningRelay(
+  pid: number,
+  port: number,
+  resolveListeningPid: (port: number) => Promise<number | null> = realResolveListeningPid,
+): Promise<Result<OwnedRelay, 'identity-unconfirmed'>> {
   const identity = await verifyRelayIdentity(port);
   if (!identity.ok || await resolveListeningPid(port) !== pid) {
     return { ok: false, error: 'identity-unconfirmed' };
@@ -148,11 +158,15 @@ export function parseRelayConnections(stdout: string, pid: number, port: number)
   return sawPid ? { ok: false, error: 'no-listener' } : failed;
 }
 
+const CONNECTION_FIELDS = ['-iTCP', '-FfnT'] as const;
+const FOLDER_FIELDS = ['-d', 'cwd', '-FDi'] as const;
+
 /** Run lsof with a fixed argument list. Return undefined for a spawn error. A missed deadline gives timedOut. */
-export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_MS): Promise<LsofRun | undefined> {
+export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_MS,
+  fields: typeof CONNECTION_FIELDS | typeof FOLDER_FIELDS = CONNECTION_FIELDS): Promise<LsofRun | undefined> {
   return new Promise(resolve => {
     // SEC: fixed argument list. The PID is a validated integer.
-    const proc = cpSpawn('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-FfnT'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const proc = cpSpawn('lsof', ['-nP', '-a', '-p', String(pid), ...fields], { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
     let overflow = false;
     let settled = false;
@@ -199,4 +213,25 @@ export async function realCountRelayConnections(
   if (output === undefined) return failed;
   if (output.overflow || output.timedOut === true) return BUSY;
   return output.code === 0 ? parseRelayConnections(output.stdout, pid, port) : failed;
+}
+
+/**
+ * @D-RELAY-RECORD-REPAIR Compare the working folder of a process with a folder on disk.
+ * Device and inode make the match exact, so a link or a new folder at the same path gives no false match.
+ */
+export async function realWorksInFolder(
+  pid: number, folder: string,
+  run: (pid: number) => Promise<LsofRun | undefined> = id => realRunLsof(id, LISTENER_PID_POLL_DEADLINE_MS, FOLDER_FIELDS),
+): Promise<boolean> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  const output = await run(pid);
+  if (output === undefined || output.code !== 0 || output.overflow) return false;
+  const match = /^p([0-9]+)\n(?:fcwd\n)?D0x([0-9a-f]+)\ni([0-9]+)\n?$/.exec(output.stdout);
+  if (match?.[1] !== String(pid) || match[2] === undefined || match[3] === undefined) return false;
+  try {
+    const { dev, ino } = statSync(folder, { bigint: true });
+    return dev === BigInt(`0x${match[2]}`) && ino === BigInt(match[3]);
+  } catch {
+    return false;
+  }
 }

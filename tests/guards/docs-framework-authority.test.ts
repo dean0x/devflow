@@ -151,7 +151,7 @@ export function collectBranchSlugDefects(sites: readonly BranchSite[], read: (fi
 describe('branch_slug is derived one way at every site', () => {
   it('the skill states the rule and the gate the sites apply', () => {
     expect(SKILL).toContain('The branch name with every `/` replaced by `-`')
-    expect(SKILL).toContain(BRANCH_GATE)
+    expect(SKILL).toContain(`\`${BRANCH_GATE}\` and, where it names a folder, is neither \`.\` nor \`..\``)
   })
 
   it('/code-review, /bug-analysis and /implement agree with it', () => {

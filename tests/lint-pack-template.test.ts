@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ROOT, sandboxEnv } from './helpers.js';
+import { GIT_NO_BACKGROUND_ENV, GIT_NO_BACKGROUND_LINES } from './setup/home-isolation.js';
 
 /** One fixture runs a dozen git commands and one script of ~40 more; a loaded machine outruns vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -2285,7 +2286,7 @@ describe('lint-pack template: fixture isolation and CI wiring', () => {
     fs.writeFileSync(path.join(home, '.gitconfig'), '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/gpg\n[core]\n\thooksPath = /nonexistent/hooks\n');
     const env = isolatedEnv(home);
     expect(env.HOME).toBe(home);
-    expect(Object.keys(env).filter(k => k.startsWith('GIT_')).sort()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+    expect(Object.keys(env).filter(k => k.startsWith('GIT_')).sort()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', ...Object.keys(GIT_NO_BACKGROUND_ENV)].sort());
 
     const dir = tempDir('lint-pack-repo-');
     const run = (...args: string[]) => spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS });
@@ -2294,7 +2295,7 @@ describe('lint-pack template: fixture isolation and CI wiring', () => {
     expect(run('add', '-A').status).toBe(0);
     const committed = run('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'm');
     expect(committed.status, committed.stderr).toBe(0);
-    const origins = run('config', '--list', '--show-origin').stdout.split('\n').filter(Boolean);
+    const origins = run('config', '--list', '--show-origin').stdout.split('\n').filter(line => line !== '' && !GIT_NO_BACKGROUND_LINES.includes(line));
     expect(origins.length).toBeGreaterThan(0);
     for (const line of origins) expect(line, 'only the repository config may be read').toMatch(/^file:\.git\/config\t/);
   });

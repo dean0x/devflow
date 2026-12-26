@@ -16,13 +16,14 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { DEFAULT_PROXY_PORT } from '../../src/core/proxy-state.js';
+import { DEFAULT_PROXY_PORT, resolveProxyBin, writeProxyState } from '../../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../../src/core/proxy-update-lock.js';
-import { relayStartRecord } from '../../src/core/relay-ownership.js';
-import { RELAY_UPGRADE_FILE, restartOwnedRelay } from '../../src/core/relay-upgrade.js';
+import { parseRelayPid, realResolveListeningPid, realWorksInFolder, relayStartRecord } from '../../src/core/relay-ownership.js';
+import { findStartedRelay, restoreRelayPidRecord } from '../../src/core/relay-pid-record.js';
+import { RELAY_UPGRADE_FILE, restartOwnedRelay, runRelayUpgradeLocked } from '../../src/core/relay-upgrade.js';
 import {
-  assertScratchTarget, BIN, freeLoopbackPort, HOST, requestText, settlesBeforeDeadline, spawnPinnedRelay, spawnRelay, startHeldUpstream,
-  stopRelay, stopReplacement, VERSION, waitForOwnedRelay, waitForPinnedRelay,
+  assertScratchTarget, BIN, freeLoopbackPort, HOST, relayEnvironment, requestText, settlesBeforeDeadline, spawnPinnedRelay, spawnRelay, startHeldUpstream,
+  stopRelay, stopReplacement, STOP_DEADLINE_MS, VERSION, waitForOwnedRelay, waitForPinnedRelay,
 } from '../fixtures/pinned-relay.js';
 import { registryInstallArgs } from './npm-install.js';
 
@@ -78,6 +79,23 @@ async function assertTrustedEntry(path: string): Promise<void> {
   const stat = lstatSync(await realpath(path));
   expect([process.getuid?.(), 0], 'The new relay entry file must belong to this user or to root').toContain(stat.uid);
   expect(stat.mode & 0o022, 'The group and others must not have write access to the new relay entry file').toBe(0);
+}
+
+/** Start a relay as Devflow does: a launcher in the Devflow folder starts it detached and prints its PID. */
+function launchDetachedRelay(bin: string, home: string, port: number, configPath: string): number {
+  assertScratchTarget(home, port);
+  const stdout = execFileSync(process.execPath, [bin, 'serve', '--detach', '--port', String(port)], {
+    cwd: home, env: relayEnvironment(home, configPath), stdio: ['ignore', 'pipe', 'ignore'], timeout: CLEANUP_BUDGET_MS, killSignal: 'SIGKILL',
+  });
+  const pid = parseRelayPid(stdout);
+  if (pid === null) throw new Error('The launcher gave no PID');
+  return pid;
+}
+
+/** A detached relay is no child of this process. Its working folder is the scratch home, so the signal is safe. */
+async function stopDetachedRelay(pid: number, home: string): Promise<void> {
+  if (await realWorksInFolder(pid, home)) process.kill(pid, 'SIGTERM');
+  await vi.waitFor(async () => expect(await realWorksInFolder(pid, home)).toBe(false), { timeout: STOP_DEADLINE_MS });
 }
 
 function restartCommands(): ChildProcess[] {
@@ -152,6 +170,62 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expect(held).resolves.toEqual({ status: 200, body: 'Reply: /held' });
     expect(await settlesBeforeDeadline(oldExit), 'The old relay did not exit').toBe(true);
     expect(await waitForOwnedRelay(home, port)).toEqual(next);
+  }, HANDOVER_BUDGET_MS);
+
+  it('gives a detached relay its lost PID record back, and then moves the port with an open request', async () => {
+    const { home, port, configPath } = await scratchHome();
+    const oldBin = await installOldRelay(home);
+    await assertTrustedEntry(BIN);
+    const upstream = await startHeldUpstream();
+    onTestFinished(upstream.close);
+    await writeFile(configPath, JSON.stringify({ port, anthropic: { baseUrl: `http://${HOST}:${upstream.port}` } }), { mode: 0o600 });
+    const bin = await resolveProxyBin();
+    if (!bin.ok) throw new Error('The installed relay is missing');
+    expect(await writeProxyState(home, {
+      version: 1, enabled: true, port, binPath: bin.value.binPath, configPath, nodePath: null, cliPath: null, resolvedAt: null, devflowVersion: null,
+    })).toMatchObject({ ok: true });
+
+    const requests = new AbortController();
+    vi.mocked(spawn).mockClear();
+    const oldPid = launchDetachedRelay(oldBin, home, port, configPath);
+    onTestFinished(async () => {
+      requests.abort();
+      upstream.release();
+      try {
+        for (const command of restartCommands()) await stopRelay(command);
+      } finally {
+        await stopDetachedRelay(oldPid, home);
+        await stopReplacement(home, port, oldPid);
+      }
+    }, CLEANUP_BUDGET_MS);
+    const pidPath = join(home, 'proxy.pid');
+    await expect(readFile(pidPath)).rejects.toThrow('ENOENT');
+    expect(await realResolveListeningPid(port)).toBe(oldPid);
+
+    const held = requestText(port, '/held', requests.signal);
+    // Cleanup can abort the request before the assertion below.
+    void held.catch(() => {});
+    const early = held.then(() => { throw new Error('The held request finished early'); });
+    expect(await settlesBeforeDeadline(Promise.race([upstream.heldArrived, early])), 'The held request did not arrive').toBe(true);
+
+    // Without the record, the handover has no proof and must not start.
+    const upgrade = () => withProxyUpdateLock(home, { wait: 'none' }, handle => runRelayUpgradeLocked(handle));
+    expect(await upgrade()).toEqual({ ok: true, value: 'hint' });
+    expect(await realResolveListeningPid(port)).toBe(oldPid);
+
+    expect(await withProxyUpdateLock(home, { wait: 'none' }, handle => restoreRelayPidRecord(handle, port)))
+      .toEqual({ ok: true, value: 'restored' });
+    expect(await readFile(pidPath, 'utf8')).toBe(`${oldPid}\n`);
+    expect(await upgrade()).toEqual({ ok: true, value: 'done' });
+
+    const next = await waitForOwnedRelay(home, port);
+    expect(next).toMatchObject({ version: VERSION });
+    expect(next.pid).not.toBe(oldPid);
+    // The next relay can lose its record too. It keeps the working folder that proves its start.
+    expect(await findStartedRelay(home, port)).toBe(next.pid);
+    await expect(requestText(port, '/new', requests.signal)).resolves.toEqual({ status: 200, body: 'Reply: /new' });
+    upstream.release();
+    await expect(held).resolves.toEqual({ status: 200, body: 'Reply: /held' });
   }, HANDOVER_BUDGET_MS);
 
   it('stops a replacement that only the private relay record names, and sends no signal without proof', async () => {

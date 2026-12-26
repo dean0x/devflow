@@ -4,7 +4,7 @@ import { shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js
 
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
 const FIRST_SESSION = 'the first session sets it up and the next one is stored.';
-// The archive 0.2.0 lesson context allows 4,000 characters of index and 400 of frame.
+// The archive 0.2.2 lesson context allows 4,000 characters of index and 400 of frame.
 const COST = 'Cost: one MCP server process per session. Archive hooks add time when they run.\n' +
   'At session start, the archive can load up to 4,400 characters of lesson context and a short recall guide.\n' +
   "Claude Code's own memory does not change.";

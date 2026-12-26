@@ -53,7 +53,7 @@ Validate branch, commit if needed, push, create PR if needed.
 Return: branch, base_branch, base_ref, branch-slug, PR#"
 ```
 
-**Extract from response:** `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`. Stop with cause and fix when the Base line reads (rejected) or `branch_slug` does not match the slug pattern above; name the Git agent's fix, never your own, and for the slug the allowed characters, never its value.
+**Extract from response:** `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`. Stop with cause and fix when the Base line reads (rejected) or unless `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$` and is neither `.` nor `..`; name the Git agent's fix, never your own, and for the slug the allowed characters, never its value.
 
 ### Phase 2: Static Analysis
 

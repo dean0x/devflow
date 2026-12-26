@@ -23,16 +23,21 @@
 
 import { describe, it, expect, beforeAll, afterAll, inject, vi } from 'vitest';
 import { spawnSync } from 'child_process';
+import { once } from 'events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { connect } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import unitConfig from '../../vitest.config.js';
 import integrationConfig from '../../vitest.integration.config.js';
+import { DEFAULT_PROXY_PORT } from '../../src/core/proxy-state.js';
 import { requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import { chmodOwnDirs, gitSpawnEnv } from './global-setup.js';
 import {
   GIT_BIN_KEY,
   GIT_BIN_PREFIX,
+  GIT_NO_BACKGROUND_ENV,
+  GIT_NO_BACKGROUND_LINES,
   ORIGINAL_HOME_VAR,
   REDIRECT_ENV_VARS,
   RUN_TMP_KEY,
@@ -114,6 +119,14 @@ describe('D-TEST-HOME-ISOLATION: this worker', () => {
     for (const key of REDIRECT_ENV_VARS) {
       expect(process.env[key], `${key} leaked into the worker`).toBeUndefined();
     }
+  });
+
+  it('refuses a connection to the default relay port, before the network', async () => {
+    const lookup = vi.fn();
+    const socket = connect({ port: DEFAULT_PROXY_PORT, host: 'relay.invalid', lookup });
+    const [error] = await once(socket, 'error');
+    expect(error).toMatchObject({ code: 'ECONNREFUSED', message: 'A test must not reach the default relay port' });
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it('recorded the HOME it replaced, so the real-home check still has it', () => {
@@ -568,9 +581,13 @@ const LEAKY_ENV: NodeJS.ProcessEnv = {
   GIT_CONFIG_NOSYSTEM: '0',
 };
 
-/** The keys of `env` that can move git's settings or repository. GIT_CONFIG_NOSYSTEM is the one key the worker sets. */
+/** The keys and values of `GIT_NO_BACKGROUND_ENV`. Another value under the same key is a leak. */
+const SUITE_GIT_ENV = new Map<string, string>(Object.entries(GIT_NO_BACKGROUND_ENV));
+
+/** The keys of `env` that can move git's settings or repository. The worker sets only GIT_CONFIG_NOSYSTEM and `GIT_NO_BACKGROUND_ENV`. */
 function leakedGitKeys(env: NodeJS.ProcessEnv): string[] {
   return Object.keys(env)
+    .filter(key => !SUITE_GIT_ENV.has(key) || SUITE_GIT_ENV.get(key) !== env[key])
     .filter(key => key === 'XDG_CONFIG_HOME' || (key.toUpperCase().startsWith('GIT_') && key !== 'GIT_CONFIG_NOSYSTEM'))
     .sort();
 }
@@ -583,12 +600,12 @@ describe('git settings isolation: gitIsolatedEnv', () => {
   it('drops every git variable and XDG_CONFIG_HOME, sets GIT_CONFIG_NOSYSTEM=1, and keeps the rest', () => {
     const env = gitIsolatedEnv(LEAKY_ENV);
     expect(leakedGitKeys(env)).toEqual([]);
-    expect(env).toEqual({ PATH: '/usr/bin', LANG: 'C', HOME: '/home/someone', GIT_CONFIG_NOSYSTEM: '1' });
+    expect(env).toEqual({ PATH: '/usr/bin', LANG: 'C', HOME: '/home/someone', GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV });
   });
 
   it('drops a git variable it has no name for, in any letter case', () => {
     const env = gitIsolatedEnv({ PATH: '/usr/bin', GIT_SOMETHING_NEW: '1', git_dir: '/canary' });
-    expect(env).toEqual({ PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1' });
+    expect(env).toEqual({ PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV });
   });
 
   it('leaves its input untouched', () => {
@@ -617,9 +634,9 @@ function freshRepo(): string {
   return repo;
 }
 
-/** The origin of every setting git reads in `cwd` under `env`: `file:<path>`, `command line:` and the like. */
+/** The origin of every setting git reads in `cwd` under `env`, without those of the suite: `file:<path>`, `command line:` and the like. */
 function settingOrigins(cwd: string, env: NodeJS.ProcessEnv): string[] {
-  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t'));
+  const lines = gitOut(cwd, ['config', '--list', '--show-origin'], env).split('\n').filter(line => line.includes('\t') && !GIT_NO_BACKGROUND_LINES.includes(line));
   return [...new Set(lines.map(line => line.slice(0, line.indexOf('\t'))))];
 }
 

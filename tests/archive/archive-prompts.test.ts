@@ -25,7 +25,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     consent = join(home, '.devflow', 'archive', 'consent.json');
     mkdirSync(join(home, '.claude'));
     mkdirSync(join(pkg, 'dist'), { recursive: true });
-    writeFileSync(manifest, JSON.stringify({ name: '@dean0x/archive', version: '0.2.0', type: 'module', bin: { archive: './dist/bin.js' } }));
+    writeFileSync(manifest, JSON.stringify({ name: '@dean0x/archive', version: '0.2.2', type: 'module', bin: { archive: './dist/bin.js' } }));
     writeFileSync(join(pkg, 'dist', 'bin.js'), `
       import { existsSync } from 'node:fs';
       if (process.argv[2] !== 'uninstall') throw new Error('Unexpected archive call');
@@ -131,7 +131,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(git.status, git.stderr).toBe(0);
     const api = loadArchiveConsent();
     if (!api.ok) throw new Error('Cannot load the consent writer.');
-    expect(api.value.projectYes(join(home, '.devflow'), join(repo, '.git'), '0.2.0').ok).toBe(true);
+    expect(api.value.projectYes(join(home, '.devflow'), join(repo, '.git'), '0.2.2').ok).toBe(true);
     const active = join(repo, '.git', 'archive-store');
     const legacy = join(repo, '.archive');
     mkdirSync(active);

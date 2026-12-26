@@ -19,9 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The boxes with text fit your terminal.** `devflow init` and the other commands now wrap a long line at the width of the terminal. Before, a long line broke the box. When you send the output to a file or to another program, each line stays whole, as before. The lists in `devflow init` now show the keys that you can use.
 
+---
+
+## [3.34.1] - 2026-12-26
+
+This release has only fixes and one update of the session archive. `/devflow:self-review` now sees new files. Devflow can again manage a relay that it started before an uninstall. The archive keeps the good lessons when one lesson is bad.
+
+After you update Devflow from 3.34.0, run `devflow init`, then start a new Claude Code session.
+
 ### Fixed
 
 - **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
+- **`/devflow:code-review` and `/devflow:bug-analysis` check the branch folder name in every build** ([#615](https://github.com/dean0x/devflow/issues/615)). Both commands now stop on the folder names `.` and `..`, as `/devflow:resolve` does. With compliance off, the commands pointed to a name rule that they did not contain. They now contain it.
+- **Devflow can again update and stop a relay after an uninstall and a new install.** Uninstall removed the PID record of the relay, but the relay ran on. The new install then used the old relay and could not update it. `devflow proxy --disable` said that no relay was running. Uninstall now keeps the record while the process is alive, and tells you how to stop the relay. If the record is already gone, the background refresh, `--enable` and `--disable` restore it, but only for a relay that Devflow started. If Devflow cannot confirm that, `--status`, `--enable` and `--disable` say that a relay answers on the port, and how to stop it.
+- **The session archive no longer loses good lessons because of one bad one.** Before, one lesson that failed a check made the archive refuse the whole answer of the model. After three refused answers, the archive did not try that part of the session again. Now only the bad lesson stays out, and each lesson that depends on it.
+- **The session archive says why it refused an answer or a lesson.** Run `devflow archive --status` or `devflow archive curation status`. A new session no longer logs an error before Claude Code writes its files.
+
+### Changed
+
+- **The session archive is now `@dean0x/archive` 0.2.2** (from 0.2.0). From Claude Code 2.1.354, a call that writes lessons uses about 2,000 more input tokens than before. A call with a correction uses about twice the input tokens.
 
 ---
 
@@ -3029,7 +3045,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.1...HEAD
+[3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
 [3.34.0]: https://github.com/dean0x/devflow/compare/v3.33.0...v3.34.0
 [3.33.0]: https://github.com/dean0x/devflow/compare/v3.32.1...v3.33.0
 [3.32.1]: https://github.com/dean0x/devflow/compare/v3.32.0...v3.32.1
