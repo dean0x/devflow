@@ -53,9 +53,9 @@ import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
-import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
+import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps, stillOnMessage } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
@@ -2838,10 +2838,17 @@ export const initCommand = new Command('init')
       }
       if (proxyEnabled) {
         const routing = await writeRoutingConfig(handle, devflowDir, effectivePort);
+        // D-PROVIDER-OFF-KEY: Apply each saved off before preflight and before the enabled state is saved.
+        const offs = routing.ok ? await applySavedOffKeys(handle) : undefined;
         if (!routing.ok) {
           p.log.warn(routingConfigWriteMessage(routing.error));
           proxyEnabled = false;
+        } else if (offs?.ok === false) {
+          for (const { id, error } of offs.error) p.log.warn(stillOnMessage(id, error));
+          p.log.warn('Routing is off for this init. Run `devflow proxy --enable` to retry.');
+          proxyEnabled = false;
         } else {
+          for (const warning of offs?.value ?? []) p.log.warn(warning);
           const { configPath } = routing.value;
           // Init creates settings.json. Preflight tolerates an absent file on this path.
           const preflight = await runProxyPreflight(

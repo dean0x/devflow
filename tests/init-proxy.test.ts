@@ -294,6 +294,67 @@ describe('init routing configuration', () => {
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
   });
 
+  /**
+   * Run init with saved offs for agy and devin. A preload records each replaced
+   * config and proxy state file, in order, and can refuse the write of an off key.
+   */
+  async function initWithSavedOff(options: { config?: string; refuseOff?: true }) {
+    const probe = createServer();
+    await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+    const address = probe.address();
+    if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+    const routing = path.join(machineDir, 'proxy-routing.json');
+    const state = path.join(machineDir, 'proxy.json');
+    const events = path.join(home, 'events');
+    const hook = path.join(home, 'record-writes.cjs');
+    await fs.writeFile(state, JSON.stringify({ enabled: true, port: address.port }), { mode: 0o600 });
+    const settings = {};
+    addProxyHooks(settings, machineDir);
+    await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), address.port));
+    await fs.writeFile(path.join(machineDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
+    if (options.config !== undefined) await fs.writeFile(routing, options.config);
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const rename = fs.promises.rename;
+      fs.promises.rename = async (from, to) => {
+        if (to !== ${JSON.stringify(routing)} && to !== ${JSON.stringify(state)}) return rename(from, to);
+        const next = JSON.parse(fs.readFileSync(from, 'utf8'));
+        const isConfig = to === ${JSON.stringify(routing)};
+        const off = JSON.stringify(next.providers?.devin?.enabled) === 'false';
+        if (isConfig && off && ${JSON.stringify(options.refuseOff === true)}) throw new Error('fixture write failure');
+        await rename(from, to);
+        const event = isConfig ? 'config ' + JSON.stringify(next.providers ?? {}) : 'state enabled=' + next.enabled;
+        fs.appendFileSync(${JSON.stringify(events)}, event + '\\n');
+      };
+    `);
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--require', hook, requireBuiltCli(), 'init',
+      '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation',
+      '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home) });
+    return { text: stdout + stderr, events: (await fs.readFile(events, 'utf8')).trim().split('\n'), routing };
+  }
+
+  const offEvent = 'config {"agy":{"enabled":false},"devin":{"enabled":false}}';
+
+  it.each([['an existing', '{"port":5021}'], ['a new', undefined]])(
+    'writes each saved off into %s config before it saves the enabled proxy state', async (_name, config) => {
+      const { events, routing } = await initWithSavedOff({ config });
+      expect(events.indexOf(offEvent)).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf(offEvent)).toBeLessThan(events.indexOf('state enabled=true'));
+      expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual({ agy: { enabled: false }, devin: { enabled: false } });
+    });
+
+  it('leaves routing off, and finishes, if a saved off cannot be written', async () => {
+    const { text, events } = await initWithSavedOff({ config: '{"port":5021,"providers":{"agy":{"enabled":false}}}', refuseOff: true });
+    expect(text).toContain('Devin is still on. Devflow could not write the routing config (write-failed).');
+    expect(events).not.toContain('state enabled=true');
+    expect(events).toContain('state enabled=false');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
+
   it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
     const config = path.join(machineDir, 'proxy-routing.json');
     const target = path.join(home, 'target');
