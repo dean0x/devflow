@@ -57,10 +57,12 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
   test: 'Run the scenario commands. Never the full suite.',
   validate:
     'At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: ' +
-    "run only the tests that cover FILES_CHANGED. Find them with both (a) the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), " +
-    "else the owning package, if that is not the whole repo, and (b) `git grep -lFwe '<name>'`, for tests that name a changed or deleted file by path or file name, " +
-    'else by that name without extension. Pass no deleted path to the runner. Single-quote paths. ' +
-    'If both find none, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
+    "run only the tests that cover FILES_CHANGED. Always run each changed test file, a changed file's inline tests (Rust `mod tests`) and, for Go, the tests in its directory. " +
+    "Find more with both (a) the runner's related-test option (`jest --findRelatedTests --passWithNoTests`, `vitest related --run`), " +
+    "else the owning package, if that is not the whole repo, and (b) `git grep -lFwe '<name>'`, for tests that name a changed or deleted file. " +
+    'Search a code file by file name and by name without extension, always both; any other file (`.md`, `.json`) by path or file name, else by name without extension. ' +
+    'Pass no deleted path to the runner. Single-quote paths. ' +
+    'If none of these gives a test, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
 }
 
 const GATE_BODIES = Object.keys(GATE_ROWS)
@@ -119,15 +121,19 @@ const SCOPE_INPUT = '- **VALIDATION_SCOPE**: `full` (default) | `changed-only`'
 const CHANGED_ONLY_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]> = [
   ['changed-only never runs the full suite, unless the caller sends a TEST_COMMAND', 'At `changed-only` with no `TEST_COMMAND`, never run it:'],
   ['changed-only runs the tests that cover the changed files', 'run only the tests that cover FILES_CHANGED'],
-  ['both searches always run', 'Find them with both (a) '],
-  ['the related-test option selects them', "the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`)"],
+  ['a changed test file always runs, also with a runner that has no related-test option', 'Always run each changed test file,'],
+  ['the inline tests of a changed file always run', "a changed file's inline tests (Rust `mod tests`)"],
+  ['the Go tests beside a changed file always run', 'for Go, the tests in its directory.'],
+  ['both searches always run', 'Find more with both (a) '],
+  ['the related-test option selects more, and an empty Jest selection does not fail', "the runner's related-test option (`jest --findRelatedTests --passWithNoTests`, `vitest related --run`)"],
   ['a runner without that option uses the owning package, never the whole repo', 'else the owning package, if that is not the whole repo'],
   ['a second search finds the tests that name a file, which an import search misses', "(b) `git grep -lFwe '<name>'`, for tests that name "],
   ['a deleted file gets the name search', 'a changed or deleted file'],
-  ['the name search reads the path and the file name, then the name without extension, which an import can use', 'by path or file name, else by that name without extension'],
+  ['a code file gets both name searches, so a test that holds its file name does not hide the tests that import it', 'Search a code file by file name and by name without extension, always both;'],
+  ['another file gets the search without extension only if the first search finds none', 'any other file (`.md`, `.json`) by path or file name, else by name without extension.'],
   ['a deleted path never reaches the runner', 'Pass no deleted path to the runner.'],
   ['a path reaches the command single-quoted', 'Single-quote paths.'],
-  ['only two empty searches give a skipped Test row', 'If both find none, '],
+  ['only a run with no test from any rule gives a skipped Test row', 'If none of these gives a test, '],
   ['a run with no affected test is reported and does not fail', 'the Test row is `SKIPPED (no affected tests)` and counts as passed'],
 ]
 
