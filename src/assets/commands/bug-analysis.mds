@@ -2,7 +2,7 @@
 description: Proactive bug finding in changed code before merge, with static and semantic analysis
 output-dir: dist/commands
 ---
-@import { knowledge_load } from "./_partials/_knowledge.mds"
+@import { knowledge_load, knowledge_report_line } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
@@ -293,6 +293,7 @@ REPORTS:
 2. Report to user:
    - Only if Passed, show `## Bug Analysis Complete`.
    - List the saved focus paths. Include each `Report not saved:` line.
+   - {{knowledge_report_line()}}
    - If not Passed, say `Head marker not updated.`
    - Include these status lines:
 

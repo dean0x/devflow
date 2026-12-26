@@ -343,7 +343,7 @@ const PHASE_7_SKIPPED = 'If no fixes were made (CODE_AGENT_RESULTS contains 0 co
 const PHASE_7_PASS = '**If PASS:** set VERIFICATION_STATUS = PASS, Final gate `PASS`; exit the validation loop.'
 /** The Phase 7 sentence that sends a Validate report with any Status but PASS or FAIL to the FAILED path: its own paragraph after the PASS line. */
 const PHASE_7_OTHER_STATUS = 'Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, exit the loop; never PASS.'
-const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
+const ROUTE_PUSH = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9 and the later phases in order.'
 const MANAGE_DEBT_GATE = 'If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.'
 const BACKFILL = 'backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item'
 const SUMMARY_HEADINGS = ['Fixed Issues', 'False Positives', 'By Design', 'Fix Separately', 'Escalations', 'Blocked', 'Duplicates'] as const
@@ -779,7 +779,7 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
 
   it.each(RESOLVE_BUILDS)('$label: known-bad probes on the unchanged lines: the SKIPPED line, the route after push, the manage-debt gate, the backfill, a summary heading, the Fix Separately columns and the header are each reported', ({ body }) => {
     expect(collectResolveSideDefects(seedOnce(body, 'skipping Verification Gate."', 'continuing."'), REFERENCE)).toEqual(['Phase 7 lacks the pinned SKIPPED line'])
-    expect(collectResolveSideDefects(seedOnce(body, 'FAILED or SKIPPED → skip Phase 8', 'FAILED → skip Phase 8'), REFERENCE)).toEqual(['the route after push is not the pinned line'])
+    expect(collectResolveSideDefects(seedOnce(body, 'Else → skip Phase 8', 'FAILED → skip Phase 8'), REFERENCE)).toEqual(['the route after push is not the pinned line'])
     expect(collectResolveSideDefects(seedOnce(body, MANAGE_DEBT_GATE, 'If any issues are FIX_SEPARATE, spawn Track agent.'), REFERENCE)).toEqual(['Phase 9 lacks the manage-debt gate for FIX_SEPARATE and TECH_DEBT'])
     expect(collectResolveSideDefects(seedOnce(body, BACKFILL, 'backfill `Tracked = {ISSUE_REF}` for each deferred item'), REFERENCE)).toEqual(['Phase 9 lacks the Tracked backfill line'])
     expect(collectResolveSideDefects(seedOnce(body, '\n## Fix Separately\n', '\n## Fix Separate\n'), REFERENCE)).toEqual(['the summary template holds 0 "## Fix Separately" headings, expected 1'])
@@ -808,7 +808,7 @@ const PHASE_7_BLOCKED = `${PHASE_7_BLOCKED_HEAD}${PHASE_7_BLOCKED_TAIL}`
 const PHASE_7_RETRIES_EXHAUSTED = '3. If `validation_retry_count > 2`: set VERIFICATION_STATUS = FAILED, Final gate `FAILED after N attempts`; exit the validation loop.'
 const PHASE_7_RECORD_GATE = '`Final gate: {value above}`'
 const FAILED_CALLOUT = '; a FAILED gate gets a blocking callout (never a silent pass)'
-const PHASE_8_SKIP = 'If VERIFICATION_STATUS is not PASS → skip CI gate.'
+const PHASE_8_SKIP = `For each worktree with fixes, by its own values: gate it only when VERIFICATION_STATUS is PASS, \`PUSH_RESULT\` is not \`DEGRADED (knowledge check failed)\` and \`fork_no_push\` is unset. Else push nothing, skip its gate;`
 const GATE_LINE = 'Final gate: {the value Phase 7 recorded}'
 const PHASE_7_PRODUCES = '**Produces:** VERIFICATION_STATUS, VERIFICATION_BLOCKER'
 const BLOCKER_LINE = '{VERIFICATION_BLOCKER, if any}'
@@ -1013,9 +1013,21 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
     expect(report.split('\n').filter(line => line.startsWith('- Push: '))).toEqual([PUSH_REPORT_LINE])
   })
 
-  it.each(RESOLVE_ALL_BUILDS)('$label: the summary records the push result before the knowledge step', ({ body }) => {
-    const phase9b = sectionBetween(body, '### Phase 9b:', '**Knowledge push.**') ?? ''
-    expect(phase9b).toContain('Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.')
+  it.each(RESOLVE_ALL_BUILDS)('$label: the summary records the push result after the knowledge step and the push', ({ body }) => {
+    const record = 'Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.'
+    const knowledge = body.indexOf('**Knowledge before the push.**')
+    expect(knowledge).toBeGreaterThan(-1)
+    expect(body.indexOf(record)).toBeGreaterThan(body.indexOf('**Route after push:**'))
+    expect(body.indexOf('**Route after push:**')).toBeGreaterThan(knowledge)
+    expect(sectionBetween(body, '### Phase 9b:', '**Step 9b-0:') ?? '').toContain(record)
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: known-bad probes on the failed knowledge check: a route or a Phase 8 that drops it is reported', ({ label, body }) => {
+    const open = seedOnce(body, ' and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)`', '')
+    // collectResolveSideDefects reads the two curation builds; the compliance-off builds word the route apart.
+    if (label.startsWith('curation')) expect(collectResolveSideDefects(open, REFERENCE)).toEqual(['the route after push is not the pinned line'])
+    expect(collectResolveBlockedDefects(seedOnce(body, ', `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` and `fork_no_push`', ' and `fork_no_push`')))
+      .toEqual(['Phase 8 does not skip the CI gate for every status but PASS'])
   })
 
   it.each(RESOLVE_ALL_BUILDS)('$label: a failed code push skips stale evidence even after an earlier success', ({ body }) => {

@@ -21,7 +21,7 @@
 //   node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]
 //        [--evidence <file>] [--out <file>]
 //   node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]
-//        gate | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
+//        gate[:changed-only] | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 //
 // stdout (D-VERIFY-STDOUT) is empty or exactly one of these shapes, each closed-vocabulary
 // (the render block's TP lines come from the caller's own plan file):
@@ -63,7 +63,8 @@
 //             git tracks (below), which is left as it is
 //   claim     D-CLAIM-APPEND: appends claim lines to the `## Claims` section of the
 //             `--evidence` file. `gate` writes `- gate:validate PASS sha:<head>
-//             by:validate`. Each `TP-<n>=<outcome>[:<exit>]` writes `- TP-<n> <outcome>
+//             by:validate`, for a full run. `gate:changed-only` writes `scope:changed-only`
+//             after `gate:validate`. Each `TP-<n>=<outcome>[:<exit>]` writes `- TP-<n> <outcome>
 //             sha:<head> by:test[ exit:<exit>]`. `--head` is one 40-hex SHA, else
 //             nothing is written. The `exit:` part is written only for a number from 0
 //             to 255. A TP that the plan does not list gets no line. The plan is the
@@ -378,7 +379,7 @@ const USAGE = [
   '       node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]',
   '            [--evidence <file>] [--out <file>]',
   '       node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]',
-  '            gate | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...',
+  '            gate[:changed-only] | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...',
 ].join('\n');
 
 // ---------------------------------------------------------------------------
@@ -440,7 +441,7 @@ const USAGE = [
  *   | { kind: 'publish', pr: number, publication: string, evidence: string | null }
  *   | { kind: 'readiness', pr: number, requireNonAuthor: 'true' | 'false' | 'unrecognised',
  *       evidence: string | null, out: string | null }
- *   | { kind: 'claim', evidence: string, head: string, plan: string | null, digest: string | null, gate: boolean,
+ *   | { kind: 'claim', evidence: string, head: string, plan: string | null, digest: string | null, gate: 'full' | 'changed-only' | null,
  *       tps: readonly { id: number, outcome: 'PASS' | 'FAIL' | 'SKIP', exit: string | null }[] }} ParsedArgs
  */
 
@@ -662,7 +663,14 @@ function claimArgCause(item, k) {
 }
 
 /**
- * D-CLAIM-APPEND: `claim` takes its flags first, then either the one word `gate` or
+ * The gate word of a `claim` call, and the Validate scope that its line states.
+ *
+ * @type {ReadonlyMap<string, 'full' | 'changed-only'>}
+ */
+const GATE_SCOPES = new Map([['gate', 'full'], ['gate:changed-only', 'changed-only']]);
+
+/**
+ * D-CLAIM-APPEND: `claim` takes its flags first, then either one GATE_SCOPES word or
  * one to CAPS.TPS `TP-<n>=<outcome>[:<exit>]` arguments, each TP at most once. A bad
  * flag or argument is a usage error that names its cause (claimUsage): the first cause
  * found, in this order. `--head` is not checked here: a value that is not one SHA is a
@@ -689,9 +697,10 @@ function parseClaimArgs(tail) {
   if (items.length > CAPS.TPS) {
     return claimUsage('there are ' + Number(items.length) + ' TP arguments; the limit is ' + Number(CAPS.TPS));
   }
-  if (items.includes('gate')) {
+  const gate = items.map(item => GATE_SCOPES.get(item)).find(scope => scope !== undefined);
+  if (gate !== undefined) {
     return items.length === 1 && plan === null && digest === null
-      ? { kind: 'claim', evidence, head, plan, digest, gate: true, tps: [] }
+      ? { kind: 'claim', evidence, head, plan, digest, gate, tps: [] }
       : claimUsage('gate takes no plan and no other claim');
   }
   const tps = [];
@@ -711,7 +720,7 @@ function parseClaimArgs(tail) {
       exit: m.groups.exit === undefined ? null : m.groups.exit,
     });
   }
-  return { kind: 'claim', evidence, head, plan, digest, gate: false, tps };
+  return { kind: 'claim', evidence, head, plan, digest, gate: null, tps };
 }
 
 // ---------------------------------------------------------------------------
@@ -4050,15 +4059,16 @@ function runClaim(io, args) {
   const headings = text.split('\n').map(row => row.replace(/\r$/, '')).filter(row => row === '##' || row.startsWith('## '));
   const hasSection = headings.includes(PE.CLAIMS_HEADING);
   const sectionFollowed = hasSection && headings[headings.length - 1] !== PE.CLAIMS_HEADING;
-  const plan = args.gate ? { ok: /** @type {const} */ (true), value: new Map() } : claimPlanTps(args, evidence);
+  const plan = args.gate !== null ? { ok: /** @type {const} */ (true), value: new Map() } : claimPlanTps(args, evidence);
   if (!plan.ok) return claimRefusal(io, 'plan file unusable', plan.cause);
   const listed = plan.value;
 
   /** @type {string[]} */
   const lines = [];
   const tally = { PASS: 0, FAIL: 0, SKIP: 0 };
-  if (args.gate) {
-    lines.push(claimLine('- gate:validate PASS sha:' + args.head + ' by:validate'));
+  if (args.gate !== null) {
+    const scope = args.gate === 'full' ? '' : ' scope:' + args.gate;
+    lines.push(claimLine('- gate:validate' + scope + ' PASS sha:' + args.head + ' by:validate'));
     tally.PASS++;
   }
   for (const tp of args.tps) {
@@ -4083,7 +4093,7 @@ function runClaim(io, args) {
   }
   const noExit = localNoExitIds(listed, lines);
   if (noExit.length > 0) claimCause(io, localNoExitCause(noExit));
-  const skipped = args.gate ? 0 : args.tps.length - lines.length;
+  const skipped = args.gate !== null ? 0 : args.tps.length - lines.length;
   return {
     code: EXIT_CODES.OK,
     stdout: 'CLAIM appended:' + lines.length + ' PASS:' + tally.PASS + ' FAIL:' + tally.FAIL + ' SKIP:' + tally.SKIP + ' skipped:' + skipped + '\n',

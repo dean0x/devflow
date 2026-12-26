@@ -306,6 +306,9 @@ describe('usage (exit 1, stdout empty)', () => {
     ['claim with both --plan and --tp-sha256', ['claim', '--evidence', 'e.md', '--head', SHA, '--plan', 'p.md', '--tp-sha256', DIGEST, 'TP-1=PASS'], FLAGS],
     ['claim with a short digest', ['claim', '--evidence', 'e.md', '--head', SHA, '--tp-sha256', DIGEST.slice(1), 'TP-1=PASS'], FLAGS],
     ['claim gate with a TP', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate', 'TP-1=PASS'], GATE_ALONE],
+    ['claim a changed-only gate with a TP', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate:changed-only', 'TP-1=PASS'], GATE_ALONE],
+    ['claim both gate scopes', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate', 'gate:changed-only'], GATE_ALONE],
+    ['claim a gate with an unknown scope', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate:partial'], notOne(1)],
     ['claim a TP before gate', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=PASS', 'gate'], GATE_ALONE],
     ['claim with an outcome that is not PASS, FAIL or SKIP', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=PASSED'], notOne(1)],
     ['claim with a lower-case outcome', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=pass'], notOne(1)],
@@ -3035,6 +3038,15 @@ describe('claim — appends the claim lines of a report to the evidence file', (
       const r = claim([...flags(file), 'gate'])
       expect(r).toMatchObject({ code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:0\n' })
       expect(read(file)).toBe(`${before}${GATE}\n`)
+    })
+
+    it('gate:changed-only appends a gate claim that states its scope, which the claim parser accepts', () => {
+      const before = evidenceFile(PLAN)
+      const file = fileWith(before)
+      const r = claim([...flags(file), 'gate:changed-only'])
+      expect(r).toMatchObject({ code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:0\n' })
+      expect(read(file)).toBe(`${before}- gate:validate scope:changed-only PASS sha:${HEAD} by:validate\n`)
+      expect(claimsOf(file)).toMatchObject({ malformed: 0, gates: { validate: { outcome: 'PASS', sha: HEAD } } })
     })
 
     it('writes one line per TP the plan lists, in the order given, and counts each outcome', () => {

@@ -6,7 +6,7 @@ description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evi
 tags: [domain-knowledge]
 directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
 created: 2026-11-19
-updated: 2026-12-18
+updated: 2026-12-26
 ---
 
 # Evidence scripts (test-plan claim and verify)
@@ -51,7 +51,7 @@ A TP line has this form: `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|
 - TP numbers ascend and are unique. A plan that breaks this gives a parse error code (`order` or `duplicate`).
 - `files` globs use `GLOB_RE`. A TP with no files goes STALE as soon as the claim commit is not the head.
 - The contract partial (`_plan_contract.mds`) and `TP_LINE_RE` must agree. `tests/evidence/contract-parity.test.ts` compiles the contract shape and runs both over a table. Edit both together. The partial has two defines: `test_plan_entry` (the TP line shape, which /implement expands once) and `test_plan_line` (the entry plus the states, which /plan expands once). The test checks each built command for its own expansion exactly once.
-- A claim line has this form: `- TP-<n>[ expect-exit:<1-125>] <PASS|FAIL|SKIP> sha:<40 hex> by:test[ exit:<0-255>]`. The gate line is `- gate:validate PASS sha:<head> by:validate`. The pattern is `CLAIM_LINE_RE`. In an evidence file the last valid claim for a TP wins, so a claim file only grows.
+- A claim line has this form: `- TP-<n>[ expect-exit:<1-125>] <PASS|FAIL|SKIP> sha:<40 hex> by:test[ exit:<0-255>]`. The gate line is `- gate:validate PASS sha:<head> by:validate` after a full run, and `- gate:validate scope:changed-only PASS sha:<head> by:validate` after a changed-only run. The pattern is `CLAIM_LINE_RE`. In an evidence file the last valid claim for a TP wins, so a claim file only grows.
 
 ## The state ladder
 
@@ -81,7 +81,7 @@ In refresh mode, `verify` reads claims from a trusted record in a PR comment. It
 
 ## Claim: appending claim lines
 
-Form: `claim --evidence <file> --head <sha> [--plan <file>] gate | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...`. Flags come first.
+Form: `claim --evidence <file> --head <sha> [--plan <file>] gate[:changed-only] | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...`. Flags come first.
 
 - **Usage errors (exit 1).** `parseClaimArgs` returns a usage result with a `cause`. `main` writes the cause through `claimCause`, then the usage text. Stdout stays empty. The causes are checked in a fixed order. The first one found wins: flags absent, repeated or bad; no claim; more than the TP cap of arguments; `gate` with a plan or another claim; argument k is a flag after the claims, holds two TP claims, or is not one TP claim; a TP given twice. The number k counts from 1 at the first claim argument.
 - **Refusals (exit 2).** `claimRefusalReason` checks in this order: `head not one sha`; the evidence path shape or its folder (`evidence file unusable`); the plan path shape; the evidence file tracked (`evidence file tracked`); the plan file tracked (`plan file unusable`). After that, `runClaim` can refuse with `evidence file unusable` or `plan file unusable` for a file that does not read or parse. A refusal writes nothing.

@@ -83,7 +83,7 @@ const REVALIDATE_LENS_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['the lens comes from that same line, the accepted one or the fail-closed one', 'from that same line, the accepted one or the fail-closed one,'],
   ['COMPLIANCE_FRAMEWORKS is set as Phase 1 defines it', '`COMPLIANCE_FRAMEWORKS` as Phase 1 defines it'],
   ['COMPLIANCE_DIRECTIVE is set by the Phase 1 directive step', '`COMPLIANCE_DIRECTIVE` by the Phase 1 **Set the compliance directive** step'],
-  ['Phases 5-7 pass the directive to their Fix spawns', 'Phases 5-7 pass `COMPLIANCE_DIRECTIVE` to their Fix spawns'],
+  ['Phases 5-7 and 10 pass the directive to their Fix spawns', 'Phases 5-7 and 10 pass `COMPLIANCE_DIRECTIVE` to their Fix spawns'],
 ]
 
 /** What the reference must not hold: a second home for text that Phase 1 owns. [what it is, the matcher, a sample that the matcher finds]. */
@@ -110,8 +110,8 @@ const CODE_SPAWN_FLOORS: Readonly<Record<string, number>> = {
   'implement.md': 9,
   // the issue-fix and validation-fix fences + the CI-fix line
   'resolve.md': 3,
-  // the fix the user accepts in the Offer Fix phase
-  'debug.md': 1,
+  // the Code fence and the one Fix fence of the Offer Fix phase
+  'debug.md': 2,
 }
 
 /** Agents whose bodies may carry no compliance text at all (the Design focus list is the one allowance). */

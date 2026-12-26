@@ -49,8 +49,11 @@ const NO_FILE = 'SKIPPED (no local evidence file)'
 const LOCAL_EVIDENCE = '**Local evidence file.**'
 const NO_FILE_ROUTE = 'skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`'
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
-const KNOWLEDGE_PUSH = '**Knowledge push.**'
-const KNOWLEDGE_SKIP = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
+const KNOWLEDGE_STEP = '**Knowledge before the push.**'
+const PUSH_STEP = '**Push.**'
+const PHASE7 = '### Phase 7: Verification Gate'
+const GATE_RECORD = 'Record `## Verification` outcome in resolution-summary.md'
+const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
 
 const PHASE9B = '### Phase 9b: Local Test-Plan Evidence'
 const PHASE9C = '### Phase 9c: Merge Readiness (Report-only)'
@@ -100,9 +103,10 @@ function collectLocalEvidenceDefects(md: string): string[] {
   if (phase === null) return ['no Phase 9b section']
   const out: string[] = []
   const staleStep = sectionBetween(phase, STEP0, STEP3) ?? ''
-  if (!staleStep.includes(KNOWLEDGE_SKIP) || countOf(md, 'SKIPPED (knowledge not pushed)') !== 1) {
-    out.push('the unpushed-knowledge skip must occur only in the 9b-0 gate')
+  if (!staleStep.includes(HEAD_NOT_PUSHED) || countOf(md, 'SKIPPED (head not pushed)') !== 1) {
+    out.push('the unpushed-head skip must occur only in the 9b-0 gate')
   }
+  if (phase.includes(KNOWLEDGE_LEAD) || parseFences(phase).some(f => /\bgit\b[^\n]*\bpush\b/.test(f))) out.push('Phase 9b writes knowledge or pushes')
   const fences = parseFences(phase)
   const stale = fences.filter(f => f.includes('--stale-out "{TARGET_DIR_REL}/stale-plan.md"'))
   if (stale.length !== 1) out.push(`expected one stale-out call, found ${stale.length}`)
@@ -158,7 +162,6 @@ function collectLocalReportDefects(md: string): string[] {
     if (!report.includes(line)) out.push(`the report does not name ${what} as local and not posted`)
   }
   if (!report.includes('It stays local and is not posted.')) out.push('the report does not say the summary is not posted')
-  if (!report.includes('(Tracked: local)')) out.push('the deferred line does not state Tracked: local')
   if (!md.includes('Give FIX_SEPARATE and TECH_DEBT items the `Tracked` value `local`: no backlog entry is created.')) out.push('Phase 5 does not set Tracked to local')
   if (!report.includes('- Traceability: {the compliance-off line Step 0d recorded, when it did}')) out.push('the report does not carry the Step 0d line')
   return out
@@ -178,12 +181,15 @@ function collectPolicyLineDefects(md: string): string[] {
 
 /** The order the off build keeps from the evidence phase to the report. */
 const ORDER: readonly OrderRule[] = [
+  { label: 'the write-back step sits in Phase 7', before: PHASE7, after: KNOWLEDGE_STEP },
+  { label: 'the gate record precedes the write-back step', before: GATE_RECORD, after: KNOWLEDGE_STEP },
+  { label: 'the write-back step precedes the write-back', before: KNOWLEDGE_STEP, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the push step', before: KNOWLEDGE_LEAD, after: PUSH_STEP },
+  { label: 'the push step precedes Phase 9b', before: PUSH_STEP, after: PHASE9B },
   { label: 'Phase 9b opens with the local evidence check', before: PHASE9B, after: LOCAL_EVIDENCE },
   { label: 'the local evidence check precedes the no-file decision', before: LOCAL_EVIDENCE, after: NO_FILE_ROUTE },
-  { label: 'the no-file decision precedes write-back', before: NO_FILE_ROUTE, after: KNOWLEDGE_LEAD },
-  { label: 'write-back precedes the knowledge push', before: KNOWLEDGE_LEAD, after: KNOWLEDGE_PUSH },
-  { label: 'the knowledge push precedes 9b-0', before: KNOWLEDGE_PUSH, after: STEP0 },
-  { label: 'the unpushed-knowledge skip precedes the stale-out check', before: KNOWLEDGE_SKIP, after: STALE_RUN },
+  { label: 'the no-file decision precedes 9b-0', before: NO_FILE_ROUTE, after: STEP0 },
+  { label: 'the unpushed-head skip precedes the stale-out check', before: HEAD_NOT_PUSHED, after: STALE_RUN },
   { label: 'the stale-out check runs before the Test spawn', before: STALE_RUN, after: TEST_SPAWN },
   { label: 'the claims follow the Test spawn', before: TEST_SPAWN, after: CLAIM_RUN },
   { label: '9b-3 follows 9b-0', before: STEP0, after: STEP3 },
@@ -205,14 +211,17 @@ describe('#648 AC-13, AC-19: the compliance-off builds of /resolve post nothing 
     }
   })
 
-  it('reports a late no-file decision, a knowledge skip outside 9b-0 and a Test spawn without subset mode', () => {
+  it('reports a late no-file decision, a head skip outside 9b-0, a write-back in Phase 9b and a Test spawn without subset mode', () => {
     const md = resolveMdOff('compliance-off')
     const noRoute = seedOnce(md, NO_FILE_ROUTE, 'continue')
-    const late = seedOnce(noRoute, KNOWLEDGE_LEAD, `${KNOWLEDGE_LEAD}\n\n${NO_FILE_ROUTE}`)
-    expect(collectOrderViolations('resolve.md', late, ORDER)).toEqual([expect.stringContaining('[the no-file decision precedes write-back]')])
-    const withoutSkip = seedOnce(md, KNOWLEDGE_SKIP, '')
-    const lateSkip = seedOnce(withoutSkip, STEP3, `${STEP3}\n\n${KNOWLEDGE_SKIP}`)
-    expect(collectLocalEvidenceDefects(lateSkip)).toEqual(['the unpushed-knowledge skip must occur only in the 9b-0 gate'])
+    const late = seedOnce(noRoute, STEP0, `${STEP0}\n\n${NO_FILE_ROUTE}`)
+    expect(collectOrderViolations('resolve.md', late, ORDER)).toEqual([expect.stringContaining('[the no-file decision precedes 9b-0]')])
+    const withoutSkip = seedOnce(md, HEAD_NOT_PUSHED, '')
+    const lateSkip = seedOnce(withoutSkip, STEP3, `${STEP3}\n\n${HEAD_NOT_PUSHED}`)
+    expect(collectLocalEvidenceDefects(lateSkip)).toEqual(['the unpushed-head skip must occur only in the 9b-0 gate'])
+    const lateWriteBack = seedOnce(seedOnce(md, KNOWLEDGE_LEAD, ''), STEP0, `${KNOWLEDGE_LEAD}\n\n${STEP0}`)
+    expect(collectLocalEvidenceDefects(lateWriteBack)).toEqual(['Phase 9b writes knowledge or pushes'])
+    expect(collectOrderViolations('resolve.md', lateWriteBack, ORDER)).toEqual([expect.stringContaining('[write-back precedes the push step]')])
     const fullTest = seedOnce(md, 'PR_TESTS_ONLY: true\n', '')
     expect(collectOrderViolations('resolve.md', fullTest, ORDER)).toEqual([
       expect.stringContaining('[the stale-out check runs before the Test spawn] after anchor absent'),
@@ -359,7 +368,6 @@ describe('#648 AC-23, AC-18: the compliance-off builds report local files as not
     expect(collectLocalReportDefects(seedOnce(md, `- Readiness file: {${READINESS_FILE} (local; not posted) | SKIPPED (reason)}`, `- Readiness file: ${READINESS_FILE} (local; not posted)`))).toEqual(['the report does not name the readiness file as local and not posted'])
     expect(collectLocalReportDefects(seedOnce(md, `- Evidence result: {${RESULT_FILE} (local; not posted) | SKIPPED (reason)}`, `- Evidence result: ${RESULT_FILE} (local; not posted), when Step 9b-3 ran`))).toEqual(['the report does not name the evidence result as local and not posted'])
     expect(collectReadinessDefects(seedOnce(md, 'The script writes the local file (on exit 0 or 2) and', 'The script writes the local file and'))).toEqual(['the phase does not say when the local readiness file is written'])
-    expect(collectLocalReportDefects(seedOnce(md, '(Tracked: local)', '(Tracked: ledger)'))).toEqual(['the deferred line does not state Tracked: local'])
     expect(collectLocalReportDefects(seedOnce(md, 'the `Tracked` value `local`: no backlog entry is created.', 'the `Tracked` value `deferred`.'))).toEqual(['Phase 5 does not set Tracked to local'])
     expect(collectPolicyLineDefects(`${md}\n${OFF_POLICY_LINE}`)[0]).toContain('2 times')
     expect(collectPolicyLineDefects(seedOnce(md, 'When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off', 'Record `TRACEABILITY: DEGRADED (compliance off')).some(d => d.includes('only under `required`'))).toBe(true)

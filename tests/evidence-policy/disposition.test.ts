@@ -280,6 +280,16 @@ const DISPOSITION: readonly DispositionRow[] = [
       { file: 'commands/implement.md', anchor: 'a missing test plan is never asked about', phrase: 'When `EVIDENCE_POLICY` is `standard`' },
     ],
   },
+  {
+    // #961: /debug makes a work branch for an accepted fix. It resolves no evidence policy
+    // for that branch, so its setup-task spawn passes the literal off value.
+    row: 16,
+    subject: '/debug Git setup-task spawn — the branch of an accepted fix',
+    inputs: ['APPLY_CONVENTIONS'],
+    on: 'passed as the literal `false`: no convention is read, learned or committed',
+    off: 'passed as the literal `false`',
+    sites: [{ file: 'commands/debug.md', anchor: 'APPLY_CONVENTIONS: false', phrase: 'APPLY_CONVENTIONS: false' }],
+  },
 ]
 
 // ---------------------------------------------------------------------------

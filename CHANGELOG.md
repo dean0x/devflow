@@ -21,6 +21,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.35.0] - 2026-12-26
+
+You now wait for the tests on GitHub one time, not two, when a run also saves feature knowledge. A fix from `/devflow:debug` gets a full test run, and the last message tells you what was checked and where the fix is. `/devflow:resolve` names the findings that it did not fix, with the reason for each.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Fixed
+
+- **One CI run covers the code and the feature knowledge** ([#964](https://github.com/dean0x/devflow/issues/964)). `/devflow:implement` and `/devflow:resolve` saved the knowledge in a commit after the CI wait, so CI ran again and you waited a second time. Both commands now write the knowledge before the push, and `/devflow:implement` pushes before it opens the PR. If the check of the knowledge commit fails, `/devflow:implement` stops before the PR, and `/devflow:resolve` does not push. Both show the commit or the changed files, or say that the state is not known. When you ask `/devflow:implement` to re-validate a branch, a run that reaches its CI step now waits for CI on the pushed commit. `/devflow:resolve` now writes no knowledge if it fixes nothing, if there is no pull request, or if it can not push to the fork.
+- **A fix from `/devflow:debug` is now checked, and you know where it is** ([#961](https://github.com/dean0x/devflow/issues/961)). Before, the run ended without a full test run, and did not say that the fix was not tested and not pushed. A fix on `main` stayed on your local `main`, so a later re-validation found nothing to check. Now, while a merge, rebase or similar git operation is in progress, Devflow offers no fix. Devflow never commits the fix on a protected branch. It makes a work branch first, and stops if it can not. When the fix is complete and committed, Validate runs the full build, typecheck, lint and tests. On a failure, Fix runs once. If Fix completes and commits a repair, Validate runs again. A final message gives the branch, the commits, the number of commits that are not pushed, the files that are not committed, the test result and the next step. `/devflow:debug` does not push and does not open a pull request.
+- **`/devflow:implement re-validate this branch` also checks work that you did not write** ([#961](https://github.com/dean0x/devflow/issues/961)), such as a fix from `/devflow:debug`. Before, the prompt named only your own edits for this path, and a branch with no pull request always got the default branch as its base. Now you can name the base, for example `re-validate this branch against develop`. An existing pull request keeps its base. The checks take the request from the debug report or the task in the session, else from the commit subjects, never from your re-validate command.
+- **A branch name made from a task description has one type prefix and whole words** ([#961](https://github.com/dean0x/devflow/issues/961)). A description such as `fix: parse prices with a thousands separator` gave `fix/fix-parse-prices-with-a-thousands-separa`. It now gives `fix/parse-prices-with-a-thousands-separator`.
+- **`devflow init --hud-only --reset` no longer ignores `--reset`** ([#556](https://github.com/dean0x/devflow/issues/556)). The command installed the HUD, kept every saved setting and did not say so. It now exits 1, names the conflict and writes nothing. The help text of both flags names the conflict too. To restore the defaults, run `devflow init --reset`.
+- **A changed-only validation no longer runs the full test suite** ([#855](https://github.com/dean0x/devflow/issues/855)). After a QA fix in `/devflow:implement`, and in `/devflow:self-review`, the Validate agent ran each test of the project. It now runs the build, the typecheck, the lint and only the tests that cover the changed files. These include each changed test file, and the tests that name a changed or deleted file, such as a Markdown file that a test reads. If there are none, the report shows `SKIPPED (no affected tests)`. The gate claim of `/devflow:implement` states `scope:changed-only` after such a run. The build step for Gradle and Maven no longer runs the tests. For Gradle, the lint step runs the other checks. A file path with non-ASCII letters keeps its name in the list of changed files. The main validation of `/devflow:implement` and `/devflow:resolve` still runs the full suite.
+- **`/devflow:resolve` names each finding that it did not fix.** The final report gave only a number. It now lists each blocked and deferred finding with its title, `file:line` and reason. It shows at most 20, then a count and the path of `resolution-summary.md`.
+- **The next review does not repeat a finding that an issue already tracks** ([#634](https://github.com/dean0x/devflow/issues/634), [#329](https://github.com/dean0x/devflow/issues/329)). Each deferred finding in `resolution-summary.md` now shows its issue. `/devflow:code-review` leaves such a finding out, unless the code there changed or it is a security finding. With compliance off there is no issue, so the next review reports the finding again if the fault is still in the code.
+- **The Harden report no longer names an agent that did not run** ([#568](https://github.com/dean0x/devflow/issues/568)). For naming and consistency it said `SKIP (Polish agent)`, but in `/devflow:implement` Polish runs only at the gate level `full`. It now says `SKIP (not graded here)`.
+- **The docs say when deferred findings go to a backlog issue.** This occurs only with compliance on. With compliance off, the default, they stay in the final report and in `resolution-summary.md` on your machine. `devflow gates` now says the same.
+
+### Added
+
+- **The final report says which feature knowledge the run used.** One line names the knowledge bases that the command used, and those that cover the changed or planned files but were not used. It is in `/devflow:plan`, `/devflow:implement`, `/devflow:code-review`, `/devflow:resolve`, `/devflow:self-review` and `/devflow:bug-analysis`.
+- **`/devflow:implement` shows the first failing run of each new test.** With TDD on, the Code agent reports the test name and the failure that it saw, or `no failing run` with the reason. This is the word of the agent: no script checks it.
+- **A table of the gate levels.** The [CLI reference](docs/cli-reference.md#gate-level) now shows what each command does at `full`, `standard` and `lean`.
+
+---
+
 ## [3.34.1] - 2026-12-26
 
 This release has only fixes and one update of the session archive. `/devflow:self-review` now sees new files. Devflow can again manage a relay that it started before an uninstall. The archive keeps the good lessons when one lesson is bad.
@@ -3045,7 +3072,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.35.0...HEAD
+[3.35.0]: https://github.com/dean0x/devflow/compare/v3.34.1...v3.35.0
 [3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
 [3.34.0]: https://github.com/dean0x/devflow/compare/v3.33.0...v3.34.0
 [3.33.0]: https://github.com/dean0x/devflow/compare/v3.32.1...v3.33.0

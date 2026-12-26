@@ -25,9 +25,9 @@
  *
  * Row 17 of the table, the settings line, is pinned in tests/commands/settings-partial.test.ts.
  *
- * Rows 18a to 18d extend the table with four sentences of Phases 9 to 11 that carry a fail-closed rule: the capture of
+ * Rows 18a to 18d extend the table with four sentences of Phases 9 and 10 that carry a fail-closed rule: the capture of
  * the Git agent's lines (the `TRACEABILITY: DEGRADED` lines among them), the Phase 9 stop arm, and the outcome of the
- * Phase 10 and Phase 11 pushes. Each is pinned as a WHOLE sentence (`whole`): the anchor is the sentence from its first
+ * Phase 9 and Phase 10 pushes. Each is pinned as a WHOLE sentence (`whole`): the anchor is the sentence from its first
  * word to its full stop, and it must start a sentence and end one. A reworded sentence is no longer found, and a
  * sentence glued to the text before it is reported as not whole. Two probes feed the same collector: the sentence as
  * a lean cut once reworded it, and the sentence glued to a word before it.
@@ -95,7 +95,6 @@ const PHASE_2 = '### Phase 2: Implement'
 const PHASE_5 = '### Phase 5: Alignment Check'
 const PHASE_9 = '### Phase 9: Open PR'
 const PHASE_10 = '### Phase 10: CI Status Gate'
-const PHASE_11 = '### Phase 11: Evidence'
 
 const ROWS: readonly Row[] = [
   {
@@ -107,7 +106,7 @@ const ROWS: readonly Row[] = [
   {
     no: '2a',
     item: 'Principle 1, inline calls: resolver, pushes and ci-wait',
-    anchor: "the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call",
+    anchor: "the fresh base step's resolver calls (Phase 1, re-validation), Phase 9 and 10 pushes, Phase 10 ci-wait call",
     section: PRINCIPLES,
   },
   {
@@ -273,9 +272,9 @@ const ROWS: readonly Row[] = [
   },
   {
     no: '18d',
-    item: 'Phase 11 push outcome',
-    anchor: 'Any other result, a rejected non-fast-forward push included, does not block: record `TRACEABILITY: DEGRADED (evidence push failed)` for the Phase 12 report and run the script anyway.',
-    section: PHASE_11,
+    item: 'Phase 9 push outcome',
+    anchor: 'Any result: spawn Git.',
+    section: PHASE_9,
     whole: true,
   },
 ]
@@ -290,7 +289,7 @@ const REWORDED: Readonly<Record<string, string>> = {
   '18b': 'If it returns `### Status: BLOCKED` or no PR number, report its reason and stop at the Phase 12 report; Phases 10 and 11 do not run.',
   '18c':
     'Any other result, a rejected non-fast-forward push included, records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and proceeds to Phase 11 without waiting.',
-  '18d': 'Any other result, a rejected non-fast-forward push included, does not block: record `TRACEABILITY: DEGRADED (evidence push failed)` and run the script anyway.',
+  '18d': 'Any result: spawn the Git agent.',
 }
 
 /**

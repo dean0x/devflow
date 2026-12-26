@@ -45,12 +45,12 @@ const CONTEXT_TOKEN = 'DECISIONS_CONTEXT'
 
 /**
  * Code-family spawn sites (Code and Fix, D-CODE-VARIANTS) the hosts carry: implement 9,
- * resolve 3, debug 1 (13 in all). Floor: may only rise.
+ * resolve 3, debug 2 (14 in all). Floor: may only rise.
  * LOWERED 21 -> 13 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the 8
  * Code-family spawn sites of the dynamic-build host left the roster, so the counted code is removed and
  * no coverage is lost.
  */
-const CODE_SITE_FLOOR = 13
+const CODE_SITE_FLOOR = 14
 
 /** Decisions-loading hosts: every command host (10) loads the index behind the gate. */
 const DECISIONS_HOST_COUNT = 10
@@ -289,9 +289,9 @@ describe('rule 2: a site that passes the key names a declared type', () => {
   it('known-bad probe: a Validate spawn handed the key is reported', () => {
     const host = 'implement.md'
     const real = requireDistFile(host)
-    const from = 'VALIDATION_SCOPE: full\nRun build, typecheck, lint, test. Report pass/fail with failure details."'
+    const from = 'FILES_CHANGED: {branch_diff}\nRun build, typecheck, lint, test."'
     expect(real).toContain(from)
-    const seeded = real.replace(from, 'VALIDATION_SCOPE: full\nDECISIONS_CONTEXT: {decisions_context}\nRun build, typecheck, lint, test. Report pass/fail with failure details."')
+    const seeded = real.replace(from, 'FILES_CHANGED: {branch_diff}\nDECISIONS_CONTEXT: {decisions_context}\nRun build, typecheck, lint, test."')
     const found = collectUndeclaredReceivers([[host, seeded]], collectDeclaredTypes())
     expect(found).toHaveLength(1)
     expect(found[0]).toMatch(/\(Validate\)$/)

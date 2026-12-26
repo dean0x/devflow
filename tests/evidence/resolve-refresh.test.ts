@@ -4,7 +4,9 @@
  * SDLC-evidence PR4 (#363) phase P5: /resolve keeps the PR's test-plan evidence
  * true after it moves the head (AC-15, decision D2).
  *
- *   Order   Phase 9b runs 9b-0 → 9b-1 → 9b-2 → 9b-3, then Phase 9c. Inside 9b-0 the
+ *   Order   Phase 7 writes the knowledge after its `## Verification` record and before
+ *           its one push; a fork, a run with no fixes and a failed knowledge check push
+ *           nothing. Phase 9b runs 9b-0 → 9b-1 → 9b-2 → 9b-3, then Phase 9c. Inside 9b-0 the
  *           evidence script runs before the one Test spawn, the claims are appended
  *           after it, and the `## Verification` record lands before 9b-2 posts the
  *           resolution summary.
@@ -65,20 +67,27 @@ const READINESS_RUN = 'verify-evidence.cjs" readiness --pr {pr_number} --require
 const PHASE8 = '### Phase 8: CI Status Gate'
 const PHASE9 = '### Phase 9: Manage Debt'
 const PHASE9B = '### Phase 9b:'
-const KNOWLEDGE_REFERENCE = 'At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.'
+const PHASE7 = '### Phase 7: Verification Gate'
+const GATE_RECORD = 'Record `## Verification` outcome in resolution-summary.md'
+const KNOWLEDGE_STEP = '**Knowledge before the push.**'
+/** The write-back step of Phase 7 up to the write-back itself: its three conditions and the reference Read. */
+const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
-const KNOWLEDGE_PUSH = '**Knowledge push.**'
-const KNOWLEDGE_SKIP = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
-const HEAD_MATCH = "After a knowledge push, apply the reference's head match first; a mismatch ends this step."
+const PUSH_STEP = '**Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
+const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
+const CI_GATE_OPEN = '<!-- PATTERN: ci-status-gate -->'
+const CI_GATE_CLOSE = '<!-- /PATTERN: ci-status-gate -->'
+const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
 const KEEP_TEST_COUNT = 'Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word).'
 const BLOCKED_TEST = 'Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.'
 
 const KNOWLEDGE_ORDER: readonly OrderRule[] = [
+  { label: 'the write-back sits in Phase 7', before: PHASE7, after: KNOWLEDGE_CONDITIONS },
+  { label: 'the gate record precedes the write-back', before: GATE_RECORD, after: KNOWLEDGE_CONDITIONS },
+  { label: 'the reference read precedes the write-back', before: KNOWLEDGE_CONDITIONS, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the push step', before: KNOWLEDGE_LEAD, after: PUSH_STEP },
+  { label: 'the write-back precedes the CI gate', before: KNOWLEDGE_LEAD, after: PHASE8 },
   { label: 'the CI gate precedes Phase 9b', before: PHASE8, after: PHASE9B },
-  { label: 'the reference read sits in Phase 9b', before: PHASE9B, after: KNOWLEDGE_REFERENCE },
-  { label: 'the reference read precedes write-back', before: KNOWLEDGE_REFERENCE, after: KNOWLEDGE_LEAD },
-  { label: 'write-back precedes the knowledge push', before: KNOWLEDGE_LEAD, after: KNOWLEDGE_PUSH },
-  { label: 'the knowledge push precedes 9b-0', before: KNOWLEDGE_PUSH, after: STEP0 },
 ]
 
 const RESOLVE_ORDER: readonly OrderRule[] = [
@@ -94,18 +103,24 @@ const RESOLVE_ORDER: readonly OrderRule[] = [
 ]
 
 const REVERIFY_ORDER: readonly OrderRule[] = [
-  { label: 'the unpushed-knowledge skip precedes verification', before: KNOWLEDGE_SKIP, after: STALE_VERIFY },
+  { label: 'the unpushed-head skip precedes verification', before: HEAD_NOT_PUSHED, after: STALE_VERIFY },
   { label: 'the script detects STALE before any Test spawn', before: STALE_VERIFY, after: TEST_SPAWN },
-  { label: 'the Test spawn precedes the head match', before: TEST_SPAWN, after: HEAD_MATCH },
-  { label: 'the head match precedes the claim', before: HEAD_MATCH, after: CLAIM_RUN },
+  { label: 'the Test spawn precedes the claim', before: TEST_SPAWN, after: CLAIM_RUN },
   { label: 'the claim precedes the count for INCOMPLETE', before: CLAIM_RUN, after: KEEP_TEST_COUNT },
   { label: 'the count rule precedes the blocked-Test rule', before: KEEP_TEST_COUNT, after: BLOCKED_TEST },
 ]
 
+/**
+ * Named collector: the write-back out of its place in Phase 7, anything of the write-back or a push in Phase 9b, and a writer
+ * after the write-back. The one Fix allowed there is inside the CI gate block of Phase 8, which pushes its commits.
+ */
 function collectKnowledgePlacementDefects(md: string): string[] {
   const out = collectOrderViolations('resolve.md', md, KNOWLEDGE_ORDER)
-  const after = sectionBetween(md, KNOWLEDGE_LEAD, null)
-  if (after !== null && ['Code', 'Fix', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
+  const phase9b = sectionBetween(md, PHASE9B, PHASE9C) ?? ''
+  if (phase9b.includes(KNOWLEDGE_LEAD) || phase9b.includes(KNOWLEDGE_STEP) || phase9b.includes(PUSH_CALL)) out.push('Phase 9b writes or pushes')
+  const after = sectionBetween(md, KNOWLEDGE_LEAD, null) ?? ''
+  const outsideGate = after.replace(sectionBetween(md, CI_GATE_OPEN, CI_GATE_CLOSE) ?? '', '')
+  if (isAgentBlock(outsideGate, 'Fix') || ['Code', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
   return out
 }
 
@@ -134,7 +149,7 @@ function collectStaleReverifyDefects(md: string, staleVerify = STALE_VERIFY): st
     after: rule.after === STALE_VERIFY ? staleVerify : rule.after,
   })))
   if (!step.includes('Run this step only when a push of this run succeeded')) out.push('9b-0 is not gated on this run\'s push')
-  if (!step.includes("Phase 7's, or the push of Phase 8's gate, or the knowledge push")) out.push('9b-0 does not cover the Phase 8 gate and knowledge pushes')
+  if (!step.includes("Phase 7's or the push of Phase 8's gate —")) out.push('9b-0 does not cover exactly the Phase 7 and Phase 8 gate pushes')
   if (!step.includes('skip it and Step 9b-3')) out.push('a skipped 9b-0 does not skip 9b-3')
   const fences = parseFences(step)
   if (fences.some(f => isAgentBlock(f, 'Git'))) out.push('9b-0 spawns a Git agent; STALE detection is the script\'s')
@@ -217,32 +232,46 @@ function collectShadowedAnchors(source: string): string[] {
 }
 
 describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence after moving the head', () => {
-  it.each(compiledBuilds('commands', 'resolve'))('$label writes knowledge after the CI gate and before stale detection', ({ label, text }) => {
+  it.each(compiledBuilds('commands', 'resolve'))('$label writes knowledge after the gate record and before its one Phase 7 push', ({ label, text }) => {
     expect(collectKnowledgePlacementDefects(text), label).toEqual([])
   })
 
-  it('Phase 9b writes knowledge, then runs 9b-0, 9b-1, 9b-2, 9b-3 and 9c in order', () => {
+  it('Phase 7 writes knowledge and pushes, then 9b-0, 9b-1, 9b-2, 9b-3 and 9c run in order', () => {
     expect(collectOrderViolations('resolve.md', resolveMd(), RESOLVE_ORDER)).toEqual([])
   })
 
-  it('reports write-back after the knowledge push or a writer after write-back', () => {
+  it('reports write-back after the push or in Phase 9b, a lost condition and a writer after write-back', () => {
     const md = resolveMd()
     const lead = seedOnce(md, KNOWLEDGE_LEAD, '')
-    const late = seedOnce(lead, KNOWLEDGE_PUSH, `${KNOWLEDGE_PUSH}\n\n${KNOWLEDGE_LEAD}`)
-    expect(collectKnowledgePlacementDefects(late)).toEqual([expect.stringContaining('[write-back precedes the knowledge push]')])
-    const writer = seedOnce(md, STEP0, 'Spawn `Agent(subagent_type="Fix")`.\n\n' + STEP0)
+    const late = seedOnce(lead, PUSH_STEP, `${PUSH_STEP}\n\n${KNOWLEDGE_LEAD}`)
+    expect(collectKnowledgePlacementDefects(late)).toEqual([expect.stringContaining('[write-back precedes the push step]')])
+    const inPhase9b = seedOnce(lead, STEP0, `${KNOWLEDGE_LEAD}\n\n${STEP0}`)
+    expect(collectKnowledgePlacementDefects(inPhase9b)).toContain('Phase 9b writes or pushes')
+    for (const condition of ['its Final gate is `PASS`, ', '`fork_no_push` is unset and ', ' and `pr_number` is digits only']) {
+      const weakened = seedOnce(md, KNOWLEDGE_CONDITIONS, seedOnce(KNOWLEDGE_CONDITIONS, condition, ''))
+      expect(collectKnowledgePlacementDefects(weakened), condition).toContainEqual(expect.stringContaining('[the write-back sits in Phase 7]'))
+    }
+    for (const stop of ['its `fork_no_push` is set, ', 'it had no fixes, ']) {
+      const open = seedOnce(md, PUSH_STEP, seedOnce(PUSH_STEP, stop, ''))
+      expect(collectKnowledgePlacementDefects(open), stop).toContainEqual(expect.stringContaining('[write-back precedes the push step]'))
+    }
+    const writer = seedOnce(md, PUSH_STEP, `Spawn \`Agent(subagent_type="Fix")\`.\n\n${PUSH_STEP}`)
     expect(collectKnowledgePlacementDefects(writer)).toEqual(['a code writer follows write-back'])
+    for (const type of ['Code', 'Fix', 'Polish']) {
+      const late = seedOnce(md, STEP0, `Spawn \`Agent(subagent_type="${type}")\`.\n\n${STEP0}`)
+      expect(collectKnowledgePlacementDefects(late), type).toEqual(['a code writer follows write-back'])
+    }
+    // A Fix between the route and the CI gate block is not the gate's own.
+    const early = seedOnce(md, PHASE8, `Spawn \`Agent(subagent_type="Fix")\`.\n\n${PHASE8}`)
+    expect(collectKnowledgePlacementDefects(early)).toEqual(['a code writer follows write-back'])
   })
 
-  it('reports a missing knowledge skip, a late head match and claims for non-stale IDs', () => {
+  it('reports a missing unpushed-head skip, a late claim rule and claims for non-stale IDs', () => {
     const md = resolveMd()
-    expect(collectStaleReverifyDefects(seedOnce(md, KNOWLEDGE_SKIP, ''))).toEqual([
-      expect.stringContaining('[the unpushed-knowledge skip precedes verification] before anchor absent'),
+    expect(collectStaleReverifyDefects(seedOnce(md, HEAD_NOT_PUSHED, ''))).toEqual([
+      expect.stringContaining('[the unpushed-head skip precedes verification] before anchor absent'),
     ])
-    const withoutMatch = seedOnce(md, HEAD_MATCH, '')
-    const lateMatch = seedOnce(withoutMatch, VERIFICATION_RECORD, `${HEAD_MATCH}\n\n${VERIFICATION_RECORD}`)
-    expect(collectStaleReverifyDefects(lateMatch)).toEqual([expect.stringContaining('[the head match precedes the claim]')])
-    expect(collectStaleReverifyDefects(seedOnce(md, ', or the knowledge push', ''))).toEqual(['9b-0 does not cover the Phase 8 gate and knowledge pushes'])
+    expect(collectStaleReverifyDefects(seedOnce(md, "Phase 7's or the push of Phase 8's gate —", "Phase 7's —"))).toEqual(['9b-0 does not cover exactly the Phase 7 and Phase 8 gate pushes'])
     expect(collectStaleReverifyDefects(seedOnce(md, 'for IDs in `stale:` only', 'for all IDs'))).toEqual(['the claim can include IDs outside stale:'])
   })
 

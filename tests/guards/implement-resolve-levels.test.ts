@@ -22,7 +22,7 @@
  *      outside every curation arm of the source. `/implement` reads its file under a placeholder, so it also pins the
  *      one paragraph that binds the placeholder: the sanctioned print, run once before the first reference Read and again
  *      when the placeholder is out of view, and the references folder.
- *   b. The data flow: `GATE_LEVEL` in the Produces and Requires lines that carry it.
+ *   b. The data flow: `GATE_LEVEL` in the pinned Produces and Requires lines, and in the Requires line of each phase that uses it.
  *   c. The fail-closed bullet: no row applied, the level kept, and the Phase 6 Validate prompt still carries it.
  *   d. The reference grammar: title, headings, header, closed phase set, cell grammar (a never-skip phase takes no
  *      `skip`, and a phase with no spawn takes only `-`) and Rules bullets, and the decided rows and bullets.
@@ -57,7 +57,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, isAgentBlock, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, compiledBuilds, isAgentBlock, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
 import { DECIDED_ROWS, FULL_LOOP_LINES, LEVELS, LEVEL_CELL_INDEX, OPEN, POLISH_SPAWN, REFS, RULES_INTRO, TABLE_SEPARATOR, countOf, headingSection, parseRef, referenceRows, rowCells, sectionOf, seed, seedOnce, tableLines, tableRowLines, withRows, type LevelCmd, type ParsedRef } from './level-guard-helpers.js'
 
 // ---------------------------------------------------------------------------
@@ -67,8 +67,8 @@ import { DECIDED_ROWS, FULL_LOOP_LINES, LEVELS, LEVEL_CELL_INDEX, OPEN, POLISH_S
 const LEVEL_DIR = 'skills/devflow:agent-references/references/commands'
 /** The placeholder `/implement` reads its references through, and the one paragraph that binds it. */
 const IMPLEMENT_REF_DIR = '{ref_dir}'
-/** The stop that ends the binder: a failed or empty reference Read halts the run, except the Gate level read, which fails closed (no row applied, Harden runs). */
-const IMPLEMENT_STOP = 'A failed or empty reference Read, except the Gate level read, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
+/** The stop that ends the binder: a failed or empty reference Read halts the run. Two reads are left out: the Gate level read (no row applied, Harden runs) and the knowledge read (no write-back, the run goes on). */
+const IMPLEMENT_STOP = 'A failed or empty reference Read, except the Gate level and knowledge reads, stops the run: `implement: reference file <name> unreadable; run devflow init.`'
 const IMPLEMENT_BINDER = `**Agent references.** Print the config directory once, before the first reference Read: run \`${SANCTIONED_RESOLUTION_PRINT}\` in Bash. \`${IMPLEMENT_REF_DIR}\` is \`<that directory>/${LEVEL_DIR}\`. Read each reference with the Read tool. When \`${IMPLEMENT_REF_DIR}\` is not in view (for example after a compaction), print the directory again with the same line. ${IMPLEMENT_STOP}`
 const TABLE_HEADER = '| Phase | standard | lean |'
 
@@ -161,7 +161,10 @@ interface LevelSpec {
   readonly neverSkip: readonly string[]
   /** The closed-set phases that run the Triage agent: a Rules bullet that a row of one of them applies may name no disposition. */
   readonly triage: readonly string[]
-  /** Each Produces or Requires line that must list `GATE_LEVEL`. */
+  /**
+   * Each Produces or Requires line pinned to list `GATE_LEVEL`. `levelReaderPhases` derives the phases that use the level; these pins
+   * also hold what it cannot see: the producer, a `skip` row and a report.
+   */
   readonly dataFlow: ReadonlyArray<{ readonly site: string; readonly kind: 'Produces' | 'Requires'; readonly start: string; readonly end: string | null }>
   /** The rows and the Rules bullets that the reference holds, as the lines of the file. A row or bullet joins the list in the change that decides it. */
   readonly expectedRows: readonly string[]
@@ -297,7 +300,7 @@ const IMPLEMENT_REPORT = "Display completion summary with phase status, `Gate le
 const RESOLVE_DISPLAY = '**Total Issues**: {n}\n**Gate level**: {GATE_LEVEL, with any level note}\n\n### Results'
 const RESOLVE_HEADER = '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
-const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
+const ROUTE_PUSH = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9 and the later phases in order.'
 /** The phases that the empty route names, in the order it names them. The comparison sorts both sides. */
 const ROUTE_EMPTY_PHASES = ['5', '9', '9b', '9c', '10']
 const EDGE_EMPTY_PARSE_CASE = 'No issues parsed'
@@ -307,10 +310,10 @@ const EDGE_EMPTY_PARSE_HANDLING = 'Report "No issues to resolve"'
 // Readers
 // ---------------------------------------------------------------------------
 
-/** The names on a section's `**Produces:**` or `**Requires:**` line, parentheticals dropped. */
+/** The names on a section's `**Produces:**` or `**Requires:**` lines (a phase with steps holds one per step), parentheticals dropped. */
 function dataFlowNames(section: string | null, kind: 'Produces' | 'Requires'): string[] {
-  const line = new RegExp(`^\\*\\*${kind}:\\*\\* (.+)$`, 'm').exec(section ?? '')?.[1] ?? ''
-  return line.replace(/\([^)]*\)/g, '').split(',').map(n => n.trim()).filter(n => n !== '')
+  const lines = [...(section ?? '').matchAll(new RegExp(`^\\*\\*${kind}:\\*\\* (.+)$`, 'gm'))].map(m => m[1])
+  return lines.flatMap(line => line.replace(/\([^)]*\)/g, '').split(',')).map(n => n.trim()).filter(n => n !== '')
 }
 
 /** The `### Phase N:` numbers of a compiled command, in heading order. */
@@ -421,15 +424,31 @@ export function collectReferenceBinderDefects(body: string, spec: LevelSpec): st
 // b. Data flow
 // ---------------------------------------------------------------------------
 
-/** AC-3: every Produces or Requires line that carries `GATE_LEVEL` lists it. */
-export function collectDataFlowDefects(body: string, spec: LevelSpec): string[] {
+/**
+ * The phases of a compiled command that send or use the level: a `pass level` cell of the level reference, or `GATE_LEVEL` in the
+ * phase's own text outside its Produces and Requires lines. A phase that produces the level is not a reader of it.
+ */
+export function levelReaderPhases(body: string, ref: string): string[] {
+  const passed = passLevelRowPhases(ref)
+  return phaseNumbers(body).filter(num => {
+    const section = phaseSection(body, num)
+    if (dataFlowNames(section, 'Produces').includes('GATE_LEVEL')) return false
+    return passed.includes(num) || section.replace(/^\*\*(?:Produces|Requires):\*\* .*$/gm, '').includes('GATE_LEVEL')
+  })
+}
+
+/** AC-3: every pinned Produces or Requires line lists `GATE_LEVEL`, and so does the Requires line of every phase that reads the level. */
+export function collectDataFlowDefects(body: string, spec: LevelSpec, ref: string = REFS[spec.cmd]): string[] {
   const out: string[] = []
   for (const { site, kind, start, end } of spec.dataFlow) {
     const section = sectionBetween(body, start, end)
     if (section === null) { out.push(`no ${site} section from "${start}"`); continue }
     if (!dataFlowNames(section, kind).includes('GATE_LEVEL')) out.push(`${site} ${kind} does not list GATE_LEVEL`)
   }
-  return out
+  for (const num of levelReaderPhases(body, ref)) {
+    if (!dataFlowNames(phaseSection(body, num), 'Requires').includes('GATE_LEVEL')) out.push(`Phase ${num} Requires does not list GATE_LEVEL`)
+  }
+  return [...new Set(out)]
 }
 
 // ---------------------------------------------------------------------------
@@ -1119,6 +1138,14 @@ const EVALUATE_RECHECK_INLINE = 'On RECHECK, also keep the Re-verification table
 /** Whether a level cell holds the part `part` (`pass level` or `apply: <name>`). */
 const cellHolds = (cell: string, part: string): boolean => cell.split('; ').includes(part)
 
+/** The phases whose rows of the level reference hold a `pass level` cell in a level column. */
+function passLevelRowPhases(ref: string): string[] {
+  return parseRows(parseRef(ref)).flatMap(row => {
+    const { cells, num } = row
+    return cells === null || num === undefined || !LEVELS.some(level => cellHolds(cells[LEVEL_CELL_INDEX[level]], 'pass level')) ? [] : [num]
+  })
+}
+
 /** The paragraphs of Phase 5 that open with the one-pass label. */
 const onePassParagraphs = (body: string): string[] => phaseSection(body, '5').split('\n\n').filter(paragraph => paragraph.startsWith(ONE_PASS_OPEN))
 
@@ -1198,11 +1225,7 @@ function levelInputDefects(label: string, agent: string): string[] {
  * line itself, as the one-pass paragraph of `/implement` does). `agentBodyOf` gives the body of an agent by its type.
  */
 export function collectPassLevelInputDefects(ref: string, spec: LevelSpec, body: string, agentBodyOf: (agentType: string) => string): string[] {
-  const fromRows = parseRows(parseRef(ref)).flatMap(row => {
-    const { cells, num } = row
-    return cells === null || num === undefined || !LEVELS.some(level => cellHolds(cells[LEVEL_CELL_INDEX[level]], 'pass level')) ? [] : [num]
-  })
-  return [...new Set([...fromRows, ...(spec.passLevelPhases ?? [])])].flatMap(num => {
+  return [...new Set([...passLevelRowPhases(ref), ...(spec.passLevelPhases ?? [])])].flatMap(num => {
     const types = new Set(spawnsOf(phaseSection(body, num)).filter(spawn => !spawn.firstLine.startsWith('OPERATION:')).map(spawn => spawn.type))
     return [...types].flatMap(type => levelInputDefects(`the ${type} agent, spawned in ${spec.cmd} phase ${num} that passes the level,`, agentBodyOf(type)))
   })
@@ -1912,7 +1935,7 @@ describe('the command carries one Gate level block, closed and in its place (AC-
     expect(defects(seed(body, binder, loosePrint))).toEqual([binderNotPinned(loosePrint), 'the command holds 0 sanctioned resolution lines, expected 1'])
     const looseFolder = binder.replace(`<that directory>/${LEVEL_DIR}`, '$HOME/.claude/skills')
     expect(defects(seed(body, binder, looseFolder))).toEqual([binderNotPinned(looseFolder)])
-    for (const phrase of ['before the first reference Read', 'in Bash', `\`${IMPLEMENT_REF_DIR}\` is`, 'with the Read tool', 'is not in view', 'print the directory again with the same line', 'except the Gate level read', 'stops the run']) {
+    for (const phrase of ['before the first reference Read', 'in Bash', `\`${IMPLEMENT_REF_DIR}\` is`, 'with the Read tool', 'is not in view', 'print the directory again with the same line', 'except the Gate level and knowledge reads', 'stops the run']) {
       const edited = binder.replace(phrase, 'removed')
       expect(edited, `"${phrase}" is in the reference-folder paragraph`).not.toBe(binder)
       expect(defects(seed(body, binder, edited)), `removing "${phrase}"`).toEqual([binderNotPinned(edited)])
@@ -1988,9 +2011,45 @@ describe('the command carries one Gate level block, closed and in its place (AC-
 // b. Data flow
 // ---------------------------------------------------------------------------
 
+/** Every compiled build of both commands, each variant tree included. */
+const ALL_BUILDS: readonly Build[] = SPECS.flatMap(spec => compiledBuilds('commands', spec.cmd).map(({ label, text }) => ({ label, spec, body: text })))
+
+/** Readers that the derivation must reach, so it cannot go vacuous, and the phase of each command that produces the level. */
+const LEVEL_READERS: Readonly<Record<LevelCmd, readonly string[]>> = { implement: ['3', '5', '6', '8', '12'], resolve: ['2', '10'] }
+const LEVEL_PRODUCER: Readonly<Record<LevelCmd, string>> = { implement: '1', resolve: '0' }
+/** A row that passes the level to phase 4 of each command, which reads none as shipped. */
+const NEW_PASS_ROW: Readonly<Record<LevelCmd, string>> = { implement: '| 4 Self-Review | - | pass level |', resolve: '| 4 Fix | pass level | - |' }
+
+/** The build with `GATE_LEVEL` taken off the Requires line of one phase. */
+function unlisted(body: string, num: string): string {
+  const section = phaseSection(body, num)
+  const at = body.indexOf(section)
+  return body.slice(0, at) + seed(section, /^(\*\*Requires:\*\* .*?), GATE_LEVEL/m, '$1') + body.slice(at + section.length)
+}
+
 describe('the data flow lists GATE_LEVEL where the block and the reports use it (AC-3, AC-4)', () => {
-  it.each(BUILDS)('$label: every Produces and Requires line that carries the level lists it', ({ spec, body }) => {
+  it.each(ALL_BUILDS)('$label: every Produces and Requires line that carries the level lists it', ({ spec, body }) => {
     expect(collectDataFlowDefects(body, spec)).toEqual([])
+  })
+
+  it.each(ALL_BUILDS)('$label: the derived reader set reaches the known readers and leaves out the producer', ({ spec, body }) => {
+    const readers = levelReaderPhases(body, REFS[spec.cmd])
+    expect(readers).toEqual(expect.arrayContaining([...LEVEL_READERS[spec.cmd]]))
+    expect(readers).not.toContain(LEVEL_PRODUCER[spec.cmd])
+  })
+
+  it.each(SPECS)('$cmd: known-bad probes: each derived reader without GATE_LEVEL is reported', spec => {
+    const body = bodyOf(spec)
+    const readers = levelReaderPhases(body, REFS[spec.cmd])
+    expect(readers.length).toBeGreaterThan(0)
+    for (const num of readers) {
+      expect(collectDataFlowDefects(unlisted(body, num), spec), `phase ${num}`).toEqual([`Phase ${num} Requires does not list GATE_LEVEL`])
+    }
+  })
+
+  it.each(SPECS)('$cmd: known-bad probes: a new pass level cell demands the name on its phase', spec => {
+    const ref = withRows(REFS[spec.cmd], [NEW_PASS_ROW[spec.cmd]])
+    expect(collectDataFlowDefects(bodyOf(spec), spec, ref)).toEqual(['Phase 4 Requires does not list GATE_LEVEL'])
   })
 
   it.each(SPECS)('$cmd: known-bad probes: each site without GATE_LEVEL is reported', spec => {
@@ -1998,7 +2057,9 @@ describe('the data flow lists GATE_LEVEL where the block and the reports use it 
     expect(collectDataFlowDefects(body, spec), 'the unmodified data flow has no defect').toEqual([])
     for (const { site, kind, start, end } of spec.dataFlow) {
       const without = seedIn(body, start, end, new RegExp(`^(\\*\\*${kind}:\\*\\* .*?), GATE_LEVEL`, 'm'), '$1')
-      expect(collectDataFlowDefects(without, spec), site).toEqual([`${site} ${kind} does not list GATE_LEVEL`])
+      // A phase whose Produces line loses the name is no producer any more, so it is a reader and its Requires line is reported too.
+      const asReader = kind === 'Produces' ? [`Phase ${LEVEL_PRODUCER[spec.cmd]} Requires does not list GATE_LEVEL`] : []
+      expect(collectDataFlowDefects(without, spec), site).toEqual([`${site} ${kind} does not list GATE_LEVEL`, ...asReader])
     }
     expect(collectDataFlowDefects(seed(body, spec.dataFlow[0].start, '### Phase 99:'), spec)).toContain(`no ${spec.dataFlow[0].site} section from "${spec.dataFlow[0].start}"`)
   })
@@ -2440,8 +2501,8 @@ describe('a failed level-file Read leaves Harden to run at lean (X1)', () => {
   it.each(implementBuilds)('$label: the only skip of Harden is in the level file, a failed Read applies no row, and the stop for a failed reference Read leaves that Read out', ({ spec, body }) => {
     expect(countOf(REFS.implement, 'Skip Harden only when'), 'the level file holds the one skip of Harden').toBe(1)
     expect(collectFailClosedBulletDefects(body, spec), 'a failed Read applies no row and keeps the level').toEqual([])
-    expect(collectReferenceBinderDefects(body, spec), 'the binder stops the run for a failed Read, except the Gate level read').toEqual([])
-    expect(IMPLEMENT_STOP).toContain('except the Gate level read')
+    expect(collectReferenceBinderDefects(body, spec), 'the binder stops the run for a failed Read, except the Gate level and knowledge reads').toEqual([])
+    expect(IMPLEMENT_STOP).toContain('except the Gate level and knowledge reads')
   })
 
   it.each(implementBuilds)('$label: known-bad probes: a command text that skips Harden without the level file, or that stops the run for the failed Gate level Read, is reported', ({ spec, body }) => {
@@ -2457,7 +2518,7 @@ describe('a failed level-file Read leaves Harden to run at lean (X1)', () => {
     expect(collectHardenAlwaysDefects(seedOnce(body, 'Harden never reviews a deleted file', 'At `lean`, do not spawn Harden agent.\n\nHarden never reviews a deleted file')), 'a second spawn line').toEqual([noSpawnLine])
     expect(collectHardenAlwaysDefects(seedOnce(body, `${HARDEN_SPAWN_LINE}\n\n`, '')), 'no spawn line').toEqual([noSpawnLine])
     // A binder that stops the run for the failed Gate level Read too would end the run before Harden.
-    const stopsForGateRead = IMPLEMENT_BINDER.replace(', except the Gate level read,', '')
+    const stopsForGateRead = IMPLEMENT_BINDER.replace(', except the Gate level and knowledge reads,', '')
     expect(stopsForGateRead, 'the seed changes the binder').not.toBe(IMPLEMENT_BINDER)
     expect(collectReferenceBinderDefects(seedOnce(body, IMPLEMENT_BINDER, stopsForGateRead), spec), 'the binder stops the run for the Gate level Read').toEqual([binderNotPinned(stopsForGateRead)])
   })

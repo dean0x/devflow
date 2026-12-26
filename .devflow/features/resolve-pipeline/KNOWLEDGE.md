@@ -6,20 +6,20 @@ description: "Use when changing /resolve triage or severity tiers, DUPLICATE col
 tags: [architecture]
 directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # Resolve Pipeline (Triage → Fix → Verify)
 
 ## Rules
 
-- **KB-INV-1** No agent grades its own homework: Triage (opus) judges and never edits code, Code fixes only the FIX_NOW issues it is given and never re-litigates, Fix repairs only the failures a gate lists, Validate (haiku) verifies before any push.
+- **KB-INV-1** No agent grades its own homework: Triage (opus) judges and never edits code, Code fixes only the FIX_NOW issues it is given and never re-litigates, Fix repairs only the failures a gate lists, Validate (haiku) checks code before the Phase 7 push, not the knowledge or ci-fix commit.
 - **KB-INV-2** Every Phase 1 issue lands in exactly one verdict bucket; a vanished id, or a DUPLICATE whose `duplicate_of` is missing or names another DUPLICATE, is a Triage failure (retry once, then abort).
 - **KB-INV-3** The duplicate pre-pass runs first and the matrix sees group primaries only; the security member is always primary and the Security Gate covers its group.
 - **KB-INV-4** The parser contract is byte-stable: the `Fixed`, `False Positive`, `Deferred` row labels and the `## Fixed Issues` / `## False Positives` layouts never change; additions only.
 - **KB-INV-5** Statistics rows between `Total Issues` and `Duplicates Collapsed` count unique (non-DUPLICATE) issues, so duplicates never inflate `fp_ratio`.
 - **KB-INV-6** FALSE_POSITIVE needs a cited grep or file:line; BY_DESIGN needs a read decision stated in words, or an inline comment/doc.
-- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so unvalidated commits never reach the remote, and FAILED gets a blocking callout, never a silent pass.
+- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so no Code or Fix commit of Phases 4 to 7 reaches the remote before the gate. Two commits get no local Validate: the knowledge commit, made after it (only its commit check covers it), and a Phase 8 ci-fix commit (CI checks it). FAILED gets a blocking callout, never a silent pass, and a failed knowledge check pushes nothing in that worktree.
 - **KB-INV-8** Resolve only when verification is PASS, the verdict is FIXED and `commit_sha` is non-empty. Other eligible threads get a reply only. Route unmatched and NO_EFFECT threads to ESCALATED for human review.
 - **KB-INV-9** Phases 1b and 9b-1 need `EVIDENCE_POLICY` required, 9b-2 runs whenever a PR is known, 9c needs `REQUIRE_NON_AUTHOR_APPROVAL`; the compliance-off build has no 1b, 9, 9b-1 or 9b-2 and runs 9c for every known PR; /resolve has no compliance gate.
 - **KB-INV-10** Spawn↔op enums match on both sides: the DUPLICATE verdict is pinned by `tests/resolve/duplicate-verdict.test.ts` (producer) and `tests/build-mds.test.ts` §16b (consumer).
@@ -43,6 +43,8 @@ updated: 2026-12-24
 - **KB-INV-28** Code step 4 orders targeted tests and a final affected-tests run after any scan and fixes. In `issue-fix`, also compile and run the named failing or regression tests. Step 7 alone sets Status from each required check's last result. If a check did not start or pass, name it and report BLOCKED in `issue-fix` or when required, else FAILED. Only Validate owns the full suite.
 - **KB-INV-29** In `implement`, Code always returns `### Not tested or assumed` (items or `none`) in the report, not the handoff. Phase 12 shows the section as data and names a report without it. Phase 9 keeps it out of the PR (`tests/guards/code-report-section.test.ts`).
 - **KB-INV-30** The /resolve context budget counts the PR body as one file read plus a path in the Triage prompt, never a body paste (`scripts/context-budget.ts`, sizes in `tests/fixtures/context-budget-scenario.json`).
+- **KB-INV-31** The /resolve report lists each `Blocked`, `Fix Separately` and `Deferred to Tech Debt` row under `Not Fixed` (20 rows, then a count and the path). The next review drops a deferred row only when `Tracked` names an issue, the code there did not change and it is no security finding. A `local` or `(pending` value names no issue: a focus that fits reports the row again if the fault is still in the code (`tests/guards/report-truth.test.ts`).
+- **KB-INV-32** A phase that reads the level lists `GATE_LEVEL` on Requires. `levelReaderPhases` (`tests/guards/implement-resolve-levels.test.ts`) finds only a `pass level` cell or that literal in the phase's text, the producer excepted; hand-pin in `dataFlow` what it cannot see (such as the `skip` of /resolve Phase 6).
 - **KB-AP-1** Never route ESCALATED security issues to manage-debt: they belong in `## Escalations` with a display callout.
 - **KB-AP-2** Never body-instruct `Skill(...)` in Triage: its skills preload from frontmatter and a re-invocation trips the re-entrancy guard.
 - **KB-AP-3** Never use TECH_DEBT for "touches many files" or "changes public API": that is FIX_NOW/Careful or FIX_SEPARATE.
@@ -65,7 +67,7 @@ updated: 2026-12-24
 
 ## Overview
 
-`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
+`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks code before the Phase 7 push, not the knowledge or ci-fix commit. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
 
 ## System Context
 
@@ -97,19 +99,19 @@ Phase 3   Batch FIX_NOW (KB-INV-11); DUPLICATEs never dispatched
 Phase 4   Code × N (issue-fix, PUSH: false)
 Phase 5   Write resolution-summary.md  ← compaction safety
 Phase 6   Polish (only if fixes were made, and only at `full`)
-Phase 7   Validate gate + Fix validation-fix loop + push
+Phase 7   Validate gate + Fix validation-fix loop + knowledge write-back + push
 Phase 8   CI gate (`ci-wait.cjs` bounds the waits and ci-fix spawns)
 Phase 9   Track manage-debt (FIX_SEPARATE + TECH_DEBT) → backfill Tracked  [SEQUENTIAL]
-Phase 9b  knowledge write-back; 9b-0 stale test plans; 9b-1 threads; 9b-2 summary comment; 9b-3 evidence
+Phase 9b  9b-0 stale test plans; 9b-1 threads; 9b-2 summary comment; 9b-3 evidence
 Phase 9c  merge readiness (report-only)
 Phase 10  Display results
 ```
 
 An empty FIX_NOW list (an all-false-positive run too) jumps to Phase 5, then runs 9, 9b, 9c and 10. That route line is pinned word for word and names no pushing phase, so the "No issues to resolve" edge row names the parse-time case only.
 
-**Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
+**Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; the compliance-off build writes `local` and patches nothing there. Both deferred tables have the column. Later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
 
-**Push timing**: Phase 7 pushes PASSED or FAILED. Phase 8 pushes again (never forced, no retry), also after each ci-fix; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait. The knowledge write-back in Phase 9b can add one more checked push (`references/commands/knowledge-evidence.md`).
+**Push timing**: Phase 7 pushes once, PASSED or FAILED; a fork, no fixes or a failed knowledge check push nothing. After a PASS with a digits-only `pr_number` it first writes knowledge (`references/commands/knowledge-evidence.md`), so one push and one CI wait cover code and knowledge. Phase 8 pushes again at its start and after each ci-fix (never forced, no retry); a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait.
 
 **Fork PRs**: `TRACEABILITY: DEGRADED (cannot push to fork)` from `validate-branch` sets `fork_no_push`: no push, no Phase 8, no 9b-0 or 9b-3 (the head did not move), 9b-1 records FIXED threads DEGRADED (their commits never reached the PR), and 9b-2 still posts.
 
@@ -239,7 +241,7 @@ Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from 
 
 ## Verification Gate (Phase 7)
 
-Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. The exit forms are in KB-INV-23; a BLOCKED Status spawns no Fix agent and `VERIFICATION_BLOCKER` holds the cause for the Phase 10 report. Route after push, pinned word for word: PASS → Phase 8; FAILED or SKIPPED skip it and continue in order.
+Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. The exit forms are in KB-INV-23; a BLOCKED Status spawns no Fix agent and `VERIFICATION_BLOCKER` holds the cause for the Phase 10 report. Route after push, pinned word for word: PASS with no failed knowledge check → Phase 8; else skip it and continue in order.
 
 ## Test Guards
 
@@ -251,7 +253,7 @@ Non-obvious points beyond the pins the Rules name:
 - `tests/guards/code-read-economy.test.ts`: read-once, no copied output line, split wording, and no Code-family spawn that asks for the full suite. Green proves wording, not obedience. `code-operation.test.ts`: body ceilings and the commit-line check.
 - `tests/git-agent.test.ts` (operation references, D9 sentence, dedup markers) and `tests/registry-integrity.test.ts` Guard 6 (Git and Track operation routing per build).
 - `tests/build-mds.test.ts` §15, §16, §16b; `tests/evidence/{implement-flow,resolve-refresh,update-pr-evidence,merge-readiness-script,merge-readiness}.test.ts`; `tests/guards/command-size.test.ts`; `tests/seams/command-agent-input.test.ts`; `tests/goldens/{git-agent-golden,github-status-lines}.test.ts`.
-- `duplicate-verdict.test.ts` checks the primaries rule where Responsibilities assigns dispositions. `resolve-refresh.test.ts` checks the Phase 9b order and inline script call.
+- `duplicate-verdict.test.ts` checks the primaries rule where Responsibilities assigns dispositions. `resolve-refresh.test.ts` checks the Phase 7 write-back place, the Phase 9b order and inline script call.
 
 ## Anti-Patterns
 

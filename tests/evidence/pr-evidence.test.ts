@@ -613,6 +613,7 @@ describe('CLAIM_LINE_RE and parseClaims', () => {
     claimLine('TP-7', 'SKIP', SHA_A),
     claimLine('gate:validate', 'PASS', SHA_A, 'validate', 0),
     claimLine('gate:qa', 'FAIL', SHA_A, 'test', 255),
+    claimLine('gate:validate scope:changed-only', 'PASS', SHA_A, 'validate'),
   ]
   const invalid: ReadonlyArray<[string, string]> = [
     ['TP-0', claimLine('TP-0', 'PASS', SHA_A)],
@@ -626,6 +627,9 @@ describe('CLAIM_LINE_RE and parseClaims', () => {
     ['exit 01', claimLine('TP-1', 'PASS', SHA_A).concat(' exit:01')],
     ['unknown outcome', claimLine('TP-1', 'OK', SHA_A)],
     ['unknown gate', claimLine('gate:lint', 'PASS', SHA_A)],
+    ['unknown gate scope', claimLine('gate:validate scope:partial', 'PASS', SHA_A, 'validate')],
+    ['a scope on the qa gate', claimLine('gate:qa scope:changed-only', 'PASS', SHA_A)],
+    ['a scope on a TP', claimLine('TP-1 scope:changed-only', 'PASS', SHA_A)],
     ['unknown by', claimLine('TP-1', 'PASS', SHA_A, 'human')],
     ['trailing text', `${claimLine('TP-1', 'PASS', SHA_A)} extra`],
   ]

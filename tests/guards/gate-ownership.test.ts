@@ -5,8 +5,8 @@
  * whatever the project's test command was, so a single ticket paid for the whole
  * suite from Code, Harden, Test and Validate in turn. Each of the eight agent
  * bodies now carries one `**Gate ownership:**` line that says which checks that
- * agent runs, and Validate runs the full suite once per HEAD and is the only
- * agent that does.
+ * agent runs. Only Validate runs the full suite: once per HEAD, at `full` scope.
+ * At `changed-only` scope it runs only the tests that cover the changed files.
  *
  * What this holds:
  *
@@ -14,6 +14,10 @@
  *   - every body but Validate's also says that only Validate runs the full suite;
  *   - no body but Validate's instructs a full-suite run, and Polish and
  *     Evaluate instruct no build, test or lint command at all;
+ *   - Validate orders the full suite only at `full` scope, the default, and says
+ *     what `changed-only` runs and how a run with no affected test is reported;
+ *   - each /implement and /self-review prompt gives the scope before the file list,
+ *     and a `changed-only` prompt asks for the tests that cover the files, deleted ones too;
  *   - the TDD skill defines affected tests and orders one affected-tests run
  *     after the last edit. Its cycle orders targeted tests.
  *
@@ -26,7 +30,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { compiledBuilds, loadFile, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
+import { compiledBuilds, loadFile, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, seedOnce } from '../helpers.js'
 
 const LABEL = '**Gate ownership:**'
 const ONLY_VALIDATE = 'Only Validate runs the full suite.'
@@ -50,7 +54,14 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
   evaluate: 'Run no build, test or lint command. Git read commands only.',
   harden: 'Run only a test file you added or changed, once.',
   test: 'Run the scenario commands. Never the full suite.',
-  validate: 'Run the full suite once per HEAD. You are the only agent that does.',
+  validate:
+    'At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: ' +
+    "run only the tests that cover FILES_CHANGED. Always run each changed test file, a changed file's inline tests (Rust `mod tests`) and, for Go, the tests in its directory. " +
+    "Find more with both (a) the runner's related-test option (`jest --findRelatedTests --passWithNoTests`, `vitest related --run`), " +
+    "else the owning package, if that is not the whole repo, and (b) `git grep -lFwe '<name>'`, for tests that name a changed or deleted file. " +
+    'Search a code file by file name and by name without extension, always both; any other file (`.md`, `.json`) by path or file name, else by name without extension. ' +
+    'Pass no deleted path to the runner. Single-quote paths. ' +
+    'If none of these gives a test, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
 }
 
 const GATE_BODIES = Object.keys(GATE_ROWS)
@@ -101,6 +112,78 @@ function collectFullSuiteDefects(name: string, content: string): string[] {
     .filter(l => FULL_SUITE_RUN.test(l) && !FORBIDS_OR_ASSIGNS.test(l))
     .map(l => `${name}: instructs a full-suite run: ${l.trim()}`)
 }
+
+/** The scope input: `full` is the default, so a caller that sends no scope keeps the full run. */
+const SCOPE_INPUT = '- **VALIDATION_SCOPE**: `full` (default) | `changed-only`'
+
+/** What Validate's gate line must say of a `changed-only` run, one clause each. */
+const CHANGED_ONLY_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]> = [
+  ['changed-only never runs the full suite, unless the caller sends a TEST_COMMAND', 'At `changed-only` with no `TEST_COMMAND`, never run it:'],
+  ['changed-only runs the tests that cover the changed files', 'run only the tests that cover FILES_CHANGED'],
+  ['a changed test file always runs, also with a runner that has no related-test option', 'Always run each changed test file,'],
+  ['the inline tests of a changed file always run', "a changed file's inline tests (Rust `mod tests`)"],
+  ['the Go tests beside a changed file always run', 'for Go, the tests in its directory.'],
+  ['both searches always run', 'Find more with both (a) '],
+  ['the related-test option selects more, and an empty Jest selection does not fail', "the runner's related-test option (`jest --findRelatedTests --passWithNoTests`, `vitest related --run`)"],
+  ['a runner without that option uses the owning package, never the whole repo', 'else the owning package, if that is not the whole repo'],
+  ['a second search finds the tests that name a file, which an import search misses', "(b) `git grep -lFwe '<name>'`, for tests that name "],
+  ['a deleted file gets the name search', 'a changed or deleted file'],
+  ['a code file gets both name searches, so a test that holds its file name does not hide the tests that import it', 'Search a code file by file name and by name without extension, always both;'],
+  ['another file gets the search without extension only if the first search finds none', 'any other file (`.md`, `.json`) by path or file name, else by name without extension.'],
+  ['a deleted path never reaches the runner', 'Pass no deleted path to the runner.'],
+  ['a path reaches the command single-quoted', 'Single-quote paths.'],
+  ['only a run with no test from any rule gives a skipped Test row', 'If none of these gives a test, '],
+  ['a run with no affected test is reported and does not fail', 'the Test row is `SKIPPED (no affected tests)` and counts as passed'],
+]
+
+/** A sentence that orders a run of every test, whatever words it uses for the suite. Wider than FULL_SUITE_RUN, which reads the other bodies. */
+const ALL_TESTS_RUN = /\b(run|runs|execute|re-run)\b[^.\n]{0,40}\b(full|whole|entire|complete|all|every)\b[^.\n]{0,20}\b(suite|tests?)\b/i
+
+/** The one full-suite order that Validate may carry. */
+const FULL_SCOPE_ORDER = 'At `full`, run the full suite once per HEAD.'
+
+/** Named collector (#855): full-suite orders in Validate that no `full` scope limits, and lost `changed-only` rules. */
+function collectScopeDefects(content: string): string[] {
+  const lines = content.split('\n')
+  const gate = lines.find(l => l.startsWith(LABEL)) ?? ''
+  return [
+    ...lines.flatMap(l => l.split(/(?<=\.) /)).map(s => s.replace(LABEL, '').trim())
+      .filter(s => ALL_TESTS_RUN.test(s) && !FORBIDS_OR_ASSIGNS.test(s) && s !== FULL_SCOPE_ORDER)
+      .map(s => `orders the full suite at any scope: ${s}`),
+    ...(lines.includes(SCOPE_INPUT) ? [] : ['the scope input does not make full the default']),
+    ...CHANGED_ONLY_CLAUSES.filter(([, clause]) => !gate.includes(clause)).map(([label]) => `lost: ${label}`),
+  ]
+}
+
+/** The prompts of a command's Validate spawns, fenced or not. */
+const validatePrompts = (md: string): string[] =>
+  [...md.matchAll(/Agent\(subagent_type="Validate"[^\n]*\n"([^"]*)"/g)].map(m => m[1])
+
+/**
+ * Named collector (#855): a Validate prompt whose scope the header rule can miss, or whose `changed-only` run
+ * misses a deleted file. A `FILES_CHANGED` line ends the header, so the scope comes before it.
+ */
+function collectScopePromptDefects(label: string, md: string): string[] {
+  return validatePrompts(md).flatMap((prompt, i) => {
+    const at = `${label} Validate #${i + 1}`
+    const lines = prompt.split('\n')
+    const scope = lines.findIndex(l => l.startsWith('VALIDATION_SCOPE: '))
+    const files = lines.findIndex(l => l.startsWith('FILES_CHANGED: '))
+    const changedOnly = lines.includes('VALIDATION_SCOPE: changed-only')
+    return [
+      ...(scope !== -1 && scope < files ? [] : [`${at}: VALIDATION_SCOPE does not come before FILES_CHANGED`]),
+      ...(changedOnly && !prompt.includes('the tests that cover these files') ? [`${at}: does not ask for the tests that cover these files`] : []),
+      ...(changedOnly && !/`git [^`\n]*diff --name-only --no-renames /.test(prompt) ? [`${at}: the file list hides a deleted or renamed path`] : []),
+      ...(changedOnly && !prompt.includes('`git -c core.quotePath=false diff ') ? [`${at}: the file list escapes a path with non-ASCII letters`] : []),
+    ]
+  })
+}
+
+/** [label, text, Validate spawns] of the commands that send a scope with a file list, in both curation builds. */
+const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1], ['debug', 1]] as const).flatMap(([name, spawns]) => [
+  [`${name}.md`, requireDistFile(`${name}.md`), spawns] as const,
+  [`curation-off ${name}.md`, resolveCurationOffSource('commands', name) ?? '', spawns] as const,
+])
 
 /** A shell command that builds, tests or lints. */
 const BUILD_TEST_LINT_COMMAND = /\b(npm|pnpm|yarn|npx|cargo|go|make|tsc|eslint|vitest|jest|pytest)\s+(run\s+)?(build|test|lint|typecheck|check|vet)\b/i
@@ -165,6 +248,54 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
 
   it('no body but Validate\'s instructs a full-suite run', () => {
     for (const name of GATE_BODIES) expect(collectFullSuiteDefects(name, body(name))).toEqual([])
+  })
+
+  it('Validate runs the full suite at full scope only, and states what changed-only runs', () => {
+    expect(collectScopeDefects(body('validate'))).toEqual([])
+  })
+
+  it('known-bad probe: an unscoped full-suite order in Validate is reported, in the gate line or outside it', () => {
+    const real = body('validate')
+    const order = 'Run the full suite once per HEAD.'
+    expect(collectScopeDefects(seedOnce(real, FULL_SCOPE_ORDER, order))).toEqual([`orders the full suite at any scope: ${order}`])
+    expect(collectScopeDefects(`${real}\n${order}\n`)).toEqual([`orders the full suite at any scope: ${order}`])
+  })
+
+  it('known-bad probe: an order in Validate to run all tests, in other words than "full suite", is reported', () => {
+    const real = body('validate')
+    expect(collectScopeDefects(real)).toEqual([])
+    for (const order of [
+      'If FILES_CHANGED holds a config file, run all tests.',
+      'At `changed-only`, run every test of the project.',
+      'Run the complete test suite after the lint.',
+      'At `full`, and at `changed-only` with no related test, run the full suite.',
+    ]) {
+      expect(collectScopeDefects(`${real}\n${order}\n`)).toEqual([`orders the full suite at any scope: ${order}`])
+    }
+  })
+
+  it.each(CHANGED_ONLY_CLAUSES)('known-bad probe: Validate without the rule is reported: %s', (label, clause) => {
+    expect(collectScopeDefects(seedOnce(body('validate'), clause, ''))).toEqual([`lost: ${label}`])
+  })
+
+  it('known-bad probe: a scope that is only a hint is reported', () => {
+    expect(collectScopeDefects(seedOnce(body('validate'), SCOPE_INPUT, '- **VALIDATION_SCOPE**: `full` | `changed-only` (a test-filter hint)')))
+      .toEqual(['the scope input does not make full the default'])
+  })
+
+  it.each(SCOPE_PROMPT_DOCS)('%s gives Validate the scope first, and the deleted files at changed-only', (label, md, spawns) => {
+    expect(validatePrompts(md)).toHaveLength(spawns)
+    expect(collectScopePromptDefects(label, md)).toEqual([])
+  })
+
+  it('known-bad probe: a late scope, a prompt for the modified files only and a list without deleted files or with escaped paths are reported', () => {
+    const bad = 'Agent(subagent_type="Validate"):\n"FILES_CHANGED: {output of `git diff --name-only --diff-filter=d A..HEAD`}\nVALIDATION_SCOPE: changed-only\nRun build, typecheck, lint, test on modified files"\n'
+    expect(collectScopePromptDefects('x', bad)).toEqual([
+      'x Validate #1: VALIDATION_SCOPE does not come before FILES_CHANGED',
+      'x Validate #1: does not ask for the tests that cover these files',
+      'x Validate #1: the file list hides a deleted or renamed path',
+      'x Validate #1: the file list escapes a path with non-ASCII letters',
+    ])
   })
 
   it('Polish and Evaluate instruct no build, test or lint command', () => {

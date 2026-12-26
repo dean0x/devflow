@@ -20,7 +20,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, collectUnfencedH2, resolveAgentSource } from '../helpers.js'
+import { ROOT, collectUnfencedH2, resolveAgentSource, seedOnce } from '../helpers.js'
 
 const BLOCK_HEADING = '## Running commands'
 const FALLBACK = "After a failed Test row, re-run each of its first 20 failed test files alone, once, verbose, never the suite: this is the one exception to the never-re-run rule under Running commands."
@@ -37,11 +37,17 @@ export function tableRows(body: string): string[][] {
 
 /** The forms each row of the table must list, in cell order. */
 const EXPECTED_QUIET: Readonly<Record<string, readonly string[]>> = {
-  Build: ['`cargo build -q`', '`gradle -q build`', '`mvn -q package`'],
+  Build: ['`cargo build -q`', '`gradle -q assemble testClasses`', '`mvn -q package -DskipTests`'],
   Typecheck: ['`tsc --pretty false`'],
   Lint: ['none'],
   Test: ['`vitest run --reporter=dot`', '`jest --silent`', '`pytest -q`', '`cargo test -q`', '`go test` without `-v`', '`gradle -q test`', '`mvn -q test`'],
 }
+
+/** Lint examples: Gradle's `assemble` runs no check, so the Lint row does, without the tests. */
+const LINT_EXAMPLES = ['`cargo clippy`', '`gradle -q check -x test`', '`make lint`'] as const
+
+/** Build forms that also run the tests, at any scope (#855). */
+const BUILD_RUNS_TESTS = ['`gradle -q build`', '`mvn -q package`'] as const
 
 /** Named collector: how the table and its fallback sentence differ from the quiet-form design. */
 export function collectTableDefects(body: string): string[] {
@@ -58,9 +64,11 @@ export function collectTableDefects(body: string): string[] {
     if (row.length !== 4) { out.push(`${type}: ${row.length} cells, expected 4`); continue }
     if (type === 'Lint') {
       if (row[3] !== 'none') out.push('Lint: the Quiet form cell is not exactly "none"')
+      for (const form of LINT_EXAMPLES) if (!row[2].includes(form)) out.push(`Lint: the Common Examples cell does not list ${form}`)
       continue
     }
     for (const form of forms) if (!row[3].includes(form)) out.push(`${type}: the Quiet form cell does not list ${form}`)
+    if (type === 'Build') for (const form of BUILD_RUNS_TESTS) if (row[3].includes(form)) out.push(`Build: ${form} also runs the tests`)
   }
   const blockAt = body.indexOf(BLOCK_HEADING)
   const fallbackAt = body.indexOf(FALLBACK)
@@ -106,6 +114,14 @@ describe('the Validation Order table has a Quiet form column and a fallback sent
     const lint = body.replace('`make lint` | none |', '`make lint` | `eslint --quiet` |')
     expect(lint, 'the seed must land').not.toBe(body)
     expect(collectTableDefects(lint)).toEqual(['Lint: the Quiet form cell is not exactly "none"'])
+
+    const testing = body.replace('`gradle -q assemble testClasses`', '`gradle -q build`')
+    expect(testing, 'the seed must land').not.toBe(body)
+    expect(collectTableDefects(testing)).toEqual(['Build: the Quiet form cell does not list `gradle -q assemble testClasses`', 'Build: `gradle -q build` also runs the tests'])
+
+    for (const form of LINT_EXAMPLES) {
+      expect(collectTableDefects(seedOnce(body, form, ''))).toEqual([`Lint: the Common Examples cell does not list ${form}`])
+    }
 
     expect(collectTableDefects(body.replace('`pytest -q`, ', ''))).toEqual(['Test: the Quiet form cell does not list `pytest -q`'])
     expect(collectTableDefects(body.replace(FALLBACK, 'Re-run the suite verbosely.'))).toEqual(['the fallback sentence is missing or reworded'])

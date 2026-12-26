@@ -153,7 +153,7 @@ const REFERENCE_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]>
   ['out of memory, too many open files and no free port are resource errors', '(out of memory, too many open files, no free port)'],
   ['an assertion failure is REAL', 'An assertion failure, an error the test threw, a snapshot mismatch or a non-zero exit with no stated cause is REAL.'],
   ['an assertion is REAL even when its message names a timeout', 'An assertion is REAL even when its message names a timeout.'],
-  ['the re-run uses the full run test command', "Use the full run's own test command"],
+  ['the re-run uses the test command without the changed-only file selection', "Use the Test row's unscoped command"],
   ['the re-run adds the one file as its only argument', 'that one file added as its only argument'],
   ['the re-run drops only the quiet flag', 'drop only its quiet flag (Quiet form column'],
   ['for go the quiet form is the absence of -v, so the re-run adds -v and no other flag', '; for go, add `-v`)'],

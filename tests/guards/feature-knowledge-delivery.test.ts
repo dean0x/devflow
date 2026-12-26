@@ -759,7 +759,7 @@ describe('Validate, Git and Test take no input, and explore, debug and the hooks
       ['curation-on', requireDistFile('debug.md')],
       ['curation-off', resolveCurationOffSource('commands', 'debug') ?? ''],
     ] as const) {
-      const sites = collectCodeSpawnSites('debug.md', text)
+      const sites = collectCodeSpawnSites('debug.md', text, 'Code')
       expect(sites, `${variant}: debug spawns Code once`).toHaveLength(1)
       expect(sites[0].payload, variant).toContain('FEATURE_KNOWLEDGE: (none)')
       expect(collectFkSites(text), `${variant}: no variable site`).toEqual([])
