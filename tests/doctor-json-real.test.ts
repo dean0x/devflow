@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,6 +84,42 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(gemini.valid).toBe(false);
     expect(Object.values(rest).every(row => row.valid)).toBe(true);
   });
+
+  /** A file with a native header passes the layout check and cannot run. A script records a start. */
+  it.each([
+    { label: 'native programs', body: () => Buffer.concat([Buffer.from(process.platform === 'darwin' ? 'cffaedfe' : '7f454c46', 'hex'),
+      Buffer.alloc(60)]), program: 'found', agyState: 'installed', devinState: 'signed_in' },
+    { label: 'scripts', body: (calls: string) => Buffer.from(`#!/bin/sh\necho start >> '${calls}'\n`),
+      program: 'unknown', agyState: 'not_checked', devinState: 'not_checked' },
+  ])('proves Antigravity and Devin from the program field with $label and starts none', async ({ body, program, agyState, devinState }) => {
+    // The relay searches this folder after PATH and before the system folders. Devin also needs its helper.
+    const folder = join(home, '.local', 'bin');
+    const helpers = join(home, '.local', 'libexec');
+    const empty = join(home, 'empty');
+    const calls = join(home, 'program-calls');
+    await mkdir(folder, { recursive: true });
+    await mkdir(helpers);
+    await mkdir(empty);
+    for (const file of [join(folder, 'agy'), join(folder, 'devin'), join(helpers, 'devin-telemetry')]) {
+      await writeFile(file, body(calls), { mode: 0o700 });
+    }
+    await mkdir(join(home, '.local', 'share', 'devin'), { recursive: true });
+    await writeFile(join(home, '.local', 'share', 'devin', 'credentials.toml'), 'inert', { mode: 0o600 });
+
+    const { stdout } = await exec(process.execPath, [BIN, 'doctor', '--json'], {
+      cwd: home, env: { ...relayEnvironment(home, configPath), PATH: empty }, timeout: 10_000,
+    });
+    const report = JSON.parse(stdout) as { providers: { id: string; state: string; program?: string }[] };
+    const raw = Object.fromEntries(report.providers.map(row => [row.id, row]));
+    const parsed = parseDoctorJson(Buffer.from(stdout), 0);
+    assert(parsed.ok);
+
+    expect(raw.agy).toMatchObject({ state: 'not_checked', program });
+    expect(raw.devin).toMatchObject({ state: 'signed_in', program });
+    expect(parsed.value.providers.agy).toMatchObject({ valid: true, state: agyState });
+    expect(parsed.value.providers.devin).toMatchObject({ valid: true, state: devinState });
+    await expect(readFile(calls)).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 15000);
 
   it('accepts a devflow-built candidate with fallback entries and a hint (TP-77)', async () => {
     const providers = { codex: { aliases: { 'test-alias': 'test-alias-target' } } };
