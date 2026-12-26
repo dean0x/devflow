@@ -80,6 +80,6 @@
     "yaml": "2.9.1"
   },
   "optionalDependencies": {
-    "@dean0x/archive": "0.2.0"
+    "@dean0x/archive": "0.2.2"
   }
 }
