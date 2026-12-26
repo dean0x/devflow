@@ -37,8 +37,8 @@ const PUSH_FENCE = `\`\`\`bash\n${PUSH_CALL}\n\`\`\``
 
 /** The rule that picks the word: [its exact text, the defect when it is gone]. */
 const RULE = [
-  ['`{PUSH_DEFAULT}`, from the PR head facts (never put `headRefName` in a command):', 'the word has no source, or the head name may reach a command'],
-  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a remote other than `origin`.', 'no word for a PR head with the name of the branch'],
+  ['`{PUSH_DEFAULT}`, from the PR head facts (keep `headRefName` out of commands):', 'the word has no source, or the head name may reach a command'],
+  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a non-`origin` remote.', 'no word for a PR head with the name of the branch'],
   ['- Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name \'@{upstream}\'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.', 'no word for a PR head with another name, or the base branch is not barred'],
 ] as const
 

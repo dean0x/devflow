@@ -238,7 +238,7 @@ Parse the Triage ledger:
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
+- **DUPLICATE**: Inherit the primary's outcome. A duplicate of NO_EFFECT gets no fix or ticket.
 - **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
@@ -407,8 +407,8 @@ If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`.
 
 **Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:
 
-Push all commits to remote once, whether the gate PASSED or FAILED. `{PUSH_DEFAULT}`, from the PR head facts (never put `headRefName` in a command):
-- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a remote other than `origin`.
+Push all commits to remote once, whether the gate PASSED or FAILED. `{PUSH_DEFAULT}`, from the PR head facts (keep `headRefName` out of commands):
+- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a non-`origin` remote.
 - Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name '@{upstream}'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.
 
 ```bash
@@ -647,7 +647,7 @@ cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --p
 Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
-Never block on this result — report-only.
+Never block on this result — report-only. On a `TRACEABILITY: DEGRADED` line, warn.
 
 ### Phase 10: Report
 
