@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Antigravity, Devin and GLM models for your agents** ([#969](https://github.com/dean0x/devflow/issues/969)). Devflow offers Antigravity when its program is installed. It offers Devin when its program is installed and signed in, and GLM when a key is in the macOS Keychain. Pick the models in `devflow agents`. If you have none of these, you see nothing new. Devflow does not check the Antigravity sign-in: the first request shows if it is missing. These three are experimental and have no automatic return to Claude after a sign-out. See [Antigravity, Devin and GLM](docs/reference/proxy.md#antigravity-devin-and-glm).
+- **`devflow proxy --provider` takes `agy`, `devin` and `zai`** ([#969](https://github.com/dean0x/devflow/issues/969)). For Antigravity and Devin, `--off` writes `enabled: false` into the routing config and keeps your other settings. For GLM, `--off` removes the block. `--on` and `--auto` remove `enabled: false`. To turn Antigravity or Devin off, use `--off`: the removal of the block does not turn the route off.
+
+### Changed
+
+- **A direct request with an `agy:` or `devin:` model name now works** ([#969](https://github.com/dean0x/devflow/issues/969)). With routing on, you need only the sign-in of that CLI, with no setup in Devflow. Thus a program that you are signed in to can get the request text. To stop this, run `devflow proxy --provider agy --off` or `devflow proxy --provider devin --off`.
+- **Enable and init do not start routing when they cannot read the saved provider settings** ([#969](https://github.com/dean0x/devflow/issues/969)). `devflow proxy --enable` exits 1 and writes nothing. `devflow init` warns and leaves routing off. Repair or delete `~/.devflow/proxy-providers.json`, then run `devflow proxy --enable`.
+- **The Devflow proxy moves to relay 0.18.0** ([#969](https://github.com/dean0x/devflow/issues/969)).
+
+### Upgrade notes
+
+- After you update Devflow, run `devflow init`, then start a new Claude Code session.
+- If you removed the `agy` or `devin` block from the routing config to turn a route off, the route is on now. Run `devflow proxy --provider <id> --off`.
+- An older Devflow cannot read the new saved modes. If you set `agy`, `devin` or `zai` to on or off, clear that mode before a downgrade: run `devflow proxy --disable`, then `devflow proxy --provider <id> --auto` for each of these. Then follow [Go back to an older Devflow version](docs/reference/proxy.md#go-back-to-an-older-devflow-version).
+
 ---
 
 ## [3.35.0] - 2026-12-26
