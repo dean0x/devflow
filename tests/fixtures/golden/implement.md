@@ -23,7 +23,7 @@ Note: under `github`, only the Track agent decides if a bare digit run is a refe
 
 ### Re-validation Continuation Path
 
-On explicit re-validation, re-check or gate re-run after user edits, Read and follow `{ref_dir}/implement-revalidate.md`. Else run the full pipeline.
+On explicit re-validation, re-check or gate re-run of existing work, Read and follow `{ref_dir}/implement-revalidate.md`. Else run the full pipeline.
 
 ### Phase 1: Setup
 
