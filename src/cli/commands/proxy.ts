@@ -1846,6 +1846,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const added = effects?.added ?? [];
   if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
   await reportBlockEffects(devflowDir, port, removed, added, restartRequired, unrecorded?.startedPid !== null);
+  if (unrecorded !== undefined) p.log.warn(unrecordedRelayNotice(port, unrecorded, '--enable', true));
   if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions
@@ -1853,9 +1854,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   if (adopted) {
     p.log.info(`Relay already running on port ${port} — adopted`);
-    if (unrecorded !== undefined) {
-      p.log.warn(unrecordedRelayNotice(port, unrecorded, '--enable', true));
-    }
   } else {
     p.log.success(`Relay started on port ${port}`);
   }

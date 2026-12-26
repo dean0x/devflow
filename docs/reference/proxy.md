@@ -239,6 +239,20 @@ When no agents are held and the update waits, the picker and session start show 
 
 Devflow does not swap a relay without proof of identity or a relay below 0.14. It does not swap a relay with a different route config or a different saved binary path. These relays and a relay after a failed swap need a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
+#### Relay without a PID record
+
+Devflow saves the PID of its relay in `~/.devflow/proxy.pid`. It updates or stops a relay only if this record and the live relay agree. A relay can run on after its record is gone, for example after an uninstall with version 3.34.0 or earlier.
+
+If the record is absent, the background refresh, `devflow proxy --enable` and `devflow proxy --disable` try to restore it. They write the record only if all of these are true:
+
+- `lsof` shows one process that listens on the relay port.
+- The working folder of that process is `~/.devflow`. Devflow starts its relay in this folder.
+- The health reply on the port has the PID of that process and is a reply of the relay.
+
+After the background refresh restores the record, it does the usual update. Devflow never replaces a record that exists. `devflow proxy --status` only reads: it says that the record is missing.
+
+If one of these points is not true, Devflow does not update or stop the relay. It can be a relay that you started by hand, or the relay of another home folder. Status, enable and disable then say that a relay answers on the port, and give the command that stops it.
+
 #### Held external agents
 
 An old live relay does not route requests to external models. Devflow counts saved external model choices for agents whose provider mode is `on` or `auto`. The count includes choices for providers that need sign-in. It does not change agent models or routes.
@@ -266,7 +280,7 @@ Devflow hides the row if the proxy is off or the record is more than six hours o
 
 #### Manual restart
 
-Before a manual restart, read the warning in the notice. It also applies if `devflow proxy --status` gives the restart commands. If Devflow did not start the relay, stop it first. If the installed relay is absent, invalid, or too old, the notice gives no commands.
+Before a manual restart, read the warning in the notice. It also applies if `devflow proxy --status` gives the restart commands. If Devflow did not start the relay, or cannot confirm that it did, stop the relay first. If the installed relay is absent, invalid, or too old, the notice gives no commands.
 
 If the installed relay meets the version requirement, run the commands in this order:
 
@@ -293,7 +307,7 @@ If you did not install the new Devflow version yet, do these steps:
 If the new Devflow version is already installed, always do these steps before the first use of an `ollama:` name:
 
 1. Run `devflow proxy --disable`.
-2. If the command says that Devflow did not start the relay, stop that relay.
+2. If the command reports a relay on the port, stop that relay.
 3. Close all Claude Code sessions, or wait 16 minutes.
 4. Run `devflow proxy --enable`.
 
