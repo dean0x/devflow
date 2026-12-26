@@ -338,7 +338,7 @@ function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, vi
   if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
   else if (setup !== null) warnings.push(setup);
   else if (!configured) warnings.push(`${label} has no routing block yet.`);
-  else if (view.phase === 'disabled' && activation === 'block') {
+  else if (view.phase === 'disabled' && activation === 'block' && signIn !== null) {
     warnings.push(`${label} sign-in is required. To sign in, run ${signIn}.`);
   }
   return warnings;

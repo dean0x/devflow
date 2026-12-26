@@ -1,5 +1,6 @@
 import { isDormantExternalModel } from './external-models.js';
 import type { ModelChoice } from './model-choices.js';
+import { INSTALLED_LABEL } from './provider-sign-in.js';
 import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
@@ -9,7 +10,8 @@ import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
  * column follows the relay's credential policy, except for Together's metered opt-in.
  * `authFallback` marks a provider whose model can be the source of a sign-in
  * fallback. The relay refuses the whole config for any other source.
- * With `evidence: 'none'`, no report proves a sign-in, so Devflow does not offer
+ * `evidence` names what proves that the user can use a provider: a `sign-in`
+ * report, the `program` alone, or both. Without that proof Devflow does not offer
  * the provider. A `quiet` provider shows no line until the user has it.
  */
 export const ROUTING_PROVIDERS = {
@@ -17,9 +19,9 @@ export const ROUTING_PROVIDERS = {
   kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
   gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false },
   cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false },
-  agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
-  devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'none', quiet: true },
-  zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+  agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true },
+  devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true },
+  zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true },
   together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false },
 } as const;
 
@@ -154,11 +156,18 @@ export function showsProviderLine(id: RoutingProviderId, configured: boolean, ro
 
 /** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. */
 export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow): string | null {
-  const { label, activation, signIn } = ROUTING_PROVIDERS[id];
+  const { label, activation, signIn, evidence } = ROUTING_PROVIDERS[id];
   if (activation === 'never' || !showsProviderLine(id, enabled, row)) return null;
   if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
-  switch (row?.evidence.kind ?? (enabled ? 'ok' : 'unknown')) {
-    case 'ok': return !enabled && activation === 'block' ? `${label}: Devflow adds the routing block at the next check.` : null;
+  const kind = row?.evidence.kind ?? (enabled ? 'ok' : 'unknown');
+  // D-PROVIDER-PROOF: A program proves no sign-in, so no line of its provider asks for one or claims one.
+  const byProgram = evidence === 'program';
+  if (kind === 'ok') {
+    if (enabled || activation !== 'block') return null;
+    return `${label}: ${byProgram ? `${INSTALLED_LABEL}. ` : ''}Devflow adds the routing block at the next check.`;
+  }
+  if (byProgram) return `${label}: Devflow shows ${label} models after a check finds the program.`;
+  switch (kind) {
     case 'problem': return signIn === null ? `${label}: sign-in required.` : `${label}: To sign in, run ${signIn}.`;
     case 'unknown': return `${label}: sign-in status unknown. Devflow shows ${label} models after a check confirms sign-in${signIn === null ? '' : `: ${signIn}`}.`;
     case 'norun':

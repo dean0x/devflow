@@ -318,3 +318,36 @@ it('prints the line of a provider that has a routing block', async () => {
   expect(output).toContain('Devin: routing off');
   expect(output).not.toMatch(/Antigravity|GLM/);
 });
+
+const stateRows = (rows: readonly (readonly [string, string, boolean])[]) => seedFile('.devflow/proxy-provider-state.json',
+  JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    providers: rows.map(([id, state, active]) => ({ id, state, expiresAt: null, renewable: false, active })) }));
+
+it('says installed, sign-in not checked for Antigravity and never signed in', async () => {
+  stateRows([['agy', 'installed', true]]);
+  const status = stripVTControlCharacters((await statusInfo({ agy: {} })).join('\n'));
+  expect(status).toMatch(/^Antigravity: routing on, .*authorized yes, installed, sign-in not checked \(\d+s ago\)$/m);
+
+  const { proxyCommand } = await import('../src/cli/commands/proxy.js');
+  proxyCommand.setOptionValue('status', undefined);
+  vi.mocked(p.log.info).mockClear();
+  await proxyCommand.parseAsync(['--provider', 'agy'], { from: 'user' });
+  const shown = vi.mocked(p.log.info).mock.calls.map(([message]) => String(message)).join('\n');
+  expect(shown).toMatch(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)$/);
+  expect(`${status}\n${shown}`).not.toContain('signed in');
+});
+
+it('says installed, sign-in not checked when Antigravity waits for its routing block', async () => {
+  stateRows([['agy', 'installed', false]]);
+  const output = (await statusInfo({})).join('\n');
+  expect(output).toContain('Antigravity: installed, sign-in not checked. Devflow adds the routing block at the next check.');
+  expect(output).not.toContain('signed in');
+});
+
+it('prints the same status when a check proved none of Antigravity, Devin and GLM', async () => {
+  stateRows([]);
+  const without = await statusInfo({});
+  vi.mocked(p.log.info).mockClear();
+  stateRows([['agy', 'not_checked', false], ['devin', 'signed_out', false], ['zai', 'not_checked', false]]);
+  expect((await statusInfo(null)).join('\n')).toBe(without.join('\n'));
+});

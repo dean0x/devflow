@@ -3,7 +3,7 @@ import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
 import { isDormantExternalModel } from './external-models.js';
 import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
-import type { DoctorSignInState } from './provider-sign-in.js';
+import { INSTALLED_LABEL, type ProviderSignInState } from './provider-sign-in.js';
 import { readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
@@ -27,7 +27,7 @@ type SignInEvidence =
   | { readonly kind: 'unknown'; readonly validRow: boolean };
 export type Evidence = SignInEvidence | { readonly kind: 'norun' } |
   { readonly kind: 'nodata'; readonly segment: 'hidden' | 'checking' | 'stale' };
-type EvidenceDetail = Evidence & { readonly state: DoctorSignInState; readonly ageMs: number | null };
+type EvidenceDetail = Evidence & { readonly state: ProviderSignInState; readonly ageMs: number | null };
 
 function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now: number, ageMs: number | null): EvidenceDetail {
   if (row === undefined) return { kind: 'unknown', validRow: false, state: 'unknown', ageMs }; // E3
@@ -36,6 +36,7 @@ function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now
   switch (state) {
     case 'expired':
     case 'signed_out': return { kind: 'problem', validRow: true, state, ageMs }; // E5
+    case 'installed':
     case 'signed_in': return { kind: 'ok', validRow: true, state, ageMs }; // E6
     case 'unknown': return { kind: 'unknown', validRow: true, state, ageMs }; // E7
     case 'not_checked': return { kind: 'not_checked', validRow: true, state, ageMs }; // E8
@@ -44,8 +45,6 @@ function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now
 
 /** @D-PROVIDER-DECISION-ORDER E1–E8. Keep bad-row provenance separate from a reported unknown. */
 export function normalizeEvidence(id: RoutingProviderId, context: ProviderContext, now: number): EvidenceDetail {
-  // D-PROVIDER-AUTHORITY: Doctor rows and saved rows both pass here, so no row can prove this provider.
-  if (ROUTING_PROVIDERS[id].evidence === 'none') return { kind: 'unknown', validRow: false, state: 'unknown', ageMs: null };
   if (context.kind !== 'reader' && context.result?.versionOk === true) {
     const row = context.result.providers[id];
     return classifyEvidence(row.valid ? row : undefined, now, null);
@@ -113,12 +112,13 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
 }
 
 export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
-export type ProviderSignInLabel = 'signed in' | 'signed out' | 'sign-in expired' | 'sign-in unknown' | 'sign-in stale';
+export type ProviderSignInLabel = 'signed in' | 'signed out' | 'sign-in expired' | 'sign-in unknown' | 'sign-in stale' |
+  typeof INSTALLED_LABEL;
 
 /** D-PROVIDER-AUTHORITY: Show the evidence, even when the saved route cannot be offered. */
 export function providerSignInLabel(evidence: EvidenceDetail): ProviderSignInLabel {
   switch (evidence.kind) {
-    case 'ok': return 'signed in';
+    case 'ok': return evidence.state === 'installed' ? INSTALLED_LABEL : 'signed in';
     case 'problem': return evidence.state === 'expired' ? 'sign-in expired' : 'signed out';
     case 'nodata': return evidence.segment === 'stale' ? 'sign-in stale' : 'sign-in unknown';
     case 'unknown':

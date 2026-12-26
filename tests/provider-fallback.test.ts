@@ -13,7 +13,7 @@ import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-sta
 import { PINNED_RELAY_VERSION, parseDoctorJson } from '../src/core/doctor-json.js';
 import {
   buildAuthFallbacks, buildNoticeItems, buildProviderView, decideAdd, decideDelivery, decideMode, decideOutputs,
-  normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext, type ProviderView,
+  normalizeEvidence, providerSignInLabel, readProviderView, renderNotice, type Evidence, type ProviderContext, type ProviderView,
 } from '../src/core/provider-fallback.js';
 import { PROVIDER_STATE_MAX_AGE_MS, type ProviderStateRead } from '../src/core/provider-state-file.js';
 import { FALLBACK_RANK, type RoutingProviderId } from '../src/core/routing-providers.js';
@@ -411,20 +411,71 @@ it('renders only the first eight notice items', () => {
   ));
 });
 
-it.each(['agy', 'devin', 'zai'] as const)('takes no sign-in report as proof for %s yet', id => {
-  const context = run([{ id, ...signedIn }]);
-  expect(normalizeEvidence(id, context, now)).toMatchObject({ kind: 'unknown', validRow: false });
+const relayRow = (id: string, state: string, program?: unknown) =>
+  ({ id, state, expiresAt: null, renewable: false, ...(program === undefined ? {} : { program }) });
+
+it.each([
+  ['agy', 'not_checked', 'found', true],
+  ['agy', 'not_checked', 'not_found', false],
+  ['agy', 'not_checked', 'unknown', false],
+  ['agy', 'not_checked', null, false],
+  ['agy', 'signed_in', undefined, false],
+  ['devin', 'signed_in', 'found', true],
+  ['devin', 'signed_in', 'not_found', false],
+  ['devin', 'signed_in', undefined, false],
+  ['devin', 'signed_out', 'found', false],
+  ['devin', 'not_checked', 'found', false],
+  ['devin', 'unknown', 'found', false],
+  ['zai', 'signed_in', undefined, true],
+  ['zai', 'signed_out', undefined, false],
+  ['zai', 'not_checked', 'found', false],
+  ['zai', 'unknown', undefined, false],
+] as const)('offers %s with state %s and program %s only by its own rule', (id, state, program, offered) => {
+  const context = run([relayRow(id, state, program)]);
   const view = buildProviderView(true, absent, empty, context, now);
-  expect(view.delivery).toEqual({ kind: 'propose', addBlocks: [] });
-  expect(view.authorized.has(id)).toBe(false);
+  expect(view.delivery).toEqual({ kind: 'propose', addBlocks: offered ? [id] : [] });
+  expect(buildProviderView(true, absent, new Set([id]), context, now).authorized.has(id)).toBe(offered);
 });
 
-it.each(['agy', 'devin', 'zai'] as const)('does not use %s from a saved signed-in row, even with its block', id => {
+it.each([
+  ['agy', 'installed', true],
+  ['agy', 'not_checked', false],
+  ['devin', 'signed_in', true],
+  ['devin', 'not_checked', false],
+  ['zai', 'signed_in', true],
+] as const)('reads a saved %s row with state %s', (id, state, offered) => {
   const snapshot = cached();
-  const state: ProviderStateRead = { ...snapshot,
-    value: { ...snapshot.value, relayCapable: true, providers: [{ id, active: true, ...signedIn }] } };
-  const view = buildProviderView(true, absent, new Set([id]), reader(state), now);
-  expect(view.providers[id]).toMatchObject({ active: true, usable: false });
+  const saved: ProviderStateRead = { ...snapshot,
+    value: { ...snapshot.value, relayCapable: true, providers: [{ id, active: true, ...signedIn, state }] } };
+  const view = buildProviderView(true, absent, new Set([id]), reader(saved), now);
+  expect(view.providers[id]).toMatchObject({ active: true, usable: offered });
+});
+
+it.each(['agy', 'devin', 'zai'] as const)('lets a saved off win over the proof for %s', async id => {
+  const proof = relayRow(id, id === 'agy' ? 'not_checked' : 'signed_in', 'found');
+  const off = { kind: 'valid', map: { [id]: 'off' } } as const;
+  const view = buildProviderView(true, off, new Set([id]), run([proof]), now);
+  expect(view.delivery).toEqual({ kind: 'propose', addBlocks: [] });
+  expect(view.providers[id]).toMatchObject({ mode: 'off', usable: false, segment: 'hidden' });
+
+  const dir = mkdtempSync(join(tmpdir(), 'provider-off-proof-'));
+  try {
+    const parsed = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [proof] })), 0);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    writeFileSync(join(dir, 'proxy.json'), '{"enabled":true,"port":49123}', { mode: 0o600 });
+    const offered = async () => (await readProviderView(dir, now)).forPicker(now, true, parsed.value).offered.has(id);
+    expect(await offered()).toBe(true);
+    writeFileSync(join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { [id]: 'off' } }), { mode: 0o600 });
+    expect(await offered()).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('labels a proven Antigravity as installed and never as signed in', () => {
+  const view = buildProviderView(true, absent, new Set(['agy']), run([relayRow('agy', 'signed_in', 'found')]), now);
+  expect(providerSignInLabel(view.providers.agy.evidence)).toBe('installed, sign-in not checked');
+  const notices = (['turned-on', 'written-back', 'fell-back'] as const).map(kind => ({ kind, provider: 'agy', agents: 1 }) as const);
+  expect(renderNotice(notices)).not.toContain('signed in');
 });
 
 it('makes only a Codex, Kimi or Cursor model a sign-in fallback source', () => {

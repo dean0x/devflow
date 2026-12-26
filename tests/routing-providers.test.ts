@@ -21,9 +21,9 @@ describe('routing provider table', () => {
       kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
       gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false },
       cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false },
-      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
-      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'none', quiet: true },
-      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true },
+      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true },
+      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true },
       together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false },
     });
   });
@@ -84,7 +84,7 @@ describe('lines of a quiet provider', () => {
   });
 
   it.each([
-    ['agy', 'Antigravity: sign-in status unknown. Devflow shows Antigravity models after a check confirms sign-in.'],
+    ['agy', 'Antigravity: Devflow shows Antigravity models after a check finds the program.'],
     ['devin', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
     ['zai', 'GLM: sign-in status unknown. Devflow shows GLM models after a check confirms sign-in.'],
   ] as const)('shows the line of %s when the routing config has its block, and names no empty command', (id, line) => {
@@ -94,6 +94,15 @@ describe('lines of a quiet provider', () => {
   it('asks for a sign-in without a command when the table has none', () => {
     expect(providerSetupLines(new Set(['zai']), { zai: { mode: 'auto', evidence: { kind: 'problem' } } }))
       .toContain('GLM: sign-in required.');
+  });
+
+  it('names no sign-in for a provider that only its program proves', () => {
+    for (const kind of ['unknown', 'not_checked', 'norun', 'nodata'] as const) {
+      expect(providerSetupLines(new Set(['agy']), { agy: { mode: 'auto', evidence: { kind } } }))
+        .toContain('Antigravity: Devflow shows Antigravity models after a check finds the program.');
+    }
+    expect(providerSetupLines(new Set(), { agy: { mode: 'auto', evidence: { kind: 'ok' } } }))
+      .toContain('Antigravity: installed, sign-in not checked. Devflow adds the routing block at the next check.');
   });
 
   it.each([

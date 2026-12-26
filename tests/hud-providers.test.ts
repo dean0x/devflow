@@ -71,3 +71,9 @@ it('marks a past nonrenewable expiry but not a renewable one', async () => {
   expect(stripAnsi(output)).toBe('Providers: Codex expired, Kimi');
   expect(output).toContain(red('Codex expired'));
 });
+
+it('shows Antigravity as installed and claims no sign-in', async () => {
+  const output = await show({ ...fresh, providers: [row('agy', 'installed'), row('devin', 'signed_in'), row('zai', 'signed_in')] });
+  expect(stripAnsi(output)).toBe('Providers: Antigravity (installed, sign-in not checked), Devin, GLM');
+  expect(output).toContain(dim('(installed, sign-in not checked)'));
+});

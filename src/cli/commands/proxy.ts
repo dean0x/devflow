@@ -67,6 +67,7 @@ import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic 
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
+import { INSTALLED_LABEL } from '../../core/provider-sign-in.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
@@ -1371,7 +1372,7 @@ function formatProviderMode(row: ProviderViewRow): string {
 function formatProviderSignIn(row: ProviderViewRow): string {
   if (row.evidence.ageMs === null) return 'sign-in status unavailable';
   const age = Math.floor(row.evidence.ageMs / 1000);
-  const state = row.evidence.state.replace('_', ' ');
+  const state = row.evidence.state === 'installed' ? INSTALLED_LABEL : row.evidence.state.replace('_', ' ');
   return `${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
 }
 

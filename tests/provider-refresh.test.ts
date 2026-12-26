@@ -1302,3 +1302,27 @@ it('does not promote a partial set when the reload poll reaches its limit', asyn
   expect(harness.httpGet).toHaveBeenCalledTimes(12);
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });
+
+it.each([
+  ['found', ['agy', 'devin', 'zai'], 'installed', 'signed_in'],
+  ['not_found', ['zai'], 'not_checked', 'not_checked'],
+  ['installed', ['zai'], 'not_checked', 'not_checked'],
+  [undefined, ['zai'], 'not_checked', 'not_checked'],
+])('replaces an older snapshot and adds a program provider only with program %s', async (program, adds, agy, devin) => {
+  const older = { schema: 1, resultAt: Date.now() - 120_000, checkStatus: 'ok', pendingSince: null, notice: null,
+    providers: ['codex', 'kimi', 'gemini', 'cursor', 'together']
+      .map(id => ({ id, state: 'signed_out', expiresAt: null, renewable: false, active: false })) };
+  writeFileSync(join(dir, PROVIDER_STATE_FILE), JSON.stringify(older), { mode: 0o600 });
+  expect(readProviderState(dir).kind).toBe('valid');
+  writeFileSync(config, '{"port":60132}');
+  const row = (id: string, state: string) => ({ id, state, expiresAt: null, renewable: false, program });
+  deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0',
+    providers: [row('agy', 'not_checked'), row('devin', 'signed_in'), row('zai', 'signed_in')] })), 0));
+
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
+
+  expect(routingData()).toEqual({ port: 60132, hints: hint, providers: Object.fromEntries(adds.map(id => [id, {}])) });
+  const saved = readProviderState(dir);
+  const states = saved.kind === 'valid' ? Object.fromEntries(saved.value.providers.map(entry => [entry.id, entry.state])) : {};
+  expect(states).toMatchObject({ agy, devin, zai: 'signed_in' });
+});

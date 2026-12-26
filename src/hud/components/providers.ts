@@ -1,3 +1,4 @@
+import { INSTALLED_LABEL } from '../../core/provider-sign-in.js';
 import { isFresh } from '../../core/provider-state-file.js';
 import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 import { dim, red, stripAnsi } from '../colors.js';
@@ -30,6 +31,7 @@ export default async function providers(ctx: GatherContext): Promise<ComponentRe
     } else {
       switch (row.state) {
         case 'signed_in': parts.push(label); break;
+        case 'installed': parts.push(`${label} ${dim(`(${INSTALLED_LABEL})`)}`); break;
         case 'unknown': parts.push(`${label} ${dim('?')}`); break;
         case 'not_checked': parts.push(`${label} ${dim('unavailable')}`); break;
         case 'signed_out': parts.push(`${label} ${dim('signed out')}`); break;

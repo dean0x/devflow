@@ -127,3 +127,24 @@ it('reads one row for each provider of the table', () => {
   writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
   expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
 });
+
+it('accepts the installed state for Antigravity only', () => {
+  const installed = { ...state, providers: [{ ...provider, id: 'agy', state: 'installed' }] };
+  writeFileSync(file, JSON.stringify(installed), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: installed });
+});
+
+it.each([
+  ['codex', 'installed'], ['kimi', 'installed'], ['devin', 'installed'], ['zai', 'installed'],
+  ['agy', 'signed_in'], ['agy', 'signed_out'], ['agy', 'expired'],
+])('refuses a saved %s row with state %s', (id, value) => {
+  writeFileSync(file, JSON.stringify({ ...state, providers: [{ ...provider, id, state: value }] }), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
+});
+
+it('reads a snapshot from before the three providers', () => {
+  const older = { ...state, providers: ['codex', 'kimi', 'gemini', 'cursor', 'together'].map(id => ({ ...provider, id })) };
+  writeFileSync(file, JSON.stringify(older), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: older });
+});
+
