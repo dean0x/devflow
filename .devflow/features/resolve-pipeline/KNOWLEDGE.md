@@ -110,7 +110,7 @@ An empty FIX_NOW list (an all-false-positive run too) jumps to Phase 5, then run
 
 **Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; the compliance-off build writes `local` and patches nothing there. Both deferred tables have the column. Later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
 
-**Push timing**: Phase 7 pushes once, PASSED or FAILED; a fork, no fixes or a failed knowledge check push nothing. After a PASS it first writes knowledge (`references/commands/knowledge-evidence.md`), so one push and one CI wait cover code and knowledge. Phase 8 pushes again (never forced, no retry) after each ci-fix; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait.
+**Push timing**: Phase 7 pushes once, PASSED or FAILED; a fork, no fixes or a failed knowledge check push nothing. After a PASS it first writes knowledge (`references/commands/knowledge-evidence.md`), so one push and one CI wait cover code and knowledge. Phase 8 pushes again at its start and after each ci-fix (never forced, no retry); a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait.
 
 **Fork PRs**: `TRACEABILITY: DEGRADED (cannot push to fork)` from `validate-branch` sets `fork_no_push`: no push, no Phase 8, no 9b-0 or 9b-3 (the head did not move), 9b-1 records FIXED threads DEGRADED (their commits never reached the PR), and 9b-2 still posts.
 

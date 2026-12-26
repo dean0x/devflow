@@ -2168,7 +2168,6 @@ describe('#675: the Phase 6 lead-in names ALIGNED, the COMPLETE status of the si
   })
 })
 
-
 /** Named collector: what Phase 10's push lacks — placement, no force, an exit check, a DEGRADED arm that waits for nothing. */
 function collectCiPushDefects(md: string): string[] {
   const section = phaseSection(md, H.p10)
