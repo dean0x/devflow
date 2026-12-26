@@ -1046,7 +1046,7 @@ function collectInadmissibleClaims(calls: readonly string[]): string[] {
   const plan = [1, 2, 3].map(n => `- [ ] TP-${n} (AC-1) Scenario ${n} — method:manual`)
   const out: string[] = []
   for (const call of calls) {
-    for (const [claims, appended] of [['gate', 1], ['TP-1=PASS:0 TP-2=FAIL:1 TP-3=SKIP:—', 3]] as const) {
+    for (const [claims, appended] of [['gate', 1], ['gate:changed-only', 1], ['TP-1=PASS:0 TP-2=FAIL:1 TP-3=SKIP:—', 3]] as const) {
       const file = path.join(mkdtempSync(path.join(SCRATCH, 'claim-')), 'evidence.md')
       writeFileSync(file, `## Test Plan\n${plan.join('\n')}\n\n## Claims\n`)
       try {
@@ -1730,7 +1730,7 @@ function collectPhase8Defects(md: string): string[] {
   need('the condition (only if a qa-fix committed)', text.includes('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)'))
   need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
   need('the FAIL arm (report and halt)', /\*\*If FAIL:\*\* Report the failures to user and halt\./.test(text))
-  need('the PASS arm appends the second claim', text.includes('**If PASS:** append a `gate:validate` claim'))
+  need('the PASS arm appends the second claim, with its scope', text.includes('**If PASS:** append a `gate:validate` claim with `gate:changed-only`.'))
   need('any other or missing Status halts, once, after the PASS arm', haltFollowsPass(text))
   return out
 }
@@ -1745,6 +1745,7 @@ describe('#421 AC-4: Phase 8 states its condition, its scope and its FAIL arm in
     expect(collectPhase8Defects(md.replace('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)', 'always'))).toEqual(['the condition (only if a qa-fix committed)'])
     expect(collectPhase8Defects(md.replace('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
     expect(collectPhase8Defects(md.replace('**If FAIL:** Report the failures to user and halt.', '**If FAIL:** carry on.'))).toEqual(['the FAIL arm (report and halt)'])
+    expect(collectPhase8Defects(md.replace('claim with `gate:changed-only`.', 'claim.'))).toEqual(['the PASS arm appends the second claim, with its scope'])
     expect(collectPhase8Defects(md.replace(H.p8, '### Phase 8 gone'))).toEqual(['no Phase 8 section'])
     const at = md.lastIndexOf(OTHER_STATUS_HALT)
     expect(at, 'the Phase 8 sentence must be found').toBeGreaterThan(md.indexOf(H.p8))
@@ -2421,7 +2422,7 @@ function collectPointerDefects(md: string, revalidate: string = revalidateRefere
   const out = RETIRED_POINTERS.filter(p => md.includes(p)).map(p => `a retired pointer remains: "${p}"`)
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('Phase 1 does not point Harden at Phase 4', md.includes('Harden agent (Phase 4)'))
-  need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 or Phase 8 PASS.'))
+  need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS.'))
   need('the TP claims do not cover each Test run', md.includes('`TP-<n>` — after each Test run'))
   need('the Test spawn does not point at Phase 6\'s claims', md.includes('append its TP claims (Phase 6\'s **Evidence claims**)'))
   need('the continuation path names no order', revalidate.includes('**Run Phases 3-8** — Polish (at `full`), Self-Review, Alignment, the one full Validate, QA Testing and the conditional Re-Validate'))
@@ -2438,7 +2439,7 @@ describe('#421 AC-26: the cross-references match the new phase numbers', () => {
 
   it('known-bad probes: the old pointers and a lost principle clause are each reported', () => {
     const md = implementMd()
-    const old = md.replace('Harden agent (Phase 4)', 'Harden agent (Phase 5)').replace('after a Phase 6 or Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')
+    const old = md.replace('Harden agent (Phase 4)', 'Harden agent (Phase 5)').replace('after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')
     expect(collectPointerDefects(old)).toEqual(expect.arrayContaining([
       'a retired pointer remains: "Harden agent (Phase 5)"',
       'a retired pointer remains: "Phase 3 or Phase 6 PASS"',

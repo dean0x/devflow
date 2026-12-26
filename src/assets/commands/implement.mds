@@ -487,10 +487,10 @@ Any other or missing Status: report and halt; never PASS.
 **Evidence claims** come from the evidence script. `<head>` is the report's `HEAD:` value, or `none` if it holds anything but letters and digits (a before/after change too).
 
 ```bash
-cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --head <head> gate|TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
+cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --head <head> gate[:changed-only]|TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 ```
 
-- `gate` — after a Phase 6 or Phase 8 PASS. No TP digest.
+- `gate` — after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS. No TP digest.
 - `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 '{TEST_PLAN_SHA256}'`, not `--plan`. Stop on digest refusal.
 - No `CLAIM appended` line: report no claim in Phase 12.
 
@@ -567,7 +567,7 @@ At `lean`, open the prompt with Phase 6's `GATE_LEVEL` and `BASE_SHA` lines; its
 
 **If BLOCKED:** as in Phase 6.
 
-**If PASS:** append a `gate:validate` claim.
+**If PASS:** append a `gate:validate` claim with `gate:changed-only`.
 
 Any other or missing Status: report and halt; never PASS.
 

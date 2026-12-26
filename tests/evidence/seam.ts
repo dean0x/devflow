@@ -55,6 +55,9 @@ export function markerLine(head: string, key: string): string {
 /** The TP arguments of a prompt's `claim` call, as the prompts spell them. */
 export const CLAIM_TP_ARGS = 'TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...'
 
+/** The gate argument of /implement's `claim` call: `gate` after a full Validate, `gate:changed-only` after a scoped one. */
+export const CLAIM_GATE_ARG = 'gate[:changed-only]'
+
 /** The lines of a compiled prompt that run the evidence script's `claim` subcommand. */
 export function claimCallLines(text: string): string[] {
   return text.split('\n').filter(line => line.includes('verify-evidence.cjs" claim '))
@@ -62,7 +65,7 @@ export function claimCallLines(text: string): string[] {
 
 /**
  * Run a prompt's `claim` call line against the real script, in-process. `claims` replaces the
- * gate-or-TP slot of the call (`gate|` + CLAIM_TP_ARGS in /implement, CLAIM_TP_ARGS elsewhere),
+ * gate-or-TP slot of the call (CLAIM_GATE_ARG + `|` + CLAIM_TP_ARGS in /implement, CLAIM_TP_ARGS elsewhere),
  * `head` replaces `<head>`, and each `fill` pair replaces one placeholder of the prompt (a path).
  * A placeholder left in the call throws. The tracked-file check is answered "not tracked", and
  * any other subprocess call fails the run: `claim` makes none.
@@ -71,7 +74,7 @@ export function runClaimCall(
   line: string,
   o: { readonly claims: string; readonly head: string; readonly fill: ReadonlyArray<readonly [string, string]> },
 ): { code: number; stdout: string; stderr: string } {
-  const slot = line.includes(`gate|${CLAIM_TP_ARGS}`) ? `gate|${CLAIM_TP_ARGS}` : CLAIM_TP_ARGS
+  const slot = line.includes(`${CLAIM_GATE_ARG}|${CLAIM_TP_ARGS}`) ? `${CLAIM_GATE_ARG}|${CLAIM_TP_ARGS}` : CLAIM_TP_ARGS
   let rest = line.slice(line.indexOf(' claim ') + ' claim '.length).replace(slot, o.claims).replace('<head>', o.head)
   for (const [from, to] of o.fill) rest = rest.split(from).join(to)
   if (/[<>{}]/.test(rest)) throw new Error(`a placeholder is unfilled in: ${rest}`)
