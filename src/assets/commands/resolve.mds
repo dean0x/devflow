@@ -253,7 +253,7 @@ Collect every decision and pitfall the Triage agent's Reasoning columns state, i
 <!-- compliance:end -->
 
 <!-- curation:end -->
-**Triage agent completeness assertion:** Check ISSUES against the ledger before proceeding. Each issue `id` must appear exactly once, in one verdict bucket. Each DUPLICATE must name a non-DUPLICATE issue id as `duplicate_of` (`Duplicate Of` column).
+**Triage agent completeness assertion:** Check ISSUES against the ledger first. Each issue `id` must appear exactly once, in one verdict bucket. Each DUPLICATE must name a non-DUPLICATE issue id as `duplicate_of` (`Duplicate Of` column).
 
 Empty output, `already running`, `Triage failure:`, or a failed completeness check is a **Triage agent failure**. Retry once with the same inputs. If the retry also fails, Read the reports whole, then abort. Name the mismatch, missing ids or Read failure. Do not spawn Code.
 

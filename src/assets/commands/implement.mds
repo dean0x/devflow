@@ -461,7 +461,7 @@ Run build, typecheck, lint, test."
 **If FAIL:**
 1. Increment `validation_retry_count`
 2. If `validation_retry_count <= 2`:
-   - Spawn Fix agent:
+   - Spawn Fix:
    ```
    Agent(subagent_type="Fix"):
    "OPERATION: validation-fix
@@ -528,7 +528,7 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **If FAIL:**
 1. Increment `qa_retry_count`
 2. If `qa_retry_count <= 2`:
-   - Spawn Fix agent:
+   - Spawn Fix:
    ```
    Agent(subagent_type="Fix"):
    "OPERATION: qa-fix
