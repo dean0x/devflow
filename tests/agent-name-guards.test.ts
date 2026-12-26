@@ -325,7 +325,7 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'README.md',
     name: 'Reviewer',
     reason: 'CONCEPT: "reviewer" — ordinary word for the review agents in user-facing prose; not an agent spawn',
-    contexts: ['Up to 20 reviewers', 'A judge for the reviewers', 'A compliance reviewer steps in'],
+    contexts: ['Up to 20 reviewers', 'A judge for the reviewers', 'A compliance reviewer steps in', 'a compliance reviewer steps in'],
   },
   {
     path: 'src/assets/mds/git/_ops_steps.mds',
