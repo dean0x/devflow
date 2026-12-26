@@ -1674,8 +1674,8 @@ describe('removeDevFlowInstallArtifacts — proxy artifact removal (TEST-4)', ()
     await expect(removeDevFlowInstallArtifacts(devflowDir, false)).resolves.not.toThrow();
     // Our process is still alive (if it had been killed we wouldn't reach this line).
     expect(process.pid).toBeGreaterThan(0);
-    // proxy.pid is removed even when the process is live.
-    await expect(fs.access(path.join(devflowDir, 'proxy.pid'))).rejects.toThrow();
+    // A live process can be the relay, so its record stays for a new install.
+    await expect(fs.readFile(path.join(devflowDir, 'proxy.pid'), 'utf-8')).resolves.toBe(String(process.pid));
   });
 
   it('removes cache/models directory when present (model-discovery cache)', async () => {

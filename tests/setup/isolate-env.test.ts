@@ -23,11 +23,14 @@
 
 import { describe, it, expect, beforeAll, afterAll, inject, vi } from 'vitest';
 import { spawnSync } from 'child_process';
+import { once } from 'events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { connect } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import unitConfig from '../../vitest.config.js';
 import integrationConfig from '../../vitest.integration.config.js';
+import { DEFAULT_PROXY_PORT } from '../../src/core/proxy-state.js';
 import { requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import { chmodOwnDirs, gitSpawnEnv } from './global-setup.js';
 import {
@@ -114,6 +117,14 @@ describe('D-TEST-HOME-ISOLATION: this worker', () => {
     for (const key of REDIRECT_ENV_VARS) {
       expect(process.env[key], `${key} leaked into the worker`).toBeUndefined();
     }
+  });
+
+  it('refuses a connection to the default relay port, before the network', async () => {
+    const lookup = vi.fn();
+    const socket = connect({ port: DEFAULT_PROXY_PORT, host: 'relay.invalid', lookup });
+    const [error] = await once(socket, 'error');
+    expect(error).toMatchObject({ code: 'ECONNREFUSED', message: 'A test must not reach the default relay port' });
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it('recorded the HOME it replaced, so the real-home check still has it', () => {

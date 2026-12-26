@@ -46,6 +46,7 @@ import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import * as identity from '../src/core/relay-identity.js';
+import * as relayOwnership from '../src/core/relay-ownership.js';
 import * as updateLock from '../src/core/proxy-update-lock.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
@@ -299,6 +300,9 @@ describe('proxy status fallback rules', () => {
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
     await fsAsync.writeFile(path.join(home, '.devflow/proxy.json'), JSON.stringify({ enabled: true, port: 49_201 }), { mode: 0o600 });
+    // The record names the PID of the health reply, so status has nothing to say about the owner of the port.
+    await fsAsync.writeFile(path.join(home, '.devflow/proxy.pid'), '1\n', { mode: 0o600 });
+    vi.spyOn(relayOwnership, 'realResolveListeningPid').mockResolvedValue(null);
     resetOptions();
   });
 
