@@ -588,14 +588,14 @@ describe('getExternalModelsCached', () => {
   it('proves bare ownership only for the current relay, even if another fresh cache entry is newer', async () => {
     const pair = { model: 'carbon', provider: 'kimi' };
     const current = modelPayload([modelRow('kimi', 'carbon')]);
-    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.18.0' };
+    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.19.0' };
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
-    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.18.0`, JSON.stringify(newer), CACHE_TTL_MS);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.19.0`, JSON.stringify(newer), CACHE_TTL_MS);
     const exact = getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION, { displayFallback: true });
-    const display = getExternalModelsCached(cacheDir, '0.19.0', { displayFallback: true });
+    const display = getExternalModelsCached(cacheDir, '0.20.0', { displayFallback: true });
     expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'kimi' });
-    expect(providerOfEntry(display, pair, '0.18.0')).toEqual({ kind: 'mismatch' });
-    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'unproven' });
+    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'mismatch' });
+    expect(providerOfEntry(display, pair, '0.20.0')).toEqual({ kind: 'unproven' });
   });
 
   it('returns known:false when the only entry has a corrupt payload', async () => {
@@ -1271,7 +1271,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    expect(result.subswitchVersion).toBe('0.17.0');
+    expect(result.subswitchVersion).toBe('0.18.0');
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
       ['cursor', ['composer', 'grok']],
@@ -1281,7 +1281,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     });
     expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.17.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.18.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));

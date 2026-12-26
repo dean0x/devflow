@@ -76,8 +76,8 @@ Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, 
 
 ### Known limits
 
-- The pinned relay (0.17.0) reports `included` for Cursor `composer` and `grok`. The picker shows no paid mark for these models.
-- On 0.17.0, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
+- The pinned relay (0.18.0) reports `included` for Cursor `composer` and `grok`. The picker shows no paid mark for these models.
+- On 0.18.0, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
 
 ### State and checks
 
@@ -264,18 +264,18 @@ If session start launches an automatic relay update, it omits the notice. An act
 | Case | Session start and `devflow agents` footer | Status line |
 |---|---|---|
 | The live relay holds agents, and the installed version meets the requirement | The held count, the versions, the warning and both commands. | The full row if it fits the measured width. Otherwise, the compact row. |
-| The live relay holds agents, and the installed version is absent, invalid, or too old | `External agents held: 2 (relay 0.14.0; need 0.17.0 or newer).` | `2 held: 0.14.0; need 0.17.0 or newer.` at every width. |
+| The live relay holds agents, and the installed version is absent, invalid, or too old | `External agents held: 2 (relay 0.14.0; need 0.18.0 or newer).` | `2 held: 0.14.0; need 0.18.0 or newer.` at every width. |
 | No agents are held | No held-agent text. The usual relay update notices still apply. | No held-agents row. |
 
 If Devflow cannot confirm the live version, it shows `older relay` instead of the version. If the count is at least 999, Devflow shows `999 or more`.
 
 Here is the full notice at session start. The footer puts the same text on separate rows. If the footer has too little space, it shows only the count line from the notice.
 
-> External agents held: 2 (relay 0.14.0; need 0.17.0 or newer). This step affects all Claude Code sessions on this computer. Replies in progress stop. New requests fail until the second command succeeds. If devflow did not start the relay, stop it first. Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
+> External agents held: 2 (relay 0.14.0; need 0.18.0 or newer). This step affects all Claude Code sessions on this computer. Replies in progress stop. New requests fail until the second command succeeds. If devflow did not start the relay, stop it first. Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
 
 If Devflow has a reason for a failed swap, the notice and footer put `The relay update failed: <reason>.` before the held text.
 
-- Full status-line row: `2 held: 0.14.0; need 0.17.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.`
+- Full status-line row: `2 held: 0.14.0; need 0.18.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.`
 - Compact status-line row: `2 held: see devflow agents.`
 
 Devflow hides the row if the proxy is off or the record is more than six hours old. The row also requires a live process with a PID that matches `proxy.pid`. A change to the model choices can take until the next session start to appear in the row.

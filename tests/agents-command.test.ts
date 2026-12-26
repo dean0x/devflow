@@ -169,7 +169,7 @@ describe('validateSetArgs', () => {
     });
 
     it('refuses a bare catalog pair from a different relay version', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.18.0' }))
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.19.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
     });
 

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRoutingTable, MODEL_REGISTRY, resolveModel } from 'subswitch/dist/models.js';
 import { decideRoute } from 'subswitch/dist/router.js';
 import { loadConfig } from 'subswitch/dist/config.js';
-import { checkDevinConfigSource } from 'subswitch/dist/devin-config-source.js';
 import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
 import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
@@ -71,7 +70,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
   const load = (configPath: string, config: object) => loadConfig({
-    configPath, env: {}, readFile: () => JSON.stringify(config), checkDevinSource: checkDevinConfigSource,
+    configPath, env: {}, readFile: () => JSON.stringify(config),
   });
 
   async function checkUpdate(configPath: string, config: object) {
@@ -84,7 +83,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each([
     ['an empty config', {}],
-    ['a Devin block in a permitted place', { providers: { devin: {} } }],
+    ['a Devin block', { providers: { devin: {} } }],
   ])('accepts %s', async (_name, config) => {
     const configPath = join(home, 'proxy-routing.json');
     expect(load(configPath, config)).toMatchObject({ ok: true });
@@ -131,19 +130,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['a redirect to a removed gemini: target', { modelRedirects: { [source]: { target: 'gemini:carbon' } } }],
   ])('accepts %s, as the relay does', async (_name, config) => {
     expect(await checkUpdate(join(home, 'proxy-routing.json'), config)).toBe(true);
-  });
-
-  it('reports a Devin block in a repository as refused, not as a check that could not run', async () => {
-    const repo = join(home, 'repo');
-    await mkdir(join(repo, '.git'), { recursive: true });
-    const configPath = join(repo, 'proxy-routing.json');
-    const config = { providers: { devin: {} } };
-    expect(load(configPath, config)).toMatchObject({
-      ok: false, error: { reason: 'schema', message: expect.stringContaining('the file is in a repository') },
-    });
-    expect(await checkUpdate(configPath, config)).toBe(false);
-    // The same place is good for a config with no Devin block.
-    expect(await checkUpdate(configPath, {})).toBe(true);
   });
 });
 

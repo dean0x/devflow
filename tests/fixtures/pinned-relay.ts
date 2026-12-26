@@ -14,7 +14,7 @@ import { realProbeTcp, verifyRelayIdentity } from '../../src/core/relay-identity
 import { proveOwnedRelay, readPidFile, realResolveListeningPid } from '../../src/core/relay-ownership.js';
 import type { BoundRelay } from '../../src/core/relay-upgrade.js';
 
-export const VERSION = '0.17.0';
+export const VERSION = '0.18.0';
 export const BIN = join(import.meta.dirname, '../../node_modules/subswitch/dist/cli.js');
 export const HOST = '127.0.0.1';
 export const STOP_DEADLINE_MS = 3000;
