@@ -632,7 +632,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('checks the adopted relay and uses one live doctor plus the changed candidate check', async () => {
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { adopted: true });
-    expect(result.healthReads).toBe(5);
+    expect(result.healthReads).toBe(6);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
     expect(process.exitCode).toBe(originalExitCode);

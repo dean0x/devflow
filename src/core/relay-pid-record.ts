@@ -13,8 +13,6 @@ import { proveListeningRelay, RELAY_PID_POLICY, realResolveListeningPid, realWor
  * The identity proof comes last, so it also covers a change of the listener during the folder check.
  */
 export async function findStartedRelay(devflowDir: string, port: number): Promise<number | null> {
-  // Most ports have no relay. Then no process lookup is necessary.
-  if (!(await verifyRelayIdentity(port)).ok) return null;
   const pid = await realResolveListeningPid(port);
   if (pid === null || !await realWorksInFolder(pid, devflowDir)) return null;
   const owner = await proveListeningRelay(pid, port);
@@ -30,7 +28,8 @@ export async function restoreRelayPidRecord(handle: ProxyUpdateLock, port: numbe
   const { devflowDir } = handle;
   const pidPath = join(devflowDir, 'proxy.pid');
   const absent = () => readOwnFileSync(pidPath, RELAY_PID_POLICY).kind === 'absent';
-  if (!absent()) return 'unchanged';
+  // Without a relay on the port, no lock and no process lookup is necessary.
+  if (!absent() || !(await verifyRelayIdentity(port)).ok) return 'unchanged';
   const restored = await withProxySpawnLock(handle, async stillHeld => {
     const pid = await findStartedRelay(devflowDir, port);
     return pid !== null && await writeFileAtomicExclusive(pidPath, `${pid}\n`, { exactMode: 0o600 }, () => stillHeld() && absent())
