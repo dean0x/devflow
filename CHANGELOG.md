@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A changed-only validation no longer runs the full test suite** ([#855](https://github.com/dean0x/devflow/issues/855)). After a QA fix in `/devflow:implement`, and in `/devflow:self-review`, the Validate agent ran each test of the project. It now runs the build, the typecheck, the lint and only the tests that cover the changed files. These include the tests that name a changed or deleted file, such as a Markdown file that a test reads. If there are none, the report shows `SKIPPED (no affected tests)`. The gate claim of `/devflow:implement` states `scope:changed-only` after such a run. The build step for Gradle and Maven no longer runs the tests. The main validation of `/devflow:implement` and `/devflow:resolve` still runs the full suite.
+- **A changed-only validation no longer runs the full test suite** ([#855](https://github.com/dean0x/devflow/issues/855)). After a QA fix in `/devflow:implement`, and in `/devflow:self-review`, the Validate agent ran each test of the project. It now runs the build, the typecheck, the lint and only the tests that cover the changed files. These include each changed test file, and the tests that name a changed or deleted file, such as a Markdown file that a test reads. If there are none, the report shows `SKIPPED (no affected tests)`. The gate claim of `/devflow:implement` states `scope:changed-only` after such a run. The build step for Gradle and Maven no longer runs the tests. For Gradle, the lint step runs the other checks. A file path with non-ASCII letters keeps its name in the list of changed files. The main validation of `/devflow:implement` and `/devflow:resolve` still runs the full suite.
 
 ---
 
