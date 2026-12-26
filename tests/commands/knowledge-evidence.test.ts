@@ -192,7 +192,7 @@ const localEvidenceSkip = 'as `SKIPPED (no local evidence file)`, skip Steps 9b-
 
 /** The gates of the write-back step of /resolve Phase 7: [the label, the exact text]. */
 const writeBackGates: ReadonlyArray<readonly [string, string]> = [
-  ['one worktree at a time, write-back then its push', 'Take one worktree at a time: do this step, then its push.'],
+  ['one worktree at a time, write-back then its push', 'Take one worktree at a time: do this step, then its push, then the next worktree.'],
   ['write-back needs a passed gate', 'Do this step only when its Final gate is `PASS`'],
   ['a denied fork writes no knowledge', '`fork_no_push` is unset'],
   ['write-back needs a digits-only PR', 'and `pr_number` is digits only'],
@@ -360,6 +360,7 @@ describe('knowledge write-back prompt gates', () => {
   })
 
   it.each([
+    ['one worktree at a time, write-back then its push', 'then its push, then the next worktree.', 'then its push.'],
     ['write-back needs a passed gate', 'Final gate is `PASS`', 'Final gate is known'],
     ['a denied fork stops the push', 'Do not push when `fork_no_push` is set', 'Push also when `fork_no_push` is set'],
     ['count the Phase 7 and Phase 8 pushes only', "or the push of Phase 8's gate —", "the push of Phase 8's gate, or the knowledge push —"],

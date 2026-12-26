@@ -71,7 +71,7 @@ const PHASE7 = '### Phase 7: Verification Gate'
 const GATE_RECORD = 'Record `## Verification` outcome in resolution-summary.md'
 const KNOWLEDGE_STEP = '**Knowledge before the push.**'
 /** The write-back step of Phase 7 up to the write-back itself: its three conditions and the reference Read. */
-const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
+const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const PUSH_STEP = '**Push.** Do not push when `fork_no_push` is set, when there were no fixes, or when `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
 const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
