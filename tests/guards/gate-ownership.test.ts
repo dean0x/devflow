@@ -180,8 +180,8 @@ function collectScopePromptDefects(label: string, md: string): string[] {
   })
 }
 
-/** [label, text, Validate spawns] of the two commands that send a `changed-only` scope, in both curation builds. */
-const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1]] as const).flatMap(([name, spawns]) => [
+/** [label, text, Validate spawns] of the commands that send a scope with a file list, in both curation builds. */
+const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1], ['debug', 1]] as const).flatMap(([name, spawns]) => [
   [`${name}.md`, requireDistFile(`${name}.md`), spawns] as const,
   [`curation-off ${name}.md`, resolveCurationOffSource('commands', name) ?? '', spawns] as const,
 ])

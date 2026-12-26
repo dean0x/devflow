@@ -421,7 +421,7 @@ describe('optional plugin flag', () => {
   });
 
   it.each([
-    ['plan', false], ['debug', false], ['implement', true],
+    ['plan', false], ['debug', true], ['implement', true],
     ['resolve', true], ['release', true], ['ambient', true],
   ] as const)('devflow-%s declares the agents its tracker and Git steps need', (name, needsGit) => {
     const plugin = DEVFLOW_PLUGINS.find(p => p.name === `devflow-${name}`);

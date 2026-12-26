@@ -110,8 +110,8 @@ const CODE_SPAWN_FLOORS: Readonly<Record<string, number>> = {
   'implement.md': 9,
   // the issue-fix and validation-fix fences + the CI-fix line
   'resolve.md': 3,
-  // the fix the user accepts in the Offer Fix phase
-  'debug.md': 1,
+  // the Code fence and the one Fix fence of the Offer Fix phase
+  'debug.md': 2,
 }
 
 /** Agents whose bodies may carry no compliance text at all (the Design focus list is the one allowance). */

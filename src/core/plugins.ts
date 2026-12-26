@@ -230,7 +230,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     commands: ['/debug'],
     // D-DEBUG-JUDGE-MAIN: The main session already holds every report, so it judges the cause.
     // It does not investigate and does not fix.
-    agents: ['track', 'polish', 'knowledge', 'explore', 'code'],
+    agents: ['track', 'polish', 'knowledge', 'explore', 'code', 'git', 'validate', 'fix'],
     skills: ['git', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     // D-DEBUG-FIX-VIA-CODE: the fix is a Code spawn. Code loads no skill by language or mode
     // (D-NO-RUNTIME-SKILLS), so `requires:` lists only the skills this command, its agents and the
