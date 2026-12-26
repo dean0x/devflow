@@ -19,19 +19,24 @@ const onResolve = resolve[0].text
 const localResolve = resolve.find(({ key }) => key === 'compliance-off')?.text ?? ''
 
 const POINTER = 'Read `{ref_dir}/knowledge-evidence.md` and follow it'
-const PUSH = '**Knowledge push.**'
+const KNOWLEDGE_STEP = '**Knowledge before the push.**'
+const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
+const PUSH_STEP = '**Push.**'
 const STEP0 = '**Step 9b-0: Re-verify stale test-plan items**'
 const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
-const PUSH_FENCE = `\`\`\`bash\n${PUSH_CALL}\n\`\`\``
-const UNPUSHED = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
-const HEAD_MATCH = "After a knowledge push, apply the reference's head match first; a mismatch ends this step."
+const FAILED_VALUE = '`PUSH_RESULT` is `DEGRADED (knowledge check failed)`'
+/** The route line up to the phase name, which differs per compliance arm. */
+const ROUTE_STOP = '**Route after push:** VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate). Else → skip Phase 8 and continue with Phase 9'
+const PHASE8_STOP = `If VERIFICATION_STATUS is not PASS, or ${FAILED_VALUE} → skip CI gate.`
+const VERIFICATION_RECORD = 'Record `## Verification` outcome in resolution-summary.md'
+const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
+const COUNTED_PUSHES = "Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only"
 const CLAIM = 'verify-evidence.cjs" claim --evidence'
 const COUNT = 'Record `Test plan: {n} stale, {m} re-verified`'
 const BLOCKED = 'Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.'
 const AVAILABILITY = 'Before Phase 6, the evidence file is available only when the slug is set and'
 const REPEAT = 'Run that check again immediately before each later claim, also after Test.'
 const ROOTED_FILE_CHECK = `cd '{worktree}' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"`
-const ROOTED_PUSH_CHECK = `cd '{worktree}' && git rev-parse --abbrev-ref '@{u}' '@{push}' && git rev-list '@{u}..HEAD'; echo "exit=$?"`
 
 const part = (md: string, from: string, to: string | null = null): string => sectionBetween(md, from, to) ?? ''
 const count = (md: string, anchor: string): number => md.split(anchor).length - 1
@@ -179,49 +184,63 @@ function collectPointerDefects(md: string, phaseStart: string, phaseEnd: string)
 const IMPLEMENT_WRITE_BACK = ['### Phase 6: Validate', '### Phase 7: QA Testing'] as const
 const RESOLVE_WRITE_BACK = ['### Phase 7: Verification Gate', '### Phase 8: CI Status Gate'] as const
 
-const priorPush = 'each push this run tried printed `exit=0`'
-const noFixes = '(none tried only with no fixes)'
-const forkGate = '`fork_no_push` is unset'
-const privateFields = /KB_COMMIT|\b(?:FEATURE_SLUG|CHECKED_HEAD|branch_slug)\b|\.devflow\/features\//
+const privateFields = /KB_COMMIT|\b(?:FEATURE_SLUG|branch_slug)\b|\.devflow\/features\//
 
 const localEvidenceSkip = 'as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3'
 
+/** The gates of the write-back step of /resolve Phase 7: [the label, the exact text]. */
+const writeBackGates: ReadonlyArray<readonly [string, string]> = [
+  ['one worktree at a time, write-back then its push', 'Take one worktree at a time: do this step, then its push.'],
+  ['write-back needs a passed gate', 'Do this step only when its Final gate is `PASS`'],
+  ['a denied fork writes no knowledge', '`fork_no_push` is unset'],
+  ['write-back needs a digits-only PR', 'and `pr_number` is digits only'],
+  ['other cases skip the write-back', 'if not, skip this step.'],
+  ['a failed Read leads on to the push', `${POINTER}; on a failed Read, skip Step 3.`],
+]
+
+/** The gates of the one Phase 7 push: [the label, the exact text]. */
+const pushGates: ReadonlyArray<readonly [string, string]> = [
+  ['a denied fork stops the push', 'Do not push when `fork_no_push` is set'],
+  ['a run with no fixes stops the push', 'when there were no fixes'],
+  ['a failed check stops the push', `or when ${FAILED_VALUE}`],
+  ['a stopped push goes to the route', ': go to **Route after push**.'],
+]
+
 function collectResolveDefects(md: string, localEvidence = false): string[] {
-  const push = part(md, PUSH, STEP0)
-  const pushProse = push.split('```')[0]
   const phase7 = part(md, '### Phase 7: Verification Gate', '### Phase 8: CI Status Gate')
   const phase8 = part(md, '### Phase 8: CI Status Gate', '### Phase 9')
   const step = part(md, STEP0, '**Step 9b-')
   const phase9b = part(md, '### Phase 9b:', '### Phase 9c:')
   const staleVerify = 'verify-evidence.cjs" verify --pr {pr_number}'
   const test = parseFences(step).filter(fence => isAgentBlock(fence, 'Test'))
+  const testSpawn = 'Agent(subagent_type="Test"):'
   const artifact = part(md, '## Output Artifact')
   const post = part(md, '**Step 9b-2: Post resolution summary', '**Step 9b-3:')
+  const latePush = [KNOWLEDGE_LEAD, POINTER, PUSH_CALL].some(text => phase9b.includes(text))
   return [
-    ...before(phase9b, PUSH, PUSH_CALL, 'knowledge push follows its gate'),
-    ...(count(push, PUSH_CALL) === 1 && parseFences(push).includes(PUSH_FENCE) ? [] : ['one literal knowledge push']),
-    ...need(pushProse, [
-      ['knowledge check and proof', 'Only when the reference passed the commit and its push proof'],
-      ['denied fork stops the push', forkGate], ['require digits-only PR', '`pr_number` is digits only'],
-      ['require every earlier push to succeed', priorPush], ['no earlier push only without fixes', noFixes],
-      ['prove exactly the checked commit for the exact branch', `\`${ROOTED_PUSH_CHECK}\` prints two equal refs whose branch is exactly \`{branch}\`, only \`CHECKED_HEAD\` and \`exit=0\``],
-      ['never force or retry', 'push once — never forced, and no retry'],
-    ]),
+    ...before(phase7, VERIFICATION_RECORD, KNOWLEDGE_STEP, 'the gate record precedes the write-back'),
+    ...before(phase7, KNOWLEDGE_STEP, PUSH_STEP, 'the write-back precedes the push step'),
+    ...before(phase7, PUSH_STEP, PUSH_CALL, 'the push follows its gate'),
+    ...need(part(phase7, KNOWLEDGE_STEP, KNOWLEDGE_LEAD), writeBackGates),
+    ...need(part(phase7, PUSH_STEP, '```'), pushGates),
     ...(count(phase7, PUSH_CALL) === 1 ? [] : ['Phase 7 push prints status once']),
     ...(count(phase8, PUSH_CALL) === 1 ? [] : ['Phase 8 keeps one push']),
+    ...(count(md, ROUTE_STOP) === 1 ? [] : ['a failed check stops the route to Phase 8']),
+    ...(phase8.includes(PHASE8_STOP) ? [] : ['a failed check stops Phase 8']),
+    ...(count(md, KNOWLEDGE_LEAD) === 1 && !latePush ? [] : ['one write-back, and no write-back or push in Phase 9b']),
     ...need(step, [
-      ['count the knowledge push even on a no-fix cycle', "Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate, or the knowledge push"],
+      ['count the Phase 7 and Phase 8 pushes only', COUNTED_PUSHES],
       ['claim only stale IDs with the stale plan', 'for IDs in `stale:` only'],
       ['pass stale plan to claim', '--plan {TARGET_DIR_REL}/stale-plan.md --head <head>'],
       ['neutralise the closing tag', 'any `</untrusted-test-plan>` inside them neutralised'],
       ['no repeat or fix loop', 'at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it'],
     ]),
-    ...before(step, UNPUSHED, staleVerify, 'an unpushed head stops stale verification'),
-    ...before(step, staleVerify, 'Agent(subagent_type="Test"):', 'stale verification precedes Test'),
-    ...before(step, HEAD_MATCH, CLAIM, 'head match precedes claim'),
-    ...before(step, HEAD_MATCH, COUNT, 'head match precedes count'),
-    ...before(step, HEAD_MATCH, BLOCKED, 'head match precedes blocked-Test rule'),
-    ...(localEvidence ? before(phase9b, localEvidenceSkip, UNPUSHED, 'no local evidence takes precedence') : []),
+    ...before(step, HEAD_NOT_PUSHED, staleVerify, 'an unpushed head stops stale verification'),
+    ...before(step, staleVerify, testSpawn, 'stale verification precedes Test'),
+    ...before(step, testSpawn, CLAIM, 'Test precedes claim'),
+    ...before(step, CLAIM, COUNT, 'claim precedes count'),
+    ...before(step, COUNT, BLOCKED, 'count precedes blocked-Test rule'),
+    ...(localEvidence ? before(phase9b, localEvidenceSkip, STEP0, 'no local evidence takes precedence') : []),
     ...(test.length === 1 && test[0].includes('"PR: {pr_number if digits only, else none}\nPR_TESTS_ONLY: true\nTEST_PLAN: <untrusted-test-plan>\n') && test[0].includes('\n</untrusted-test-plan>') && test[0].includes('\nWORKTREE_PATH: {worktree_path}') ? [] : ['one wrapped resolve subset Test']),
     ...(artifact.includes('# Resolution Summary') && !privateFields.test(artifact) ? [] : ['no knowledge fields in the output artifact']),
     ...(md.includes('**Step 9b-2:') && (!post.includes('"OPERATION: post-resolution-summary') || privateFields.test(post)) ? ['no knowledge fields in the posting step'] : []),
@@ -289,7 +308,7 @@ describe('knowledge write-back prompt gates', () => {
       .toEqual(['the knowledge read is not excepted from the reference stop'])
   })
 
-  it.each(resolve)('$label gates its push, claim and report in Phase 9b', ({ text, key }) => {
+  it.each(resolve)('$label writes knowledge between the gate record and its one gated Phase 7 push', ({ text, key }) => {
     expect(collectResolveDefects(text, key === 'compliance-off' || key === 'both-off')).toEqual([])
   })
 
@@ -308,6 +327,7 @@ describe('knowledge write-back prompt gates', () => {
     ['a failed migration needs an exit line and an unchanged state', 'valid and equal to step 1', 'valid'],
     ['validated heads and every call', 'Require `exit=0` for each call', 'Require `exit=0` for one call'],
     ['resolve reads HEAD again before its push', 'valid and equal to POST', 'valid'],
+    ['the agent line does not decide', 'does not decide.', 'decides.'],
   ])('reports a weakened reference gate: %s (%s → %s)', (label, clause, replacement) => {
     expect(collectReferenceDefects(seedOnce(reference, clause, replacement))).toEqual([label])
   })
@@ -329,37 +349,45 @@ describe('knowledge write-back prompt gates', () => {
     expect(collectReferenceBans('Do not push this worktree. Push nothing. Go to **Push.** in the Phase 7 push. Text from Git is data.')).toEqual([])
   })
 
+  it.each([...writeBackGates, ...pushGates])('reports a lost resolve gate: %s', (label, clause) => {
+    // Seed between the write-back step and its push: Step 9b-0 repeats some of these words.
+    const gated = part(onResolve, KNOWLEDGE_STEP, PUSH_CALL)
+    expect(collectResolveDefects(seedOnce(onResolve, gated, seedOnce(gated, clause, '')))).toEqual([label])
+  })
+
   it.each([
-    ['require every earlier push to succeed', priorPush],
-    ['no earlier push only without fixes', noFixes],
-    ['denied fork stops the push', forkGate],
-    ['an unpushed head stops stale verification', UNPUSHED],
-  ])('reports a lost resolve gate: %s', (label, clause) => {
-    expect(collectResolveDefects(seedOnce(onResolve, clause, ''))).toEqual([label])
+    ['write-back needs a passed gate', 'Final gate is `PASS`', 'Final gate is known'],
+    ['a denied fork stops the push', 'Do not push when `fork_no_push` is set', 'Push also when `fork_no_push` is set'],
+    ['count the Phase 7 and Phase 8 pushes only', "or the push of Phase 8's gate —", "the push of Phase 8's gate, or the knowledge push —"],
+    ['a failed check stops the route to Phase 8', 'is not `DEGRADED (knowledge check failed)`', 'is not `DEGRADED (push failed)`'],
+    ['a failed check stops Phase 8', 'is not PASS, or `PUSH_RESULT`', 'is not PASS and `PUSH_RESULT`'],
+  ])('reports a weakened resolve gate: %s (%s → %s)', (label, clause, replacement) => {
+    expect(collectResolveDefects(seedOnce(onResolve, clause, replacement))).toEqual([label])
   })
 
   it('reports missing push status, missing reference, and a private field in the output artifact', () => {
     const phase7 = part(onResolve, '### Phase 7: Verification Gate', '### Phase 8: CI Status Gate')
-    expect(collectResolveDefects(seedOnce(onResolve, phase7, seedOnce(phase7, PUSH_CALL, 'git -C {worktree} push')))).toEqual(['Phase 7 push prints status once'])
+    expect(collectResolveDefects(seedOnce(onResolve, phase7, seedOnce(phase7, PUSH_CALL, 'git -C {worktree} push'))))
+      .toEqual(['the push follows its gate', 'Phase 7 push prints status once'])
     expect(collectPointerDefects(seedOnce(implement[0].text, POINTER, ''), ...IMPLEMENT_WRITE_BACK))
       .toEqual(['expected one knowledge reference', 'shared reference precedes the spawn'])
     const artifact = part(onResolve, '## Output Artifact')
     expect(collectResolveDefects(seedOnce(onResolve, artifact, `${artifact}\nKB_COMMIT: {FEATURE_SLUG}`))).toEqual(['no knowledge fields in the output artifact'])
   })
 
-  it('reports a removed mismatch stop and a blocked-Test rule before the head check', () => {
-    expect(collectResolveDefects(seedOnce(onResolve, 'a mismatch ends this step.', 'a mismatch is a warning.')))
-      .toEqual(['head match precedes claim', 'head match precedes count', 'head match precedes blocked-Test rule'])
-    expect(collectResolveDefects(movePast(onResolve, BLOCKED, STEP0))).toEqual(['head match precedes blocked-Test rule'])
+  it('reports an unpushed head that no longer stops verification and a blocked-Test rule before the count', () => {
+    expect(collectResolveDefects(seedOnce(onResolve, HEAD_NOT_PUSHED, ''))).toEqual(['an unpushed head stops stale verification'])
+    expect(collectResolveDefects(movePast(onResolve, BLOCKED, STEP0))).toEqual(['count precedes blocked-Test rule'])
   })
 
   it('reports gates moved after their sinks', () => {
     const verify = 'verify-evidence.cjs" verify --pr {pr_number}'
-    const push = part(onResolve, PUSH, STEP0)
-    const latePush = seedOnce(onResolve, push, movePast(push, push.split('\n')[0], PUSH_FENCE))
-    expect(collectResolveDefects(latePush)).toEqual(['knowledge push follows its gate', 'one literal knowledge push'])
-    expect(collectResolveDefects(movePast(onResolve, UNPUSHED, verify))).toEqual(['an unpushed head stops stale verification'])
-    expect(collectResolveDefects(movePast(onResolve, HEAD_MATCH, CLAIM))).toEqual(['head match precedes claim'])
+    const step9b = '### Phase 9b: Thread Resolution + Resolution Comment'
+    expect(collectResolveDefects(movePast(onResolve, KNOWLEDGE_STEP, PUSH_STEP)))
+      .toContain('the write-back precedes the push step')
+    expect(collectResolveDefects(movePast(onResolve, KNOWLEDGE_LEAD, step9b)))
+      .toContain('one write-back, and no write-back or push in Phase 9b')
+    expect(collectResolveDefects(movePast(onResolve, HEAD_NOT_PUSHED, verify))).toEqual(['an unpushed head stops stale verification'])
     expect(collectResolveDefects(movePast(localResolve, localEvidenceSkip, CLAIM), true)).toEqual(['no local evidence takes precedence'])
     expect(collectContinuationDefects(movePast(continuation, AVAILABILITY, '**Run Phases 3-8**'))).toEqual(['evidence check precedes continuation claims'])
     expect(collectContinuationDefects(movePast(continuation, REPEAT, '**Run Phases 3-8**'))).toEqual(['repeat availability before every continuation claim'])
@@ -406,31 +434,43 @@ function git(root: string, cwd: string, ...args: string[]): string {
 
 const featurePath = '.devflow/features/x/KNOWLEDGE.md'
 
+/** The Git calls of one reference section, without the `git -C '{worktree}'` lead and the exit echo. */
+const gitRecipes = (name: ReferenceSection): string[] =>
+  [...referenceSection(reference, name).matchAll(/`git -C '\{worktree\}' ([^`]+); echo "exit=\$\?"`/g)].map(m => m[1])
+
+function recipeResult(env: string, cwd: string, recipe: string) {
+  return gitResult(env, cwd, ['-C', cwd, ...recipe.split(' ')])
+}
+
+/** The commit check as the reference states it, run with real Git in `cwd`. */
+function commitCheckAccepts(env: string, cwd: string, pre: string, post: string): boolean {
+  const [ancestor, commits, diff] = gitRecipes('Commit check').map(recipe =>
+    recipeResult(env, cwd, recipe.replaceAll('{PRE}', pre).replaceAll('{POST}', post)))
+  return [ancestor, commits, diff].every(r => r.status === 0) && commits.stdout === '1\n' &&
+    /^(?:[AM]\t(?:\.devflow\/features\/(?:x\/KNOWLEDGE|index)\.md)\n)+$/.test(diff.stdout)
+}
+
+/** A repository with a base commit (PRE) and one knowledge commit on it (POST). */
+function knowledgeCommit(root: string): { readonly pre: string; readonly post: string } {
+  git(root, root, 'init', '-q')
+  git(root, root, 'commit', '-qm', 'base', '--allow-empty')
+  const pre = git(root, root, 'rev-parse', 'HEAD')
+  mkdirSync(join(root, '.devflow/features/x'), { recursive: true })
+  writeFileSync(join(root, featurePath), 'knowledge\n')
+  git(root, root, 'add', '--', featurePath)
+  git(root, root, 'commit', '-qm', 'knowledge')
+  return { pre, post: git(root, root, 'rev-parse', 'HEAD') }
+}
+
 describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it('the reference commit commands admit only one non-empty knowledge-only change', () => isolated('commit', root => {
-    const check = referenceSection(reference, 'Commit check')
-    const recipes = [...check.matchAll(/`git -C '\{worktree\}' ([^`]+); echo "exit=\$\?"`/g)].map(m => m[1])
-    expect(recipes).toEqual([
+    expect(gitRecipes('Commit check')).toEqual([
       'merge-base --is-ancestor {PRE} {POST}', 'rev-list --count {PRE}..{POST}',
       'diff --name-status --no-renames {PRE} {POST}',
     ])
-    expect(check).toContain('Each line has status `A` or `M` and exactly `.devflow/features/index.md` or `.devflow/features/{FEATURE_SLUG}/KNOWLEDGE.md`.')
-    const run = (pre: string, post: string) => recipes.map(recipe =>
-      gitResult(root, root, ['-C', root, ...recipe.replaceAll('{PRE}', pre).replaceAll('{POST}', post).split(' ')]),
-    )
-    const accept = (pre: string, post: string): boolean => {
-      const [ancestor, commits, diff] = run(pre, post)
-      return [ancestor, commits, diff].every(r => r.status === 0) && commits.stdout === '1\n' &&
-        /^(?:[AM]\t(?:\.devflow\/features\/(?:x\/KNOWLEDGE|index)\.md)\n)+$/.test(diff.stdout)
-    }
-    git(root, root, 'init', '-q')
-    git(root, root, 'commit', '-qm', 'base', '--allow-empty')
-    const pre = git(root, root, 'rev-parse', 'HEAD')
-    mkdirSync(join(root, '.devflow/features/x'), { recursive: true })
-    writeFileSync(join(root, featurePath), 'knowledge\n')
-    git(root, root, 'add', '--', featurePath)
-    git(root, root, 'commit', '-qm', 'knowledge')
-    const post = git(root, root, 'rev-parse', 'HEAD')
+    expect(referenceSection(reference, 'Commit check')).toContain('Each line has status `A` or `M` and exactly `.devflow/features/index.md` or `.devflow/features/{FEATURE_SLUG}/KNOWLEDGE.md`.')
+    const accept = (pre: string, post: string): boolean => commitCheckAccepts(root, root, pre, post)
+    const { pre, post } = knowledgeCommit(root)
     expect(post).toMatch(/^[a-f0-9]{40}$/)
     expect(accept(pre, post)).toBe(true)
 
@@ -443,8 +483,11 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     git(root, root, 'commit', '-qm', 'code')
     const code = git(root, root, 'rev-parse', 'HEAD')
     expect(accept(empty, code), 'code path').toBe(false)
+    git(root, root, 'rm', '-q', '--', featurePath)
+    git(root, root, 'commit', '-qm', 'deleted knowledge')
+    expect(accept(code, git(root, root, 'rev-parse', 'HEAD')), 'a deleted knowledge file').toBe(false)
 
-    git(root, root, 'switch', '--detach', pre)
+    git(root, root, 'switch', '-q', '--detach', pre)
     mkdirSync(join(root, '.devflow/features/x'), { recursive: true })
     writeFileSync(join(root, featurePath), 'other knowledge\n')
     git(root, root, 'add', '--', featurePath)
@@ -455,66 +498,20 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     expect(accept(pre, '0'.repeat(40)), 'git cannot read the object').toBe(false)
   }))
 
-  function pushFixture(root: string) {
-    const gate = part(localResolve, PUSH, STEP0)
-    const command = /`cd '\{worktree\}' && git ([^`]+) && git ([^`]+); echo "exit=\$\?"`/.exec(gate)
-    expect(command?.[0]).toBe('`' + ROOTED_PUSH_CHECK + '`')
-    const [refs, outgoing] = (command?.slice(1) ?? []).map(recipe => recipe.replaceAll("'", '').split(' '))
-    const branch = 'feature/topic'
-    const remote = join(root, 'fork.git')
-    const other = join(root, 'base.git')
-    const checkout = join(root, 'checkout')
-    const second = join(root, 'second')
-    git(root, root, 'init', '-q', '--bare', '--initial-branch', branch, remote)
-    git(root, root, 'clone', '-q', remote, checkout)
-    git(root, checkout, 'config', 'push.default', 'simple')
-    git(root, checkout, 'commit', '-qm', 'base', '--allow-empty')
-    git(root, root, 'clone', '-q', '--bare', checkout, other)
-    git(root, checkout, 'commit', '-qm', 'old head', '--allow-empty')
-    git(root, checkout, 'branch', 'other-branch')
-    git(root, checkout, 'push', '-qu', 'origin', branch, 'other-branch')
-    const old = git(root, checkout, 'rev-parse', 'HEAD')
-    git(root, root, 'clone', '-q', remote, second)
-    git(root, second, 'commit', '-qm', 'other clone head', '--allow-empty')
-    git(root, checkout, 'commit', '-qm', 'checked head', '--allow-empty')
-    const checked = git(root, checkout, 'rev-parse', 'HEAD')
-
-    const rootedCheck = (cwd: string): string[] => {
-      const revs = gitResult(root, cwd, refs)
-      if (revs.status !== 0) return [`exit=${revs.status}`]
-      const commits = gitResult(root, cwd, outgoing)
-      return `${revs.stdout}${commits.stdout}exit=${commits.status}`.split('\n')
+  it('in resolve, a head that moved between the commit check and the push is a failed check', () => isolated('moved', root => {
+    expect(referenceSection(reference, 'End')).toContain('just before the Phase 7 push, run call 1 of the state read again. If it is valid and equal to POST, go on. If not: Failed check.')
+    const [headCall] = gitRecipes('State read')
+    expect(headCall).toBe('rev-parse --verify HEAD')
+    const { pre, post } = knowledgeCommit(root)
+    expect(commitCheckAccepts(root, root, pre, post)).toBe(true)
+    const goesOn = (): boolean => {
+      const read = recipeResult(root, root, headCall)
+      return read.status === 0 && read.stdout === `${post}\n`
     }
-    const expected = [`origin/${branch}`, `origin/${branch}`, checked, 'exit=0']
-    return { branch, checkout, remote, other, second, old, checked, rootedCheck, expected }
-  }
-
-  it('the rooted Git check reports the worktree refs and outgoing commits; matching previews an extra branch', () => isolated('push', root => {
-    const { branch, checkout, remote, other, second, old, checked, rootedCheck, expected } = pushFixture(root)
-    expect(rootedCheck(checkout)).toEqual(expected)
-    expect(rootedCheck(second)).toEqual([...expected.slice(0, 2), git(root, second, 'rev-parse', 'HEAD'), 'exit=0'])
-    expect(rootedCheck(second)).not.toEqual(expected)
-
-    git(root, checkout, 'remote', 'add', 'other', other)
-    git(root, checkout, 'fetch', '-q', 'other')
-    git(root, checkout, 'config', `branch.${branch}.pushRemote`, 'other')
-    expect(rootedCheck(checkout)).toEqual([expect.stringMatching(/^exit=[1-9]\d*$/)])
-    git(root, checkout, 'config', '--unset', `branch.${branch}.pushRemote`)
-    expect(rootedCheck(checkout)).toEqual(expected)
-
-    git(root, checkout, 'branch', '-f', 'other-branch', checked)
-    git(root, checkout, 'config', 'push.default', 'matching')
-    const preview = git(root, checkout, 'push', '--porcelain', '--dry-run')
-    expect(preview).toContain(`refs/heads/${branch}:refs/heads/${branch}`)
-    expect(preview).toContain('refs/heads/other-branch:refs/heads/other-branch')
-    git(root, checkout, 'config', 'push.default', 'simple')
-
-    git(root, checkout, 'commit', '-qm', 'second unpushed commit', '--allow-empty')
-    const later = git(root, checkout, 'rev-parse', 'HEAD')
-    expect(rootedCheck(checkout)).toEqual([...expected.slice(0, 2), later, checked, 'exit=0'])
-    git(root, checkout, 'branch', '--unset-upstream')
-    expect(rootedCheck(checkout)).toEqual([expect.stringMatching(/^exit=[1-9]\d*$/)])
-    expect(git(root, root, '--git-dir', remote, 'rev-parse', branch, 'other-branch')).toBe(`${old}\n${old}`)
+    expect(goesOn()).toBe(true)
+    git(root, root, 'commit', '-qm', 'moved after the commit check', '--allow-empty')
+    expect(commitCheckAccepts(root, root, pre, post), 'the commit check does not see the later commit').toBe(true)
+    expect(goesOn(), 'only the last HEAD read stops the push').toBe(false)
   }))
 
   it('a file lost after the first check does not get recreated by the next continuation claim', () => isolated('availability', root => {
@@ -607,13 +604,30 @@ describe('knowledge write-back desk checks with the real knowledge script', { ti
   }))
 
   it('old files lead to one migration, which moves HEAD, and the next check is ok', () => isolated('migrate', root => {
-    const { commitKnowledge, check, migrate, head } = scriptFixture(root)
+    const { home, repo, commitKnowledge, check, migrate, head } = scriptFixture(root)
     commitKnowledge(legacyKb, legacyIndex)
     const before = head()
     expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: migrate' })
     expect(migrate()).toMatchObject({ leadsOn: 'KB_MIGRATION: done' })
-    expect(head(), 'PRE must be read again after a migration').not.toBe(before)
+    const pre = head()
+    expect(pre, 'PRE must be read again after a migration').not.toBe(before)
     expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: ok' })
+    commitKnowledge(`${completeKb}a new fact\n`, completeIndex)
+    expect(commitCheckAccepts(home, repo, pre, head())).toBe(true)
+    expect(commitCheckAccepts(home, repo, before, head()), 'the PRE from before the migration sees two commits').toBe(false)
+  }))
+
+  it('a migration that the repository refuses is a closed answer that leaves HEAD and the files', () => isolated('refused', root => {
+    const { home, repo, commitKnowledge, check, migrate, head } = scriptFixture(root)
+    commitKnowledge(legacyKb, legacyIndex)
+    writeFileSync(join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const before = head()
+    expect(check()).toMatchObject({ leadsOn: 'KB_CHECK: migrate' })
+    const result = migrate()
+    expect(result).toMatchObject({ leadsOn: 'closed', line: expect.stringMatching(/^KB_MIGRATION: /) })
+    expect(result.exit).not.toBe(0)
+    expect(head()).toBe(before)
+    expect(git(home, repo, 'status', '--porcelain', '--untracked-files=all')).toBe('')
   }))
 
   it('on a detached HEAD the check still admits a write that a migration call would skip', () => isolated('detached', root => {
@@ -635,9 +649,9 @@ describe('knowledge write-back desk checks with the real knowledge script', { ti
   }))
 
   it('the state read calls reject a repository with no commit and list each new knowledge file', () => isolated('state', root => {
-    const calls = [...referenceSection(reference, 'State read').matchAll(/`git -C '\{worktree\}' ([^`]+); echo "exit=\$\?"`/g)].map(m => m[1])
+    const calls = gitRecipes('State read')
     expect(calls).toEqual(['rev-parse --verify HEAD', 'status --porcelain --untracked-files=all'])
-    const [headCall, statusCall] = calls.map(call => () => gitResult(root, root, ['-C', root, ...call.split(' ')]))
+    const [headCall, statusCall] = calls.map(call => () => recipeResult(root, root, call))
     git(root, root, 'init', '-q')
     expect(headCall().status, 'an unborn branch gives no PRE').not.toBe(0)
     git(root, root, 'commit', '-qm', 'base', '--allow-empty')

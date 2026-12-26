@@ -297,7 +297,7 @@ const IMPLEMENT_REPORT = "Display completion summary with phase status, `Gate le
 const RESOLVE_DISPLAY = '**Total Issues**: {n}\n**Gate level**: {GATE_LEVEL, with any level note}\n\n### Results'
 const RESOLVE_HEADER = '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
-const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
+const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate). Else → skip Phase 8 and continue with Phase 9 and the later phases in order.'
 /** The phases that the empty route names, in the order it names them. The comparison sorts both sides. */
 const ROUTE_EMPTY_PHASES = ['5', '9', '9b', '9c', '10']
 const EDGE_EMPTY_PARSE_CASE = 'No issues parsed'
