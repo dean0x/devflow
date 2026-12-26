@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
+- **`/devflow:code-review` and `/devflow:bug-analysis` check the branch folder name in every build** ([#615](https://github.com/dean0x/devflow/issues/615)). Both commands now stop on the folder names `.` and `..`, as `/devflow:resolve` does. With compliance off, the commands pointed to a name rule that they did not contain. They now contain it.
 
 ---
 
