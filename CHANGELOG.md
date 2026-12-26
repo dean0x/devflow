@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.34.1] - 2026-12-26
+
+This release has only fixes and one update of the session archive. `/devflow:self-review` now sees new files. Devflow can again manage a relay that it started before an uninstall. The archive keeps the good lessons when one lesson is bad.
+
+After you update Devflow from 3.34.0, run `devflow init`, then start a new Claude Code session.
+
 ### Fixed
 
 - **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
@@ -17,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The session archive is now `@dean0x/archive` 0.2.2** (from 0.2.0). From Claude Code 2.1.354, a call that writes lessons uses about 2,000 more input tokens than before. A call with a correction uses about twice the input tokens. To use it, run `devflow init` after you update Devflow.
+- **The session archive is now `@dean0x/archive` 0.2.2** (from 0.2.0). From Claude Code 2.1.354, a call that writes lessons uses about 2,000 more input tokens than before. A call with a correction uses about twice the input tokens.
 
 ---
 
@@ -3025,7 +3033,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.1...HEAD
+[3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
 [3.34.0]: https://github.com/dean0x/devflow/compare/v3.33.0...v3.34.0
 [3.33.0]: https://github.com/dean0x/devflow/compare/v3.32.1...v3.33.0
 [3.32.1]: https://github.com/dean0x/devflow/compare/v3.32.0...v3.32.1
