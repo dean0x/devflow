@@ -45,7 +45,7 @@ Use `DECISIONS_CONTEXT` yourself for the Phase 2 hypotheses: prior pitfalls and 
 <!-- curation:end -->
 {{notes_load()}}
 
-Use the notes in this session to form hypotheses (Phase 2). Give none to the Explore investigators.
+Use the notes here for the Phase 2 hypotheses; give none to the Explore investigators.
 
 **No up-front feature knowledge load**: investigators read code directly, to avoid confirmation bias. Write back only if the investigation found durable, cross-cutting knowledge.
 
@@ -85,19 +85,19 @@ Agent(subagent_type="Explore"):
 "Investigate this bug: {bug_description}
 
 Hypothesis: {hypothesis A description}
-Focus area: {specific code area, mechanism, or condition}
+Focus area: {code area, mechanism or condition}
 
 Steps:
-1. Read relevant code files in your focus area
-2. Trace data flow related to this hypothesis
-3. Collect evidence FOR and AGAINST this hypothesis
+1. Read the code in your focus area
+2. Trace the related data flow
+3. Collect evidence FOR and AGAINST it
 
-Return a structured report:
+Return:
 - Hypothesis: {restate}
 - Status: CONFIRMED / DISPROVED / PARTIAL
 - Evidence FOR: [list with file:line refs]
 - Evidence AGAINST: [list with file:line refs]
-- Key finding: {one-sentence summary}
+- Key finding: {one sentence}
 Keep the whole report to at most about 1,500 tokens."
 
 Agent(subagent_type="Explore"):
@@ -106,7 +106,7 @@ Agent(subagent_type="Explore"):
 Hypothesis: {hypothesis B description}
 Focus area: {...}
 
-[same steps and return format; the whole report at most about 1,500 tokens]"
+[same steps and format; the whole report at most about 1,500 tokens]"
 
 Agent(subagent_type="Explore"):
 "Investigate this bug: {bug_description}
@@ -114,7 +114,7 @@ Agent(subagent_type="Explore"):
 Hypothesis: {hypothesis C description}
 Focus area: {...}
 
-[same steps and return format; the whole report at most about 1,500 tokens]"
+[same steps and format; the whole report at most about 1,500 tokens]"
 
 (One more for each further hypothesis)
 ```
@@ -147,7 +147,7 @@ Do this step yourself, in this session. Judge only from the reports. Start no ne
 
 **Requires:** ROOT_CAUSE_SYNTHESIS
 
-Produce the final report:
+Print this report:
 
 ```markdown
 ## Root Cause Analysis: {bug description}
@@ -165,7 +165,7 @@ Produce the final report:
 | C: … | … | … |
 
 ### Key Findings
-{2-3 most important discoveries across all investigators}
+{2-3 most important discoveries}
 
 ### Recommended Fix
 {Concrete action items with file references or `none` with no root cause}
