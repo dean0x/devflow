@@ -607,7 +607,7 @@ async function configTurnsOff(devflowDir: string, id: OptInProviderId | 'codex')
   return routingProviderFlags(providers).turnedOff.has(id) || (offKey === 'read' && !Object.hasOwn(providers, id));
 }
 
-/** A saved off that the config already holds needs no write. Keep its user-rule warning. */
+/** An off that the config already holds needs no write. Keep its user-rule warning. */
 async function heldSavedOff(
   handle: ProxyUpdateLock, id: OptInProviderId | 'codex', base: OwnFileRead,
 ): Promise<ExplicitRemovalOutcome | undefined> {
@@ -634,7 +634,12 @@ export async function applyExplicitBlockChange(
     if (held !== undefined) return Ok(held);
   }
   const parsed = parseRoutingBase(base);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) {
+    // An off that a linked config already holds needs no write, so this refusal is no failure.
+    const held = change.remove !== undefined && parsed.error === 'linked-config'
+      ? await heldSavedOff(handle, change.remove, base) : undefined;
+    return held === undefined ? parsed : Ok(held);
+  }
   const source = parsed.value;
   if (change.add !== undefined) {
     const id = change.add;

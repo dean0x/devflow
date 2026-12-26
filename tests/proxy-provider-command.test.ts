@@ -657,6 +657,17 @@ describe('off, on and auto change the relay config', () => {
       expect(json(override)).toEqual({ version: 1, providers: { devin: 'off' } });
     });
 
+  it.each(['agy', 'devin', 'zai'] as const)('accepts an off for %s that a linked config already holds', async id => {
+    const source = `{ "port": ${port}, "providers": { "agy": { "enabled": false }, "devin": { "enabled": false } } }\n`;
+    seed('target', source);
+    symlinkSync(join(home, 'target'), join(home, routing));
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(bytes('target')).toBe(source);
+    expect(output()).not.toContain('still on');
+    expect(json(override)).toEqual({ version: 1, providers: { [id]: 'off' } });
+  });
+
   it.each(['agy', 'devin', 'zai'] as const)('keeps the config bytes and says %s is still on with the proxy disabled', async id => {
     disabled();
     mkdirSync(join(home, routing), { recursive: true });
