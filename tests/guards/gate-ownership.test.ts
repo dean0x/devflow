@@ -122,13 +122,19 @@ const CHANGED_ONLY_CLAUSES: ReadonlyArray<readonly [label: string, clause: strin
   ['a run with no affected test is reported and does not fail', 'the Test row is `SKIPPED (no affected tests)` and counts as passed'],
 ]
 
+/** A sentence that orders a run of every test, whatever words it uses for the suite. Wider than FULL_SUITE_RUN, which reads the other bodies. */
+const ALL_TESTS_RUN = /\b(run|runs|execute|re-run)\b[^.\n]{0,40}\b(full|whole|entire|complete|all|every)\b[^.\n]{0,20}\b(suite|tests?)\b/i
+
+/** The one full-suite order that Validate may carry. */
+const FULL_SCOPE_ORDER = 'At `full`, run the full suite once per HEAD.'
+
 /** Named collector (#855): full-suite orders in Validate that no `full` scope limits, and lost `changed-only` rules. */
 function collectScopeDefects(content: string): string[] {
   const lines = content.split('\n')
   const gate = lines.find(l => l.startsWith(LABEL)) ?? ''
   return [
     ...lines.flatMap(l => l.split(/(?<=\.) /)).map(s => s.replace(LABEL, '').trim())
-      .filter(s => FULL_SUITE_RUN.test(s) && !FORBIDS_OR_ASSIGNS.test(s) && !s.startsWith('At `full`, '))
+      .filter(s => ALL_TESTS_RUN.test(s) && !FORBIDS_OR_ASSIGNS.test(s) && s !== FULL_SCOPE_ORDER)
       .map(s => `orders the full suite at any scope: ${s}`),
     ...(lines.includes(SCOPE_INPUT) ? [] : ['the scope input does not make full the default']),
     ...CHANGED_ONLY_CLAUSES.filter(([, clause]) => !gate.includes(clause)).map(([label]) => `lost: ${label}`),
@@ -207,8 +213,21 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
   it('known-bad probe: an unscoped full-suite order in Validate is reported, in the gate line or outside it', () => {
     const real = body('validate')
     const order = 'Run the full suite once per HEAD.'
-    expect(collectScopeDefects(seedOnce(real, 'At `full`, run the full suite once per HEAD.', order))).toEqual([`orders the full suite at any scope: ${order}`])
+    expect(collectScopeDefects(seedOnce(real, FULL_SCOPE_ORDER, order))).toEqual([`orders the full suite at any scope: ${order}`])
     expect(collectScopeDefects(`${real}\n${order}\n`)).toEqual([`orders the full suite at any scope: ${order}`])
+  })
+
+  it('known-bad probe: an order in Validate to run all tests, in other words than "full suite", is reported', () => {
+    const real = body('validate')
+    expect(collectScopeDefects(real)).toEqual([])
+    for (const order of [
+      'If FILES_CHANGED holds a config file, run all tests.',
+      'At `changed-only`, run every test of the project.',
+      'Run the complete test suite after the lint.',
+      'At `full`, and at `changed-only` with no related test, run the full suite.',
+    ]) {
+      expect(collectScopeDefects(`${real}\n${order}\n`)).toEqual([`orders the full suite at any scope: ${order}`])
+    }
   })
 
   it.each(CHANGED_ONLY_CLAUSES)('known-bad probe: Validate without the rule is reported: %s', (label, clause) => {
