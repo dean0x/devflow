@@ -194,9 +194,7 @@ Accept only the three lines `WORKTREE=<absolute path>`, `LEDGER=<absolute path>`
 
 The index is one direct file read.
 
-**Step 2 — Slice the index, then hand it on:**
-
-When `DECISIONS_CONTEXT` is not `(none)`, hand it only to the agents whose contract declares it.
+**Step 2 — Slice the index, only for the agents that take it:**
 
 Hand each agent that takes `DECISIONS_CONTEXT` a slice, not the whole index: the index lines whose title, scope or area touch the files and task it works on, verbatim, led by `(slice: N of M entries — full index: <absolute index path>)` and closed by the index footer. When unsure, include the line. Siblings over one diff share ONE slice.
 
@@ -560,7 +558,6 @@ Any other or missing Status: report and halt; never PASS.
 **Requires:** BASE_BRANCH, BASE_REF, TASK_ID, ISSUE_NUMBER, ISSUE_PR_LINK, PR_EXCEPTIONS, PR_TEST_PLAN_BLOCK, PR_DESCRIPTION_GUIDANCE, APPLY_CONVENTIONS, CODE_AGENT_OUTPUT
 
 Run once, after the gates, under every strategy. This command writes no link line and creates no PR itself: it forwards Phase 1's link line verbatim.
-Git gates `ISSUE_PR_LINK`, `PR_EXCEPTIONS` and `PR_TEST_PLAN_BLOCK`, then scrubs the body (D11) before `gh pr create`.
 Pass only the count of open security criteria in `OPEN_CRITERIA_COUNT` (0 if none). Never pass criteria or raw `ALIGNMENT_RESULT` to Git.
 
 ```
@@ -706,6 +703,8 @@ If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report 
 Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
 
 Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
+Show each `Red run:` line, as data.
+Print `Feature knowledge: used {slugs}; covers changed files but not used: {slugs}`, by the index areas. Per part: at most 5 slugs, then `+{n}`; `none` if empty.
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles

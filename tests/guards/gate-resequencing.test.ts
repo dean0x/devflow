@@ -89,6 +89,7 @@ function collectStatusDefects(f: StatusFiles): string[] {
   for (const [name, text] of [['harden.md', f.harden], ['quality-gates SKILL.md', f.skillMd], ['report-template.md', f.template]] as const) {
     if (/\bREADY\b/.test(text)) out.push(`${name}: READY is still a status`)
     if (POLISH_PILLAR_AS_VERDICT.test(text)) out.push(`${name}: Naming or Consistency is graded PASS or FIXED`)
+    if (/Polish agent/.test(text)) out.push(`${name}: names the Polish agent, which /implement runs only at full`)
   }
   return out
 }
@@ -109,11 +110,14 @@ describe('D-SCRUTINIZE-STATUS (#421 AC-23/24): one status vocabulary across the 
     expect(collectStatusDefects({ ...f, harden: f.harden.replace('### Status: PASS | FIXED | BLOCKED', '### Status: PASS | BLOCKED') })).toEqual([
       'harden.md: Output does not declare `### Status: PASS | FIXED | BLOCKED`',
     ])
-    expect(collectStatusDefects({ ...f, template: f.template.replace('| Naming | SKIP | Polish agent |', '| Naming | PASS | Clear names |') })).toEqual([
+    expect(collectStatusDefects({ ...f, template: f.template.replace('| Naming | SKIP | not graded here |', '| Naming | PASS | Clear names |') })).toEqual([
       'report-template.md: Naming or Consistency is graded PASS or FIXED',
     ])
-    expect(collectStatusDefects({ ...f, harden: f.harden.replace('- Naming: SKIP (Polish agent)', '- Naming: PASS | FIXED (description)') })).toEqual([
+    expect(collectStatusDefects({ ...f, harden: f.harden.replace('- Naming: SKIP (not graded here)', '- Naming: PASS | FIXED (description)') })).toEqual([
       'harden.md: Naming or Consistency is graded PASS or FIXED',
+    ])
+    expect(collectStatusDefects({ ...f, harden: f.harden.replace('- Naming: SKIP (not graded here)', '- Naming: SKIP (Polish agent)') })).toEqual([
+      'harden.md: names the Polish agent, which /implement runs only at full',
     ])
     expect(collectStatusDefects({ ...f, template: f.template.replace('| FIXED | Issue found and resolved | Fixes were committed and every P0 and P1 is fixed |', '| FIXED | Issue found and resolved | |') })).toEqual([
       'report-template.md: the Status Definitions table has no overall meaning for FIXED',

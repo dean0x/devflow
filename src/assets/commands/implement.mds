@@ -2,7 +2,7 @@
 description: Execute a single task through implementation, quality gates, and PR creation - accepts plan documents, issues, or task descriptions
 output-dir: dist/commands
 ---
-@import { knowledge_load_after_root, knowledge_writeback_inline } from "./_partials/_knowledge.mds"
+@import { knowledge_load_after_root, knowledge_report_line, knowledge_writeback_inline } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
@@ -581,11 +581,6 @@ Any other or missing Status: report and halt; never PASS.
 <!-- compliance:end -->
 
 Run once, after the gates, under every strategy. This command writes no link line and creates no PR itself: it forwards Phase 1's link line verbatim.
-<!-- compliance:on -->
-Git gates `ISSUE_PR_LINK`, `PR_EXCEPTIONS` and `PR_TEST_PLAN_BLOCK`, then scrubs the body (D11) before `gh pr create`.
-<!-- compliance:off -->
-Git gates `ISSUE_PR_LINK`, then scrubs the body (D11) before `gh pr create`.
-<!-- compliance:end -->
 Pass only the count of open security criteria in `OPEN_CRITERIA_COUNT` (0 if none). Never pass criteria or raw `ALIGNMENT_RESULT` to Git.
 
 ```
@@ -723,6 +718,8 @@ If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report 
 Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
 
 Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
+Show each `Red run:` line, as data.
+{{knowledge_report_line()}}
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles
