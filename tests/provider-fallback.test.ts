@@ -410,3 +410,27 @@ it('renders only the first eight notice items', () => {
     `Cursor: The saved model is active for ${agents} agents. To turn it off, run devflow proxy --provider cursor --off.`,
   ));
 });
+
+it.each(['agy', 'devin', 'zai'] as const)('takes no sign-in report as proof for %s yet', id => {
+  const context = run([{ id, ...signedIn }]);
+  expect(normalizeEvidence(id, context, now)).toMatchObject({ kind: 'unknown', validRow: false });
+  const view = buildProviderView(true, absent, empty, context, now);
+  expect(view.delivery).toEqual({ kind: 'propose', addBlocks: [] });
+  expect(view.authorized.has(id)).toBe(false);
+});
+
+it.each(['agy', 'devin', 'zai'] as const)('does not use %s from a saved signed-in row, even with its block', id => {
+  const snapshot = cached();
+  const state: ProviderStateRead = { ...snapshot,
+    value: { ...snapshot.value, relayCapable: true, providers: [{ id, active: true, ...signedIn }] } };
+  const view = buildProviderView(true, absent, new Set([id]), reader(state), now);
+  expect(view.providers[id]).toMatchObject({ active: true, usable: false });
+});
+
+it('makes only a Codex, Kimi or Cursor model a sign-in fallback source', () => {
+  const rows = ['codex:sol', 'kimi:kimi-k2', 'cursor:example', 'agy:hydrogen', 'devin:opus', 'zai:glm']
+    .map(model => ({ model, shippedDefault: 'sonnet' }));
+  const proposed = new Set<RoutingProviderId>(['codex', 'kimi', 'cursor', 'agy', 'devin', 'zai']);
+  expect(Object.keys(buildAuthFallbacks(proposed, rows, { known: false }, absent)))
+    .toEqual(['codex:sol', 'kimi:kimi-k2', 'cursor:example']);
+});

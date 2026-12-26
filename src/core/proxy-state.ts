@@ -428,6 +428,9 @@ async function stageCandidate(
   }
 }
 
+/** One added block for each provider of the table that needs a block. */
+const MAX_ADDED_BLOCKS = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId).filter(isOptInProviderId).length;
+
 /** D-HOT-FENCE-REDIRECTS: The proposal contains owned keys only. User rules come from the locked base. */
 function validHotChange(change: HotChange): boolean {
   return isPlainObject(change) && Object.keys(change).every(key =>
@@ -435,7 +438,7 @@ function validHotChange(change: HotChange): boolean {
     (change.devflowRedirects === undefined || (isPlainObject(change.devflowRedirects) &&
       Object.keys(change.devflowRedirects).length <= MAX_ROUTING_RULES &&
       Object.entries(change.devflowRedirects).every(([key, value]) => isOwnedRedirectRule(key, value)))) &&
-    Array.isArray(change.addBlocks) && change.addBlocks.length <= 3 &&
+    Array.isArray(change.addBlocks) && change.addBlocks.length <= MAX_ADDED_BLOCKS &&
     change.addBlocks.every(id => isRoutingProviderId(id) && isOptInProviderId(id)) &&
     isPlainObject(change.authFallbacks) && (change.hints === undefined || (isPlainObject(change.hints) &&
     Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED));

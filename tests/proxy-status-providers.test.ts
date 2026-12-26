@@ -306,3 +306,15 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(info.join('\n')).not.toContain('turns on at the next routing check');
   });
 });
+
+it('prints no line about Antigravity, Devin or GLM for a user with none of them', async () => {
+  const output = (await statusInfo({})).join('\n');
+  expect(output).toContain('Kimi: routing off');
+  expect(output).not.toMatch(/Antigravity|Devin|GLM/);
+});
+
+it('prints the line of a provider that has a routing block', async () => {
+  const output = (await statusInfo({ devin: {} })).join('\n');
+  expect(output).toContain('Devin: routing off');
+  expect(output).not.toMatch(/Antigravity|GLM/);
+});

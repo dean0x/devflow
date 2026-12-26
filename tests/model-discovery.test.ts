@@ -396,6 +396,16 @@ describe('schema 4 catalog', () => {
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }], droppedRows: 1 } });
   });
 
+  it('keeps a bare line when a provider that needs its qualifier has the same ID', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('gemini', 'gemini-4-hydrogen-high'),
+      modelRow('agy', 'gemini-4-hydrogen-high', { bareName: null, modelLine: 'agy:gemini-4-hydrogen-high' }),
+    ])));
+    assert(result.ok);
+    expect(result.value.droppedRows).toBe(0);
+    expect(result.value.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+  });
+
   it('drops conflicting provider-local family choices instead of picking a winner', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
       modelRow('codex', 'sol'), modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
@@ -1274,8 +1284,17 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     expect(result.subswitchVersion).toBe('0.18.0');
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
-      ['cursor', ['composer', 'grok']],
+      ['zai', ['glm', 'glm-flash']], ['agy', ['hydrogen', 'neon', 'carbon']], ['cursor', ['composer', 'grok']],
+      ['devin', ['swe', 'fable', 'opus', 'sonnet', 'gemini', 'gpt', 'claude']],
     ]);
+    // The new qualified-only rows take no bare line from another provider.
+    expect(result.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+    // A Devin model with a Claude family name stays, under its qualified name only.
+    expect(result.rows.find(row => row.modelLine === 'devin:opus')).toMatchObject({
+      provider: 'devin', family: 'opus', picker: true, routable: true, billing: 'subscription',
+    });
+    expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine))
+      .toEqual(expect.arrayContaining(['devin:opus', 'devin:sonnet', 'devin:fable', 'zai:glm', 'agy:hydrogen']));
     expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
       provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
     });
@@ -1293,8 +1312,8 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
       assert(provider !== null && typeof provider === 'object' && 'id' in provider && typeof provider.id === 'string');
       return provider.id;
     });
-    // Devflow does not offer these relay providers, so they have no table row.
-    const unlisted = ['agy', 'devin', 'ollama', 'zai'];
+    // Devflow does not offer this relay provider, so it has no table row.
+    const unlisted = ['ollama'];
     expect(ids.filter((id) => id !== 'anthropic').sort()).toEqual([...Object.keys(ROUTING_PROVIDERS), ...unlisted].sort());
     expect(getExternalModelsCached(cacheDir)).toEqual({ ...result, source: 'cache' });
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);

@@ -129,6 +129,19 @@ describe('relay mirror pins', () => {
     expect(ROUTING_PROVIDERS[provider].fallback).toBe(refusal === undefined);
   });
 
+  it('gives a sign-in fallback map that the relay accepts, with no Antigravity, Devin or GLM source', () => {
+    const providers = ['codex', 'kimi', 'cursor', 'agy', 'devin', 'zai'] as const;
+    const choices = ['codex:sol', 'kimi:kimi-for-coding', 'cursor:composer', 'agy:hydrogen', 'devin:opus', 'zai:glm']
+      .map(model => ({ model, shippedDefault: 'sonnet' }));
+    const authFallbacks = buildAuthFallbacks(new Set(providers), choices, { known: false }, { kind: 'absent' });
+    const blocks = Object.fromEntries(providers.map(id => [id, {}]));
+    expect(load({ port, providers: blocks, authFallbacks })).toMatchObject({ ok: true });
+    for (const source of ['agy:hydrogen', 'devin:opus', 'zai:glm']) {
+      const refused = { ...authFallbacks, [source]: { claudeModel: 'sonnet' } };
+      expect(load({ port, providers: blocks, authFallbacks: refused }), source).toMatchObject({ ok: false });
+    }
+  });
+
   // The relay does not export its capability table, so the api-key row is pinned through the loader.
   it('accepts a metered Together fallback in the relay, and Devflow excludes Together', () => {
     const source = 'devflow-capability-probe';

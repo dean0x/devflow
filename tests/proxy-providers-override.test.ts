@@ -73,3 +73,12 @@ it('permits calls to the writer only from the proxy command', () => {
     'cli/commands/proxy.ts', 'core/proxy-providers-override.ts',
   ]);
 });
+
+it('accepts one saved mode for each provider that can have one, and no more', async () => {
+  const map = { codex: 'off', kimi: 'on', gemini: 'on', cursor: 'off', agy: 'off', devin: 'on', zai: 'off' } as const;
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, map));
+  expect(result).toEqual({ ok: true, value: { ok: true, value: undefined } });
+  expect(readOverride(dir)).toEqual({ kind: 'valid', map });
+  writeFileSync(file, JSON.stringify({ version: 1, providers: { ...map, together: 'on' } }), { mode: 0o600 });
+  expect(readOverride(dir).kind).toBe('unreadable');
+});

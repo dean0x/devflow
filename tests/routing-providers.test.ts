@@ -17,20 +17,28 @@ import {
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
+      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false },
+      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'none', quiet: true },
+      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false },
     });
   });
 
   it('allows Codex and Kimi fallbacks and excludes Together even when the relay supports it', () => {
     const flags = Object.fromEntries(Object.entries(ROUTING_PROVIDERS).map(([id, row]) => [id, row.fallback]));
-    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, together: false });
+    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, agy: false, devin: false, zai: false, together: false });
   });
 
-  it.each(['codex', 'kimi', 'gemini', 'cursor', 'together'])('recognizes the exact id %s', (id) => {
+  it('lets only Codex, Kimi and Cursor models be a sign-in fallback source', () => {
+    const sources = Object.entries(ROUTING_PROVIDERS).filter(([, row]) => row.authFallback).map(([id]) => id);
+    expect(sources).toEqual(['codex', 'kimi', 'cursor']);
+  });
+
+  it.each(['codex', 'kimi', 'gemini', 'cursor', 'agy', 'devin', 'zai', 'together'])('recognizes the exact id %s', (id) => {
     expect(isRoutingProviderId(id)).toBe(true);
   });
 
@@ -60,6 +68,39 @@ describe('provider setup lines', () => {
   it('is empty when every opt-in provider is on, and excludes Together', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([]);
     expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Gemini|Together/);
+  });
+});
+
+describe('lines of a quiet provider', () => {
+  const quietIds = ['agy', 'devin', 'zai'] as const;
+  const unproven = { mode: 'auto', evidence: { kind: 'unknown' } } as const;
+
+  it('gives a user with none of them no line, with or without provider rows', () => {
+    const rows = Object.fromEntries(quietIds.map(id => [id, unproven]));
+    for (const lines of [providerSetupLines(new Set(['codex']), rows), providerSetupLines(new Set(['codex']))]) {
+      expect(lines.join('\n')).toContain('Kimi');
+      expect(lines.join('\n')).not.toMatch(/Antigravity|Devin|GLM/);
+    }
+  });
+
+  it.each([
+    ['agy', 'Antigravity: sign-in status unknown. Devflow shows Antigravity models after a check confirms sign-in.'],
+    ['devin', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
+    ['zai', 'GLM: sign-in status unknown. Devflow shows GLM models after a check confirms sign-in.'],
+  ] as const)('shows the line of %s when the routing config has its block, and names no empty command', (id, line) => {
+    expect(providerSetupLines(new Set([id]), { [id]: unproven })).toContain(line);
+  });
+
+  it('asks for a sign-in without a command when the table has none', () => {
+    expect(providerSetupLines(new Set(['zai']), { zai: { mode: 'auto', evidence: { kind: 'problem' } } }))
+      .toContain('GLM: sign-in required.');
+  });
+
+  it.each([
+    ['off', 'Devin is turned off. To turn it on, run devflow proxy --provider devin --on.'],
+    ['on', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
+  ] as const)('shows the line after the user sets the mode %s by name', (mode, line) => {
+    expect(providerSetupLines(new Set(), { devin: { mode, evidence: { kind: 'unknown' } } })).toContain(line);
   });
 });
 

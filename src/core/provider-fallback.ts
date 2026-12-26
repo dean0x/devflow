@@ -44,6 +44,8 @@ function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now
 
 /** @D-PROVIDER-DECISION-ORDER E1–E8. Keep bad-row provenance separate from a reported unknown. */
 export function normalizeEvidence(id: RoutingProviderId, context: ProviderContext, now: number): EvidenceDetail {
+  // D-PROVIDER-AUTHORITY: Doctor rows and saved rows both pass here, so no row can prove this provider.
+  if (ROUTING_PROVIDERS[id].evidence === 'none') return { kind: 'unknown', validRow: false, state: 'unknown', ageMs: null };
   if (context.kind !== 'reader' && context.result?.versionOk === true) {
     const row = context.result.providers[id];
     return classifyEvidence(row.valid ? row : undefined, now, null);
@@ -229,6 +231,7 @@ export function buildAuthFallbacks(
     const pair = providerOfEntry(catalog, choice, relayVersion);
     if (!('provider' in pair) || pair.provider === null || !isActive(pair.provider, proposedBlocks)) continue;
     const provider = pair.provider;
+    if (!ROUTING_PROVIDERS[provider].authFallback) continue;
     const { mode } = decideMode(provider, override);
     if (mode !== 'auto' && mode !== 'on') continue;
     const target = FALLBACK_RANK.find(alias => alias === shippedDefault);

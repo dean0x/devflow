@@ -21,7 +21,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { getPackageRoot } from '../src/core/paths.js';
 import { claimOwned, readOwned } from '../src/core/routing-owned.js';
-import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { HINT_NOT_ENABLED, type OptInProviderId } from '../src/core/routing-providers.js';
 import { PINNED_RELAY_VERSION, parseDoctorJson } from '../src/core/doctor-json.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
 import { promises as fs } from 'fs';
@@ -230,6 +230,15 @@ describe('hot routing config', () => {
     const text = await fs.readFile(file(), 'utf8');
     expect(text).toContain(gemini);
     expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, cursor: {} });
+  });
+
+  it('accepts one added block for each provider that needs one, and refuses one more', async () => {
+    await fs.writeFile(file(), '{"port":5021}');
+    const addBlocks = ['kimi', 'cursor', 'agy', 'devin', 'zai'] as const;
+    const stage = (ids: typeof change.addBlocks | readonly OptInProviderId[]) => run(handle =>
+      proxyState.writeRoutingConfigHot(handle, { ...change, addBlocks: ids, authFallbacks: {} }, proxyState.readRoutingBase(handle.devflowDir)));
+    expect(await stage([...addBlocks, 'kimi'])).toEqual({ ok: false, error: 'invalid-hot-change' });
+    expect(await stage(addBlocks)).toMatchObject({ ok: true, value: { kind: 'candidate' } });
   });
 
   it.each([

@@ -84,7 +84,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS,
+import { isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine,
   type OptInProviderId, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1303,6 +1303,7 @@ async function runStatus(): Promise<void> {
   if (view.checkPending) p.log.info('Provider check: pending.');
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const row = view.providers[id];
+    if (!showsProviderLine(id, view.configured.has(id), row)) continue;
     const { activation, label } = ROUTING_PROVIDERS[id];
     let provisioned = view.configured.has(id) ? 'yes' : 'no';
     if (activation === 'always') provisioned = 'not required';

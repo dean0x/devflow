@@ -154,7 +154,7 @@ describe('validateSetArgs', () => {
       [{ provider: 'cursor', model: 'default' }, 'default'],
       [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
       [{ provider: 'together', model: 'anything' }, 'together'],
-      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor, agy, devin, zai'],
     ] as const)('refuses %j with a useful reason', (args, hint) => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });

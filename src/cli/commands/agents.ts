@@ -520,7 +520,6 @@ const DEFAULT_COLUMN_MIN_WIDTH = 10;
 
 /** Narrowest the MODEL column of `--list` renders; it widens to fit a longer model. */
 const MODEL_COLUMN_MIN_WIDTH = 16;
-const PROVIDER_COLUMN_WIDTH = Math.max('PROVIDER'.length, ...Object.values(ROUTING_PROVIDERS).map(({ label }) => label.length));
 
 function providerLabel(provider: ListRow['provider']): string {
   if (provider === undefined) return '—';
@@ -549,13 +548,14 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     ...rows.map(row => listModelLabel(row).length),
   );
   const EFFORT_W = EFFORT_COLUMN_WIDTH;
+  const PROVIDER_W = Math.max('PROVIDER'.length, ...rows.map(row => providerLabel(row.provider).length));
 
   // Header
   lines.push(
     [
       color.gray('AGENT'.padEnd(AGENT_W)),
       color.gray('DEFAULT'.padEnd(DEFAULT_W)),
-      color.gray('PROVIDER'.padEnd(PROVIDER_COLUMN_WIDTH)),
+      color.gray('PROVIDER'.padEnd(PROVIDER_W)),
       color.gray('MODEL'.padEnd(MODEL_W)),
       color.gray('EFFORT'.padEnd(EFFORT_W)),
       color.gray('STATE'),
@@ -596,7 +596,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       [
         stripAnsi(row.name).padEnd(AGENT_W).slice(0, AGENT_W),
         stripAnsi(row.defaultModel).padEnd(DEFAULT_W).slice(0, DEFAULT_W),
-        providerLabel(row.provider).padEnd(PROVIDER_COLUMN_WIDTH),
+        providerLabel(row.provider).padEnd(PROVIDER_W),
         listModelLabel(row).padEnd(MODEL_W),
         stripAnsi(formatEffortDisplay(row.effort, row.shippedEffort)).padEnd(EFFORT_W).slice(0, EFFORT_W),
         stateStr,

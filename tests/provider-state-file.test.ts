@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { isFresh, isRefreshThrottled, PROVIDER_STATE_FILE, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 
 const now = Date.parse('2026-12-05T10:00:00.000Z');
 const provider = { id: 'codex', state: 'signed_in', expiresAt: null, renewable: true, active: true } as const;
@@ -117,4 +118,12 @@ it('distinguishes the reader age from the refresh throttle', () => {
   const pending = { ...state, checkStatus: 'pending', pendingSince: now } as const;
   expect(isFresh(pending, now)).toBe(false);
   expect(isRefreshThrottled(pending, now)).toBe(true);
+});
+
+it('reads one row for each provider of the table', () => {
+  const providers = Object.keys(ROUTING_PROVIDERS)
+    .map(id => ({ id, state: 'unknown', expiresAt: null, renewable: false, active: false }));
+  const snapshot = { ...state, providers };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
 });

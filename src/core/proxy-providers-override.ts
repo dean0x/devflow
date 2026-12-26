@@ -3,7 +3,7 @@ import { writeFileAtomicExclusive } from './fs-atomic.js';
 import type { Result } from './proxy-state.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync, type OwnFileRead } from './read-own-file.js';
-import { isRoutingProviderId, type RoutingProviderId } from './routing-providers.js';
+import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
 export const OVERRIDE_FILE = 'proxy-providers.json';
 const policy = { maxBytes: 4 * 1024, mode: 'private' } as const;
@@ -11,6 +11,8 @@ export type OverrideMap = Readonly<Partial<Record<Exclude<RoutingProviderId, 'to
 export type OverrideRead = { kind: 'absent' } | { kind: 'valid'; map: OverrideMap } |
   { kind: 'unreadable'; reason: Extract<OwnFileRead, { kind: 'rejected' }>['reason'] | 'invalid' };
 export type OverrideWriteError = 'lock-lost' | 'unreadable-override' | 'invalid-override' | 'override-changed' | 'override-io';
+/** One saved mode for each provider of the table, except Together. */
+const MAX_SAVED_MODES = Object.keys(ROUTING_PROVIDERS).filter(id => id !== 'together').length;
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
@@ -19,7 +21,7 @@ function object(value: unknown): value is Record<string, unknown> {
 function isOverrideMap(value: unknown): value is OverrideMap {
   if (!object(value)) return false;
   const entries = Object.entries(value);
-  return entries.length <= 4 && entries.every(([id, mode]) =>
+  return entries.length <= MAX_SAVED_MODES && entries.every(([id, mode]) =>
     isRoutingProviderId(id) && id !== 'together' && (mode === 'on' || mode === 'off'));
 }
 

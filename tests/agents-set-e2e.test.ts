@@ -711,8 +711,8 @@ describe('devflow agents (in process, temp HOME)', () => {
       const result = await run('--set', 'code', '--model', model, ...flags);
 
       expect(result.exitCode).toBe(1);
-      expect(result.out).toContain('Valid providers: claude, codex, kimi, cursor.');
-      expect(result.out).not.toMatch(/sign.in|\bagy\b/i);
+      expect(result.out).toContain('Valid providers: claude, codex, kimi, cursor, agy, devin, zai.');
+      expect(result.out).not.toMatch(/sign.in/i);
       expect(await fs.readFile(mappingFile, 'utf8')).toBe(savedMapping);
       expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
       expect(await fs.readFile(agent, 'utf8')).toBe(content);

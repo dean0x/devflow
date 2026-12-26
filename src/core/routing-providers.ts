@@ -7,13 +7,20 @@ import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
  * Keep Gemini for its label, saved data and the HUD quota. Keep Together for
  * parity with the relay. Devflow does not offer either provider. The fallback
  * column follows the relay's credential policy, except for Together's metered opt-in.
+ * `authFallback` marks a provider whose model can be the source of a sign-in
+ * fallback. The relay refuses the whole config for any other source.
+ * With `evidence: 'none'`, no report proves a sign-in, so Devflow does not offer
+ * the provider. A `quiet` provider shows no line until the user has it.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-  gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false },
+  gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false },
+  agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+  devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'none', quiet: true },
+  zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'none', quiet: true },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false },
 } as const;
 
 export const CLAUDE_PROVIDER_LABEL = 'Claude';
@@ -140,15 +147,20 @@ type SetupRow = Readonly<{
 }>;
 type SetupRows = Readonly<Partial<Record<RoutingProviderId, SetupRow>>>;
 
+/** A quiet provider shows no line until it has a routing block, a saved mode or proof. */
+export function showsProviderLine(id: RoutingProviderId, configured: boolean, row?: SetupRow): boolean {
+  return !ROUTING_PROVIDERS[id].quiet || configured || row?.mode === 'on' || row?.mode === 'off' || row?.evidence.kind === 'ok';
+}
+
 /** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. */
 export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow): string | null {
   const { label, activation, signIn } = ROUTING_PROVIDERS[id];
-  if (activation === 'never') return null;
+  if (activation === 'never' || !showsProviderLine(id, enabled, row)) return null;
   if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
   switch (row?.evidence.kind ?? (enabled ? 'ok' : 'unknown')) {
     case 'ok': return !enabled && activation === 'block' ? `${label}: Devflow adds the routing block at the next check.` : null;
-    case 'problem': return `${label}: To sign in, run ${signIn}.`;
-    case 'unknown': return `${label}: sign-in status unknown. Devflow shows ${label} models after a check confirms sign-in: ${signIn}.`;
+    case 'problem': return signIn === null ? `${label}: sign-in required.` : `${label}: To sign in, run ${signIn}.`;
+    case 'unknown': return `${label}: sign-in status unknown. Devflow shows ${label} models after a check confirms sign-in${signIn === null ? '' : `: ${signIn}`}.`;
     case 'norun':
     case 'nodata':
     case 'not_checked': return `${label}: sign-in status unavailable.`;
