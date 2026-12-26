@@ -4533,6 +4533,12 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
     });
 
     const qualifiers = Object.values(ROUTING_PROVIDERS).flatMap(({ qualifier }) => qualifier ?? []);
+
+    it('lists exactly the qualifiers of the provider table', () => {
+      const hook = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-context'), 'utf-8');
+      const arm = /^\s*(\S+)\) _SC_CM=\$\{_SC_CM#\*:\}; _SC_NAME_MAX_LEN=128 ;;$/m.exec(hook);
+      expect(arm?.[1]?.split('|')).toEqual(qualifiers.map(qualifier => `${qualifier}*`));
+    });
     const qualifiedProbes = qualifiers.flatMap(qualifier => [
       { model: `${qualifier}A0._-${'x'.repeat(123)}`, valid: true },
       { model: `${qualifier}${'x'.repeat(129)}`, valid: false },
