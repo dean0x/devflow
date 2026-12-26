@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.35.0] - 2026-12-26
+
+You now wait for the tests on GitHub one time, not two, when a run also saves feature knowledge. A fix from `/devflow:debug` gets a full test run, and the last message tells you what was checked and where the fix is. `/devflow:resolve` names the findings that it did not fix, with the reason for each.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
 ### Fixed
 
-- **One CI run covers the code and the feature knowledge** ([#964](https://github.com/dean0x/devflow/issues/964)). `/devflow:implement` and `/devflow:resolve` saved the knowledge in a commit after the CI wait, so CI ran again and you waited a second time. Both commands now write the knowledge before the push, and `/devflow:implement` pushes before it opens the PR. If the check of the knowledge commit fails, `/devflow:implement` stops before the PR, `/devflow:resolve` does not push, and both show what changed. When you ask `/devflow:implement` to re-validate a branch, a run that reaches its CI step now waits for CI on the pushed commit. A `/devflow:resolve` run that fixes nothing writes no knowledge.
-- **A fix from `/devflow:debug` is now checked, and you know where it is** ([#961](https://github.com/dean0x/devflow/issues/961)). Before, the run ended without a full test run, and did not say that the fix was not tested and not pushed. A fix on `main` stayed on your local `main`, so a later re-validation found nothing to check. Now, while a merge, rebase or similar git operation is in progress, Devflow offers no fix. The fix never goes on a protected branch. Devflow makes a work branch first, and stops if it can not. After the fix, Validate runs the full build, typecheck, lint and tests. On a failure, Fix runs once. If Fix completes and commits a repair, Validate runs again. A final message gives the branch, the commits, the number of commits that are not pushed, the files that are not committed, the test result and the next step. `/devflow:debug` does not push and does not open a pull request.
+- **One CI run covers the code and the feature knowledge** ([#964](https://github.com/dean0x/devflow/issues/964)). `/devflow:implement` and `/devflow:resolve` saved the knowledge in a commit after the CI wait, so CI ran again and you waited a second time. Both commands now write the knowledge before the push, and `/devflow:implement` pushes before it opens the PR. If the check of the knowledge commit fails, `/devflow:implement` stops before the PR, and `/devflow:resolve` does not push. Both show the commit or the changed files, or say that the state is not known. When you ask `/devflow:implement` to re-validate a branch, a run that reaches its CI step now waits for CI on the pushed commit. `/devflow:resolve` now writes no knowledge if it fixes nothing, if there is no pull request, or if it can not push to the fork.
+- **A fix from `/devflow:debug` is now checked, and you know where it is** ([#961](https://github.com/dean0x/devflow/issues/961)). Before, the run ended without a full test run, and did not say that the fix was not tested and not pushed. A fix on `main` stayed on your local `main`, so a later re-validation found nothing to check. Now, while a merge, rebase or similar git operation is in progress, Devflow offers no fix. Devflow never commits the fix on a protected branch. It makes a work branch first, and stops if it can not. When the fix is complete and committed, Validate runs the full build, typecheck, lint and tests. On a failure, Fix runs once. If Fix completes and commits a repair, Validate runs again. A final message gives the branch, the commits, the number of commits that are not pushed, the files that are not committed, the test result and the next step. `/devflow:debug` does not push and does not open a pull request.
 - **`/devflow:implement re-validate this branch` also checks work that you did not write** ([#961](https://github.com/dean0x/devflow/issues/961)), such as a fix from `/devflow:debug`. Before, the prompt named only your own edits for this path, and a branch with no pull request always got the default branch as its base. Now you can name the base, for example `re-validate this branch against develop`. An existing pull request keeps its base. The checks take the request from the debug report or the task in the session, else from the commit subjects, never from your re-validate command.
 - **A branch name made from a task description has one type prefix and whole words** ([#961](https://github.com/dean0x/devflow/issues/961)). A description such as `fix: parse prices with a thousands separator` gave `fix/fix-parse-prices-with-a-thousands-separa`. It now gives `fix/parse-prices-with-a-thousands-separator`.
 - **`devflow init --hud-only --reset` no longer ignores `--reset`** ([#556](https://github.com/dean0x/devflow/issues/556)). The command installed the HUD, kept every saved setting and did not say so. It now exits 1, names the conflict and writes nothing. The help text of both flags names the conflict too. To restore the defaults, run `devflow init --reset`.
@@ -3052,7 +3060,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.34.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.35.0...HEAD
+[3.35.0]: https://github.com/dean0x/devflow/compare/v3.34.1...v3.35.0
 [3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
 [3.34.0]: https://github.com/dean0x/devflow/compare/v3.33.0...v3.34.0
 [3.33.0]: https://github.com/dean0x/devflow/compare/v3.32.1...v3.33.0
