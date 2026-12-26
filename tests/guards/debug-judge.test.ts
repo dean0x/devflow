@@ -43,13 +43,14 @@ function collectJudgmentDefects(text: string): string[] {
 const ROOT_TEMPLATE = `### Root Cause\n{Description of the root cause supported by evidence or \`${NO_ROOT}\` and what is still open}`
 const FIX_TEMPLATE = '### Recommended Fix\n{Concrete action items with file references or `none` with no root cause}'
 const SKIP_FIX = 'With no root cause, skip this phase.'
+const FIX_ANNOTATIONS = '**Produces:** TESTS, HEAD_BEFORE, START_BRANCH\n**Requires:** ROOT_CAUSE_SYNTHESIS'
 const ASK_FIX = 'Ask user via AskUserQuestion: "Want me to implement this fix?"'
 const POLISH = 'Agent(subagent_type="Polish")'
 const STATUS_GATE = [
   'Repeat the state call and read the Code Status. Take the first line that fits:',
   '- COMPLETE, and `HEAD_BEFORE` is `none`: `TESTS` is `NOT VALIDATED (no git repository or no earlier commit)`. Skip steps 4-5 and the knowledge write-back.',
   '- COMPLETE, and `HEAD=` is not `HEAD_BEFORE`: go on.',
-  '- Else: `TESTS` is `NOT VALIDATED ({Code Status or "no Status"}, {cause or "no commit"})`. Skip steps 3-5 and the knowledge write-back.',
+  '- Else: `TESTS` is `NOT VALIDATED ({Code Status or "no Status"}, {cause, else "no commit" if HEAD= is HEAD_BEFORE, else "no cause given"})`. Skip steps 3-5 and the knowledge write-back.',
 ].join('\n')
 const POLISH_STEP = `**3. Polish.** Spawn \`${POLISH}\` on the changed files, with \`{COMMIT_RULE}\`.`
 const GATE_DEFECT = 'expected the Code Status gate after the Code spawn and before the one Polish spawn'
@@ -69,7 +70,7 @@ function noRootChecks(text: string) {
   return [
     [ROOT_TEMPLATE, report.includes(ROOT_TEMPLATE), 'expected a report with no root cause and open issues'],
     [FIX_TEMPLATE, report.includes(FIX_TEMPLATE), 'expected no recommended fix without a cause'],
-    [SKIP_FIX, fix.startsWith(`**Requires:** ROOT_CAUSE_SYNTHESIS\n\n${SKIP_FIX}\n`), 'expected the fix phase to start with its skip rule'],
+    [SKIP_FIX, fix.startsWith(`${FIX_ANNOTATIONS}\n\n${SKIP_FIX}\n`), 'expected the fix phase to start with its skip rule'],
     [ASK_FIX, fix.includes(ASK_FIX) && isAgentBlock(fix, 'Code'), 'expected the user question and Code spawn in the fix phase'],
     [WRITE_BACK, isAgentBlock(writeBack, 'Knowledge'), 'expected knowledge write-back after the fix phase'],
   ] as const

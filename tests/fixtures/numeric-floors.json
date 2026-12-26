@@ -966,19 +966,19 @@
     },
     {
       "id": "command-debug-max",
-      "ceiling": 19705,
-      "pattern": "['debug', 'on', 19_705],",
+      "ceiling": 19636,
+      "pattern": "['debug', 'on', 19_636],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents. Old value: 16467. New value: 16386. Reason: Cut: a line that the decisions step already states. Old value: 16386. New value: 19705. Reason: The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values."
+      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents. Old value: 16467. New value: 16386. Reason: Cut: a line that the decisions step already states. Old value: 16386. New value: 19705. Reason: The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values. Old value: 19705. New value: 19636. Reason: The offered fix stops while a git operation is in progress, the commit rule covers a moved file and the message, and the final message counts the commits that are not pushed; repeated words cut."
     },
     {
       "id": "command-debug-curation-off-max",
-      "ceiling": 17847,
-      "pattern": "['debug', 'off', 17_847],",
+      "ceiling": 17832,
+      "pattern": "['debug', 'off', 17_832],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 13,577 to 13,808. Reason: judge the cause and gate follow-up on Code status. Old value: 13,808. New value: 13,848. Reason: Use the full Devflow command names. Old value: 13848. New value: 14565. Reason: Search the notes of past sessions and pass them to the agents. Old value: 14565. New value: 17847. Reason: The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values."
+      "description": "Measured ceiling: 13,577 to 13,808. Reason: judge the cause and gate follow-up on Code status. Old value: 13,808. New value: 13,848. Reason: Use the full Devflow command names. Old value: 13848. New value: 14565. Reason: Search the notes of past sessions and pass them to the agents. Old value: 14565. New value: 17847. Reason: The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values. Old value: 17847. New value: 17832. Reason: The offered fix stops while a git operation is in progress, the commit rule covers a moved file and the message, and the final message counts the commits that are not pushed; repeated words cut."
     },
     {
       "id": "command-explore-max",
