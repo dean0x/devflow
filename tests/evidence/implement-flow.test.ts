@@ -2316,6 +2316,8 @@ const REVALIDATE_PRODUCER = `cd "{worktree}" && F="$(mktemp)" && echo "F=$F" && 
 const REVALIDATE_NO_PR_CHAIN = [NO_PR_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK] as const
 const REVALIDATE_STOP_ON_GH = `Stop the run, after \`rm -- "{name file}"\`, if ${OTHER_GH_FAILURE_CLAUSE}, or the file is empty after every fallback.`
 const REVALIDATE_STOP_ON_CLASS = 'Stop the run, after `rm -- "{name file}"`, unless the name matches'
+/** The base that the user names counts inside the no-PR sentence only, so an existing PR keeps its base. */
+const REVALIDATE_NAMED_BASE = `If ${NO_PR_CLAUSE}, the name is the base branch that the user names in the request (write it to \`{name file}\` with the Write tool, after a Read of the file), else the remote default branch; for that one, fill the file:`
 
 /** Named collector: how the re-validation base step gets the name into a file, takes the no-PR default branch and removes the file on its stops. */
 function collectRevalidateNameFileDefects(revalidate: string): string[] {
@@ -2328,6 +2330,7 @@ function collectRevalidateNameFileDefects(revalidate: string): string[] {
   need('a gh failure that shows no PR takes the default branch by for-each-ref, then main, then master, before any stop line', chainAt.every((at, n) => at >= 0 && (n === 0 || at > chainAt[n - 1])) && chainAt[chainAt.length - 1] < step.indexOf('Stop the run'))
   need('the default branch is read with for-each-ref, never by symbolic-ref, abbrev-ref or a pipe', !/symbolic-ref|abbrev-ref|\| *sed/.test(step))
   need('a gh failure is read from either printed status', step.includes(GH_FAILED_RULE))
+  need('with no PR, a base that the user names goes to the name file by the Write tool, else the remote default branch', step.includes(REVALIDATE_NAMED_BASE))
   need('the default branch is filled by the origin read, main, master and the Write tool, an empty line counts as empty, and a failed Write is a missing value', step.includes(DEFAULT_BRANCH_FILL))
   need('only the two reads redirect into the name file', countShellWritesIntoF(step) === 2)
   need('the name file is read with the Read tool', step.includes('Read `{name file}` with the Read tool: its one line is the name.'))
@@ -2370,6 +2373,7 @@ describe('#561: the re-validation base step passes the name through a file', () 
       expect(collectRevalidateNameFileDefects(seeded(' Read `{name file}` with the Read tool', ` ${shellWrite}; Read \`{name file}\` with the Read tool`)), spelling).toEqual(['only the two reads redirect into the name file'])
     }
     expect(collectRevalidateNameFileDefects(seeded(' when gh returned a PR, else ', ' always, then '))).toEqual(['one pr-mode call runs when gh returned a PR, else one local-mode call, each reading the name file'])
+    expect(collectRevalidateNameFileDefects(seeded(REVALIDATE_NAMED_BASE, `If ${NO_PR_CLAUSE}, the name is the remote default branch; fill the file:`))).toEqual(['with no PR, a base that the user names goes to the name file by the Write tool, else the remote default branch'])
     expect(collectRevalidateNameFileDefects(revalidateReference().replace('3. **Record BASE_BRANCH**', '3. **Base**'))).toEqual(['no re-validation base step'])
   })
 })
