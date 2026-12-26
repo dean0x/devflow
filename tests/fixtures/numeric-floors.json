@@ -1314,7 +1314,7 @@
       "pattern": "['docs-framework', 8_267],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "Measured ceiling: 8,494 to 8,310 bytes. The skill describes only the data that the current docs workflow writes. Old value: 8310. New value: 8267. Reason: The slug rule refuses `.` and `..` where the slug names a folder."
+      "description": "Measured ceiling: 8,494 to 8,310 bytes. The skill describes only the data that the current docs workflow writes. Old value: 8310. New value: 8267. Reason: The old limit had 97 spare bytes. The new limit is the measured size, with the slug rule that refuses `.` and `..` where the slug names a folder."
     },
     {
       "id": "skill-agent-references-max",
