@@ -969,7 +969,8 @@ const findListenerStep = (port: number): string => `Find its PID with: lsof -nP 
 /** Without proof, Devflow must not signal this relay, so the text gives the user the step. */
 function unrecordedRelayNotice(port: number, { pid, startedPid }: UnrecordedRelay, retry: '--enable' | '--disable', restart: boolean): string {
   const relay = `A relay answers on port ${port}${pid === null ? '' : ` (pid ${pid})`}.`;
-  if (startedPid !== null) return `${relay} Devflow could not save its PID record. Run devflow proxy ${retry} again.`;
+  if (startedPid !== null) return `${relay} Devflow could not save its PID record. Run devflow proxy ${retry} again. ` +
+    `If this text comes back, stop the relay: kill ${startedPid}. Open replies through this relay end then.`;
   const stop = pid === null ? `${findListenerStep(port)}. Then stop it with: kill <pid>` : `To stop it: kill ${pid}`;
   return `${relay} Devflow has no PID record for it and cannot confirm that Devflow started it. ` +
     `Devflow does not update or stop this relay. ${stop}. Open replies through this relay end then.` +
@@ -1241,7 +1242,7 @@ async function runStatus(): Promise<void> {
     p.log.warn(`Process: ${unrecordedRelayNotice(port, unrecorded, '--enable', stateEnabled)}`);
   } else if (unrecorded !== undefined && stateEnabled) {
     p.log.warn(`Process: ${color.green('running')} (pid ${unrecorded.startedPid}). Its PID record is missing. ` +
-      'A later session start restores the record. To restore it now: devflow proxy --enable');
+      'To restore the record: devflow proxy --enable');
   } else {
     if (!stateEnabled && processState === 'running-ours') {
       p.log.warn(

@@ -3,6 +3,7 @@ import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { logProxyDiagnostic } from './proxy-log.js';
 import { withProxySpawnLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
+import { verifyRelayIdentity } from './relay-identity.js';
 import { proveListeningRelay, RELAY_PID_POLICY, realResolveListeningPid, realWorksInFolder } from './relay-ownership.js';
 
 /**
@@ -12,6 +13,8 @@ import { proveListeningRelay, RELAY_PID_POLICY, realResolveListeningPid, realWor
  * The identity proof comes last, so it also covers a change of the listener during the folder check.
  */
 export async function findStartedRelay(devflowDir: string, port: number): Promise<number | null> {
+  // Most ports have no relay. Then no process lookup is necessary.
+  if (!(await verifyRelayIdentity(port)).ok) return null;
   const pid = await realResolveListeningPid(port);
   if (pid === null || !await realWorksInFolder(pid, devflowDir)) return null;
   const owner = await proveListeningRelay(pid, port);

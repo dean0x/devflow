@@ -24,11 +24,16 @@
  * checked, then applied to TMPDIR and PATH before the HOME is made. With neither (no
  * TMPDIR in the main process, no real git found) the env stays as it was.
  *
+ * A test must not reach the relay of the developer either. A connection from the test process to the default relay
+ * port is refused here, as if the port were free. A test that needs a relay uses a scratch port. Child processes
+ * are not covered.
+ *
  * Imports are limited to node built-ins, `vitest` and `./home-isolation.js` — see that
  * module's header for why nothing from `src/` may load before the redirect.
  */
 
 import { mkdtempSync, rmSync } from 'fs';
+import { Socket } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { afterAll, inject } from 'vitest';
@@ -66,6 +71,18 @@ Object.assign(process.env, next);
 if (os.homedir() !== home) {
   throw new Error(`HOME isolation failed: os.homedir() is ${os.homedir()}, expected ${home}`);
 }
+
+/** The value of DEFAULT_PROXY_PORT. isolate-env.test.ts compares the two. */
+const DEFAULT_RELAY_PORT = 4141;
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function (this: Socket, ...args: unknown[]): Socket {
+  // net.connect gives its normalised arguments as one array.
+  const target = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const port = typeof target === 'object' && target !== null && 'port' in target ? target.port : target;
+  if (Number(port) !== DEFAULT_RELAY_PORT) return Reflect.apply(connect, this, args);
+  process.nextTick(() => this.destroy(Object.assign(new Error('A test must not reach the default relay port'), { code: 'ECONNREFUSED' })));
+  return this;
+};
 
 afterAll(() => {
   rmSync(home, { recursive: true, force: true });

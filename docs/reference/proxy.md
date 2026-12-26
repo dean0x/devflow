@@ -251,7 +251,9 @@ If the record is absent, the background refresh, `devflow proxy --enable` and `d
 
 After the background refresh restores the record, it does the usual update. Devflow never replaces a record that exists. `devflow proxy --status` only reads: it says that the record is missing.
 
-If one of these points is not true, Devflow does not update or stop the relay. It can be a relay that you started by hand, or the relay of another home folder. Status, enable and disable then say that a relay answers on the port, and give the command that stops it.
+If one of these points is not true, Devflow does not update or stop the relay. It can be a relay that you started by hand in another folder, or the relay of another home folder. Status, enable and disable then say that a relay answers on the port, and give the command that stops it.
+
+A relay that you start by hand in the folder `~/.devflow` looks the same as a relay of Devflow. Devflow then updates and stops it as its own.
 
 #### Held external agents
 

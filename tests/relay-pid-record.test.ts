@@ -45,14 +45,14 @@ const lines = () => [p.log.info, p.log.warn, p.log.error].flatMap(log => vi.mock
   .map(([line]) => stripVTControlCharacters(line))).join('\n');
 
 /** Without a saved port, a command uses the default one. The relay of the user can hold that port, so refuse first. */
-async function run(flag: '--enable' | '--disable' | '--status'): Promise<void> {
+async function run(flag: '--enable' | '--disable' | '--status' | '--refresh-state', ...more: string[]): Promise<void> {
   for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
   assertScratchTarget(home, port);
   if (flag !== '--enable') {
     const state = await readProxyState(devflowDir);
     if (!state.ok || state.value.port !== port) throw new Error('proxy.json does not name the scratch port');
   }
-  await proxyCommand.parseAsync(flag === '--enable' ? [flag, '--port', String(port)] : [flag], { from: 'user' });
+  await proxyCommand.parseAsync(flag === '--enable' ? [flag, '--port', String(port)] : [flag, ...more], { from: 'user' });
 }
 
 async function restore(): Promise<string> {
@@ -164,6 +164,29 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await readRecord()).toBe(record);
   });
 
+  it('gets its record back from the background refresh of a session start', async () => {
+    const relay = await startRelay();
+    await seedState(true);
+
+    await run('--refresh-state', '--background-refresh');
+
+    expect(await readRecord()).toBe(`${relay.pid}\n`);
+    expect(isAlive(relay)).toBe(true);
+  });
+
+  it('is left alone by disable if another start holds the spawn lock, and the text gives a step for a second failure', async () => {
+    const relay = await startRelay();
+    await seedState(true);
+    await fs.mkdir(join(devflowDir, '.proxy-spawn.lock'), { mode: 0o700 });
+
+    await run('--disable');
+
+    expect(isAlive(relay)).toBe(true);
+    expect(await readRecord()).toBeNull();
+    expect(lines()).toContain('Devflow could not save its PID record. Run devflow proxy --disable again.');
+    expect(lines()).toContain(`If this text comes back, stop the relay: kill ${relay.pid}.`);
+  });
+
   it('is stopped by disable if Devflow started it', async () => {
     const relay = await startRelay();
     const exited = once(relay, 'exit');
@@ -196,7 +219,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await run('--status');
 
     expect(lines()).toContain(`Process: running (pid ${relay.pid}). Its PID record is missing.`);
-    expect(lines()).toContain('To restore it now: devflow proxy --enable');
+    expect(lines()).toContain('To restore the record: devflow proxy --enable');
     expect(await readRecord()).toBeNull();
   });
 

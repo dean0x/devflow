@@ -1124,8 +1124,8 @@ async function findRecordedRelay(devflowDir: string): Promise<{ pid: number; con
   if (pid === null) return undefined;
   try { process.kill(pid, 0); } catch { return undefined; }
 
-  // Without proxy.json the port is not known, so nothing here can prove or disprove the relay.
-  const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir) : undefined;
+  // Without a port in proxy.json, nothing here can prove or disprove the relay.
+  const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir, true) : undefined;
   if (!state?.ok) return { pid, confirmed: false };
   const { port } = state.value;
   if ((await proveOwnedRelay(pidPath, port)).ok) return { pid, confirmed: true };
