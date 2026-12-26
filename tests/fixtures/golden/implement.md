@@ -699,7 +699,7 @@ If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "T
 
 Show the `Test plan:` line and the `**Body**:` / `**Comment**:` line of `EVIDENCE_RESULT` verbatim. Without a `Test plan:` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
-If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, Phase 10's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
+If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, the knowledge check, Phase 10's push or Phase 11's script did, add it verbatim under a `### Traceability` subsection unless shown in Phase 1.
 
 If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report that QA passed.
 Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.

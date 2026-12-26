@@ -675,7 +675,7 @@ If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "T
 
 Show the test plan's evidence from Phase 11: `Test plan: {VERIFIED-CI + ATTESTED-LOCAL}/{total} verified (VERIFIED-CI {n}, ATTESTED-LOCAL {n})`, read from the `EVIDENCE` line and never inferred, then `Evidence result: .devflow/docs/evidence-result-{branch_slug}.md (local; not posted)`. Without an `EVIDENCE` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
-If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the compliance-off line of Phase 1, the fresh base step, Phase 10's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
+If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the compliance-off line of Phase 1, the fresh base step, the knowledge check, Phase 10's push or Phase 11's script did, add it verbatim under a `### Traceability` subsection unless shown in Phase 1.
 
 If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report that QA passed.
 Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
