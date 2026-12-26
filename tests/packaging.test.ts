@@ -116,6 +116,12 @@ describe('Guard 3 (dependency pin): routing runtime pinned to exact version', ()
     expect(PINNED_RELAY_VERSION).toBe((await loadDependencies()).subswitch);
   });
 
+  it('keeps the version in the documented GLM login command equal to the package.json pin', async () => {
+    const docs = await fs.readFile(path.join(ROOT, 'docs', 'reference', 'proxy.md'), 'utf-8');
+    const versions = [...docs.matchAll(/npx subswitch@(\S+) login zai/g)].map(match => match[1]);
+    expect(versions).toEqual([(await loadDependencies()).subswitch]);
+  });
+
   it('subswitch is declared as an exact-pinned dependency (no ^ or ~ range prefix)', async () => {
     const deps = await loadDependencies();
     expect(
