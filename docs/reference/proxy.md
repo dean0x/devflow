@@ -11,12 +11,15 @@ External model routing is off by default. In the init wizard, only Advanced offe
 1. If you want to use Codex, run `codex login`.
 2. If you want to use Kimi, run `kimi login`.
 3. If you want to use Cursor, run `agent login`. If `agent` is missing, install the Cursor CLI first.
+4. If you want to use Antigravity, sign in to the Antigravity CLI.
+5. If you want to use Devin, run `devin auth login`.
+6. If you want to use GLM, store your key. See [Antigravity, Devin and GLM](#antigravity-devin-and-glm).
 
 Sign in to the provider and turn on the proxy. In `auto` mode, you do not need a provider switch or a config edit.
-On enable or refresh, Devflow adds missing blocks for Kimi and Cursor when a supported check confirms sign-in. Codex needs no block.
+On enable or refresh, Devflow adds each missing provider block when a supported check proves that you can use the provider. Codex needs no block.
 The relay no longer has a Gemini route, so Devflow does not offer Gemini. See [Removed Gemini route](#removed-gemini-route).
 
-New provider use needs a fresh, valid sign-in result and a relay at the pinned version or later. If a relay runs, Devflow must verify its identity. If no relay runs, the saved start path must match the installed relay.
+New provider use needs a fresh, valid check result and a relay at the pinned version or later. If a relay runs, Devflow must verify its identity. If no relay runs, the saved start path must match the installed relay.
 
 The picker can offer a model before Devflow adds its provider block. The save requests a refresh if it needs the block. Only enable or refresh adds a block in auto mode. A refresh checks sign-in again before it adds a block or creates a fallback target.
 
@@ -25,13 +28,15 @@ A signed-out, expired, unknown, unchecked, stale, or invalid result does not per
 An automatic activation can send code to the provider if an agent already has a saved model for it.
 A sign-in change does not remove a block or change an installed agent route or its enabled named fallback rule.
 
-Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. The IDs are `codex`, `kimi`, and `cursor`.
+Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. The IDs are `codex`, `kimi`, `cursor`, `agy`, `devin`, and `zai`.
 
 | Mode | Effect |
 |---|---|
-| `--on` | Save the on mode. A new route still needs a check that confirms sign-in. |
+| `--on` | Save the on mode. A new route still needs a check that proves that you can use the provider. |
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
-| `--auto` | Clear the saved mode. Use sign-in results for future additions. Keep any existing block. |
+| `--auto` | Clear the saved mode. Use check results for future additions. Keep any existing block. |
+
+For `agy`, `devin`, and `zai`, these commands change the routing config in more cases. See [Off, on, and auto](#off-on-and-auto).
 
 When the proxy is on, `--off` removes the Kimi or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it applies the removal at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
 
@@ -50,10 +55,56 @@ Each route sends data to its vendor:
 - For Codex, OpenAI receives the agent conversation, tool results, and pictures. This includes pictures from earlier turns.
 - For Kimi, Moonshot AI receives the agent conversation, tool results, and pictures.
 - For Cursor, Cursor receives the agent conversation and tool results. The route refuses pictures.
+- For Antigravity, Google receives the agent conversation and tool results. The route refuses pictures.
+- For Devin, Cognition receives the agent conversation and tool results. The route refuses pictures.
+- For GLM, Z.ai receives the agent conversation, tool results, and pictures.
 
 Each fallback provider that the relay tries receives the full request with its pictures.
 
 To stop pictures to OpenAI for Devflow agents and fallbacks, run `devflow proxy --provider codex --off`. Then start a new session. This command also stops all other Codex use by these agents. It does not change your own agents and rules. No setting stops only the pictures.
+
+### Antigravity, Devin and GLM
+
+These three providers are experimental. Devflow offers one only when its check gives this proof:
+
+| Provider | ID | Proof | Sign-in or key |
+|---|---|---|---|
+| Antigravity | `agy` | The program is installed. | Sign in to the Antigravity CLI. |
+| Devin | `devin` | The program is installed and signed in. | Run `devin auth login`. |
+| GLM | `zai` | A key is in the macOS Keychain. | See [GLM key](#glm-key). |
+
+Devflow does not check the Antigravity sign-in. The first request shows if it is missing.
+
+These providers give no session-start notice. Status and setup show one only if it has its proof, a routing block, or a saved mode, or if your command names it.
+
+These providers have no automatic return to Claude after a sign-out. A sign-in fallback or a named fallback rule cannot start from their models, and cannot use them.
+
+Devflow gives its relay only a few environment variables. It does not pass `XDG_DATA_HOME`. Thus Devflow can miss a Devin sign-in in a data folder that you moved with that variable.
+
+#### GLM key
+
+GLM needs your own key in the macOS Keychain, so Devflow offers GLM only on macOS. A key in an environment variable does not reach the Devflow relay.
+
+To store a Z.ai Coding Plan key, run `npx subswitch@0.18.0 login zai` in a terminal. The plan terms do not name this kind of relay, so Z.ai can restrict your plan benefits or ban your account. The command shows this risk and asks you to accept it. It also writes a config file of its own, which Devflow does not read.
+
+Then, with routing on, run `devflow proxy --refresh-state`. A relay that runs keeps the key that it read. After you change the key, run `devflow proxy --disable`, then `devflow proxy --enable`.
+
+#### Off, on, and auto
+
+| Command | Antigravity and Devin | GLM |
+|---|---|---|
+| `--off` | Write `enabled: false` into the provider block, and add the block if necessary. Keep your other settings. | Remove the block with its settings. |
+| `--on` or `--auto` | Remove `enabled: false`. Remove the block if it is then empty. | The same. |
+
+These commands change `~/.devflow/proxy-routing.json` also while routing is off, if the file exists. If it does not exist, Devflow saves the mode. Enable and init write each saved off before the relay starts. If a write fails, routing does not start. If `--off` cannot write the file, it says that the provider is still on and exits with code 1.
+
+After `--off`, the relay refuses new requests for that provider, also direct requests. A program that already runs can stay for a short time.
+
+To turn Antigravity or Devin off, use `--off`. The removal of its block does not turn the route off.
+
+An `enabled: false` that you write by hand stays in auto mode. `--on` or `--auto` removes it. If the config loses a saved off for Antigravity or Devin, a refresh writes it again. Until then, status says that the provider is still on in the relay.
+
+With no block, Antigravity and Devin are on in the relay. While you are signed in to their CLIs, the relay accepts a direct request for an `agy:` or `devin:` model. Such a request can come from your own agent or from an open session. Thus a program that you are signed in to can get the request text.
 
 ### Removed Gemini route
 
@@ -85,6 +136,8 @@ Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, 
 
 Devflow updates the machine routing config under a shared lock with one atomic write. A read or parse error leaves the existing file unchanged. Devflow does not write through a symbolic link or replace it. If a linked config needs a change, replace the link with a regular file.
 
+Enable and init do not start routing if Devflow cannot read the saved modes in `~/.devflow/proxy-providers.json`. `--enable` exits with code 1 and writes nothing. `devflow init` warns and leaves routing off. Repair or delete that file, then run `devflow proxy --enable`.
+
 `--enable` checks the relay binary, port, and settings. It checks a live listener's health response before it adopts that listener. After it starts or adopts the relay, it checks the listener's identity again and requires a supported `doctor --json` result before it changes Claude Code settings. Provider sign-in states do not decide whether enable succeeds.
 
 If relay start, the health check, or the settings update fails, Devflow sets `proxy.json` to disabled. It restores shipped agent models and keeps saved model assignments. It keeps the previously managed port and does not change `settings.json`. After a failed re-enable, run `devflow proxy --disable` to remove the previous routing settings.
@@ -99,9 +152,9 @@ After a late handover, a relay can answer on the port with a PID that differs fr
 
 ### Routing config updates
 
-A supported refresh can add Kimi or Cursor blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It does not change existing provider blocks. Only `--off` or enable with a saved off mode can remove a block. Only the full setup in enable or init can write the routing port.
+A supported refresh can add provider blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It changes an existing provider block only to write back a saved off for Antigravity or Devin. A block goes away only through `--off`, through enable or init with a saved off mode, or, for an empty Antigravity, Devin, or GLM block, through `--on` or `--auto`. Only the full setup in enable or init can write the routing port.
 
-Devflow checks a proposed config before it replaces the live file. The check must still confirm sign-in for each new block and fallback target. The standard setup hint says that Devflow adds a provider only if it supports it and a check confirms sign-in. A refresh replaces the older Devflow hints. Devflow keeps your own hint. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
+Devflow checks a proposed config before it replaces the live file. The check must still give proof for each new block and confirm sign-in for each fallback target. The standard setup hint says that Devflow adds a provider only if it supports it and a check confirms sign-in. A refresh replaces the older Devflow hints. Devflow keeps your own hint. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
 
 Enable and init keep user rules in `modelRedirects` and retire Devflow rules. The next supported refresh can enable valid rules. If a config check fails with a config error, enable can check one repair that changes only Devflow rules. A refresh with enabled Devflow rules can also try this repair. If the repair passes, agents use their Claude primary until a later refresh. Devflow does not change user rules to fix an error.
 
@@ -115,11 +168,13 @@ An accepted reload applies to new requests. Requests in progress keep the config
 | `providers.kimi` | Change provider settings. Set `enabled: false` in the block to turn the route off. Without the block, the relay still accepts direct requests, but not Kimi fallback rules. |
 | `providers.together` | Change Together settings. A direct request needs this block. Remove it to turn off direct requests and Together entries in `authFallbacks`. A redirect rule that names a Together target still works. |
 | `providers.cursor.enabled`, `providers.cursor.aliases`, `providers.cursor.allowPaidModels`, `providers.cursor.maxRunOutputTokens` | Set `enabled: false` to turn the Cursor route off. Change its aliases, paid model policy, or output token limit. Without the block, the relay still accepts direct requests, but it refuses paid models. |
+| `providers.agy.enabled`, `providers.devin.enabled` | Set `enabled: false` to turn the Antigravity or Devin route off. |
+| `providers.zai` | Add or remove the block to turn GLM on or off. |
 | `limits.maxBufferedBodyBytes` | Change the request buffer limit for Claude Code. |
 
 Restart the relay to apply changes to `port`, `logLevel`, `configVersion`, `accessProfiles`, `routes`, `anthropic`, or `limits.pingIntervalMs`.
 Restart it for any `providers.codex` key other than `aliases`.
-After the relay first starts Cursor, restart the relay to apply changes to other keys in that block.
+After the relay first starts Grok, Antigravity, or Devin, restart the relay to apply changes to other keys in that block.
 
 ### Agent model lines
 
@@ -139,7 +194,7 @@ For a new external choice, the mapping and agent file hold `model: <modelLine>` 
 | Codex / Astra | `astra` | `codex` |
 | Cursor copy of Astra, Carbon, or Neon, if selectable | `cursor:astra`, `cursor:carbon`, or `cursor:neon` | `cursor` |
 
-A shared bare name goes to its native provider. The relay gives the Cursor copy a qualified line. The same qualified form lets Cursor use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.17.0.
+A shared bare name goes to its native provider. The relay gives the copy on the Grok route a qualified line. The same qualified form lets that route use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.18.0.
 
 A qualified model line must agree with its provider value. A bare external pair needs a fresh catalog for the current relay version. If a pair disagrees, Devflow uses the shipped default. If the catalog cannot prove it, Devflow leaves the agent file unchanged while the proxy is on. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
 
@@ -191,7 +246,7 @@ Do not use `devflow-` at the start of a user rule name. Devflow owns those keys 
 
 ### Provider sign-in status
 
-`devflow proxy --status` checks the live listener. For each provider it shows the mode, provision, authorization, and cached sign-in state with its age. Provision means the block exists. Codex shows `provisioned not required`. `routing on` means the route is set up and the saved view authorizes new use. This is not proof that a request will succeed.
+`devflow proxy --status` checks the live listener. For each provider it shows the mode, provision, authorization, and cached sign-in state with its age. It leaves out Antigravity, Devin, and GLM while they have no proof, block, or saved mode. Provision means the block exists. Codex shows `provisioned not required`. `routing on` means the route is set up and the saved view authorizes new use. This is not proof that a request will succeed.
 Run `devflow proxy --refresh-state` to request a fresh sign-in check while routing is on.
 
 | Sign-in state | Meaning |
@@ -201,6 +256,9 @@ Run `devflow proxy --refresh-state` to request a fresh sign-in check while routi
 | Signed out | The provider has no sign-in. |
 | Unknown | The relay could not determine the state. |
 | Not checked | The relay skipped the provider under its check policy. |
+| Installed, sign-in not checked | Devflow found the Antigravity program. |
+
+GLM has a key, not a sign-in. Its states name the key, for example `key found` or `no key`.
 
 Status marks results past the age limit as stale. If a check does not complete by the 30-second poll deadline, Devflow keeps the last result and reports a pending check. If there is no result, status also reports that sign-in status is unavailable. No new sign-in check starts while that check still runs.
 
@@ -317,12 +375,13 @@ Then add the `ollama` block. An older relay refuses a config with this block.
 
 #### Go back to an older Devflow version
 
-An older relay refuses a config block that it does not know, for example `providers.devin` or `providers.ollama`.
+An older relay refuses a config block that it does not know, for example `providers.devin` or `providers.ollama`. An older Devflow cannot read a saved mode of `agy`, `devin`, or `zai`, and then it reads no saved mode at all. Agents set to a model of these three providers use their default model.
 
-1. Remove such blocks from `~/.devflow/proxy-routing.json`.
-2. Run `devflow proxy --disable`.
-3. Install the older Devflow version.
-4. Run `devflow proxy --enable`.
+1. Run `devflow proxy --disable`.
+2. For each of `agy`, `devin`, and `zai` that you set to on or off, run `devflow proxy --provider <id> --auto`.
+3. Remove the blocks that the older version does not know from `~/.devflow/proxy-routing.json`. Remove the `agy`, `devin`, and `zai` blocks.
+4. Install the older Devflow version.
+5. Run `devflow proxy --enable`.
 
 #### Changed Codex config file
 
