@@ -455,7 +455,7 @@ Agent(subagent_type="Validate"):
 BASE_SHA: {BASE_REF}
 FILES_CHANGED: {branch_diff}
 VALIDATION_SCOPE: full
-Run build, typecheck, lint, test. Report pass/fail with failure details."
+Run build, typecheck, lint, test."
 ```
 
 **If FAIL:**
@@ -480,7 +480,7 @@ Run build, typecheck, lint, test. Report pass/fail with failure details."
 
 **If BLOCKED:** report its cause and log path, then halt.
 
-**If PASS:** append a `gate:validate` claim, run `git rev-parse HEAD` and record the result as `VALIDATED_HEAD`, then continue to Phase 7.
+**If PASS:** append a `gate:validate` claim, run `git rev-parse HEAD` and record the result as `VALIDATED_HEAD`.
 
 Any other or missing Status: report and halt; never PASS.
 
@@ -567,7 +567,7 @@ At `lean`, open the prompt with Phase 6's `GATE_LEVEL` and `BASE_SHA` lines; its
 
 **If BLOCKED:** as in Phase 6.
 
-**If PASS:** append a `gate:validate` claim, then continue to Phase 9.
+**If PASS:** append a `gate:validate` claim.
 
 Any other or missing Status: report and halt; never PASS.
 

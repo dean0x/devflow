@@ -36,7 +36,7 @@ Accept one foreground executable with literal arguments only.
 
 ## Validation Order
 
-Run project commands in order, skipping any that do not exist and stopping on first failure:
+Run in order, skipping any that do not exist and stopping on first failure:
 
 | Priority | Command Type | Common Examples | Quiet form |
 |---|---|---|---|
@@ -99,7 +99,7 @@ Lint pack: {not configured (template: `templates/lint-pack` in devflow-kit) | cl
 {why}
 ```
 
-Report cap: about 1,500 tokens. Put excess in a `mktemp` file; the message gives its path. Exempt, inline in full: `HEAD:` line, `Passed alone:` line, `| Command | Status | Exit | Duration |` table, Parsed References and the `Lint pack:` line. Show at most 30 lines per failing command, then its log path.
+Report cap: about 1,500 tokens. Put excess in a `mktemp` file; the message gives its path. Exempt, inline in full: `HEAD:` line, `Passed alone:` line, `| Command | Status | Exit | Duration |` table, Parsed References and the `Lint pack:` line. Show at most 30 lines per failing command.
 
 ## Core rules
 
@@ -118,4 +118,4 @@ A denied tool call is final: never get the same result another way.
 ## Boundaries
 
 BLOCKED: no validation command found, a table command that cannot start or with no `EXIT=` line read, or missing dependencies.
-Invalid `TEST_COMMAND` also blocks (see Input Context).
+Invalid `TEST_COMMAND` also blocks.

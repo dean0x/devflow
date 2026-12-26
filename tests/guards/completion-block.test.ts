@@ -78,7 +78,7 @@ const AGENTS = [
     blocked: [],
     refusals: [
       'BLOCKED: no validation command found, a table command that cannot start or with no `EXIT=` line read, or missing dependencies.',
-      'Invalid `TEST_COMMAND` also blocks (see Input Context).',
+      'Invalid `TEST_COMMAND` also blocks.',
     ],
     keep: [
       WAIT_REFUSAL,

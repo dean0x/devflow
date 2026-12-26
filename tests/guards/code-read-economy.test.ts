@@ -553,7 +553,7 @@ describe('the /implement and /resolve spawn prompts never ask a Code-family agen
     const resolve = requireDistFile('resolve.md')
     const implement = requireDistFile('implement.md')
 
-    const validate = implement.replace('Run build, typecheck, lint, test. Report pass/fail with failure details.', 'Run npm test, the full suite, then report pass/fail with failure details.')
+    const validate = implement.replace('VALIDATION_SCOPE: full\nRun build, typecheck, lint, test.', 'VALIDATION_SCOPE: full\nRun npm test, the full suite.')
     expect(validate, 'the seed must land').not.toBe(implement)
     expect(collectFullSuiteBriefDefects('implement.md', validate), 'Validate owns the full suite').toEqual([])
 

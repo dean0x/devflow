@@ -1850,8 +1850,8 @@ describe('#679, #680: the Validate and Test gates each state a BLOCKED arm that 
   it('known-bad probes: a Phase 6 arm placed between the PASS paragraph and the halt sentence is reported by both collectors', () => {
     const md = implementMd()
     const p6 = `${BLOCKED_ARM} report its cause and log path, then halt.`
-    const afterPass = `then continue to Phase 7.\n\n${OTHER_STATUS_HALT}`
-    const moved = seedOnce(seedOnce(md, `${p6}\n\n`, ''), afterPass, `then continue to Phase 7.\n\n${p6}\n\n${OTHER_STATUS_HALT}`)
+    const afterPass = `as \`VALIDATED_HEAD\`.\n\n${OTHER_STATUS_HALT}`
+    const moved = seedOnce(seedOnce(md, `${p6}\n\n`, ''), afterPass, `as \`VALIDATED_HEAD\`.\n\n${p6}\n\n${OTHER_STATUS_HALT}`)
     expect(collectBlockedArmDefects(moved)).toEqual(['Phase 6: the BLOCKED arm does not come before `**If PASS:**`'])
     expect(collectValidateOnceDefects(moved)).toEqual(['Phase 6 does not halt on any other or missing Status, once, after its PASS line'])
   })
