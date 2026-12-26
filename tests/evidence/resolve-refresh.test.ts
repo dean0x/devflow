@@ -74,7 +74,7 @@ const KNOWLEDGE_STEP = '**Knowledge before the push.**'
 const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const PUSH_STEP = '**Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
-const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
+const PUSH_CALL = 'git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"'
 const CI_GATE_OPEN = '<!-- PATTERN: ci-status-gate -->'
 const CI_GATE_CLOSE = '<!-- /PATTERN: ci-status-gate -->'
 const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'

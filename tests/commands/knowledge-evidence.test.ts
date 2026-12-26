@@ -23,7 +23,7 @@ const KNOWLEDGE_STEP = '**Knowledge before the push.**'
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const PUSH_STEP = '**Push.**'
 const STEP0 = '**Step 9b-0: Re-verify stale test-plan items**'
-const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
+const PUSH_CALL = 'git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"'
 const FAILED_VALUE = '`PUSH_RESULT` is `DEGRADED (knowledge check failed)`'
 /** The route line up to the phase name, which differs per compliance arm. */
 const ROUTE_STOP = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9'

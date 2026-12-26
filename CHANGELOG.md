@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A plan says what a change means for other services** ([#972](https://github.com/dean0x/devflow/issues/972)). If a step changes or removes an API, event, shared schema or config that another service uses, `/devflow:plan` names the users. It says if old and new work together, what to deploy first and how to go back. If it does not know the users, the plan says that they were not checked. It searches no other repository.
 - **Wrong saved knowledge that a plan finds is now corrected** ([#972](https://github.com/dean0x/devflow/issues/972)). `/devflow:plan` lists in the plan file the saved feature knowledge that it found wrong. `/devflow:implement` checks these claims against the code and corrects the knowledge file, for one knowledge base in each run. A claim never weakens a security or data-loss rule. The report shows the claims that it did not check. Start `/devflow:implement` from the plan file, because an issue does not carry the claims.
 
+### Fixed
+
+- **`/devflow:resolve` pushes one branch, whatever your `push.default` is** ([#972](https://github.com/dean0x/devflow/issues/972)). Before, the push followed your Git setting. With `matching`, Git pushed more than one branch. With `simple`, Git refused a branch with no upstream or with an upstream of another name. The command now sets the value for each push. Your branch goes to the same name, or to the pull request branch that it tracks. It does not go to the base branch because it tracks that branch. For a pull request from a fork, Git uses its `simple` rule. When the branch of the pull request has another name and your branch does not track it, Git refuses the push and the report shows it.
+
 ---
 
 ## [3.35.0] - 2026-12-26

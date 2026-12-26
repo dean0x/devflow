@@ -128,8 +128,6 @@ Pass `DECISIONS_CONTEXT` to the Triage agent in Phase 2 and to Code agents in Ph
 
 {{knowledge_load()}}
 
-Pass `FEATURE_KNOWLEDGE` to the Triage agent in Phase 2.
-
 {{evidence_policy()}}
 <!-- compliance:off -->
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 10 report.
@@ -153,9 +151,9 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:` and Phase 9b-2 passes it.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
 <!-- compliance:off -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
 <!-- compliance:end -->
 
 ### Phase 1: Parse Issues
@@ -240,7 +238,7 @@ Parse the Triage ledger:
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
+- **DUPLICATE**: Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
 - **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
@@ -399,10 +397,9 @@ Run build, typecheck, lint, test. Report pass/fail with failure details."
 
 Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, exit the loop; never PASS.
 
-Record `## Verification` outcome in resolution-summary.md (on every loop exit):
-- Rewrite the `## Verification` section with | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
+Record `## Verification` outcome in resolution-summary.md (on every loop exit) as | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
 
-If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. Skip the push and Phase 8.
+If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`.
 
 **Knowledge before the push.** Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is `PASS`, `fork_no_push` is unset and `pr_number` is digits only; if not, skip this step. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 
@@ -410,9 +407,12 @@ If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. 
 
 **Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:
 
-Push all commits to remote once, whether the gate PASSED or FAILED (Code and Fix ran `PUSH: false`):
+Push all commits to remote once, whether the gate PASSED or FAILED. `{PUSH_DEFAULT}`, from the PR head facts (never put `headRefName` in a command):
+- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository`.
+- Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name '@{upstream}'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.
+
 ```bash
-git -C {worktree} push; echo "exit=$?"
+git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"
 ```
 
 After each Phase 7 or 8 push, set `PUSH_RESULT`:
@@ -437,7 +437,7 @@ Use Phase 0's `pr_number` as `PR_NUMBER`. If absent, skip: "No PR/CI configured,
 **Push first, outside the gate block**, never forced, and no retry:
 
 ```bash
-git -C {worktree} push; echo "exit=$?"
+git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"
 ```
 
 If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)` and stop the gate. Report "CI status unknown — verify manually before merging". Pass `WORKTREE_PATH: {worktree_path}` on the fix spawn below.
@@ -446,9 +446,9 @@ If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)`
 1. Wait: run `cd {worktree} && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
 2. **If `NEXT=wait`** → step 1 again.
 <!-- curation:on -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops.
 <!-- curation:off -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops.
 <!-- curation:end -->
 4. **If `NEXT=proceed`** → report SAY unless it is `none`, and the failing checks of a FAILING line, then proceed to next phase.
 <!-- /PATTERN: ci-status-gate -->
@@ -644,12 +644,10 @@ Run the script inline — it is the whole `check-merge-readiness` operation, wit
 cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL} --evidence ".devflow/docs/evidence-{branch_slug}.md" --out ".devflow/docs/readiness-{branch_slug}.md"; echo "exit=$?"
 ```
 
-Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
+Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
 In Phase 10, report readiness and its `- Test plan:`. Never block on this result — report-only.
-
-If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
 
 ### Phase 10: Report
 
