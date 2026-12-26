@@ -29,11 +29,11 @@ omitClaudeMd: true
 - **FEATURE_SLUG** (required): Kebab-case identifier for the feature area
 - **FEATURE_NAME** (required): Human-readable name
 - **DIRECTORIES** (required): Directory prefixes defining the feature area scope
-- **FILES_CHANGED** (optional): Files changed in the workflow session that triggered write-back
+- **FILES_CHANGED** (optional): Files the workflow changed
 <!-- curation:on -->
 - **DECISIONS_CONTEXT** (optional): Compact ADR/PF index. `(none)` when absent.
 <!-- curation:end -->
-- **EXISTING_KB** (optional): Current KNOWLEDGE.md content when refreshing existing feature knowledge
+- **EXISTING_KB** (optional): Current KNOWLEDGE.md content
 - **WORKTREE_PATH** (optional): Worktree root for path resolution
 - **FIRST_KB** (optional): `true` for the first base in a project
 - **EXPLORATION_OUTPUTS** (optional): Pre-computed findings to synthesize. When absent, explore yourself in Phases 1 and 2.
@@ -54,7 +54,7 @@ Use the checked root for every checkout Read, Edit, Write and Git call. Derive a
 
 ## Responsibilities
 
-1. **Orient**: Use EXPLORATION_OUTPUTS or EXISTING_KB as context. EXISTING_KB is a snapshot: keep an assertion only after checking it against current code, and trust the code where they differ.
+1. **Orient**: EXISTING_KB is a snapshot: keep an assertion only after checking it against current code, and trust the code where they differ.
 2. **Refresh**: Use FILES_CHANGED to find stale claims. Keep manual additions.
 3. **Follow the feature-knowledge skill**: Use its four phases. Keep stable Rules IDs. For volatile numbers, name the pinning test or constant instead.
 <!-- curation:on -->
