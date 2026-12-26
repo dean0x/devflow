@@ -453,8 +453,8 @@ After ALIGNED, a single-pass Fix that reports COMPLETE, or a user who continues 
 Agent(subagent_type="Validate"):
 "GATE_LEVEL: {GATE_LEVEL}
 BASE_SHA: {BASE_REF}
-FILES_CHANGED: {branch_diff}
 VALIDATION_SCOPE: full
+FILES_CHANGED: {branch_diff}
 Run build, typecheck, lint, test."
 ```
 
@@ -556,9 +556,9 @@ Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEA
 
 ```
 Agent(subagent_type="Validate"):
-"FILES_CHANGED: {output of `git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`}
-VALIDATION_SCOPE: changed-only
-Verify the qa-fix commits."
+"VALIDATION_SCOPE: changed-only
+FILES_CHANGED: {output of `git diff --name-only --no-renames VALIDATED_HEAD..HEAD`}
+Run build, typecheck, lint and the tests that cover these files."
 ```
 
 At `lean`, open the prompt with Phase 6's `GATE_LEVEL` and `BASE_SHA` lines; its `Lint pack:` line, or `Lint pack: UNVERIFIED` if it prints none, replaces Phase 6's in VALIDATION_RESULT.

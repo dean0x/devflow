@@ -1728,7 +1728,7 @@ function collectPhase8Defects(md: string): string[] {
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('the condition (only if a qa-fix committed)', text.includes('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)'))
-  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
+  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
   need('the FAIL arm (report and halt)', /\*\*If FAIL:\*\* Report the failures to user and halt\./.test(text))
   need('the PASS arm appends the second claim', text.includes('**If PASS:** append a `gate:validate` claim'))
   need('any other or missing Status halts, once, after the PASS arm', haltFollowsPass(text))
@@ -1743,7 +1743,7 @@ describe('#421 AC-4: Phase 8 states its condition, its scope and its FAIL arm in
   it('known-bad probes: each lost statement is reported by name', () => {
     const md = implementMd()
     expect(collectPhase8Defects(md.replace('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)', 'always'))).toEqual(['the condition (only if a qa-fix committed)'])
-    expect(collectPhase8Defects(md.replace('`git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
+    expect(collectPhase8Defects(md.replace('`git diff --name-only --no-renames VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
     expect(collectPhase8Defects(md.replace('**If FAIL:** Report the failures to user and halt.', '**If FAIL:** carry on.'))).toEqual(['the FAIL arm (report and halt)'])
     expect(collectPhase8Defects(md.replace(H.p8, '### Phase 8 gone'))).toEqual(['no Phase 8 section'])
     const at = md.lastIndexOf(OTHER_STATUS_HALT)
@@ -2068,7 +2068,8 @@ function collectFilesChangedDefects(md: string): string[] {
   if (defined === -1) out.push('the branch diff is not defined with git diff --name-only --diff-filter=d {BASE_REF}...HEAD')
   else if (!md.includes(BRANCH_DIFF_COMMAND + BRANCH_DIFF_EXIT)) out.push('the branch diff does not say that a non-zero exit stops and an empty list counts only on exit 0')
   else if (md.indexOf(BRANCH_DIFF) !== -1 && md.indexOf(BRANCH_DIFF) < defined) out.push('the branch diff is used before it is defined')
-  const unfiltered = (md.match(/git diff --name-only (?!--diff-filter=d )/g) ?? []).length
+  // Phase 8 lists deleted paths on purpose: Validate searches for the tests that name them (#855).
+  const unfiltered = (md.match(/git diff --name-only (?!--diff-filter=d |--no-renames VALIDATED_HEAD\.\.HEAD)/g) ?? []).length
   if (unfiltered > 0) out.push(`${unfiltered} git diff --name-only site(s) list deleted paths: no --diff-filter=d`)
   return md.includes(CODE_AGENT_LIST) ? [...out, 'a spawn still takes the Code agent\'s file list'] : out
 }
@@ -2081,7 +2082,7 @@ describe('#421, #452: every spawn after Phase 2 gets the branch diff, not the Co
 
   it('known-bad probe: the Code agent\'s list is reported at Validate', () => {
     const md = implementMd()
-    const old = md.replace(`${BRANCH_DIFF}\nVALIDATION_SCOPE: full`, `FILES_CHANGED: ${CODE_AGENT_LIST}\nVALIDATION_SCOPE: full`)
+    const old = md.replace(`VALIDATION_SCOPE: full\n${BRANCH_DIFF}`, `VALIDATION_SCOPE: full\nFILES_CHANGED: ${CODE_AGENT_LIST}`)
     expect(old, 'the seed must land').not.toBe(md)
     expect(collectFilesChangedDefects(old)).toEqual(["the Phase 6 Validate spawn takes the Code agent's file list, not the branch diff", "a spawn still takes the Code agent's file list"])
   })
@@ -2128,7 +2129,7 @@ describe('#421, #452: every spawn after Phase 2 gets the branch diff, not the Co
   it('known-bad probes: a branch diff defined late, one that lists deleted paths and one lost are each reported', () => {
     const md = implementMd()
     expect(collectFilesChangedDefects(md.replace(BRANCH_DIFF_COMMAND, 'x') + `\n${BRANCH_DIFF_COMMAND}${BRANCH_DIFF_EXIT}\n`)).toEqual(['the branch diff is used before it is defined'])
-    const unfiltered = md.replace('--diff-filter=d VALIDATED_HEAD..HEAD', 'VALIDATED_HEAD..HEAD')
+    const unfiltered = md.replace('--no-renames VALIDATED_HEAD..HEAD', 'VALIDATED_HEAD..HEAD')
     expect(unfiltered, 'the seed must land').not.toBe(md)
     expect(collectFilesChangedDefects(unfiltered)).toEqual(['1 git diff --name-only site(s) list deleted paths: no --diff-filter=d'])
     expect(collectFilesChangedDefects(md.replace(BRANCH_DIFF_COMMAND, '`{branch_diff}` is the output of `git diff --name-only {BASE_REF}...HEAD`, run again at each spawn'))).toEqual([

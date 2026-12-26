@@ -19,7 +19,7 @@ Report results. Never fix code, commit or modify files.
 
 ## Input Context
 
-- **FILES_CHANGED**: modified files
+- **FILES_CHANGED**: changed and deleted files
 - **VALIDATION_SCOPE**: `full` (default) | `changed-only`
 - **GATE_LEVEL**, **BASE_SHA** (optional): see Lint pack.
 
@@ -40,7 +40,7 @@ Run in order, skipping any that do not exist and stopping on first failure:
 
 | Priority | Command Type | Common Examples | Quiet form |
 |---|---|---|---|
-| 1 | Build | `npm run build` | `cargo build -q`, `gradle -q build`, `mvn -q package` |
+| 1 | Build | `npm run build` | `cargo build -q`, `gradle -q assemble`, `mvn -q package -DskipTests` |
 | 2 | Typecheck | `tsc --noEmit` | `tsc --pretty false` |
 | 3 | Lint | `make lint` | none |
 | 4 | Test | `npm test` | `vitest run --reporter=dot`, `jest --silent`, `pytest -q`, `cargo test -q`, `go test` without `-v`, `gradle -q test`, `mvn -q test` |
@@ -49,7 +49,7 @@ Only with a valid `TEST_COMMAND`, replace the Test row’s command. Run it as wr
 
 Use the quiet form where the project's command runs that tool. After a failed Test row, re-run each of its first 20 failed test files alone, once, verbose, never the suite: this is the one exception to the never-re-run rule under Running commands. First, run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:agent-references/references/validate/passed-alone.md"` and Read it; re-run only a path it accepts (none if unread). PASSED-ALONE needs all of: a BASE_SHA; a checked, tracked path; a FILES_CHANGED that omits it; a test timeout, spawn or resource error; a re-run adding only that file, no name filter; `EXIT=0`; its tests ran and passed. Else REAL; a re-run is never BLOCKED. PASS needs PASSED-ALONE files to explain every failure; the Test row then counts as passed, also for Lint pack, in any output form. Never name labels in Failures, Parsed References or `details`.
 
-**Gate ownership:** At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: run only the tests that cover FILES_CHANGED, by the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), else by owning package or path. Single-quote paths. If none, the Test row is `SKIPPED (no affected tests)` and counts as passed.
+**Gate ownership:** At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: run only the tests that cover FILES_CHANGED. Find them with both (a) the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), else the owning package, if that is not the whole repo, and (b) `git grep -lFwe '<name>'`, for tests that name a changed or deleted file by path or file name, else by that name without extension. Pass no deleted path to the runner. Single-quote paths. If both find none, the Test row is `SKIPPED (no affected tests)` and counts as passed.
 
 ## Running commands
 

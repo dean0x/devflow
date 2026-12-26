@@ -37,11 +37,14 @@ export function tableRows(body: string): string[][] {
 
 /** The forms each row of the table must list, in cell order. */
 const EXPECTED_QUIET: Readonly<Record<string, readonly string[]>> = {
-  Build: ['`cargo build -q`', '`gradle -q build`', '`mvn -q package`'],
+  Build: ['`cargo build -q`', '`gradle -q assemble`', '`mvn -q package -DskipTests`'],
   Typecheck: ['`tsc --pretty false`'],
   Lint: ['none'],
   Test: ['`vitest run --reporter=dot`', '`jest --silent`', '`pytest -q`', '`cargo test -q`', '`go test` without `-v`', '`gradle -q test`', '`mvn -q test`'],
 }
+
+/** Build forms that also run the tests, at any scope (#855). */
+const BUILD_RUNS_TESTS = ['`gradle -q build`', '`mvn -q package`'] as const
 
 /** Named collector: how the table and its fallback sentence differ from the quiet-form design. */
 export function collectTableDefects(body: string): string[] {
@@ -61,6 +64,7 @@ export function collectTableDefects(body: string): string[] {
       continue
     }
     for (const form of forms) if (!row[3].includes(form)) out.push(`${type}: the Quiet form cell does not list ${form}`)
+    if (type === 'Build') for (const form of BUILD_RUNS_TESTS) if (row[3].includes(form)) out.push(`Build: ${form} also runs the tests`)
   }
   const blockAt = body.indexOf(BLOCK_HEADING)
   const fallbackAt = body.indexOf(FALLBACK)
@@ -106,6 +110,10 @@ describe('the Validation Order table has a Quiet form column and a fallback sent
     const lint = body.replace('`make lint` | none |', '`make lint` | `eslint --quiet` |')
     expect(lint, 'the seed must land').not.toBe(body)
     expect(collectTableDefects(lint)).toEqual(['Lint: the Quiet form cell is not exactly "none"'])
+
+    const testing = body.replace('`gradle -q assemble`', '`gradle -q build`')
+    expect(testing, 'the seed must land').not.toBe(body)
+    expect(collectTableDefects(testing)).toEqual(['Build: the Quiet form cell does not list `gradle -q assemble`', 'Build: `gradle -q build` also runs the tests'])
 
     expect(collectTableDefects(body.replace('`pytest -q`, ', ''))).toEqual(['Test: the Quiet form cell does not list `pytest -q`'])
     expect(collectTableDefects(body.replace(FALLBACK, 'Re-run the suite verbosely.'))).toEqual(['the fallback sentence is missing or reworded'])

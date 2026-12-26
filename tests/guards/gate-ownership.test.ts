@@ -16,6 +16,8 @@
  *     Evaluate instruct no build, test or lint command at all;
  *   - Validate orders the full suite only at `full` scope, the default, and says
  *     what `changed-only` runs and how a run with no affected test is reported;
+ *   - each /implement and /self-review prompt gives the scope before the file list,
+ *     and a `changed-only` prompt asks for the tests that cover the files, deleted ones too;
  *   - the TDD skill defines affected tests and orders one affected-tests run
  *     after the last edit. Its cycle orders targeted tests.
  *
@@ -28,7 +30,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { compiledBuilds, loadFile, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
+import { compiledBuilds, loadFile, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, seedOnce } from '../helpers.js'
 
 const LABEL = '**Gate ownership:**'
 const ONLY_VALIDATE = 'Only Validate runs the full suite.'
@@ -55,9 +57,10 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
   test: 'Run the scenario commands. Never the full suite.',
   validate:
     'At `full`, run the full suite once per HEAD. At `changed-only` with no `TEST_COMMAND`, never run it: ' +
-    "run only the tests that cover FILES_CHANGED, by the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), " +
-    'else by owning package or path. Single-quote paths. ' +
-    'If none, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
+    "run only the tests that cover FILES_CHANGED. Find them with both (a) the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`), " +
+    "else the owning package, if that is not the whole repo, and (b) `git grep -lFwe '<name>'`, for tests that name a changed or deleted file by path or file name, " +
+    'else by that name without extension. Pass no deleted path to the runner. Single-quote paths. ' +
+    'If both find none, the Test row is `SKIPPED (no affected tests)` and counts as passed.',
 }
 
 const GATE_BODIES = Object.keys(GATE_ROWS)
@@ -116,9 +119,15 @@ const SCOPE_INPUT = '- **VALIDATION_SCOPE**: `full` (default) | `changed-only`'
 const CHANGED_ONLY_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]> = [
   ['changed-only never runs the full suite, unless the caller sends a TEST_COMMAND', 'At `changed-only` with no `TEST_COMMAND`, never run it:'],
   ['changed-only runs the tests that cover the changed files', 'run only the tests that cover FILES_CHANGED'],
-  ['the related-test option selects them', "by the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`)"],
-  ['a runner without that option uses the owning package or path', 'else by owning package or path'],
+  ['both searches always run', 'Find them with both (a) '],
+  ['the related-test option selects them', "the runner's related-test option (`jest --findRelatedTests`, `vitest related --run`)"],
+  ['a runner without that option uses the owning package, never the whole repo', 'else the owning package, if that is not the whole repo'],
+  ['a second search finds the tests that name a file, which an import search misses', "(b) `git grep -lFwe '<name>'`, for tests that name "],
+  ['a deleted file gets the name search', 'a changed or deleted file'],
+  ['the name search reads the path and the file name, then the name without extension, which an import can use', 'by path or file name, else by that name without extension'],
+  ['a deleted path never reaches the runner', 'Pass no deleted path to the runner.'],
   ['a path reaches the command single-quoted', 'Single-quote paths.'],
+  ['only two empty searches give a skipped Test row', 'If both find none, '],
   ['a run with no affected test is reported and does not fail', 'the Test row is `SKIPPED (no affected tests)` and counts as passed'],
 ]
 
@@ -140,6 +149,35 @@ function collectScopeDefects(content: string): string[] {
     ...CHANGED_ONLY_CLAUSES.filter(([, clause]) => !gate.includes(clause)).map(([label]) => `lost: ${label}`),
   ]
 }
+
+/** The prompts of a command's Validate spawns, fenced or not. */
+const validatePrompts = (md: string): string[] =>
+  [...md.matchAll(/Agent\(subagent_type="Validate"[^\n]*\n"([^"]*)"/g)].map(m => m[1])
+
+/**
+ * Named collector (#855): a Validate prompt whose scope the header rule can miss, or whose `changed-only` run
+ * misses a deleted file. A `FILES_CHANGED` line ends the header, so the scope comes before it.
+ */
+function collectScopePromptDefects(label: string, md: string): string[] {
+  return validatePrompts(md).flatMap((prompt, i) => {
+    const at = `${label} Validate #${i + 1}`
+    const lines = prompt.split('\n')
+    const scope = lines.findIndex(l => l.startsWith('VALIDATION_SCOPE: '))
+    const files = lines.findIndex(l => l.startsWith('FILES_CHANGED: '))
+    const changedOnly = lines.includes('VALIDATION_SCOPE: changed-only')
+    return [
+      ...(scope !== -1 && scope < files ? [] : [`${at}: VALIDATION_SCOPE does not come before FILES_CHANGED`]),
+      ...(changedOnly && !prompt.includes('the tests that cover these files') ? [`${at}: does not ask for the tests that cover these files`] : []),
+      ...(changedOnly && !prompt.includes('`git diff --name-only --no-renames ') ? [`${at}: the file list hides a deleted or renamed path`] : []),
+    ]
+  })
+}
+
+/** [label, text, Validate spawns] of the two commands that send a `changed-only` scope, in both curation builds. */
+const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1]] as const).flatMap(([name, spawns]) => [
+  [`${name}.md`, requireDistFile(`${name}.md`), spawns] as const,
+  [`curation-off ${name}.md`, resolveCurationOffSource('commands', name) ?? '', spawns] as const,
+])
 
 /** A shell command that builds, tests or lints. */
 const BUILD_TEST_LINT_COMMAND = /\b(npm|pnpm|yarn|npx|cargo|go|make|tsc|eslint|vitest|jest|pytest)\s+(run\s+)?(build|test|lint|typecheck|check|vet)\b/i
@@ -237,6 +275,20 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
   it('known-bad probe: a scope that is only a hint is reported', () => {
     expect(collectScopeDefects(seedOnce(body('validate'), SCOPE_INPUT, '- **VALIDATION_SCOPE**: `full` | `changed-only` (a test-filter hint)')))
       .toEqual(['the scope input does not make full the default'])
+  })
+
+  it.each(SCOPE_PROMPT_DOCS)('%s gives Validate the scope first, and the deleted files at changed-only', (label, md, spawns) => {
+    expect(validatePrompts(md)).toHaveLength(spawns)
+    expect(collectScopePromptDefects(label, md)).toEqual([])
+  })
+
+  it('known-bad probe: a late scope, a prompt for the modified files only and a list without deleted files are reported', () => {
+    const bad = 'Agent(subagent_type="Validate"):\n"FILES_CHANGED: {output of `git diff --name-only --diff-filter=d A..HEAD`}\nVALIDATION_SCOPE: changed-only\nRun build, typecheck, lint, test on modified files"\n'
+    expect(collectScopePromptDefects('x', bad)).toEqual([
+      'x Validate #1: VALIDATION_SCOPE does not come before FILES_CHANGED',
+      'x Validate #1: does not ask for the tests that cover these files',
+      'x Validate #1: the file list hides a deleted or renamed path',
+    ])
   })
 
   it('Polish and Evaluate instruct no build, test or lint command', () => {

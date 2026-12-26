@@ -32,7 +32,7 @@ import {
 } from '../helpers.js'
 
 /** The Validate agent body, as resolveAgentSource reads it, in bytes. Registered as `validate-body-max`. */
-const VALIDATE_BODY_MAX_BYTES = 7_783
+const VALIDATE_BODY_MAX_BYTES = 7_984
 
 // ---------------------------------------------------------------------------
 // Corpus
@@ -299,7 +299,7 @@ export function collectSpawnSiteDefects(docs: readonly Doc[]): string[] {
         const prompt = fence.split('\n').slice(2)
         if (prompt[0]?.replace(/^"/, '') !== PHASE6_LEVEL) out.push(`${doc.label}: the Phase 6 prompt does not open with the GATE_LEVEL line`)
         if (prompt[1] !== PHASE6_BASE) out.push(`${doc.label}: the Phase 6 prompt does not carry the BASE_SHA line second`)
-        if (!fence.includes('\nFILES_CHANGED: {branch_diff}\nVALIDATION_SCOPE: full\n')) out.push(`${doc.label}: FILES_CHANGED and VALIDATION_SCOPE are not adjacent in the Phase 6 prompt`)
+        if (!fence.includes('\nVALIDATION_SCOPE: full\nFILES_CHANGED: {branch_diff}\n')) out.push(`${doc.label}: VALIDATION_SCOPE and FILES_CHANGED are not adjacent in the Phase 6 prompt`)
         continue
       }
       if (LEVEL_LINE.test(fence)) out.push(`${doc.label}: a Validate spawn other than implement Phase 6 passes GATE_LEVEL`)
@@ -391,15 +391,15 @@ describe('only the implement Phase 6 Validate fence carries the level and the ba
       const phase8Base = (text: string): string => seed(text, 'VALIDATION_SCOPE: changed-only\n', `VALIDATION_SCOPE: changed-only\n${PHASE6_BASE}\n`)
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, phase8Base)), label)
         .toContain(`${label}: a Validate spawn other than implement Phase 6 passes BASE_SHA`)
-      const moved = (text: string): string => seed(text, `"${PHASE6_LEVEL}\n${PHASE6_BASE}\nFILES_CHANGED: {branch_diff}\n`, `"FILES_CHANGED: {branch_diff}\n${PHASE6_LEVEL}\n${PHASE6_BASE}\n`)
+      const moved = (text: string): string => seed(text, `"${PHASE6_LEVEL}\n${PHASE6_BASE}\nVALIDATION_SCOPE: full\n`, `"VALIDATION_SCOPE: full\n${PHASE6_LEVEL}\n${PHASE6_BASE}\n`)
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, moved)), label)
         .toContain(`${label}: the Phase 6 prompt does not open with the GATE_LEVEL line`)
       const swapped = (text: string): string => seed(text, `${PHASE6_LEVEL}\n${PHASE6_BASE}\n`, `${PHASE6_BASE}\n${PHASE6_LEVEL}\n`)
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, swapped)), label)
         .toContain(`${label}: the Phase 6 prompt does not carry the BASE_SHA line second`)
-      const apart = (text: string): string => seed(text, 'FILES_CHANGED: {branch_diff}\nVALIDATION_SCOPE: full\n', 'FILES_CHANGED: {branch_diff}\nNote.\nVALIDATION_SCOPE: full\n')
+      const apart = (text: string): string => seed(text, 'VALIDATION_SCOPE: full\nFILES_CHANGED: {branch_diff}\n', 'VALIDATION_SCOPE: full\nNote.\nFILES_CHANGED: {branch_diff}\n')
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, apart)), label)
-        .toContain(`${label}: FILES_CHANGED and VALIDATION_SCOPE are not adjacent in the Phase 6 prompt`)
+        .toContain(`${label}: VALIDATION_SCOPE and FILES_CHANGED are not adjacent in the Phase 6 prompt`)
       const noSite = (text: string): string => seed(text, '### Phase 6: Validate', '### Phase 6: Check')
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, noSite)), label).toContain(`${label}: Phase 6 has no Validate spawn`)
     }

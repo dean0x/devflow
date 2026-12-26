@@ -814,11 +814,11 @@
     },
     {
       "id": "validate-body-max",
-      "ceiling": 7783,
-      "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_783",
+      "ceiling": 7984,
+      "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_984",
       "occurrences": 1,
       "sourceFile": "tests/guards/validate-lint-pack.test.ts",
-      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes). Old value: 7,560. New value: 7,783, the measured size with no headroom. Reason: the gate line limits the full suite to `full` scope and states what `changed-only` runs (#855), after cuts to the inputs, the examples, the TEST_COMMAND rule and the report cap."
+      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes). Old value: 7,560. New value: 7,783, the measured size with no headroom. Reason: the gate line limits the full suite to `full` scope and states what `changed-only` runs (#855), after cuts to the inputs, the examples, the TEST_COMMAND rule and the report cap. Old value: 7,783. New value: 7,984. Reason: The gate line adds the search for tests that name a changed or deleted file, and the Build row uses forms that run no test (#855), after three more cuts."
     },
     {
       "id": "review-body-max",
@@ -998,35 +998,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 48629,
-      "pattern": "['implement', 'on-design-on', 48_629]",
+      "ceiling": 48664,
+      "pattern": "['implement', 'on-design-on', 48_664]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 48720. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,720. New value: 48,629. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 48720. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,720. New value: 48,629. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 48,629. New value: 48,664. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 47185,
-      "pattern": "['implement', 'on', 47_185],",
+      "ceiling": 47220,
+      "pattern": "['implement', 'on', 47_220],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45773. New value: 47276. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,276. New value: 47,185. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45773. New value: 47276. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,276. New value: 47,185. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 47,185. New value: 47,220. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 46767,
-      "pattern": "['implement', 'off-design-on', 46_767]",
+      "ceiling": 46802,
+      "pattern": "['implement', 'off-design-on', 46_802]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 46858. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 46,858. New value: 46,767. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 46858. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 46,858. New value: 46,767. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 46,767. New value: 46,802. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 45323,
-      "pattern": "['implement', 'off', 45_323],",
+      "ceiling": 45358,
+      "pattern": "['implement', 'off', 45_358],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents. Old value: 43911. New value: 45414. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 45,414. New value: 45,323. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents. Old value: 43911. New value: 45414. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 45,414. New value: 45,323. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 45,323. New value: 45,358. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-plan-max",
@@ -1142,35 +1142,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 50633,
-      "pattern": "['implement', 'compliance-off-design-on', 50_633]",
+      "ceiling": 50668,
+      "pattern": "['implement', 'compliance-off-design-on', 50_668]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 50724. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 50,724. New value: 50,633. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 50724. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 50,724. New value: 50,633. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 50,633. New value: 50,668. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 49189,
-      "pattern": "['implement', 'compliance-off', 49_189],",
+      "ceiling": 49224,
+      "pattern": "['implement', 'compliance-off', 49_224],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 49280. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 49,280. New value: 49,189. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 49280. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 49,280. New value: 49,189. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 49,189. New value: 49,224. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 48771,
-      "pattern": "['implement', 'both-off-design-on', 48_771]",
+      "ceiling": 48806,
+      "pattern": "['implement', 'both-off-design-on', 48_806]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 48862. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,862. New value: 48,771. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 48862. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,862. New value: 48,771. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 48,771. New value: 48,806. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 47327,
-      "pattern": "['implement', 'both-off', 47_327],",
+      "ceiling": 47362,
+      "pattern": "['implement', 'both-off', 47_362],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 47418. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,418. New value: 47,327. Reason: Cut the words that the Validate agent or the next heading already states (#855)."
+      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 47418. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,418. New value: 47,327. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 47,327. New value: 47,362. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855)."
     },
     {
       "id": "command-plan-compliance-off-max",

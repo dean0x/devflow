@@ -84,9 +84,9 @@ If STATUS is BLOCKED, skip this phase: the report (Phase 4) names the blocker.
 Run this phase only if HEAD moved — `git rev-parse HEAD` differs from `HEAD_BEFORE`, meaning Polish or Harden committed (one is enough, whatever Harden's STATUS).
 
 Agent(subagent_type="Validate", run_in_background=false):
-"FILES_CHANGED: {output of `git diff --name-only HEAD_BEFORE..HEAD`}
-VALIDATION_SCOPE: changed-only
-Run build, typecheck, lint, test on modified files"
+"VALIDATION_SCOPE: changed-only
+FILES_CHANGED: {output of `git diff --name-only --no-renames HEAD_BEFORE..HEAD`}
+Run build, typecheck, lint and the tests that cover these files."
 
 **If FAIL:** Report validation failures to user and halt
 **If PASS:** Continue to report
