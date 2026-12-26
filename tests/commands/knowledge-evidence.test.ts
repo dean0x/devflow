@@ -56,7 +56,7 @@ const MIGRATE_RULE = "Run the command of step 2 once with `migrate` in place of 
 const RESOLVE_PATH_RULE = 'In `/devflow:resolve`, `{worktree}` must also match `^/[A-Za-z0-9._/-]+$`. If it does not, do the same.'
 
 /** The sections of the reference, in the order a host does them. */
-const REFERENCE_SECTIONS = ['Corrections from the plan', 'Path check','Barrier', 'State read', 'Before the spawn', 'After the spawn', 'Commit check', 'End', 'Failed check', 'Report'] as const
+const REFERENCE_SECTIONS = ['Corrections from the plan', 'Path check', 'Barrier', 'State read', 'Before the spawn', 'After the spawn', 'Commit check', 'End', 'Failed check', 'Report'] as const
 type ReferenceSection = 'Intro' | (typeof REFERENCE_SECTIONS)[number]
 
 function referenceSection(md: string, name: ReferenceSection): string {

@@ -316,7 +316,7 @@ Collect from each Code agent:
 
 ### Phase 5: Write resolution-summary.md
 
-**Produces:** RESOLUTION_FILE (early write for compaction safety)
+**Produces:** RESOLUTION_FILE
 **Requires:** TRIAGE_RESULTS, CODE_AGENT_RESULTS, TARGET_DIR, TARGET_DIR_REL, BRANCH_INFO, RESOLUTION_TS, GATE_LEVEL
 
 **Immediately write `resolution-summary.md`** to `{TARGET_DIR}`.
@@ -407,9 +407,9 @@ If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`.
 
 **Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:
 
-Push all commits to remote once, whether the gate PASSED or FAILED. `{PUSH_DEFAULT}`, from the PR head facts (keep `headRefName` out of commands):
-- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a non-`origin` remote.
-- Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name '@{upstream}'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.
+Push all commits to remote once, whether the gate PASSED or FAILED. Run `git -C {worktree} rev-parse --symbolic-full-name '@{upstream}'`. From it and the PR head facts, set `{PUSH_DEFAULT}` (keep `headRefName` out of commands):
+- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch has an upstream outside `refs/remotes/origin/`.
+- Else `upstream` if the upstream is `refs/remotes/<remote>/<headRefName>` and `headRefName` is not `base_branch`, main, master, develop, integration, trunk, release/*, staging or production; else `nothing`.
 
 ```bash
 git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"
@@ -747,7 +747,7 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 
 | Case | Handling |
 |------|----------|
-| No reviews exist | Check bug-analysis fallback (Step 0c-5b); if also absent, error and suggest `/devflow:code-review` or `/devflow:bug-analysis` |
+| No reviews exist | Use the bug-analysis fallback, Step 0c-5b |
 | Fix attempt fails | Revert changes, mark BLOCKED, continue others |
 | Issue dependencies | Sequential chain, skip dependents if predecessor blocked |
 | No issues parsed | Report "No issues to resolve" |

@@ -6,11 +6,11 @@
  * four fixed words from the PR head facts of Phase 0:
  *
  *   current   no facts, or the PR head has the name of the local branch.
- *   simple    the same, on a cross-repository PR or a branch that tracks a remote
- *             other than origin: Git's own default, which refuses a branch that
+ *   simple    the same, on a cross-repository PR or a branch with an upstream outside
+ *             refs/remotes/origin/ (a local one too): Git's own default, which refuses a branch that
  *             tracks another name in the repository it pushes to.
  *   upstream  the local branch tracks a remote branch with the name of the PR head,
- *             and that name is not the base branch.
+ *             and that name is not the base branch or a protected branch.
  *   nothing   each other case: Git refuses the push.
  *
  * The rule text is held in each build. The fence of the build then runs against a
@@ -37,9 +37,9 @@ const PUSH_FENCE = `\`\`\`bash\n${PUSH_CALL}\n\`\`\``
 
 /** The rule that picks the word: [its exact text, the defect when it is gone]. */
 const RULE = [
-  ['`{PUSH_DEFAULT}`, from the PR head facts (keep `headRefName` out of commands):', 'the word has no source, or the head name may reach a command'],
-  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch tracks a non-`origin` remote.', 'no word for a PR head with the name of the branch'],
-  ['- Else `upstream` if `headRefName` is not `base_branch` and `git -C {worktree} rev-parse --symbolic-full-name \'@{upstream}\'` prints `refs/remotes/<remote>/<headRefName>`; else `nothing`.', 'no word for a PR head with another name, or the base branch is not barred'],
+  ['Run `git -C {worktree} rev-parse --symbolic-full-name \'@{upstream}\'`. From it and the PR head facts, set `{PUSH_DEFAULT}` (keep `headRefName` out of commands):', 'the word has no source, or the head name may reach a command'],
+  ['- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch has an upstream outside `refs/remotes/origin/`.', 'no word for a PR head with the name of the branch'],
+  ['- Else `upstream` if the upstream is `refs/remotes/<remote>/<headRefName>` and `headRefName` is not `base_branch`, main, master, develop, integration, trunk, release/*, staging or production; else `nothing`.', 'no word for a PR head with another name, or a shared branch is not barred'],
 ] as const
 
 /** Named collector: what the push rule of /resolve lacks in one build. */
@@ -58,10 +58,11 @@ describe('/resolve sets push.default for its own push', () => {
     expect(collectPushRuleDefects(text)).toEqual([])
   })
 
-  it('reports a lost rule line, a lost base-branch bar and a bare push', () => {
+  it('reports a lost rule line, a lost base-branch or protected-branch bar and a bare push', () => {
     const md = requireDistFile('resolve.md')
     for (const [text, defect] of RULE) expect(collectPushRuleDefects(seedOnce(md, text, ''))).toEqual([defect])
-    expect(collectPushRuleDefects(seedOnce(md, ' is not `base_branch` and', ' and'))).toEqual([RULE[2][1]])
+    expect(collectPushRuleDefects(seedOnce(md, ' is not `base_branch`, main, master, ', ' is not main, master, '))).toEqual([RULE[2][1]])
+    expect(collectPushRuleDefects(seedOnce(md, 'is not `base_branch`, main, master, develop, integration, trunk, release/*, staging or production;', 'is not `base_branch`;'))).toEqual([RULE[2][1]])
     const phase7 = sectionBetween(md, PHASE7, PHASE8) ?? ''
     const bare = seedOnce(md, phase7, seedOnce(phase7, PUSH_CALL, 'git -C {worktree} push; echo "exit=$?"'))
     expect(collectPushRuleDefects(bare)).toEqual(['Phase 7 does not push with the chosen word'])
@@ -233,6 +234,17 @@ describe('the push fence of the build, against a bare repository', () => {
       // Probe: `current` would make that branch.
       expect(repo.push('current')).toBe(0)
       expect(repo.onRemote('feat', 'second')).toBe(head)
+    })
+  })
+
+  it('simple: a branch that tracks a local branch is refused, not reported as pushed', () => {
+    withRepo(repo => {
+      branchWithWork(repo, 'feat', 'main', true)
+      expect(repo.git('rev-parse', '--symbolic-full-name', '@{upstream}')).toBe('refs/heads/main')
+      expect(repo.push('simple')).not.toBe(0)
+      // Probe: `current` pushes into the local repository and reports success.
+      expect(repo.push('current')).toBe(0)
+      expect(repo.onRemote('feat')).toBe('')
     })
   })
 
