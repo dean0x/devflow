@@ -36,6 +36,7 @@ import {
   readProxyState,
   writeProxyState,
   buildProxyState,
+  buildRoutingConfigJson,
   DEFAULT_PROXY_PORT,
 } from '../src/core/proxy-state.js';
 
@@ -298,7 +299,7 @@ describe('init routing configuration', () => {
    * Run init with saved offs for agy and devin. A preload records each replaced
    * config and proxy state file, in order, and can refuse the write of an off key.
    */
-  async function initWithSavedOff(options: { config?: string; refuseOff?: true }) {
+  async function initWithSavedOff(options: { config?: string; refuseOff?: true; saved?: string; linked?: string }) {
     const probe = createServer();
     await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
     const address = probe.address();
@@ -313,8 +314,14 @@ describe('init routing configuration', () => {
     addProxyHooks(settings, machineDir);
     await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), address.port));
     await fs.writeFile(path.join(machineDir, 'proxy-providers.json'),
-      '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
+      options.saved ?? '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
     if (options.config !== undefined) await fs.writeFile(routing, options.config);
+    if (options.linked !== undefined) {
+      // Init accepts a link only if its bytes equal the config that it would write.
+      const target = path.join(home, 'linked-routing.json');
+      await fs.writeFile(target, buildRoutingConfigJson(address.port, options.linked, { preserveFallbackMembers: true }));
+      await fs.symlink(target, routing);
+    }
     await fs.writeFile(hook, `
       const fs = require('node:fs');
       const rename = fs.promises.rename;
@@ -335,6 +342,27 @@ describe('init routing configuration', () => {
     ], { cwd: home, env: sandboxEnv(home) });
     return { text: stdout + stderr, events: (await fs.readFile(events, 'utf8')).trim().split('\n'), routing };
   }
+
+  it.each([['invalid', '{'], ['of another version', '{"version":2,"providers":{}}']])(
+    'leaves routing off, and finishes, if the saved provider settings are %s', async (_name, saved) => {
+      const source = '{"port":5021}';
+      const { text, events, routing } = await initWithSavedOff({ config: source, saved });
+      const file = path.join(machineDir, 'proxy-providers.json');
+      const flat = text.replace(/[\s│]+/g, '');
+      const message = `Cannotreadthesavedprovidersettingsin${file}.Repairordeletethatfile,thenrundevflowproxy--enable.`;
+      expect(flat.split(message)).toHaveLength(2);
+      expect(events).toEqual(['state enabled=false']);
+      expect(await fs.readFile(routing, 'utf8')).toBe(source);
+      expect(await fs.readFile(file, 'utf8')).toBe(saved);
+      expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+    });
+
+  it('keeps routing on with a linked config that already says off', async () => {
+    const { text, events } = await initWithSavedOff({ linked: '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}' });
+    expect(text).not.toContain('still on');
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
 
   const offEvent = 'config {"agy":{"enabled":false},"devin":{"enabled":false}}';
 

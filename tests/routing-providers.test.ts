@@ -133,6 +133,13 @@ describe('lines of a quiet provider', () => {
   });
 });
 
+it.each(['agy', 'devin'] as const)('says that %s is still on in the relay, also with no routing block', id => {
+  const { label } = routing.ROUTING_PROVIDERS[id];
+  const row = { mode: 'off', evidence: { kind: 'unknown' }, relayOn: true } as const;
+  expect(providerSetupLine(id, false, row)).toBe(`${label} is saved as off, but it is still on in the relay. ` +
+    `To turn it off, run devflow proxy --provider ${id} --off again.`);
+});
+
 it('uses a neutral hint with no provider command', () => {
   expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check confirms sign-in.');
 });

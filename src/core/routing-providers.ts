@@ -160,6 +160,7 @@ export type ProviderMode = 'off' | 'on' | 'auto' | 'unknown' | 'never';
 type SetupRow = Readonly<{
   mode: ProviderMode;
   evidence: { readonly kind: import('./provider-fallback.js').Evidence['kind'] };
+  readonly relayOn?: true;
 }>;
 type SetupRows = Readonly<Partial<Record<RoutingProviderId, SetupRow>>>;
 
@@ -168,11 +169,19 @@ export function showsProviderLine(id: RoutingProviderId, configured: boolean, ro
   return !ROUTING_PROVIDERS[id].quiet || configured || row?.mode === 'on' || row?.mode === 'off' || row?.evidence.kind === 'ok';
 }
 
+/** A saved off that the relay's config does not hold. The off command writes it again. */
+export function stillOnInRelayLine(id: RoutingProviderId): string {
+  return `${ROUTING_PROVIDERS[id].label} is saved as off, but it is still on in the relay. ` +
+    `To turn it off, run devflow proxy --provider ${id} --off again.`;
+}
+
 /** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. `named` says that the command names the provider. */
 export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow, named = false): string | null {
   const { label, activation, signIn, step, evidence, access } = ROUTING_PROVIDERS[id];
   if (activation === 'never' || !showsProviderLine(id, enabled || named, row)) return null;
-  if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
+  if (row?.mode === 'off') {
+    return row.relayOn ? stillOnInRelayLine(id) : `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
+  }
   const kind = row?.evidence.kind ?? (enabled ? 'ok' : 'unknown');
   // D-PROVIDER-PROOF: A program proves no sign-in, so a line of its provider claims none. Only a reported problem asks for one.
   const byProgram = evidence === 'program';

@@ -4,8 +4,8 @@ import { isDormantExternalModel } from './external-models.js';
 import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
 import { INSTALLED_LABEL, type ProviderSignInState } from './provider-sign-in.js';
-import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
-import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
+import { readOverride, savedOffWithoutKey, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
+import { isProxyEnabled, readRoutingBase, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
 import { ACCESS_WORDS, FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
   type ProviderMode, type RoutingProviderId } from './routing-providers.js';
@@ -19,8 +19,9 @@ export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undef
 }
 export type LiveRelayClass = 'absent' | 'capable' | 'identity' | 'old' | 'foreign' | 'unreadable';
 export type ProviderContext =
-  | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead }
-  | { readonly kind: 'picker'; readonly snapshot: ProviderStateRead; readonly result?: DoctorResult; readonly relayCapable: boolean }
+  | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead; readonly relayOn?: ReadonlySet<RoutingProviderId> }
+  | { readonly kind: 'picker'; readonly snapshot: ProviderStateRead; readonly result?: DoctorResult; readonly relayCapable: boolean;
+    readonly relayOn?: ReadonlySet<RoutingProviderId> }
   | { readonly kind: 'refresh' | 'explicit'; readonly result: DoctorResult | null; readonly relay: LiveRelayClass };
 type SignInEvidence =
   | { readonly kind: 'ok' | 'problem' | 'not_checked'; readonly validRow: true }
@@ -112,7 +113,8 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
   }
 }
 
-export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
+/** `relayOn` says that a saved off is not in the config, so a relay keeps the provider on. */
+export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail; relayOn?: true }>;
 type AccessWords = (typeof ACCESS_WORDS)[keyof typeof ACCESS_WORDS];
 export type ProviderSignInLabel = AccessWords['held' | 'missing'] | `${AccessWords['noun']} ${'expired' | 'unknown' | 'stale'}` |
   typeof INSTALLED_LABEL;
@@ -170,7 +172,8 @@ export function buildProviderView(
     const active = proxyEnabled && isActive(id, committedBlocks);
     const output = decideOutputs(mode.mode, active, evidence, relayCapable);
     if (output.usable) authorized.add(id);
-    return [id, { ...mode, ...output, active, evidence }];
+    const relayOn = 'relayOn' in context && context.relayOn?.has(id) === true;
+    return [id, { ...mode, ...output, active, evidence, ...(relayOn ? { relayOn } : {}) }];
   })) as Record<RoutingProviderId, ProviderViewRow>; // inputs contains every table id.
   return { phase, delivery, providers, authorized, usable: authorized };
 }
@@ -193,10 +196,13 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   const proxyEnabled = await isProxyEnabled(devflowDir);
   const { enabled: configured, turnedOff } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
-  const override = withBlockOff(readOverride(devflowDir), turnedOff);
-  const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
+  const saved = readOverride(devflowDir);
+  const override = withBlockOff(saved, turnedOff);
+  // D-PROVIDER-OFF-KEY: With the proxy disabled, or with no config, the off is only saved for later.
+  const relayOn = proxyEnabled && readRoutingBase(devflowDir).kind !== 'absent' ? savedOffWithoutKey(saved, turnedOff) : undefined;
+  const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot, relayOn }, time);
   const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
-    const context = { kind: 'picker', snapshot, relayCapable, result } as const;
+    const context = { kind: 'picker', snapshot, relayCapable, result, relayOn } as const;
     const view = buildProviderView(proxyEnabled, override, configured, context, time);
     const offered = new Set(view.authorized);
     /** D-PROVIDER-AUTHORITY: Eligible adds give picker choices, not promotion or delivery authority. */

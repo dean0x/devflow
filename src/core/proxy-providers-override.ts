@@ -57,6 +57,19 @@ export function withBlockOff(override: OverrideRead, turnedOff: ReadonlySet<Rout
   return override.kind === 'absent' ? { kind: 'valid', map: {}, blockOff: turnedOff } : { ...override, blockOff: turnedOff };
 }
 
+/** The text for a start that cannot apply the saved offs, because it cannot read them. */
+export function unreadableOverrideMessage(devflowDir: string): string {
+  return `Cannot read the saved provider settings in ${join(devflowDir, OVERRIDE_FILE)}. ` +
+    'Repair or delete that file, then run devflow proxy --enable.';
+}
+
+/** The providers with a saved off that only the key can hold, in a block that does not say off. */
+export function savedOffWithoutKey(override: OverrideRead, turnedOff: ReadonlySet<RoutingProviderId>): ReadonlySet<RoutingProviderId> {
+  const map: OverrideMap = override.kind === 'valid' ? override.map : {};
+  return new Set(Object.keys(map).filter(isRoutingProviderId).filter(id =>
+    id !== 'together' && map[id] === 'off' && ROUTING_PROVIDERS[id].offKey === 'write' && !turnedOff.has(id)));
+}
+
 /** @D-PROVIDER-OVERRIDE Only the provider command writes this file. Require the lock and a readable base. */
 export async function writeOverride(handle: ProxyUpdateLock, map: OverrideMap): Promise<Result<void, OverrideWriteError>> {
   if (!handle.stillHeld()) return { ok: false, error: 'lock-lost' };

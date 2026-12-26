@@ -70,7 +70,7 @@ import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProvi
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { INSTALLED_LABEL } from '../../core/provider-sign-in.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
-import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
+import { readOverride, unreadableOverrideMessage, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fallback-rules.js';
@@ -86,7 +86,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine,
+import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
   type OptInProviderId, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1311,7 +1311,7 @@ async function runStatus(): Promise<void> {
     if (activation === 'always') provisioned = 'not required';
     const authorized = view.authorized.has(id);
     const on = row.active && authorized;
-    p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(id, row)}`);
+    p.log.info(`${label}: routing ${on || row.relayOn ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(id, row)}`);
     if (featureEnabled && id === 'codex' && on) {
       p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
     }
@@ -1398,11 +1398,16 @@ function proxyUpdateError(message: string): void {
 async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
   const devflowDir = getDevFlowDirectory();
   const { claudeDir } = getInstallTarget();
-  const { label, offKey } = ROUTING_PROVIDERS[id];
+  const { label, offKey, step } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
     const row = view.providers[id];
     p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(id, row)}`);
+    if (row.relayOn) p.log.warn(stillOnInRelayLine(id));
+    // D-PROVIDER-PROOF: A program proves no sign-in, so the step is only what to do after a failed request.
+    else if (step !== null && row.mode !== 'off' && row.evidence.ageMs !== null && row.evidence.state === 'installed') {
+      p.log.info(`If a request fails: ${step}`);
+    }
     return;
   }
   if (mode !== 'off' && !(await checkEnableCodeMode(getClaudeDirectory(), devflowDir))) return;
@@ -1414,7 +1419,13 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (offBase !== undefined) {
       const rules = readRoutingRules(devflowDir, offBase);
       const conflict = rules.ok ? userRuleConflict(rules.value, id) : undefined;
-      if (conflict !== undefined) return proxyUpdateError(offKey === 'write' ? `${conflict} ${label} is still on.` : conflict);
+      if (conflict !== undefined && offKey === 'none') return proxyUpdateError(conflict);
+      if (conflict !== undefined) {
+        // With no block, the relay keeps a `write` provider on and a `read` provider off.
+        const { enabled, turnedOff } = await readRoutingProviders(devflowDir);
+        const on = offKey === 'write' ? !turnedOff.has(id) : enabled.has(id);
+        return proxyUpdateError(`${conflict} ${label} is still ${on ? 'on' : 'off'}.`);
+      }
     }
     const override = readOverride(devflowDir);
     if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
@@ -1619,6 +1630,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   if (!(await checkEnableCodeMode(userClaudeDir, devflowDir))) return;
 
+  // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read. Stop before the first write.
+  const override = readOverride(devflowDir);
+  if (override.kind === 'unreadable') return proxyUpdateError(unreadableOverrideMessage(devflowDir));
+
   const s = p.spinner();
   s.start('Running preflight checks...');
 
@@ -1660,7 +1675,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const { binPath, npxWarning, adopted, version: installedVersion } = preflightResult.value;
 
-  const override = readOverride(devflowDir);
   const removed: OptInProviderId[] = [];
   const switchedOff: OptInProviderId[] = [];
   let removalFailed = false;

@@ -333,7 +333,8 @@ it('says installed, sign-in not checked for Antigravity and never signed in', as
   vi.mocked(p.log.info).mockClear();
   await proxyCommand.parseAsync(['--provider', 'agy'], { from: 'user' });
   const shown = vi.mocked(p.log.info).mock.calls.map(([message]) => String(message)).join('\n');
-  expect(shown).toMatch(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)$/);
+  expect(shown).toMatch(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)\n/);
+  expect(status).not.toContain('If a request fails');
   expect(`${status}\n${shown}`).not.toContain('signed in');
 });
 
@@ -378,4 +379,22 @@ it.each([
 it('keeps the status of a Kimi block that sets enabled false', async () => {
   const output = (await statusInfo({ kimi: { enabled: false } })).join('\n');
   expect(output).toMatch(/Kimi: routing \w+, mode auto \(default\), provisioned yes/);
+});
+
+it('says that Devin is still on in the relay when the config does not say off', async () => {
+  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"devin":"off"}}');
+  const lines = await statusInfo({ devin: {} });
+  expect(lines).toContainEqual(expect.stringMatching(/^Devin: routing on, mode off \(stored\), provisioned yes, authorized no,/));
+  expect(lines.join('\n')).toContain('Devin is saved as off, but it is still on in the relay. ' +
+    'To turn it off, run devflow proxy --provider devin --off again.');
+  expect(lines.join('\n')).not.toContain('Devin is turned off.');
+});
+
+it.each(['the config says off', 'the proxy is disabled'])('shows Devin as off when %s', async kind => {
+  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"devin":"off"}}');
+  if (kind === 'the proxy is disabled') seedFile('.devflow/proxy.json', JSON.stringify({ enabled: false, port: 49200 }));
+  const lines = await statusInfo({ devin: kind === 'the config says off' ? { enabled: false } : {} });
+  expect(lines).toContainEqual(expect.stringMatching(/^Devin: routing off, mode off /));
+  expect(lines.join('\n')).toContain('Devin is turned off.');
+  expect(lines.join('\n')).not.toContain('still on in the relay');
 });

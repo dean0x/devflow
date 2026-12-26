@@ -14,7 +14,7 @@ import * as models from '../src/core/model-discovery.js';
 import * as proxy from '../src/core/proxy-state.js';
 import * as identity from '../src/core/relay-identity.js';
 import { readProviderState } from '../src/core/provider-state-file.js';
-import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn() }));
@@ -716,5 +716,150 @@ describe('off, on and auto change the relay config', () => {
       value: { providers: expect.arrayContaining([expect.objectContaining({ id, active: false })]) } });
     await run(id);
     expect(output()).toContain(`${labels[id]}: mode off (config)`);
+  });
+});
+
+const stillOnInRelay = (id: 'agy' | 'devin', label: string) =>
+  `${label} is saved as off, but it is still on in the relay. To turn it off, run devflow proxy --provider ${id} --off again.`;
+const RELAY_ON = 'still on in the relay';
+
+/** Refuse each write of the live routing config until the returned spy is restored. */
+function refuseConfigWrite() {
+  const write = atomic.writeFileAtomicExclusive;
+  return vi.spyOn(atomic, 'writeFileAtomicExclusive').mockImplementation(async (file, content, ...rest) => {
+    if (file === join(home, routing)) throw new Error('fixture write failure');
+    return write(file, content, ...rest);
+  });
+}
+const savedOff = (...ids: string[]) => seed(override, { version: 1, providers: Object.fromEntries(ids.map(id => [id, 'off'])) });
+const devflow = () => join(home, '.devflow');
+
+describe('a saved off that the relay does not see', () => {
+  beforeEach(() => {
+    seed(mapping, { version: 1, agents: {} });
+    capable();
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(provenDoctor());
+  });
+
+  it('writes the off at the next refresh after a failed off write', async () => {
+    seed(routing, { port, providers: { devin: {} } });
+    const refused = refuseConfigWrite();
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(1);
+    expect(relayState('devin')).toBe('configured');
+    refused.mockRestore();
+
+    expect(await refreshProviderState(devflow(), {})).toBe('ok');
+    expect(json(routing)).toHaveProperty('providers.devin', { enabled: false });
+    expect(relayState('devin')).toBe('off');
+  });
+
+  it('writes only the key providers again, and reads the new base', async () => {
+    seed(routing, { port, providers: { zai: {} } });
+    savedOff('agy', 'devin', 'zai');
+    expect(await refreshProviderState(devflow(), {})).toBe('ok');
+    expect(json(routing)).toMatchObject({ providers: { agy: { enabled: false }, devin: { enabled: false }, zai: {} } });
+    expect(readProviderState(devflow())).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
+      expect.objectContaining({ id: 'devin', active: false }), expect.objectContaining({ id: 'agy', active: false })]) } });
+  });
+
+  it('logs one line and goes on when it cannot write the off', async () => {
+    const source = `{ "port": ${port}, "providers": {} }\n`;
+    seed(routing, source);
+    savedOff('devin');
+    refuseConfigWrite();
+    const log = vi.fn(async () => {});
+    expect(await refreshProviderState(devflow(), {}, { log })).toBe('ok');
+    expect(log.mock.calls.filter(call => String(call.at(1)).includes('saved off'))).toEqual([[devflow(),
+      '[provider refresh] Cannot write a saved off into the routing config: devin (write-failed).']]);
+    expect(doctor.runDoctorJson).toHaveBeenCalled();
+    expect(output()).toBe('');
+  });
+
+  it('keeps the base that the caller gives', async () => {
+    const source = `{ "port": ${port}, "providers": {} }\n`;
+    seed(routing, source);
+    savedOff('devin');
+    const outcome = await withProxyUpdateLock(devflow(), { wait: 'none' }, handle => {
+      const doctorResult = provenDoctor();
+      if (!doctorResult.ok) throw new Error('Expected a valid fixture');
+      return refreshLocked(handle, { doctorBase: proxy.readRoutingBase(devflow()), doctorResult: doctorResult.value, context: 'explicit' });
+    });
+    expect(outcome).toEqual({ ok: true, value: 'ok' });
+    expect(json(routing)).not.toHaveProperty('providers.devin.enabled');
+  });
+
+  it('writes nothing while the refresh is throttled', async () => {
+    seed(routing, { port, providers: {} });
+    expect(await refreshProviderState(devflow(), {})).toBe('ok');
+    savedOff('devin');
+    const before = bytes(routing);
+    expect(await refreshProviderState(devflow(), { ifStale: true })).toBe('fresh');
+    expect(bytes(routing)).toBe(before);
+  });
+
+  it.each([['agy', 'Antigravity'], ['devin', 'Devin']] as const)('says that %s is still on in the relay', async (id, label) => {
+    seed(routing, { port, providers: { [id]: {} } });
+    savedOff(id);
+    await run(id);
+    expect(output()).toContain(`${label}: mode off (stored)`);
+    expect(output()).toContain(stillOnInRelay(id, label));
+    expect(output()).not.toContain('To turn it on');
+  });
+
+  it.each(['the config says off', 'the proxy is disabled', 'there is no config'])(
+    'does not say that the relay keeps the provider on when %s', async kind => {
+      if (kind !== 'there is no config') seed(routing, { port, providers: { devin: kind === 'the config says off' ? { enabled: false } : {} } });
+      if (kind === 'the proxy is disabled') disabled();
+      savedOff('devin');
+      await run('devin');
+      expect(output()).toContain('Devin: mode off');
+      expect(output()).not.toContain(RELAY_ON);
+    });
+
+  it('does not say it for GLM, whose block is the switch', async () => {
+    seed(routing, { port, providers: { zai: {} } });
+    savedOff('zai');
+    await run('zai');
+    expect(output()).not.toContain(RELAY_ON);
+  });
+});
+
+describe('the refusal for a user rule names the present state', () => {
+  const refusal = (id: string, label: string, state: string) => `Your routing rule opus uses ${label}. ` +
+    `Remove or disable that rule, then run the command again. ${label} is still ${state}.`;
+
+  it.each([
+    ['agy', 'Antigravity', { enabled: false }, 'off'], ['devin', 'Devin', { enabled: false }, 'off'],
+    ['zai', 'GLM', {}, 'on'], ['zai', 'GLM', { enabled: false }, 'off'], ['zai', 'GLM', undefined, 'off'],
+  ] as const)('%s (%s) with the block %j is still %s', async (id, label, block, state) => {
+    seed(routing, { providers: block === undefined ? {} : { [id]: block }, modelRedirects: { opus: { target: `${id}:model` } } });
+    const before = bytes(routing);
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(refusal(id, label, state));
+    expect(bytes(routing)).toBe(before);
+  });
+});
+
+describe('the Antigravity sign-in step', () => {
+  const step = 'If a request fails: Sign in to the Antigravity CLI, then open a new session.';
+  const report = (state: string) => seed(snapshot, { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    relayCapable: true, providers: [{ id: 'agy', state, expiresAt: null, renewable: false, active: true }] });
+
+  it('is the second line of the Antigravity query when the program is installed', async () => {
+    seed(routing, { port, providers: { agy: {} } });
+    report('installed');
+    await run('agy');
+    expect(vi.mocked(p.log.info).mock.calls.flat()).toEqual([
+      expect.stringMatching(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)$/), step]);
+  });
+
+  it.each(['not proven', 'off', 'a change of mode'])('is not shown when the route is %s', async kind => {
+    seed(routing, { port, providers: { agy: {} } });
+    report(kind === 'not proven' ? 'unknown' : 'installed');
+    if (kind === 'off') savedOff('agy');
+    await run('agy', ...(kind === 'a change of mode' ? ['--on'] : []));
+    expect(output()).not.toContain('If a request fails');
   });
 });

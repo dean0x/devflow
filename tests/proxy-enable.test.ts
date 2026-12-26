@@ -198,7 +198,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       cursorPaid?: true;
       cursorOff?: true;
       cursorAgent?: true;
-      savedOff?: { ids: readonly string[]; routing?: string };
+      savedOff?: { ids: readonly string[]; routing?: string; linked?: string; content?: string };
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
     } = {},
   ) {
@@ -336,10 +336,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     /** What the config and settings held at each save of the enabled proxy state. */
     const enabledSaves: { routing: string; settings: string; started: boolean }[] = [];
     if (options.savedOff) {
-      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), JSON.stringify({
+      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), options.savedOff.content ?? JSON.stringify({
         version: 1, providers: Object.fromEntries(options.savedOff.ids.map(id => [id, 'off'])),
       }), { mode: 0o600 });
       if (options.savedOff.routing !== undefined) await fs.writeFile(routingPath, options.savedOff.routing);
+      if (options.savedOff.linked !== undefined) {
+        // Enable accepts a link only if its bytes equal the config that it would write.
+        const target = path.join(machineDir, 'linked-routing.json');
+        await fs.writeFile(target, proxyState.buildRoutingConfigJson(port, options.savedOff.linked, { preserveFallbackMembers: true }));
+        await fs.symlink(target, routingPath);
+      }
       const save = proxyState.writeProxyState;
       vi.spyOn(proxyState, 'writeProxyState').mockImplementation(async (dir, state) => {
         if (state.enabled) enabledSaves.push({ routing: await fs.readFile(routingPath, 'utf-8'),
@@ -869,6 +875,33 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   const offBlocks = { agy: { enabled: false }, devin: { enabled: false } };
+
+  it('refuses to enable with saved provider settings that it cannot read, before any write', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const source = '{"providers":{"devin":{}}}';
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: [], routing: source, content: '{' },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith('Cannot read the saved provider settings in ' +
+      `${path.join(result.machineDir, 'proxy-providers.json')}. Repair or delete that file, then run devflow proxy --enable.`);
+    expect(result.routingBytes).toBe(source);
+    expect(result.enabledSaves).toEqual([]);
+    expect(result.call).toBeUndefined();
+    expect(result.settingsBytes).toBe('{}');
+    expect(existsSync(path.join(result.machineDir, 'proxy.json'))).toBe(false);
+  });
+
+  it('enables with a linked config that already says off', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: ['agy', 'devin'], linked: JSON.stringify({ providers: offBlocks }) },
+    });
+    expect(error.mock.calls.flat().join('\n')).not.toContain('still on');
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.enabledSaves).toHaveLength(1);
+    expect(JSON.parse(result.routingBytes).providers).toEqual(offBlocks);
+  });
 
   it('writes each saved off before the enabled state is saved and before the relay starts', async () => {
     const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
