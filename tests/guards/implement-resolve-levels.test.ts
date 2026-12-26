@@ -2057,7 +2057,9 @@ describe('the data flow lists GATE_LEVEL where the block and the reports use it 
     expect(collectDataFlowDefects(body, spec), 'the unmodified data flow has no defect').toEqual([])
     for (const { site, kind, start, end } of spec.dataFlow) {
       const without = seedIn(body, start, end, new RegExp(`^(\\*\\*${kind}:\\*\\* .*?), GATE_LEVEL`, 'm'), '$1')
-      expect(collectDataFlowDefects(without, spec), site).toEqual([`${site} ${kind} does not list GATE_LEVEL`])
+      // A phase whose Produces line loses the name is no producer any more, so it is a reader and its Requires line is reported too.
+      const asReader = kind === 'Produces' ? [`Phase ${LEVEL_PRODUCER[spec.cmd]} Requires does not list GATE_LEVEL`] : []
+      expect(collectDataFlowDefects(without, spec), site).toEqual([`${site} ${kind} does not list GATE_LEVEL`, ...asReader])
     }
     expect(collectDataFlowDefects(seed(body, spec.dataFlow[0].start, '### Phase 99:'), spec)).toContain(`no ${spec.dataFlow[0].site} section from "${spec.dataFlow[0].start}"`)
   })
