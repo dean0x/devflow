@@ -19,7 +19,7 @@ updated: 2026-12-26
 - **KB-INV-4** The parser contract is byte-stable: the `Fixed`, `False Positive`, `Deferred` row labels and the `## Fixed Issues` / `## False Positives` layouts never change; additions only.
 - **KB-INV-5** Statistics rows between `Total Issues` and `Duplicates Collapsed` count unique (non-DUPLICATE) issues, so duplicates never inflate `fp_ratio`.
 - **KB-INV-6** FALSE_POSITIVE needs a cited grep or file:line; BY_DESIGN needs a read decision stated in words, or an inline comment/doc.
-- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so unvalidated commits never reach the remote, and FAILED gets a blocking callout, never a silent pass.
+- **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so unvalidated commits never reach the remote, FAILED gets a blocking callout, never a silent pass, and a failed knowledge check pushes nothing.
 - **KB-INV-8** Resolve only when verification is PASS, the verdict is FIXED and `commit_sha` is non-empty. Other eligible threads get a reply only. Route unmatched and NO_EFFECT threads to ESCALATED for human review.
 - **KB-INV-9** Phases 1b and 9b-1 need `EVIDENCE_POLICY` required, 9b-2 runs whenever a PR is known, 9c needs `REQUIRE_NON_AUTHOR_APPROVAL`; the compliance-off build has no 1b, 9, 9b-1 or 9b-2 and runs 9c for every known PR; /resolve has no compliance gate.
 - **KB-INV-10** Spawn↔op enums match on both sides: the DUPLICATE verdict is pinned by `tests/resolve/duplicate-verdict.test.ts` (producer) and `tests/build-mds.test.ts` §16b (consumer).
@@ -98,10 +98,10 @@ Phase 3   Batch FIX_NOW (KB-INV-11); DUPLICATEs never dispatched
 Phase 4   Code × N (issue-fix, PUSH: false)
 Phase 5   Write resolution-summary.md  ← compaction safety
 Phase 6   Polish (only if fixes were made, and only at `full`)
-Phase 7   Validate gate + Fix validation-fix loop + push
+Phase 7   Validate gate + Fix validation-fix loop + knowledge write-back + push
 Phase 8   CI gate (`ci-wait.cjs` bounds the waits and ci-fix spawns)
 Phase 9   Track manage-debt (FIX_SEPARATE + TECH_DEBT) → backfill Tracked  [SEQUENTIAL]
-Phase 9b  knowledge write-back; 9b-0 stale test plans; 9b-1 threads; 9b-2 summary comment; 9b-3 evidence
+Phase 9b  9b-0 stale test plans; 9b-1 threads; 9b-2 summary comment; 9b-3 evidence
 Phase 9c  merge readiness (report-only)
 Phase 10  Display results
 ```
@@ -110,7 +110,7 @@ An empty FIX_NOW list (an all-false-positive run too) jumps to Phase 5, then run
 
 **Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; the compliance-off build writes `local` and patches nothing there. Both deferred tables have the column. Later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
 
-**Push timing**: Phase 7 pushes PASSED or FAILED. Phase 8 pushes again (never forced, no retry), also after each ci-fix; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait. The knowledge write-back in Phase 9b can add one more checked push (`references/commands/knowledge-evidence.md`).
+**Push timing**: Phase 7 pushes once, PASSED or FAILED; a fork, no fixes or a failed knowledge check push nothing. After a PASS it first writes knowledge (`references/commands/knowledge-evidence.md`), so one push and one CI wait cover code and knowledge. Phase 8 pushes again (never forced, no retry) after each ci-fix; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait.
 
 **Fork PRs**: `TRACEABILITY: DEGRADED (cannot push to fork)` from `validate-branch` sets `fork_no_push`: no push, no Phase 8, no 9b-0 or 9b-3 (the head did not move), 9b-1 records FIXED threads DEGRADED (their commits never reached the PR), and 9b-2 still posts.
 
@@ -240,7 +240,7 @@ Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from 
 
 ## Verification Gate (Phase 7)
 
-Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. The exit forms are in KB-INV-23; a BLOCKED Status spawns no Fix agent and `VERIFICATION_BLOCKER` holds the cause for the Phase 10 report. Route after push, pinned word for word: PASS → Phase 8; FAILED or SKIPPED skip it and continue in order.
+Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. The exit forms are in KB-INV-23; a BLOCKED Status spawns no Fix agent and `VERIFICATION_BLOCKER` holds the cause for the Phase 10 report. Route after push, pinned word for word: PASS with no failed knowledge check → Phase 8; else skip it and continue in order.
 
 ## Test Guards
 
@@ -252,7 +252,7 @@ Non-obvious points beyond the pins the Rules name:
 - `tests/guards/code-read-economy.test.ts`: read-once, no copied output line, split wording, and no Code-family spawn that asks for the full suite. Green proves wording, not obedience. `code-operation.test.ts`: body ceilings and the commit-line check.
 - `tests/git-agent.test.ts` (operation references, D9 sentence, dedup markers) and `tests/registry-integrity.test.ts` Guard 6 (Git and Track operation routing per build).
 - `tests/build-mds.test.ts` §15, §16, §16b; `tests/evidence/{implement-flow,resolve-refresh,update-pr-evidence,merge-readiness-script,merge-readiness}.test.ts`; `tests/guards/command-size.test.ts`; `tests/seams/command-agent-input.test.ts`; `tests/goldens/{git-agent-golden,github-status-lines}.test.ts`.
-- `duplicate-verdict.test.ts` checks the primaries rule where Responsibilities assigns dispositions. `resolve-refresh.test.ts` checks the Phase 9b order and inline script call.
+- `duplicate-verdict.test.ts` checks the primaries rule where Responsibilities assigns dispositions. `resolve-refresh.test.ts` checks the Phase 7 write-back place, the Phase 9b order and inline script call.
 
 ## Anti-Patterns
 

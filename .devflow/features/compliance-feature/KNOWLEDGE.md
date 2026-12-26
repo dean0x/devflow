@@ -22,7 +22,7 @@ directories:
   - src/assets/commands/debug.mds
   - src/assets/skills/gap-analysis/references/compliance.md
 created: 2026-08-20
-updated: 2026-10-30
+updated: 2026-12-26
 ---
 
 # Compliance Feature & SDLC Traceability
@@ -157,7 +157,7 @@ The lens comes from the settings line (`resolve-settings.cjs`), never from a fil
 |---|---|---|
 | `/code-review` | `compliance_gate()` and `compliance_focus_inject()`; the gate runs at Step 0b (per worktree) | Step 1.2 adds the `compliance` Review focus when `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (the list above), on a `code` diff only; Step 1.2b keeps that trigger at every level; only that Review spawn carries `COMPLIANCE_FOCUS_DIRECTIVE` |
 | `/plan` | `compliance_gate()` and `compliance_focus_inject()` in the gap-analysis phase | Adds a compliance Design agent to the single-issue and multi-issue rosters when `COMPLIANCE_ACTIVE`; only its spawn carries `COMPLIANCE_FOCUS_DIRECTIVE` and names `gap-analysis/references/compliance.md` for the agent to Read by path |
-| `/implement` | alias-import, `compliance.compliance_frameworks()` and `compliance.compliance_inject()` | Adds `COMPLIANCE_DIRECTIVE` to every Code and Fix spawn (implementing, alignment-, validation- and qa-fix loops, CI-fix); gates nothing. The re-validation path (`implement-revalidate.md`) skips Phase 1 on a work branch, so its step 4 sets the lens and directive from the settings line by pointing at the Phase 1 steps; Phases 5-7 pass the directive. Phase 9 opens the PR through the Git agent, which takes no compliance |
+| `/implement` | alias-import, `compliance.compliance_frameworks()` and `compliance.compliance_inject()` | Adds `COMPLIANCE_DIRECTIVE` to every Code and Fix spawn (implementing, alignment-, validation- and qa-fix loops, CI-fix); gates nothing. The re-validation path (`implement-revalidate.md`) skips Phase 1 on a work branch, so its step 4 sets both from the settings line through the Phase 1 steps; Phases 5-7 and 10 pass the directive. Phase 9 opens the PR through the Git agent, which takes no compliance |
 | `/resolve` | alias-import, the same pair (per worktree root) | Adds that worktree's `COMPLIANCE_DIRECTIVE` to each of its Code and Fix spawns (issue-fix, validation-fix, CI-fix); gates nothing |
 | `/debug` | alias-import, the same pair | Adds `COMPLIANCE_DIRECTIVE` to the Code spawn that implements the fix (Phase 7); gates nothing |
 | `/release` | none | No compliance gate; release evidence and back-links key on `EVIDENCE_POLICY` |
