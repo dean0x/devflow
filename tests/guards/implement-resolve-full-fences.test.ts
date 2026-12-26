@@ -63,12 +63,12 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 4: Self-Review', 'Harden', 1, 'a1d15c2c4ad3838f9bd8a62915387007d727e4534ca3420f3412d1d1d9817701'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
     ['Phase 5: Alignment Check', 'Fix', 1, 'd0d4daa820421f3a96c572ad0b769f887d5e8fca3e3df0a89df494fcd15ffb74'],
-    ['Phase 6: Validate', 'Validate', 1, 'ff73c33d68b52ecd8fc8379e16ef21eb616a9f491ccea7ba9398439b584e8c7e'],
+    ['Phase 6: Validate', 'Validate', 1, '669c574ebd8f84a83291d73bfaae5136cc48276bcaea85164364007836bbd538'],
     ['Phase 6: Validate', 'Fix', 1, 'd17318934a4de28c478453380f87416155ecbd4f764c25f084b0b5615ddfc66c'],
     // Pass the test plan by path and digest.
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'f9f74798fa080320ef76f2b865da6e7a3c26ca9a574db0dc4853dac91aaaf26f'],
-    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
+    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, '8f188438e234571d700338e08b96a744ef4406b5cc96ef64df841edbd660d888'],
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
@@ -100,12 +100,12 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 4: Self-Review', 'Harden', 1, '8d8a5f8c2983e2da8843f1cfd64ef8c1efab56721893f0b5d46493a777a90aef'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
     ['Phase 5: Alignment Check', 'Fix', 1, 'b6325379b4c9362f7262a7b71ed97c1c5971045b36674b75cb934e585745b764'],
-    ['Phase 6: Validate', 'Validate', 1, 'ff73c33d68b52ecd8fc8379e16ef21eb616a9f491ccea7ba9398439b584e8c7e'],
+    ['Phase 6: Validate', 'Validate', 1, '669c574ebd8f84a83291d73bfaae5136cc48276bcaea85164364007836bbd538'],
     ['Phase 6: Validate', 'Fix', 1, 'fec52e68b8f216506b8719e189f5e6ad707eb2ffc5e78d8d2a3bc0a0a12b72be'],
     // Pass the test plan by path and digest.
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'ef5701ccb2702459356f4cd1e12db88f19713b777485afbbbe3591d73ee65661'],
-    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
+    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, '8f188438e234571d700338e08b96a744ef4406b5cc96ef64df841edbd660d888'],
     ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],

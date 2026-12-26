@@ -407,9 +407,9 @@ After ALIGNED, a single-pass Fix that reports COMPLETE, or a user who continues 
 Agent(subagent_type="Validate"):
 "GATE_LEVEL: {GATE_LEVEL}
 BASE_SHA: {BASE_REF}
-FILES_CHANGED: {branch_diff}
 VALIDATION_SCOPE: full
-Run build, typecheck, lint, test. Report pass/fail with failure details."
+FILES_CHANGED: {branch_diff}
+Run build, typecheck, lint, test."
 ```
 
 **If FAIL:**
@@ -427,21 +427,21 @@ Run build, typecheck, lint, test. Report pass/fail with failure details."
    {COMPLIANCE_DIRECTIVE}"
    ```
    - Loop back to Phase 6 (re-validate at the new HEAD, full scope)
-3. Else report failures to user and halt
+3. Else report and halt
 
 **If BLOCKED:** report its cause and log path, then halt.
 
-**If PASS:** append a `gate:validate` claim, run `git rev-parse HEAD` and record the result as `VALIDATED_HEAD`, then continue to Phase 7.
+**If PASS:** append a `gate:validate` claim, run `git rev-parse HEAD` and record the result as `VALIDATED_HEAD`.
 
 Any other or missing Status: report and halt; never PASS.
 
 **Evidence claims** come from the evidence script. `<head>` is the report's `HEAD:` value, or `none` if it holds anything but letters and digits (a before/after change too).
 
 ```bash
-cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --head <head> gate|TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
+cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --head <head> gate[:changed-only]|TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 ```
 
-- `gate` — after a Phase 6 or Phase 8 PASS. No TP digest.
+- `gate` — after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS. No TP digest.
 - `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 '{TEST_PLAN_SHA256}'`, not `--plan`. Stop on digest refusal.
 - No `CLAIM appended` line: report no claim in Phase 12.
 
@@ -500,13 +500,13 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **Produces:** REVALIDATION_RESULT
 **Requires:** QA_RESULT, VALIDATED_HEAD, BASE_REF, GATE_LEVEL
 
-Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`); else skip to Phase 9. Spawn Validate:
+Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`). Spawn:
 
 ```
 Agent(subagent_type="Validate"):
-"FILES_CHANGED: {output of `git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`}
-VALIDATION_SCOPE: changed-only
-Verify the qa-fix commits."
+"VALIDATION_SCOPE: changed-only
+FILES_CHANGED: {output of `git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`}
+Run build, typecheck, lint and the tests that cover these files."
 ```
 
 At `lean`, open the prompt with Phase 6's `GATE_LEVEL` and `BASE_SHA` lines; its `Lint pack:` line, or `Lint pack: UNVERIFIED` if it prints none, replaces Phase 6's in VALIDATION_RESULT.
@@ -515,7 +515,7 @@ At `lean`, open the prompt with Phase 6's `GATE_LEVEL` and `BASE_SHA` lines; its
 
 **If BLOCKED:** as in Phase 6.
 
-**If PASS:** append a `gate:validate` claim, then continue to Phase 9.
+**If PASS:** append a `gate:validate` claim with `gate:changed-only`.
 
 Any other or missing Status: report and halt; never PASS.
 

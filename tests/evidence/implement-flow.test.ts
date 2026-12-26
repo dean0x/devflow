@@ -1046,7 +1046,7 @@ function collectInadmissibleClaims(calls: readonly string[]): string[] {
   const plan = [1, 2, 3].map(n => `- [ ] TP-${n} (AC-1) Scenario ${n} — method:manual`)
   const out: string[] = []
   for (const call of calls) {
-    for (const [claims, appended] of [['gate', 1], ['TP-1=PASS:0 TP-2=FAIL:1 TP-3=SKIP:—', 3]] as const) {
+    for (const [claims, appended] of [['gate', 1], ['gate:changed-only', 1], ['TP-1=PASS:0 TP-2=FAIL:1 TP-3=SKIP:—', 3]] as const) {
       const file = path.join(mkdtempSync(path.join(SCRATCH, 'claim-')), 'evidence.md')
       writeFileSync(file, `## Test Plan\n${plan.join('\n')}\n\n## Claims\n`)
       try {
@@ -1728,9 +1728,9 @@ function collectPhase8Defects(md: string): string[] {
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('the condition (only if a qa-fix committed)', text.includes('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)'))
-  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
+  need('the scope (changed files since VALIDATED_HEAD)', text.includes('`git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`') && text.includes('VALIDATION_SCOPE: changed-only'))
   need('the FAIL arm (report and halt)', /\*\*If FAIL:\*\* Report the failures to user and halt\./.test(text))
-  need('the PASS arm appends the second claim', text.includes('**If PASS:** append a `gate:validate` claim'))
+  need('the PASS arm appends the second claim, with its scope', text.includes('**If PASS:** append a `gate:validate` claim with `gate:changed-only`.'))
   need('any other or missing Status halts, once, after the PASS arm', haltFollowsPass(text))
   return out
 }
@@ -1743,8 +1743,9 @@ describe('#421 AC-4: Phase 8 states its condition, its scope and its FAIL arm in
   it('known-bad probes: each lost statement is reported by name', () => {
     const md = implementMd()
     expect(collectPhase8Defects(md.replace('only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`)', 'always'))).toEqual(['the condition (only if a qa-fix committed)'])
-    expect(collectPhase8Defects(md.replace('`git diff --name-only --diff-filter=d VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
+    expect(collectPhase8Defects(md.replace('`git -c core.quotePath=false diff --name-only --no-renames VALIDATED_HEAD..HEAD`', 'the Code agent\'s list'))).toEqual(['the scope (changed files since VALIDATED_HEAD)'])
     expect(collectPhase8Defects(md.replace('**If FAIL:** Report the failures to user and halt.', '**If FAIL:** carry on.'))).toEqual(['the FAIL arm (report and halt)'])
+    expect(collectPhase8Defects(md.replace('claim with `gate:changed-only`.', 'claim.'))).toEqual(['the PASS arm appends the second claim, with its scope'])
     expect(collectPhase8Defects(md.replace(H.p8, '### Phase 8 gone'))).toEqual(['no Phase 8 section'])
     const at = md.lastIndexOf(OTHER_STATUS_HALT)
     expect(at, 'the Phase 8 sentence must be found').toBeGreaterThan(md.indexOf(H.p8))
@@ -1850,8 +1851,8 @@ describe('#679, #680: the Validate and Test gates each state a BLOCKED arm that 
   it('known-bad probes: a Phase 6 arm placed between the PASS paragraph and the halt sentence is reported by both collectors', () => {
     const md = implementMd()
     const p6 = `${BLOCKED_ARM} report its cause and log path, then halt.`
-    const afterPass = `then continue to Phase 7.\n\n${OTHER_STATUS_HALT}`
-    const moved = seedOnce(seedOnce(md, `${p6}\n\n`, ''), afterPass, `then continue to Phase 7.\n\n${p6}\n\n${OTHER_STATUS_HALT}`)
+    const afterPass = `as \`VALIDATED_HEAD\`.\n\n${OTHER_STATUS_HALT}`
+    const moved = seedOnce(seedOnce(md, `${p6}\n\n`, ''), afterPass, `as \`VALIDATED_HEAD\`.\n\n${p6}\n\n${OTHER_STATUS_HALT}`)
     expect(collectBlockedArmDefects(moved)).toEqual(['Phase 6: the BLOCKED arm does not come before `**If PASS:**`'])
     expect(collectValidateOnceDefects(moved)).toEqual(['Phase 6 does not halt on any other or missing Status, once, after its PASS line'])
   })
@@ -2068,7 +2069,8 @@ function collectFilesChangedDefects(md: string): string[] {
   if (defined === -1) out.push('the branch diff is not defined with git diff --name-only --diff-filter=d {BASE_REF}...HEAD')
   else if (!md.includes(BRANCH_DIFF_COMMAND + BRANCH_DIFF_EXIT)) out.push('the branch diff does not say that a non-zero exit stops and an empty list counts only on exit 0')
   else if (md.indexOf(BRANCH_DIFF) !== -1 && md.indexOf(BRANCH_DIFF) < defined) out.push('the branch diff is used before it is defined')
-  const unfiltered = (md.match(/git diff --name-only (?!--diff-filter=d )/g) ?? []).length
+  // Phase 8 lists deleted paths on purpose: Validate searches for the tests that name them (#855).
+  const unfiltered = (md.match(/git (?:-c \S+ )?diff --name-only (?!--diff-filter=d |--no-renames VALIDATED_HEAD\.\.HEAD)/g) ?? []).length
   if (unfiltered > 0) out.push(`${unfiltered} git diff --name-only site(s) list deleted paths: no --diff-filter=d`)
   return md.includes(CODE_AGENT_LIST) ? [...out, 'a spawn still takes the Code agent\'s file list'] : out
 }
@@ -2081,7 +2083,7 @@ describe('#421, #452: every spawn after Phase 2 gets the branch diff, not the Co
 
   it('known-bad probe: the Code agent\'s list is reported at Validate', () => {
     const md = implementMd()
-    const old = md.replace(`${BRANCH_DIFF}\nVALIDATION_SCOPE: full`, `FILES_CHANGED: ${CODE_AGENT_LIST}\nVALIDATION_SCOPE: full`)
+    const old = md.replace(`VALIDATION_SCOPE: full\n${BRANCH_DIFF}`, `VALIDATION_SCOPE: full\nFILES_CHANGED: ${CODE_AGENT_LIST}`)
     expect(old, 'the seed must land').not.toBe(md)
     expect(collectFilesChangedDefects(old)).toEqual(["the Phase 6 Validate spawn takes the Code agent's file list, not the branch diff", "a spawn still takes the Code agent's file list"])
   })
@@ -2128,7 +2130,7 @@ describe('#421, #452: every spawn after Phase 2 gets the branch diff, not the Co
   it('known-bad probes: a branch diff defined late, one that lists deleted paths and one lost are each reported', () => {
     const md = implementMd()
     expect(collectFilesChangedDefects(md.replace(BRANCH_DIFF_COMMAND, 'x') + `\n${BRANCH_DIFF_COMMAND}${BRANCH_DIFF_EXIT}\n`)).toEqual(['the branch diff is used before it is defined'])
-    const unfiltered = md.replace('--diff-filter=d VALIDATED_HEAD..HEAD', 'VALIDATED_HEAD..HEAD')
+    const unfiltered = md.replace('--no-renames VALIDATED_HEAD..HEAD', 'VALIDATED_HEAD..HEAD')
     expect(unfiltered, 'the seed must land').not.toBe(md)
     expect(collectFilesChangedDefects(unfiltered)).toEqual(['1 git diff --name-only site(s) list deleted paths: no --diff-filter=d'])
     expect(collectFilesChangedDefects(md.replace(BRANCH_DIFF_COMMAND, '`{branch_diff}` is the output of `git diff --name-only {BASE_REF}...HEAD`, run again at each spawn'))).toEqual([
@@ -2420,7 +2422,7 @@ function collectPointerDefects(md: string, revalidate: string = revalidateRefere
   const out = RETIRED_POINTERS.filter(p => md.includes(p)).map(p => `a retired pointer remains: "${p}"`)
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('Phase 1 does not point Harden at Phase 4', md.includes('Harden agent (Phase 4)'))
-  need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 or Phase 8 PASS.'))
+  need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS.'))
   need('the TP claims do not cover each Test run', md.includes('`TP-<n>` — after each Test run'))
   need('the Test spawn does not point at Phase 6\'s claims', md.includes('append its TP claims (Phase 6\'s **Evidence claims**)'))
   need('the continuation path names no order', revalidate.includes('**Run Phases 3-8** — Polish (at `full`), Self-Review, Alignment, the one full Validate, QA Testing and the conditional Re-Validate'))
@@ -2437,7 +2439,7 @@ describe('#421 AC-26: the cross-references match the new phase numbers', () => {
 
   it('known-bad probes: the old pointers and a lost principle clause are each reported', () => {
     const md = implementMd()
-    const old = md.replace('Harden agent (Phase 4)', 'Harden agent (Phase 5)').replace('after a Phase 6 or Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')
+    const old = md.replace('Harden agent (Phase 4)', 'Harden agent (Phase 5)').replace('after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')
     expect(collectPointerDefects(old)).toEqual(expect.arrayContaining([
       'a retired pointer remains: "Harden agent (Phase 5)"',
       'a retired pointer remains: "Phase 3 or Phase 6 PASS"',

@@ -814,11 +814,11 @@
     },
     {
       "id": "validate-body-max",
-      "ceiling": 7560,
-      "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_560",
+      "ceiling": 8298,
+      "pattern": "const VALIDATE_BODY_MAX_BYTES = 8_298",
       "occurrences": 1,
       "sourceFile": "tests/guards/validate-lint-pack.test.ts",
-      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes)."
+      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap. Old value: 7,202. New value: 7,358, the measured size with no headroom. Reason: the refusal list adds grouping, glob, tilde, backslash and environment-assignment forms of the TEST_COMMAND value (156 bytes). Old value: 7,358. New value: 7,560, the measured size with no headroom. Reason: the Running commands block writes the run exit line into its log and reads the result from the log (#901, 70 bytes), and the TEST_COMMAND header skips host-added lines before the first caller message (132 bytes). Old value: 7,560. New value: 7,783, the measured size with no headroom. Reason: the gate line limits the full suite to `full` scope and states what `changed-only` runs (#855), after cuts to the inputs, the examples, the TEST_COMMAND rule and the report cap. Old value: 7,783. New value: 7,984. Reason: The gate line adds the search for tests that name a changed or deleted file, and the Build row uses forms that run no test (#855), after three more cuts. Old value: 7,984. New value: 8,298. Reason: At `changed-only`, a changed test file, inline tests and Go tests always run, a code file gets both name searches, Jest passes with no related test, and Gradle keeps its checks in the Lint row (#855). The other lines are pinned rules, so no word cut offsets it."
     },
     {
       "id": "review-body-max",
@@ -998,35 +998,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 48720,
-      "pattern": "['implement', 'on-design-on', 48_720]",
+      "ceiling": 48715,
+      "pattern": "['implement', 'on-design-on', 48_715]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 48720. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 48720. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,720. New value: 48,629. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 48,629. New value: 48,664. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 48,664. New value: 48,739. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 48,739. New value: 48,722. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 48,722. New value: 48,715. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 47276,
-      "pattern": "['implement', 'on', 47_276],",
+      "ceiling": 47271,
+      "pattern": "['implement', 'on', 47_271],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45773. New value: 47276. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45773. New value: 47276. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,276. New value: 47,185. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 47,185. New value: 47,220. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 47,220. New value: 47,295. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 47,295. New value: 47,278. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 47,278. New value: 47,271. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 46858,
-      "pattern": "['implement', 'off-design-on', 46_858]",
+      "ceiling": 46853,
+      "pattern": "['implement', 'off-design-on', 46_853]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 46858. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 46858. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 46,858. New value: 46,767. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 46,767. New value: 46,802. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 46,802. New value: 46,877. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 46,877. New value: 46,860. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 46,860. New value: 46,853. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 45414,
-      "pattern": "['implement', 'off', 45_414],",
+      "ceiling": 45409,
+      "pattern": "['implement', 'off', 45_409],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents. Old value: 43911. New value: 45414. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents. Old value: 43911. New value: 45414. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 45,414. New value: 45,323. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 45,323. New value: 45,358. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 45,358. New value: 45,433. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 45,433. New value: 45,416. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 45,416. New value: 45,409. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-plan-max",
@@ -1094,19 +1094,19 @@
     },
     {
       "id": "command-self-review-max",
-      "ceiling": 11577,
-      "pattern": "['self-review', 'on', 11_577],",
+      "ceiling": 11566,
+      "pattern": "['self-review', 'on', 11_566],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 11,250 to 10,892. Reason: align its completion rules. Old value: 10892. New value: 10947. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 10,947. New value: 10,963. Reason: Use the full Devflow command names. Old value: 10963. New value: 11577. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 11,250 to 10,892. Reason: align its completion rules. Old value: 10892. New value: 10947. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 10,947. New value: 10,963. Reason: Use the full Devflow command names. Old value: 10963. New value: 11577. Reason: Search the notes of past sessions and pass them to the agents. Old value: 11,577. New value: 11,566. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 3 lead (#855)."
     },
     {
       "id": "command-self-review-curation-off-max",
-      "ceiling": 10027,
-      "pattern": "['self-review', 'off', 10_027],",
+      "ceiling": 10016,
+      "pattern": "['self-review', 'off', 10_016],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 9,588 to 9,342. Reason: align its completion rules. Old value: 9342. New value: 9397. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 9,397. New value: 9,413. Reason: Use the full Devflow command names. Old value: 9413. New value: 10027. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 9,588 to 9,342. Reason: align its completion rules. Old value: 9342. New value: 9397. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 9,397. New value: 9,413. Reason: Use the full Devflow command names. Old value: 9413. New value: 10027. Reason: Search the notes of past sessions and pass them to the agents. Old value: 10,027. New value: 10,016. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 3 lead (#855)."
     },
     {
       "id": "command-bug-analysis-compliance-off-max",
@@ -1142,35 +1142,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 50724,
-      "pattern": "['implement', 'compliance-off-design-on', 50_724]",
+      "ceiling": 50719,
+      "pattern": "['implement', 'compliance-off-design-on', 50_719]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 50724. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 50724. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 50,724. New value: 50,633. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 50,633. New value: 50,668. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 50,668. New value: 50,743. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 50,743. New value: 50,726. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 50,726. New value: 50,719. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 49280,
-      "pattern": "['implement', 'compliance-off', 49_280],",
+      "ceiling": 49275,
+      "pattern": "['implement', 'compliance-off', 49_275],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 49280. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 49280. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 49,280. New value: 49,189. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 49,189. New value: 49,224. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 49,224. New value: 49,299. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 49,299. New value: 49,282. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 49,282. New value: 49,275. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 48862,
-      "pattern": "['implement', 'both-off-design-on', 48_862]",
+      "ceiling": 48857,
+      "pattern": "['implement', 'both-off-design-on', 48_857]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 48862. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 48862. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 48,862. New value: 48,771. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 48,771. New value: 48,806. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 48,806. New value: 48,881. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 48,881. New value: 48,864. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 48,864. New value: 48,857. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 47418,
-      "pattern": "['implement', 'both-off', 47_418],",
+      "ceiling": 47413,
+      "pattern": "['implement', 'both-off', 47_413],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 47418. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules."
+      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 47418. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Old value: 47,418. New value: 47,327. Reason: Cut the words that the Validate agent or the next heading already states (#855). Old value: 47,327. New value: 47,362. Reason: The re-validation asks for the tests that cover the files, deleted ones too (#855). Old value: 47,362. New value: 47,437. Reason: The gate claim after a changed-only PASS states its scope (#855). Old value: 47,437. New value: 47,420. Reason: Cut words of the Phase 6 halt step, so the command stays in its context budget (#855). Old value: 47,420. New value: 47,413. Reason: The changed-only file list keeps paths with non-ASCII letters, after cuts to the Phase 8 lead (#855)."
     },
     {
       "id": "command-plan-compliance-off-max",

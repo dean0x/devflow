@@ -290,9 +290,9 @@ describe('rule 2: a site that passes the key names a declared type', () => {
   it('known-bad probe: a Validate spawn handed the key is reported', () => {
     const host = 'implement.md'
     const real = requireDistFile(host)
-    const from = 'VALIDATION_SCOPE: full\nRun build, typecheck, lint, test. Report pass/fail with failure details."'
+    const from = 'FILES_CHANGED: {branch_diff}\nRun build, typecheck, lint, test."'
     expect(real).toContain(from)
-    const seeded = real.replace(from, 'VALIDATION_SCOPE: full\nDECISIONS_CONTEXT: {decisions_context}\nRun build, typecheck, lint, test. Report pass/fail with failure details."')
+    const seeded = real.replace(from, 'FILES_CHANGED: {branch_diff}\nDECISIONS_CONTEXT: {decisions_context}\nRun build, typecheck, lint, test."')
     const found = collectUndeclaredReceivers([[host, seeded]], collectDeclaredTypes())
     expect(found).toHaveLength(1)
     expect(found[0]).toMatch(/\(Validate\)$/)

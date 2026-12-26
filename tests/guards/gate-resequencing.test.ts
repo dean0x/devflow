@@ -229,7 +229,7 @@ function collectSelfReviewDefects(md: string): string[] {
   }
   const at = (anchor: string): number => md.indexOf(anchor)
   if (at('Record `HEAD_BEFORE` (`git rev-parse HEAD`)') === -1 || at('Record `HEAD_BEFORE` (`git rev-parse HEAD`)') > at('Agent(subagent_type="Polish"')) out.push('HEAD_BEFORE is not recorded before Polish')
-  if (!phase3.includes('git diff --name-only HEAD_BEFORE..HEAD') || !phase3.includes('VALIDATION_SCOPE: changed-only')) out.push('Phase 3 is not changed-only over HEAD_BEFORE..HEAD')
+  if (!phase3.includes('git -c core.quotePath=false diff --name-only --no-renames HEAD_BEFORE..HEAD') || !phase3.includes('VALIDATION_SCOPE: changed-only')) out.push('Phase 3 is not changed-only over HEAD_BEFORE..HEAD')
   if (!phase3.includes('**If FAIL:** Report validation failures to user and halt')) out.push('Phase 3 has no FAIL arm that halts')
   if (!phase3.includes('If STATUS is BLOCKED, skip this phase')) out.push('BLOCKED does not halt before Phase 3')
   if (/changes_made|HARDEN_CHANGES/.test(md)) out.push('a command still parses changes_made')
