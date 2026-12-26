@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
 - **`/devflow:code-review` and `/devflow:bug-analysis` check the branch folder name in every build** ([#615](https://github.com/dean0x/devflow/issues/615)). Both commands now stop on the folder names `.` and `..`, as `/devflow:resolve` does. With compliance off, the commands pointed to a name rule that they did not contain. They now contain it.
 - **Devflow can again update and stop a relay after an uninstall and a new install.** Uninstall removed the PID record of the relay, but the relay ran on. The new install then used the old relay and could not update it. `devflow proxy --disable` said that no relay was running. Uninstall now keeps the record while the process is alive, and tells you how to stop the relay. If the record is already gone, the background refresh, `--enable` and `--disable` restore it, but only for a relay that Devflow started. If Devflow cannot confirm that, `--status`, `--enable` and `--disable` say that a relay answers on the port, and how to stop it.
+- **The session archive no longer loses good lessons because of one bad one.** Before, one lesson that failed a check made the archive refuse the whole answer of the model. After three refused answers, the archive did not try that part of the session again. Now only the bad lesson stays out, and each lesson that depends on it.
+- **The session archive says why it refused an answer or a lesson.** Run `devflow archive --status` or `devflow archive curation status`. A new session no longer logs an error before Claude Code writes its files.
+
+### Changed
+
+- **The session archive is now `@dean0x/archive` 0.2.2** (from 0.2.0). From Claude Code 2.1.354, a call that writes lessons uses about 2,000 more input tokens than before. A call with a correction uses about twice the input tokens. To use it, run `devflow init` after you update Devflow.
 
 ---
 
