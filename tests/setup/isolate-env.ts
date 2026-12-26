@@ -11,7 +11,8 @@
  *
  * The same step makes every git call in a test read only the settings the test sets up and
  * act only on the repositories the test makes: it drops every `GIT_*` variable and
- * `XDG_CONFIG_HOME` of the developer's shell and sets `GIT_CONFIG_NOSYSTEM=1`. The global
+ * `XDG_CONFIG_HOME` of the developer's shell and sets `GIT_CONFIG_NOSYSTEM=1`. It also turns off
+ * the background jobs of git (`GIT_NO_BACKGROUND_ENV`). The global
  * config stays, as the `.gitconfig` of the temp HOME.
  *
  * Vitest runs setup files before EACH test file, so each file gets a fresh HOME,

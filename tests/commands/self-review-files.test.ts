@@ -20,12 +20,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { requireDistFile, resolveCurationOffSource, sectionBetween } from '../helpers.js';
 import { useGitRepoTemplate } from '../helpers/git-template.js';
+import { GIT_NO_BACKGROUND_ENV } from '../setup/home-isolation.js';
 
 const GIT_ENV: NodeJS.ProcessEnv = {
   PATH: process.env.PATH,
   HOME: os.tmpdir(),
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
+  ...GIT_NO_BACKGROUND_ENV,
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com',
   GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
 };
