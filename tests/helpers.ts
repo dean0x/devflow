@@ -1528,11 +1528,6 @@ export function collectTrackerSchemaRows(content: string): TrackerSchemaRow[] {
   return rows
 }
 
-// ── Fence parsing helpers ─────────────────────────────────────────────────────
-//
-// These mirror registry-integrity.test.ts:449-456 verbatim (the repo's
-// canonical fence-parsing precedent).
-
 /**
  * Parses the Protected Branches canonical list of the worktree-support skill, so a guard is
  * driven by the source of truth and not by another hardcoded copy.
@@ -1556,6 +1551,11 @@ export function parseSkillMdBranches(root: string = ROOT): { literals: string[];
     prefixes: tokens.filter(token => token.endsWith('*')).map(token => token.slice(0, -1)),
   }
 }
+
+// ── Fence parsing helpers ─────────────────────────────────────────────────────
+//
+// These mirror registry-integrity.test.ts:449-456 verbatim (the repo's
+// canonical fence-parsing precedent).
 
 /**
  * The trimmed text between two heading lines that stand outside every fenced block, or `''`
