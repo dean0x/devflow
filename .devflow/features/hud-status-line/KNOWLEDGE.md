@@ -6,7 +6,7 @@ description: "Use for HUD components, hud.json config, the week forecast, provid
 tags: [architecture]
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
-updated: 2026-12-11
+updated: 2026-12-27
 ---
 
 # HUD status line
@@ -100,7 +100,7 @@ The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter
 
 - `gatherProviderState` in `src/hud/index.ts` runs only when `providers` is enabled. It returns `undefined` unless the proxy is enabled (`isProxyEnabled`). Otherwise it calls `readProviderState` on the provider state file under `~/.devflow` and keeps the snapshot only when the read is valid. A missing or invalid file hides the segment.
 - The component reads only that snapshot and the `now` that the gather step took. It reads no credential file and runs no process. Sign-in state comes from the snapshot, never from the HUD.
-- A fresh snapshot (`isFresh`) shows a red `signed out` or `expired` for a problem row. A stale snapshot shows a dim `stale (age)` suffix. A snapshot with no result yet shows `checking`. A nonrenewable credential past its expiry shows red `expired` even when the snapshot is stale.
+- A fresh snapshot (`isFresh`) shows a red `signed out` (`no key` for a key provider) or `expired` for a problem row. An `installed` row shows `(installed, sign-in not checked)`. A stale snapshot shows a dim `stale (age)` suffix. A snapshot with no result yet shows `checking`. A nonrenewable credential past its expiry shows red `expired` even when the snapshot is stale.
 - Below 100 columns the segment shows problem rows only.
 - The state-file reader and its imports (`fs-atomic`, `read-own-file`, `provider-sign-in`, `proxy-state`, `routing-providers`) join the HUD import closure, so KB-INV-1 covers them. `tests/hud-providers.test.ts` covers the segment and `tests/hud-installed-layout.test.ts` covers the installed closure.
 

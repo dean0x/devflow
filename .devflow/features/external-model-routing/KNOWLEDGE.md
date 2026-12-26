@@ -6,14 +6,14 @@ description: "Use when working on the proxy lifecycle (enable, disable, status, 
 tags: [architecture]
 directories: [src/core/proxy-state.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts, src/core/relay-identity.ts, src/core/doctor-json.ts, src/core/proxy-update-lock.ts, src/core/relay-upgrade.ts, src/core/private-folder.ts, src/cli/commands/proxy.ts]
 created: 2026-07-24
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # External Model Routing & Per-Agent Model Config
 
 ## Rules
 
-- **KB-AP-1** Never put the routing runtime's package name in docs, user-visible strings, CLI output or injected context. Use "external model routing" or "Devflow proxy".
+- **KB-AP-1** Never put the routing runtime's package name in docs, user-visible strings, CLI output or injected context. Use "external model routing" or "Devflow proxy". One exception: the GLM login command, once, in `docs/reference/proxy.md`.
 - **KB-AP-2** Never compose the disable settings pass as `removeProxyHooks(s) || _stripProxyEnvFromObject(s, port)`: the short-circuit leaves `ANTHROPIC_BASE_URL` pointing at a disabled relay. Evaluate each operation into its own local, then combine.
 - **KB-AP-3** Never treat JSON doctor success as listener identity. Prove identity separately after start or adoption, before the settings pass.
 - **KB-AP-4** Never mock the routing-runtime subprocess without a paired CI-executed real-binary test, and never put that test in `tests/integration/**`, which `npm test` excludes.
@@ -39,7 +39,7 @@ updated: 2026-12-25
 - **KB-INV-13** `readProxyState` accepts an absent file as disabled. A present file must pass the read limits and contain a JSON object. Missing or invalid fields in an object use defaults. The Code Mode signal reader counts an `Err` from `readProxyState` as proxy-on.
 - **KB-AP-13** Never let enable write a `settings.json` whose `env` or `hooks` value is not a plain object: arrays lose named properties on write. `hasEnableSettingsShape` guards both preflight check ④ and the settings pass, and a bad shape is the "malformed" refusal.
 - **KB-INV-14** An enable that fails after `proxy.json` is written (relay down, verification failed, settings write failed) rolls back in full: `proxy.json` disabled, manifest synced to off, shipped agent models restored, the agent mapping kept. It never changes `settings.json`: rollback runs only before the one atomic settings write succeeds. The disabled `proxy.json` keeps the previously managed port when a managed `proxy.json` existed before the attempt (else the requested port), so disable can still match the URL in the unchanged settings. A failed rollback step does not stop the others; each failed step and its cause are appended to the original error. A benign reapply warning (a replaced link, a missing source) is not a failure: only the agent result's `failed` entries and a refused agent folder count.
-- **KB-INV-15** `readRoutingProviders` owns the block-presence view. Codex needs no block. Kimi and Cursor need a block. Gemini and Together have the activation `never`: their blocks never count, Devflow never adds one, and an existing block stays unchanged. `buildProviderView` keeps provision separate from authorization. `on` and `auto` need fresh, valid sign-in and relay capability for new use. A refresh can add a missing block but cannot remove or replace it.
+- **KB-INV-15** `readRoutingProviders` owns the block-presence view. Only Codex needs no block. Gemini and Together have the activation `never`: their blocks never count, Devflow never adds one, and an existing block stays unchanged. `buildProviderView` keeps provision separate from authorization. `on` and `auto` need fresh proof (KB-INV-32) and relay capability for new use. A refresh can add a missing block but cannot remove or replace it.
 - **KB-INV-16** `writeRoutingConfig` owns config writes for init and enable. Hold the machine update lock through the write. Keep the file on read or parse errors, and never write through a link or replace it.
 - **KB-INV-17** Enable passes its accepted doctor result to `refreshLocked` as live evidence. Run a separate check only if there is a changed candidate. A poll deadline does not stop the child or clear its marker while it runs.
 - **KB-AP-14** Never break a stale update lock by removing or renaming the lock folder: a second breaker can then create a new folder beside a live writer. Keep the folder in place and replace only the `holder` file, after publishing a claim for the dead token (KB-INV-18).
@@ -55,15 +55,16 @@ updated: 2026-12-25
 - **KB-INV-26** When `proxy.pid` names a pid that is not the listener (typically a dead one) but a relay still answers on the port, disable and status say so (pid, port, not started by Devflow) and leave it up: no signal, no pid adoption, and the old `proxy.pid` stays so status can show the mismatch.
 - **KB-INV-27** When the live relay is older than the installed pin and a swap does not run, external agents keep their installed models and every surface (session start, HUD, agents footer) shows the one text from `buildRelayHoldText`; never build a second held-agents string. The HUD row reads the 0600 hold record only through `readRelayHold`, which checks the record, the saved `proxy.pid` match and pid liveness, and shows nothing otherwise.
 - **KB-INV-28** The shared restart decision (`relayRestartDecision` in `relay-identity.ts`) returns `cold` or `restart` only when the relay runs devflow's own `proxy-routing.json` (`ownsRoutingConfig`, passed as `configOwned`); any other config path gives `hint`, never a swap.
+- **KB-INV-29** The `offKey` column says what `enabled: false` in a block means. `write` (Antigravity, Devin): the relay keeps the provider on with no block, so off writes the key and keeps the block. `read` (GLM): off removes the block, and the key counts as off. On and auto remove the key, then an empty block. A block that says off wins over the saved mode (`withBlockOff`).
+- **KB-INV-30** Write each saved off before routing starts: enable and init call `applySavedOffKeys`, and an unreadable `proxy-providers.json` or a failed write keeps routing off. A refresh writes a lost `write` off back before it reads its base. The provider command writes also with the proxy disabled if the config exists. A failed off says "still on".
+- **KB-INV-31** A `quiet` provider gets no notice and shows no setup or status line until it has a block, a saved mode or proof, or a command names it (`showsProviderLine`). Without these, output stays byte-identical.
+- **KB-INV-32** The `evidence` column names the proof. `provenState` in `doctor-json.ts` folds the relay's `program` field into the state; only `found` counts. A program proves no sign-in: the state is `installed`, never a relay value, and no text says signed in.
 
 ## Overview
 
-The proxy routes Claude Code requests through a local relay. Each agent can use an external model or a Claude alias. Provider modes and sign-in evidence control agent choices. The committed config controls the optional routing blocks. `ROUTING_PROVIDERS` owns provider labels and policy. This knowledge base covers lifecycle, preflight, routing config, and settings. Two other knowledge bases cover the hook and agent configuration:
+The proxy routes Claude Code requests through a local relay. Each agent can use an external model or a Claude alias. Provider modes and evidence control agent choices. The committed config controls the optional routing blocks. `ROUTING_PROVIDERS` owns provider labels and policy. This knowledge base covers lifecycle, preflight, routing config, and settings. "Related" names the knowledge bases for the hook and agent configuration.
 
-- `.devflow/features/external-model-routing-hook/KNOWLEDGE.md` — the `ensure-proxy` hook, relay spawn environment, binPath re-resolution, `proxy.log`
-- `.devflow/features/external-model-routing-agent-config/KNOWLEDGE.md` — `agent-models.json`, dormancy predicate, frontmatter rewriting, agent state, the agents TUI, model discovery and cache, the memory worker's entry
-
-Two authority sources govern the proxy at different points. `manifest.features.proxy` (a manifest-group field like `ambient`, `hud` and `rules`, never in `config.json`) controls whether `devflow init` configures proxy hooks and env; `~/.devflow/proxy.json` controls whether the hook actually activates at runtime. Both must agree, and `devflow proxy --status` surfaces drift between them.
+`manifest.features.proxy` (a manifest-group field like `ambient`, `hud` and `rules`, never in `config.json`) controls whether `devflow init` configures proxy hooks and env; `~/.devflow/proxy.json` controls whether the hook actually activates at runtime. Both must agree, and `devflow proxy --status` surfaces drift between them.
 
 ## System Context
 
@@ -148,7 +149,7 @@ Hard failures at any step set `process.exitCode = 1` and return (KB-INV-7). Enab
 
 **Uninstall deferral** (KB-INV-19). The user-scope full phase creates the machine directory if it is absent, then takes the lock with a bounded wait. A `busy` or `unknown` doctor marker, a `busy` cleanup result, a busy lock or a lock lost mid-run each call `deferRemoval`, which removes only artifacts outside `writerPaths` and prints the run-again notice. Uninstall lists the candidate prefix (exact name, regular files) and a deferred run keeps those files. Inside the lock the order is: provider state cleanup, routing settings removal (`stillHeld` checked before the write), then artifact removal. A full wipe releases the lock for its prompt and takes it again; the wipe runs only if the directory identity and the user-content list are unchanged. It skips the lock folder, the marker and any moved lock folder that `canRemoveMovedProxyLock` cannot clear; the root goes with a non-recursive `rmdir`. Legacy local-scope uninstall takes no lock. The user deny-list removal also runs under the lock and writes only if the settings text still matches the previewed text.
 
-`init.ts` gates the env strip on `proxyJsonExists()` (explicit `D-STRIP-1` comment): with no file on a machine that never had the proxy, no stripping runs; with the file, its port is passed to `_stripProxyEnvFromObject` as `managedPort`. The `reapplyAgentMapping` call comes after the preflight block (KB-INV-2) and is skipped only when the mapping has no agent entries and the proxy is off (see the agent-config knowledge base).
+In init, `reapplyAgentMapping` is skipped only when the mapping has no agent entries and the proxy is off (see the agent-config knowledge base).
 
 ### Exported seams in proxy.ts
 
@@ -172,13 +173,13 @@ Hard failures at any step set `process.exitCode = 1` and return (KB-INV-7). Enab
 
 `runDoctorJson` reads a bounded result. It checks the envelope separately from its provider rows. A malformed or duplicate row gives no sign-in evidence. `refreshLocked` stages changes only with a capable relay or an absent relay whose saved start path matches the installed path. Before commit, it checks the candidate for each new block and fallback target. New agent routes need live relay proof.
 
-The refresh publishes the snapshot after it checks the final route state. `relayCapable: true` and fresh sign-in evidence permit authorization in the saved view. A sign-in change alone leaves installed routes in place. Status and the HUD do not run doctor. Status checks the live listener separately.
+The refresh publishes the snapshot after it checks the final route state. `relayCapable: true` and fresh proof permit authorization in the saved view. A sign-in change alone leaves installed routes in place. Status and the HUD do not run doctor. Status checks the live listener separately.
 
-`providerSetupLine` owns the common hint. Only a stored `off` points to `--on`. With confirmed sign-in and no block, it points to the next check. Otherwise it can give a sign-in command or report that the status is unavailable.
+`providerSetupLine` owns the common hint. Only mode `off` points to `--on`, and a saved off that the config lacks (`relayOn`) says so instead. With proof and no block, it points to the next check. Otherwise it gives the sign-in command or `step`, or says that the status is unavailable.
 
 If doctor does not finish by the poll deadline, the process continues and its marker remains. Refresh keeps the last result, if any, and marks the check as pending. The provider view marks results past the age limit as stale. No new check starts while the marker shows an active process. `peekDoctorMarker` gives `free`, `busy` or `unknown` (a `reserved` marker with a dead owner). An `unknown` marker stays in place (KB-INV-20); the user removes the file by hand once no check process remains.
 
-The HUD `providers` component (`src/hud/components/providers.ts`) renders only the validated snapshot that the HUD gather step reads with `readProviderState`; it runs no check and infers no route from a sign-in state. A snapshot that fails `isFresh` shows as stale. The SessionStart refresh entry and its trusted Node.js and CLI paths are in the hook knowledge base.
+The HUD segment renders only the validated snapshot (see the HUD knowledge base). The SessionStart refresh entry and its trusted Node.js and CLI paths are in the hook knowledge base.
 
 ## Update lock
 
@@ -214,13 +215,13 @@ The restart command's cwd is the Devflow folder (`realRunRestart`), its env is `
 
 `buildRoutingConfigJson(port, existingContent?)` builds `proxy-routing.json`. Devflow carries `port`, `logLevel`, `anthropic`, `providers`, `limits`, and `modelRedirects` (`ROUTING_CONFIG_ALLOWED_TOP_KEYS`). The relay schema also accepts `configVersion`, `accessProfiles`, `routes` and an old `codexIngress` block. Devflow omits them: it uses no explicit subscription routes, and the relay no longer serves the Codex CLI. The `anthropic` and `limits` blocks accept partial values. The relay rejects unknown top-level keys.
 
-**Hot fence (KB-INV-15, KB-INV-21).** `writeRoutingConfigHot` can add an empty Kimi or Cursor block and change `authFallbacks`. It refuses a Gemini block. Devflow sets no `allowPaidModels` value and keeps the user's Cursor block. It sets `hints.notEnabled` only if the hint is absent or equals an earlier Devflow hint (`OLD_NOT_ENABLED_HINTS`). When the hint text changes, add the old text to that list, or old installs keep it. It can add, retire, or delete only `devflow-` keys in `modelRedirects`. Compare the proposed rules with the locked file, not listener health. Keep user rule values and key order.
+**Hot fence (KB-INV-15, KB-INV-21).** `writeRoutingConfigHot` can add empty provider blocks and change `authFallbacks`. It refuses a Gemini block. Devflow sets no `allowPaidModels` value and keeps the user's `cursor` block. It sets `hints.notEnabled` only if the hint is absent or equals an earlier Devflow hint (`OLD_NOT_ENABLED_HINTS`). When the hint text changes, add the old text to that list, or old installs keep it. It can add, retire, or delete only `devflow-` keys in `modelRedirects`. Compare the proposed rules with the locked file, not listener health. Keep user rule values and key order.
 
 Full setup can write the port and can keep `authFallbacks` and `hints`. It keeps a non-object `modelRedirects` value as is. It retires valid Devflow rules and does not derive new rules.
 
-**Provider off.** The explicit removal write retires matching Devflow rules with `enabled: false`. Do not delete a valid rule that an installed agent file names. Codex off changes no other routing keys. An enabled user rule that uses the provider blocks explicit off before the mode write. Enable with a saved off mode warns and keeps a block that an enabled user rule needs. It still retires matching Devflow rules. A refresh never removes or replaces a block.
+**Provider off.** The explicit removal write (KB-INV-29) retires matching Devflow rules with `enabled: false`. Do not delete a valid rule that an installed agent file names. Codex off changes no other routing keys. An enabled user rule that uses the provider blocks explicit off before the mode write. Enable with a saved off mode warns and keeps a block that an enabled user rule needs. It still retires matching Devflow rules.
 
-Block removal does not turn off direct requests: the relay serves Kimi and Cursor without a block unless the block has `enabled: false`. Devflow agents stop because their files change, not because the relay refuses them. If an agent has no provider proof, explicit off reads the live relay's catalog once (`unprovedOffAgents` in `provider-refresh.ts`). It uses that catalog only if its version equals the live relay version. Without proof it leaves the agent file unchanged and names the agent.
+Block removal does not turn off direct requests for a provider that the relay keeps on with no block (Kimi, Grok, Antigravity, Devin). For Kimi and Grok, Devflow agents stop because their files change, not because the relay refuses them. If an agent has no provider proof, explicit off reads the live relay's catalog once (`unprovedOffAgents` in `provider-refresh.ts`). It uses that catalog only if its version equals the live relay version. Without proof it leaves the agent file unchanged and names the agent.
 
 Devflow changes or removes an `authFallbacks` entry only when the live value matches its ownership record. A user-owned value wins over a generated value. A changed candidate needs a supported check before it replaces the live file. Record ownership only after commit. Staged candidates are `ROUTING_CANDIDATE_PREFIX` files that carry the writer pid. `routingCandidatePid` is the one exact-name matcher, shared by refresh and uninstall. With a `free` doctor marker, `refreshLocked` calls `pruneAbandonedRoutingCandidates` under the lock: it removes files whose owner is dead, scans a bounded number of entries (`MAX_CANDIDATE_SCAN_ENTRIES`) and ignores a scan error.
 
@@ -235,7 +236,7 @@ Only an absent file starts with the port alone. A read or parse error leaves the
 
 Only keys reachable in a config written by a previously pinned devflow belong on the list.
 
-**Relay upgrade checks.** Compare the full legacy key table with `ROUTING_CONFIG_REJECTED_SUBKEYS` at each pin change. Check the `ROUTING_PROVIDERS.fallback` column and `RESERVED_SOURCE_RE` against the new relay. Check both model catalogs: `models --json --schema-version 4`, and the Claude list from `models --json --schema-version 3 --client claude-code`. Run `tests/fallback-rules-relay.test.ts` to check the mirrored contracts and rule resolution.
+**Relay upgrade checks.** Compare the full legacy key table with `ROUTING_CONFIG_REJECTED_SUBKEYS` at each pin change. Check `RESERVED_SOURCE_RE` and the `ROUTING_PROVIDERS` columns `fallback`, `authFallback` and `offKey` against the new relay; it refuses the whole config for a wrong sign-in fallback source. Set the new version in the GLM login command of `docs/reference/proxy.md`. Check both model catalogs: `models --json --schema-version 4`, and the Claude list from `models --json --schema-version 3 --client claude-code`. Run `tests/fallback-rules-relay.test.ts` to check the mirrored contracts and rule resolution.
 
 **`anthropic.connectTimeoutMs`** bounds only the DNS and TCP connect: armed on the socket, disarmed on the `'connect'` event. It never bounds the headers or stream phase, so it cannot cap a long request that has already connected. The relay's own default applies when the user set none, `buildRoutingConfigJson` injects no value, and a user-set value is preserved as is.
 
@@ -260,7 +261,6 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 
 - **KB-AP-3** — The port can change owners between preflight and the settings pass. The second identity check covers both the start and adoption paths. JSON doctor answers a separate question about the runtime and its providers. The nonce (KB-INV-23) also catches a same-version swap.
 - **KB-AP-4** — `tests/integration/**` is excluded from `npm test` by `vitest.config.ts`, and CI runs only `npm run build && npm test`, so a real-binary test placed there never executes in CI (D-EFR-3). Place real-binary tests in `tests/`.
-- **KB-AP-6** — With `proxyJsonExists()` as the gate, a machine that never had the proxy is never touched; `readProxyState()` makes "absent" and "present at the default port" indistinguishable.
 
 ## Gotchas
 
@@ -271,7 +271,7 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 - **KB-AP-11** — `readProxyState` returns `Err` with fixed text (`Cannot read the Devflow proxy state file.` or `Cannot parse the Devflow proxy state file.`), so callers can print it without leaking a path or errno. `tests/proxy-state.test.ts` pins the fixed texts with literals: the parse text for invalid JSON, and the read text for a directory at `proxy.json`, an oversize file and a file at the Devflow directory path. Change a text only with that test. A caller that needs "unreadable means on" (the Code Mode reader) checks `!proxy.ok`; one that wants defaults must not treat `Err` as absent. A hand-damaged `proxy.json` is an `Err`, so it shows as proxy-on in the Code Mode checks.
 - **KB-AP-14, KB-INV-18** — `stillHeld()` compares the folder identity, so replacing the folder would break a live writer's handle without telling it. The claim file makes the break exclusive while the folder stays put.
 - **KB-INV-19** — A `deferred` or `failed` outcome in any scope marks the uninstall incomplete: exit code 1, an outro that says so, and no cleanup phase. `tests/uninstall-logic.test.ts` pins the live-writer cases.
-- **KB-AP-12** — The gate order in `runEnable` is Code Mode signals, lock setup, port, Code Mode signals again under the lock, spinner, mkdir. `tests/proxy-code-mode.test.ts` pins refusal before writes or the spinner, drift repair, hand-set enable with an absent or corrupt manifest, and signal-reader failure. `tests/write-set-fence.test.ts` has a `proxy --enable` row (`proxy.json` disabled, the manifest flag record with `code-mode` true) expecting exit 1 and no writes; the successful `--enable` stays exempt because the relay it starts writes outside the fence.
+- **KB-AP-12** — `tests/proxy-code-mode.test.ts` pins refusal before writes or the spinner, drift repair, hand-set enable with an absent or corrupt manifest, and signal-reader failure. `tests/write-set-fence.test.ts` has a `proxy --enable` row (`proxy.json` disabled, the manifest flag record with `code-mode` true) expecting exit 1 and no writes; the successful `--enable` stays exempt because the relay it starts writes outside the fence.
 - Non-fatal everywhere: artifact removal in uninstall and disable, `writeFileAtomicExclusive`'s chmod, and the hook's binPath re-resolution never abort their command.
 
 ## Key Files
