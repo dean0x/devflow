@@ -345,7 +345,7 @@ describe('knowledge write-back prompt gates', () => {
     ['values judged before the first call', 'before the first call', 'after the first call'],
     ['quoted worktree', 'in single quotes in each call', 'in each call'],
     ['resolve path shape', '^/[A-Za-z0-9._/-]+$', '^/[A-Za-z0-9._/ -]+$'],
-    ['slug shape', '^[a-z0-9-]{1,50}$', '^[a-z0-9-]{1,64}$'],
+    ['slug shape', 'does not match `^[a-z0-9-]{1,50}$`, do not spawn', 'does not match `^[a-z0-9-]{1,64}$`, do not spawn'],
     ['verification must pass', 'is not PASS', 'is FAILED'],
     ['ok check leads to the spawn', 'go to step 5.', 'go to step 3.'],
     ['migrate check leads to the one migration', 'go to step 3.', 'go to step 5.'],
@@ -364,6 +364,16 @@ describe('knowledge write-back prompt gates', () => {
     ['text for an unchecked commit', 'is valid and differs from PRE', 'does not equal PRE'],
   ])('reports a weakened reference gate: %s (%s → %s)', (label, clause, replacement) => {
     expect(collectReferenceDefects(seedOnce(reference, clause, replacement))).toEqual([label])
+  })
+
+  it('reads each of the two slug shape gates in its own section', () => {
+    const texts = { reference, agent: compiledBuilds('agents', 'knowledge')[0].text, implement: implement[0].text, plan: compiledBuilds('commands', 'plan')[0].text }
+    const openPath = seedOnce(reference, 'does not match `^[a-z0-9-]{1,50}$`', 'does not match `^.+$`')
+    expect(collectReferenceDefects(openPath)).toEqual(['slug shape'])
+    expect(collectCorrectionDefects({ ...texts, reference: openPath })).toEqual([])
+    const openSection = seedOnce(reference, '`{slug}` matches `^[a-z0-9-]{1,50}$`', '`{slug}` matches `^.+$`')
+    expect(collectReferenceDefects(openSection)).toEqual([])
+    expect(collectCorrectionDefects({ ...texts, reference: openSection })).toEqual(['a valid line has a slug of a fixed shape'])
   })
 
   it('reports a migration before its check, and a changed section order', () => {
@@ -858,8 +868,15 @@ describe('knowledge errors that the plan lists', { timeout: SUBPROCESS_TIMEOUT_M
     for (const { label, text } of plans) expect(collectCorrectionDefects({ ...texts, plan: text }), label).toEqual([])
   })
 
+  /** A clause that also states the line prefix is reported by its row and by the prefix check. */
+  const alsoReported: Readonly<Record<string, string>> = {
+    'a valid line has one fixed shape and length': 'the reference reads another line form',
+    'at most 10 lines, the rest dropped and never repaired': 'the reference drops another prefix',
+  }
+
   it.each(correctionRules)('reports a lost clause in the %s: %s', (name, label, clause) => {
-    expect(collectCorrectionDefects(edited(name, clause, ''))).toEqual([label])
+    const also = alsoReported[label]
+    expect(collectCorrectionDefects(edited(name, clause, ''))).toEqual(also === undefined ? [label] : [label, also])
   })
 
   it('reports a source rule that lets a line come from an issue', () => {
