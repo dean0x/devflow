@@ -449,6 +449,8 @@ Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-re
 
 **Knowledge first**, once per run, before the first Validate spawn, never after a validation-fix. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 
+**Knowledge errors.** With `PLAN_FILE`, if Step 1 permits write-back, run `command grep -c '^- KB-WRONG ' '{PLAN_FILE}'`. At 1 or more, Step 2 also passes. Use no other source.
+
 **First knowledge base.** If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty. Failed or cut loads and rejected entries do not prove absence. Run Step 3 once with `FIRST_KB: true` for the main changed folder only. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
 
 {{knowledge_writeback_inline()}}
