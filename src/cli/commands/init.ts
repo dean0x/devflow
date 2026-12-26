@@ -1185,10 +1185,10 @@ export const initCommand = new Command('init')
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
   .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)
-  .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras)')
+  .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras); cannot be used with --reset or --gate-level')
   .option('--recommended', 'Ask nothing: keep the saved settings, or use the defaults and the language plugins that fit this project')
   .option('--advanced', 'Show all configuration prompts')
-  .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state')
+  .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state; cannot be used with --plugin or --hud-only')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
     const runningVersion = await readRunningVersion();
     const version = runningVersion ?? 'unknown';
@@ -1202,6 +1202,13 @@ export const initCommand = new Command('init')
     // does a partial install that relies on the existing manifest — contradictory intents.
     if (options.reset && options.plugin) {
       p.log.error('--reset and --plugin are mutually exclusive. Use --reset alone to restore defaults, or --plugin to update a specific plugin.');
+      process.exit(1);
+    }
+
+    // --reset + --hud-only: --hud-only keeps every recorded value (D-HUD-ONLY-PRESERVE), so the
+    // pair is refused before anything is written rather than --reset silently ignored.
+    if (options.reset && options.hudOnly) {
+      p.log.error('--reset cannot be used with --hud-only, which installs only the HUD. To restore defaults, run init --reset without --hud-only.');
       process.exit(1);
     }
 
@@ -1284,8 +1291,8 @@ export const initCommand = new Command('init')
       await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
 
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
-      // stored there: --hud-only keeps it and says so, as the full init does. --reset does not
-      // apply here, so nothing asks to forget it.
+      // stored there: --hud-only keeps it and says so, as the full init does. --reset with
+      // --hud-only is refused above, so nothing asks to forget it.
       const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
 
       let hudManifestWritten = false;
