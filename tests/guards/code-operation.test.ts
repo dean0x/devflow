@@ -401,7 +401,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // so its two tdd-off builds hold their own ceilings, `code-body-tdd-off-max` and `code-body-curation-tdd-off-max`.
 
 /** The compiled Code agent body, in bytes. Registered as `code-body-max`. */
-const CODE_BODY_MAX_BYTES = 10_588
+const CODE_BODY_MAX_BYTES = 10_690
 
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
 const FIX_BODY_MAX_BYTES = 7_604

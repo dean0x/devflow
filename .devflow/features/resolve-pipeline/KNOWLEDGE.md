@@ -6,7 +6,7 @@ description: "Use when changing /resolve triage or severity tiers, DUPLICATE col
 tags: [architecture]
 directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/refactor.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # Resolve Pipeline (Triage → Fix → Verify)
@@ -43,6 +43,7 @@ updated: 2026-12-24
 - **KB-INV-28** Code step 4 orders targeted tests and a final affected-tests run after any scan and fixes. In `issue-fix`, also compile and run the named failing or regression tests. Step 7 alone sets Status from each required check's last result. If a check did not start or pass, name it and report BLOCKED in `issue-fix` or when required, else FAILED. Only Validate owns the full suite.
 - **KB-INV-29** In `implement`, Code always returns `### Not tested or assumed` (items or `none`) in the report, not the handoff. Phase 12 shows the section as data and names a report without it. Phase 9 keeps it out of the PR (`tests/guards/code-report-section.test.ts`).
 - **KB-INV-30** The /resolve context budget counts the PR body as one file read plus a path in the Triage prompt, never a body paste (`scripts/context-budget.ts`, sizes in `tests/fixtures/context-budget-scenario.json`).
+- **KB-INV-31** The /resolve report lists each `Blocked`, `Fix Separately` and `Deferred to Tech Debt` row under `Not Fixed` (20 rows, then a count and the path). A later review drops a deferred row only when `Tracked` names an issue, the code there did not change and it is no security finding; a `local` or `(pending)` row is reported again (`tests/guards/report-truth.test.ts`).
 - **KB-AP-1** Never route ESCALATED security issues to manage-debt: they belong in `## Escalations` with a display callout.
 - **KB-AP-2** Never body-instruct `Skill(...)` in Triage: its skills preload from frontmatter and a re-invocation trips the re-entrancy guard.
 - **KB-AP-3** Never use TECH_DEBT for "touches many files" or "changes public API": that is FIX_NOW/Careful or FIX_SEPARATE.
@@ -107,7 +108,7 @@ Phase 10  Display results
 
 An empty FIX_NOW list (an all-false-positive run too) jumps to Phase 5, then runs 9, 9b, 9c and 10. That route line is pinned word for word and names no pushing phase, so the "No issues to resolve" edge row names the parse-time case only.
 
-**Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
+**Phase 5 writes early** (KB-AP-4), with the Code outputs still in context. `Tracked` starts as `(pending)` (or `(pending — TRACEABILITY: DEGRADED ({reason}))`) and is backfilled after Phase 9; the compliance-off build writes `local` and patches nothing there. Both deferred tables have the column. Later phases patch sections only (Phase 7 `## Verification`, Phase 9 `Tracked`, Phase 9b `## Third-Party Threads`).
 
 **Push timing**: Phase 7 pushes PASSED or FAILED. Phase 8 pushes again (never forced, no retry), also after each ci-fix; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops the wait. The knowledge write-back in Phase 9b can add one more checked push (`references/commands/knowledge-evidence.md`).
 

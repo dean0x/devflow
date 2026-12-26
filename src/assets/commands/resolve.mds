@@ -642,7 +642,7 @@ Run the script inline — it is the whole `check-merge-readiness` operation, wit
 cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval true; echo "exit=$?"
 ```
 
-`{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`.
+Pass `--require-non-author-approval true`: `REQUIRE_NON_AUTHOR_APPROVAL` is `true` here, or this phase would not run. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`.
 <!-- compliance:off -->
 Run this phase on every cycle, for each worktree with a known PR, whatever `REQUIRE_NON_AUTHOR_APPROVAL` is: the readiness file is the local merge check.
 
@@ -652,7 +652,7 @@ Run the script inline — it is the whole `check-merge-readiness` operation, wit
 cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL} --evidence ".devflow/docs/evidence-{branch_slug}.md" --out ".devflow/docs/readiness-{branch_slug}.md"; echo "exit=$?"
 ```
 
-Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
+Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
 In Phase 10, report readiness and its `- Test plan:`. Never block on this result — report-only.
@@ -760,6 +760,7 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 | No reviews exist | Check bug-analysis fallback (Step 0c-5b); if also absent, error and suggest `/devflow:code-review` or `/devflow:bug-analysis` |
 | Fix attempt fails | Revert changes, mark BLOCKED, continue others |
 | Issue dependencies | Sequential chain, skip dependents if predecessor blocked |
+| No issues parsed | Report "No issues to resolve" |
 <!-- compliance:on -->
 | gh/GitHub absent | manage-debt degrades (`TRACEABILITY: DEGRADED ({reason})`); Tracked stays `(pending — TRACEABILITY: DEGRADED ({reason}))` — recorded, not dropped |
 | `EVIDENCE_POLICY` is `standard` | Phases 1b and 9b-step-1 are skipped; post-resolution-summary (Phase 9b step 2) still runs if a PR is known |
@@ -775,8 +776,11 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 ## Principles
 
 1. **Orchestration only** - Command spawns agents, doesn't do git/resolve work itself
+2. **Git agent for git work** - All git operations go through Git agent; inline scripts are plumbing
 <!-- compliance:on -->
-2. **Traceability-aware** - Policy-gated ops skip cleanly; the resolution comment (Phase 9b-2) is always-on; test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
+3. **Traceability-aware** - Policy-gated ops skip cleanly; the resolution comment (Phase 9b-2) is always-on; test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
+<!-- compliance:off -->
+3. **Local evidence** - Nothing is posted: Steps 9b-0, 9b-3 (≤1 Test agent) run only when the run moved the head; 9c always writes merge readiness to a local file.
 <!-- compliance:end -->
 
 ## Output Artifact

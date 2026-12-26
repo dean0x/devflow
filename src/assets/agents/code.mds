@@ -78,7 +78,7 @@ Implement, test and commit on the feature branch. Make your own implementation c
 1. **Orient on branch state** (always, first): If FEATURE_KNOWLEDGE is provided, follow `devflow:apply-feature-knowledge` on it.
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
    - Match changes to EXECUTION_PLAN. Read the relevant files once for interfaces, types, conventions, errors and tests.
-   - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit`. The code wins over it.
+   - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
 {{code.decisions_orient()}}
 
 2. **Implement the plan**: Match existing patterns. Type everything. Use Result types if the project uses them.
@@ -98,7 +98,7 @@ Implement, test and commit on the feature branch. Make your own implementation c
 
 5. {{code.commit_push()}}
 
-6. **Write your handoff** (if HANDOFF_REQUIRED=true): when `HANDOFF_FILE` is provided, append your own `## Phase {N} Implementation Summary` section (template in Handoff; `{N}` is one more than the `## Phase` headings already in the file) with a Bash `>>` redirect, never rewriting an earlier section or the `## Evidence Exceptions` section. Keep the section at most 8,192 bytes by condensing it before writing.
+6. **Write your handoff** (if HANDOFF_REQUIRED=true): when `HANDOFF_FILE` is provided, append your own `## Phase {N} Implementation Summary` section (template in Handoff; `{N}` is one more than the `## Phase` headings already in the file) with a Bash `>>` redirect, never rewriting an earlier section or the `## Evidence Exceptions` section. Keep the section at most 8,192 bytes by condensing it before writing; nothing else is condensed.
 7. **Set the Status**: Take the last result of each check that your task, your plan or step 4 orders. If one did not start or did not pass, never report COMPLETE. Report BLOCKED in `issue-fix` or where a rule below orders it, else FAILED. Name the check. The full suite is the only exception: Validate owns it.
    In `implement`, always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers: list each of your checks that did not run and each assumption, or write `none`. Never put these items in the handoff section.
 

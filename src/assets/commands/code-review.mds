@@ -13,7 +13,7 @@ output-dir: dist/commands
 # Code Review Command
 
 <!-- compliance:on -->
-Run a code review of the current branch by spawning parallel review agents, then synthesizing results into PR comments.
+Review the current branch with parallel agents, then post one summary comment.
 <!-- compliance:off -->
 Run a code review of the current branch by spawning parallel review agents, then synthesizing results into a local review summary.
 <!-- compliance:end -->
@@ -271,7 +271,7 @@ git -C "{WORKTREE_PATH}" diff --no-color --no-ext-diff --no-textconv {DIFF_RANGE
 | python | `'*.py'` |
 | rust | `'*.rs'` |
 
-The core, database, dependencies, documentation and compliance focuses, and every reduced-class focus, read `diff.patch`. A language focus sees only its own extensions and reaches anything else through `DIFF_RANGE`. Set `DIFF_FILES` to the files written. They live in `REVIEW_DIR`, under the gitignored `.devflow/` tree, with `paths.txt`: never committed, posted or passed to the Git agent.
+All other focuses read `diff.patch`. A language focus sees only its own extensions and reaches anything else through `DIFF_RANGE`. Set `DIFF_FILES` to the files written. They live in `REVIEW_DIR`, under the gitignored `.devflow/` tree, with `paths.txt`: never committed, posted or passed to the Git agent.
 
 <!-- curation:on -->
 ### Phase 1b: Load Decisions Index
@@ -280,9 +280,9 @@ The core, database, dependencies, documentation and compliance focuses, and ever
 <!-- curation:end -->
 
 <!-- curation:on -->
-**Produces:** DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, COMPLIANCE_FRAMEWORKS (carried from Step 0b)
+**Produces:** DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, COMPLIANCE_FRAMEWORKS
 <!-- curation:off -->
-**Produces:** FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, COMPLIANCE_FRAMEWORKS (carried from Step 0b)
+**Produces:** FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, COMPLIANCE_FRAMEWORKS
 <!-- curation:end -->
 
 {{decisions_load()}}
@@ -350,8 +350,7 @@ Return the whole report as your final message."
 
 #### Save focus reports
 
-Run Phases 1–4 for each worktree in sequence.
-Start with a new folder, run names, IDs and status lines for each worktree.
+Run Phases 1–4 for each worktree in sequence, with a new folder, run names, IDs and status lines.
 Use these steps for the Review spawns:
 
 {{save.report_wait()}}
@@ -449,6 +448,7 @@ Wait for the Git reply as in **Wait**.
 ## Principles
 
 1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
-2. **Git agent** - Use Git except for the exceptions in Principle 1
-3. **Honest reporting** - Never show the raw Synthesize reply.
-4. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.
+2. **Parallel spawns** - Use one message for each spawn group.
+3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
+4. **Honest reporting** - Never show the raw Synthesize reply.
+5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.

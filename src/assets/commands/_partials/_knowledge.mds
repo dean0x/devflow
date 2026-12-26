@@ -83,7 +83,7 @@ A KB with no Rules section uses `Rules ({section name}):` (no ID). `FEATURE_KNOW
 @export knowledge_load_after_root
 
 @define knowledge_report_line(files = "changed files"):
-Print `Feature knowledge: used {slugs}; covers {{files}} but not used: {slugs}`. An index entry covers a file under one of its areas. Per part: at most 5 slugs, then `+{n}`; `none` if empty.
+Print `Feature knowledge: used {slugs}; covers {{files}} but not used: {slugs}`, by the index areas. Per part: at most 5 slugs, then `+{n}`; `none` if empty.
 @end
 
 @export knowledge_report_line

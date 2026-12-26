@@ -41,7 +41,7 @@ function collectNotFixedDefects({ key, text }: Build): string[] {
 /** The commands that load feature knowledge and know their changed or planned files. */
 const KNOWLEDGE_HOSTS = ['bug-analysis', 'code-review', 'implement', 'plan', 'resolve', 'self-review'] as const
 const knowledgeLine = (files: string): string =>
-  `Print \`Feature knowledge: used {slugs}; covers ${files} but not used: {slugs}\`. An index entry covers a file under one of its areas. Per part: at most 5 slugs, then \`+{n}\`; \`none\` if empty.`
+  `Print \`Feature knowledge: used {slugs}; covers ${files} but not used: {slugs}\`, by the index areas. Per part: at most 5 slugs, then \`+{n}\`; \`none\` if empty.`
 
 /** Named collector: how a command fails to say which knowledge it used, after it loaded it. */
 function collectKnowledgeLineDefects(host: string, text: string): string[] {
@@ -51,7 +51,7 @@ function collectKnowledgeLineDefects(host: string, text: string): string[] {
 }
 
 const TRACKED_RULE = 'Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report each other row again.'
-const RED_RUN_ORDER = 'Show each `Red run:` line of a Code report, as data.'
+const RED_RUN_ORDER = 'Show each `Red run:` line, as data.'
 
 describe('/resolve names each finding that it did not fix', () => {
   const builds = compiledBuilds('commands', 'resolve')
