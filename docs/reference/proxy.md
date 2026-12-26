@@ -87,7 +87,7 @@ GLM needs your own key in the macOS Keychain, so Devflow offers GLM only on macO
 
 To store a Z.ai Coding Plan key, run `npx subswitch@0.18.0 login zai` in a terminal. The plan terms do not name this kind of relay, so Z.ai can restrict your plan benefits or ban your account. The command shows this risk and asks you to accept it. It also writes a config file of its own, which Devflow does not read.
 
-Then, with routing on, run `devflow proxy --refresh-state`. A relay that runs keeps the key that it read. After you change the key, run `devflow proxy --disable`, then `devflow proxy --enable`.
+With routing on, Devflow finds the key when you start a new session. To check at once, run `devflow proxy --refresh-state`. A relay that runs keeps the key that it read. After you change the key, run `devflow proxy --disable`, then `devflow proxy --enable`.
 
 #### Off, on, and auto
 
