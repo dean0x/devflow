@@ -77,7 +77,7 @@ The head markers for incremental runs are not part of this tree. `/code-review` 
 ### Branch Slugs
 
 The branch name with every `/` replaced by `-`; case, dots and underscores are kept. A detached HEAD has no name and uses `standalone`.
-A slug builds a path or reaches a shell only when it matches `^[A-Za-z0-9._-]{1,200}$`. Every command derives `{branch_slug}` (the underscore spelling in `handoff-*` and `evidence-*`) this way, from the branch the work is on.
+A slug builds a path or reaches a shell only when it matches `^[A-Za-z0-9._-]{1,200}$` and, where it names a folder, is neither `.` nor `..`. Every command derives `{branch_slug}` (the underscore spelling in `handoff-*` and `evidence-*`) this way, from the branch the work is on.
 
 ### Topic Slugs
 

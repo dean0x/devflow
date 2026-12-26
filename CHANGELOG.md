@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
+- **`/devflow:code-review` and `/devflow:bug-analysis` check the branch folder name in every build** ([#615](https://github.com/dean0x/devflow/issues/615)). Both commands now stop on the folder names `.` and `..`, as `/devflow:resolve` does. With compliance off, the commands pointed to a name rule that they did not contain. They now contain it.
 - **Devflow can again update and stop a relay after an uninstall and a new install.** Uninstall removed the PID record of the relay, but the relay ran on. The new install then used the old relay and could not update it. `devflow proxy --disable` said that no relay was running. Uninstall now keeps the record while the process is alive, and tells you how to stop the relay. If the record is already gone, the background refresh, `--enable` and `--disable` restore it, but only for a relay that Devflow started. If Devflow cannot confirm that, `--status`, `--enable` and `--disable` say that a relay answers on the port, and how to stop it.
 
 ---

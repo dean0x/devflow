@@ -2210,7 +2210,8 @@ export function collectFreshBaseDefects(body: string, shape: DiffRangeShape, par
     if (!/Base line reads \(rejected\)/.test(line)) out.push('the Extract line does not test the Base line for (rejected)')
     if (/40 or 64/.test(line)) out.push('the Extract line carries the hex test; it sits on the full-range path')
     if (!/Stop with cause and fix/.test(line)) out.push('the Extract line does not stop with the cause and the fix')
-    if (findNameClassCopies(line).length > 0 || /\{1,200\}|origin\\\//.test(line)) out.push('the Extract line carries a copy of the name class')
+    const rest = line.replace(SLUG_PATTERN, '')
+    if (findNameClassCopies(rest).length > 0 || /\{1,200\}|origin\\\//.test(rest)) out.push('the Extract line carries a copy of the name class')
     for (const [pattern, defect] of parts.extractExtras ?? []) if (!pattern.test(line)) out.push(defect)
     if (!/name the Git agent's fix, never your own/.test(line)) out.push('the Extract line does not name the fix the Git agent returned')
   }
@@ -2266,16 +2267,19 @@ export function collectStoredHeadDefects(body: string, shape: DiffRangeShape): s
   return out
 }
 
-/** The shape of a valid branch slug, stated once in each review command. */
+/** The shape of a valid branch slug, stated in the Extract line of each review command and in its evidence render step. */
 const SLUG_PATTERN = '^[A-Za-z0-9._-]{1,200}$'
 
 /** The one evidence render line of /code-review and /bug-analysis: it carries the slug and runs before the Extract line. */
 export const EVIDENCE_RENDER_LINE = 'node "$HOME/.devflow/scripts/verify-evidence.cjs" render --plan "{worktree}/.devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"'
 
+/** The gate of that render line, right after the step that derives `branch_slug`. It states the pattern itself: the step runs before the Extract line. */
+export const EVIDENCE_RENDER_GATE = `Only when \`branch_slug\` matches \`${SLUG_PATTERN}\` and the file exists`
+
 /**
  * The lines that put the branch slug, or a directory under it, into command text. Only the exact evidence
- * render line is left out: it runs only for a valid slug (the gate is the slug collector's), before the Git
- * agent spawn. Any other line, a verify-evidence line included, is a sink.
+ * render line is left out: it runs only for a slug that matches the pattern (the gate is the slug
+ * collector's), before the Git agent spawn. Any other line, a verify-evidence line included, is a sink.
  */
 export function slugSinkLines(body: string): Array<{ at: number; line: string }> {
   const sinks: Array<{ at: number; line: string }> = []
@@ -2288,19 +2292,27 @@ export function slugSinkLines(body: string): Array<{ at: number; line: string }>
 }
 
 /**
- * The branch slug is checked once, before any command text carries it: the pattern is stated once, ahead of
- * the Extract line; the evidence render and the Extract line both test the slug against it; the Extract
- * line names the allowed characters, never the slug; and every slug sink follows the Extract line.
+ * The branch slug is checked before any command text carries it. The Extract line, which is in every build,
+ * stops in one sentence on a slug that does not match the pattern and on `.` and `..`, which leave the slug's
+ * own folder. The evidence render, in a build that has one, states the pattern itself and runs only for a slug
+ * that matches it. The pattern has no other copy. The Extract line names the allowed characters, never the
+ * slug, and every slug sink follows it.
  */
 export function collectSlugCheckDefects(body: string): string[] {
   const extract = /^\*\*Extract from response:\*\*[^\n]*/m.exec(body)
   if (extract === null) return ['no Extract line']
   const out: string[] = []
   const copies = body.split(SLUG_PATTERN).length - 1
-  if (copies !== 1) out.push(`the slug pattern is stated ${copies} times, expected once`)
-  else if (body.indexOf(SLUG_PATTERN) > extract.index) out.push('the slug pattern is stated after the Extract line')
-  if (!body.includes(`Only when \`branch_slug\` matches \`${SLUG_PATTERN}\` and the file exists`)) out.push('the evidence render is not gated on a branch_slug that matches the slug pattern')
-  if (!/Stop with cause and fix when[^.\n]*`branch_slug` does not match the slug pattern above/.test(extract[0])) out.push('the Extract line does not stop on a branch_slug that does not match the slug pattern')
+  const renders = body.includes('verify-evidence.cjs" render ')
+  const expected = renders ? 2 : 1
+  if (copies !== expected) out.push(`the slug pattern is stated ${copies} times, expected ${expected}`)
+  // A sentence ends at a dot before a space: no dot of the pattern, `.` or `..` has a space after it.
+  const stop = extract[0].split('Stop with cause and fix when')[1]?.split(/\.\s/)[0]
+  const check = stop?.split(`unless \`branch_slug\` matches \`${SLUG_PATTERN}\``)[1]
+  if (check === undefined) out.push('the Extract line does not stop on a branch_slug that does not match the slug pattern')
+  const refused = /^ and is neither `([^`]+)` nor `([^`]+)`;/.exec(check ?? '')?.slice(1) ?? []
+  for (const slug of ['.', '..']) if (!refused.includes(slug)) out.push(`the Extract line does not stop on the branch_slug ${slug}`)
+  if (renders && !body.includes(EVIDENCE_RENDER_GATE)) out.push('the evidence render is not gated on a branch_slug that matches the slug pattern')
   if (!/the allowed characters, never its value/.test(extract[0])) out.push('the Extract line does not name the allowed characters, never the slug')
   const sinks = slugSinkLines(body)
   if (sinks.length === 0) out.push('no slug sink found')
