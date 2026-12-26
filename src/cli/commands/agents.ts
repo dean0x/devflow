@@ -22,10 +22,10 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
+import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingProviders, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
 import { classifyLiveRelay, classifyRelayVersion, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../../core/relay-upgrade.js';
-import { readOverride } from '../../core/proxy-providers-override.js';
+import { readOverride, withBlockOff } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
@@ -1259,8 +1259,9 @@ export const agentsCommand = new Command('agents')
 
     const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
+    const { turnedOff } = await readRoutingProviders(devflowDir);
     const heldCount = listener !== undefined && isVersionHold(listener.proof)
-      ? countHeldAgents(mapping, readOverride(devflowDir), getExternalModelsCached(cacheDir)) : undefined;
+      ? countHeldAgents(mapping, withBlockOff(readOverride(devflowDir), turnedOff), getExternalModelsCached(cacheDir)) : undefined;
     const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener, runtime, undefined, heldCount);
     const restartHints = upgrade?.notice === undefined || (upgrade.decision === 'restart' && canLaunchRelayUpgrade(devflowDir))
       ? undefined : upgrade.parts ?? [upgrade.notice];

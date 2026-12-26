@@ -595,6 +595,14 @@ describe('readHeldCount', () => {
     expect(await readHeldCount(dir)).toBe(2);
   });
 
+  it('does not count a provider that the routing config turns off', async () => {
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+      code: { model: 'devin:swe' }, review: { model: 'kimi:k2' },
+    } }));
+    await fs.writeFile(path.join(dir, 'proxy-routing.json'), '{"providers":{"devin":{"enabled":false}}}');
+    expect(await readHeldCount(dir)).toBe(1);
+  });
+
   it('returns zero for a malformed mapping file', async () => {
     await fs.writeFile(path.join(dir, 'agent-models.json'), '{"agents":{"code":{"model":"kimi:k2"}}');
     expect(await readHeldCount(dir)).toBe(0);

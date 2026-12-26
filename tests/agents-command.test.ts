@@ -1031,6 +1031,20 @@ describe('agents TUI saves and provider view', () => {
       ]);
     });
 
+    it('does not count an agent of a provider that the routing config turns off', async () => {
+      await prepare({ pair, state: 'waiting', at: Date.now() - 1_000 });
+      await fs.writeFile(path.join(devflowDir(), 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+        code: { model: 'devin:swe' }, review: { model: 'kimi:k2' }, git: { model: 'devin:swe' },
+      } }));
+      const config = path.join(devflowDir(), 'proxy-routing.json');
+      onTestFinished(() => fs.rm(config, { force: true }));
+      await fs.writeFile(config, '{"providers":{"devin":{"enabled":false}}}');
+      vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+
+      expect((await heldPickerHints())[0]).toBe(
+        `External agents held: 1 (relay ${pair.running}; need ${doctor.PINNED_RELAY_VERSION} or newer).`);
+    });
+
     it('keeps the held notice in the picker when handover would use another routing config', async () => {
       vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({
         ok: true, value: { ...relayFields, version: '0.15.0', relayClass: 'identity' },
