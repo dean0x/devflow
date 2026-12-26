@@ -390,7 +390,7 @@ Harden never reviews a deleted file or the old path of a rename; an empty list i
 ### Phase 5: Alignment Check
 
 **Produces:** ALIGNMENT_RESULT
-**Requires:** BASE_REF, EXECUTION_PLAN
+**Requires:** BASE_REF, EXECUTION_PLAN, GATE_LEVEL
 
 ```
 Agent(subagent_type="Evaluate"):

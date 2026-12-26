@@ -208,9 +208,9 @@ Parse `THREAD_MAP` from Git agent output. If Git agent returns `TRACEABILITY: DE
 
 **Produces:** TRIAGE_RESULTS
 <!-- curation:on -->
-**Requires:** ISSUES, DIFF_FILES, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, PR_DESCRIPTION
+**Requires:** ISSUES, DIFF_FILES, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, PR_DESCRIPTION, GATE_LEVEL
 <!-- curation:off -->
-**Requires:** ISSUES, DIFF_FILES, FEATURE_KNOWLEDGE, PR_DESCRIPTION
+**Requires:** ISSUES, DIFF_FILES, FEATURE_KNOWLEDGE, PR_DESCRIPTION, GATE_LEVEL
 <!-- curation:end -->
 
 Spawn a single global Triage agent for ALL issues. Fill `all_issues` from ISSUES rows only. For tiered triage, pass `reviewer_confidence` as `confidence`.
