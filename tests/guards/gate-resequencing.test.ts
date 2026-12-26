@@ -360,13 +360,15 @@ function collectResolvePushDefects(md: string): string[] {
 
 const FAILED_VALUE = '`PUSH_RESULT` is `DEGRADED (knowledge check failed)`'
 /** The route line up to the phase name, which differs per compliance arm. */
-const ROUTE_STOP = '**Route after push:** VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate). Else → skip Phase 8 and continue with Phase 9'
-const PHASE8_STOP = `If VERIFICATION_STATUS is not PASS, or ${FAILED_VALUE} → skip CI gate.`
+const ROUTE_STOP = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9'
+/** The first paragraph of Phase 8 after its Requires line: the loop head, which holds the stop for one worktree. */
+const PHASE8_HEAD = '**Requires:** CODE_AGENT_RESULTS, VERIFICATION_STATUS, BRANCH_INFO\n\n'
+const PHASE8_STOP = `For each worktree with fixes, by its own values: gate it only when VERIFICATION_STATUS is PASS, \`PUSH_RESULT\` is not \`DEGRADED (knowledge check failed)\` and \`fork_no_push\` is unset. Else push nothing, skip its gate;`
 /** The stops of the Phase 7 push: [the exact text, the defect when it is gone]. */
 const PUSH_STOPS = [
-  ['Do not push when `fork_no_push` is set', 'the push does not stop on a denied fork'],
-  ['when there were no fixes', 'the push does not stop with no fixes'],
-  [`or when ${FAILED_VALUE}`, 'the push does not stop on a failed knowledge check'],
+  ['Do not push a worktree when its `fork_no_push` is set', 'the push does not stop on a denied fork'],
+  ['it had no fixes', 'the push does not stop with no fixes'],
+  [`or its ${FAILED_VALUE}`, 'the push does not stop on a failed knowledge check'],
   [': go to **Route after push**.', 'a stopped push does not go to the route'],
 ] as const
 
@@ -376,7 +378,7 @@ const pushFences = (text: string): string[] => parseFences(text).filter(f => /\b
 /**
  * Named collector: a push that /resolve can reach with a failed knowledge check. The command has two push fences, one in
  * Phase 7 behind its stop paragraph and one in Phase 8, and the failed value closes the push, the route to Phase 8 and
- * Phase 8 itself.
+ * Phase 8 itself, each for one worktree. The Phase 8 stop is the head of the per-worktree loop, with no text before it.
  */
 function collectFailedCheckPushDefects(md: string): string[] {
   const out: string[] = []
@@ -395,7 +397,7 @@ function collectFailedCheckPushDefects(md: string): string[] {
     if (!stop.includes(anchor)) out.push(defect)
   }
   if (countOf(md, ROUTE_STOP) !== 1) out.push('a failed knowledge check can route to Phase 8')
-  const gate = phase8.indexOf(PHASE8_STOP)
+  const gate = phase8.indexOf(PHASE8_HEAD + PHASE8_STOP)
   if (gate < 0 || phase8.indexOf(PUSH_FENCE) < gate) out.push('Phase 8 can push after a failed knowledge check')
   return out
 }
@@ -413,7 +415,7 @@ describe('#964: no /resolve push fence is reachable with a failed knowledge chec
   it('reports an open route, an open Phase 8, a third or forced push and a push before its stop', () => {
     const md = requireDistFile('resolve.md')
     expect(collectFailedCheckPushDefects(seedOnce(md, ' and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)`', ''))).toEqual(['a failed knowledge check can route to Phase 8'])
-    expect(collectFailedCheckPushDefects(seedOnce(md, `, or ${FAILED_VALUE} → skip CI gate.`, ' → skip CI gate.'))).toEqual(['Phase 8 can push after a failed knowledge check'])
+    expect(collectFailedCheckPushDefects(seedOnce(md, ', `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` and `fork_no_push`', ' and `fork_no_push`'))).toEqual(['Phase 8 can push after a failed knowledge check'])
     expect(collectFailedCheckPushDefects(seedOnce(md, STEP0, `${PUSH_FENCE}\n\n${STEP0}`))).toEqual(['expected two literal push fences, found 3'])
     const phase7 = sectionBetween(md, PHASE7, PHASE8) ?? ''
     const reseed = (from: string, to: string) => collectFailedCheckPushDefects(seedOnce(md, phase7, seedOnce(phase7, from, to)))
@@ -423,6 +425,23 @@ describe('#964: no /resolve push fence is reachable with a failed knowledge chec
       'Phase 7 does not hold one push fence',
       'the Phase 7 push has no stop paragraph before it',
     ])
+  })
+})
+
+describe('#964: the /resolve push stop holds for one worktree', () => {
+  const PHASE8_OPEN = 'Phase 8 can push after a failed knowledge check'
+  const ROUTE_OPEN = 'a failed knowledge check can route to Phase 8'
+  const runWide = `If ${FAILED_VALUE} → skip CI gate.`
+
+  it.each([
+    ['a Phase 8 stop with no worktree scope', 'For each worktree with fixes, by its own values: gate it', 'Gate the run', PHASE8_OPEN],
+    ['a Phase 8 stop above the loop', PHASE8_STOP, `${runWide}\n\nFor each worktree with fixes:`, PHASE8_OPEN],
+    ['a run-wide stop added above the loop', PHASE8_HEAD, `${PHASE8_HEAD}${runWide}\n\n`, PHASE8_OPEN],
+    ['a route of the run as a whole', 'route each by its own values. ', '', ROUTE_OPEN],
+    ['a route to Phase 8 for every worktree', '(CI gate) for it', '(CI gate)', ROUTE_OPEN],
+    ['a route past Phase 8 for every worktree', 'Else → skip Phase 8 for it', 'Else → skip Phase 8', ROUTE_OPEN],
+  ])('reports %s', (_label, from, to, defect) => {
+    expect(collectFailedCheckPushDefects(seedOnce(requireDistFile('resolve.md'), from, to))).toEqual([defect])
   })
 })
 

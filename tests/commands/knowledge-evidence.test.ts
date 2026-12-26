@@ -26,8 +26,8 @@ const STEP0 = '**Step 9b-0: Re-verify stale test-plan items**'
 const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
 const FAILED_VALUE = '`PUSH_RESULT` is `DEGRADED (knowledge check failed)`'
 /** The route line up to the phase name, which differs per compliance arm. */
-const ROUTE_STOP = '**Route after push:** VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate). Else → skip Phase 8 and continue with Phase 9'
-const PHASE8_STOP = `If VERIFICATION_STATUS is not PASS, or ${FAILED_VALUE} → skip CI gate.`
+const ROUTE_STOP = '**Route after push:** after every worktree\'s Phase 7, route each by its own values. VERIFICATION_STATUS = PASS and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` → continue to Phase 8 (CI gate) for it. Else → skip Phase 8 for it and continue with Phase 9'
+const PHASE8_STOP = `For each worktree with fixes, by its own values: gate it only when VERIFICATION_STATUS is PASS, \`PUSH_RESULT\` is not \`DEGRADED (knowledge check failed)\` and \`fork_no_push\` is unset. Else push nothing, skip its gate;`
 const VERIFICATION_RECORD = 'Record `## Verification` outcome in resolution-summary.md'
 const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
 const COUNTED_PUSHES = "Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only"
@@ -202,9 +202,9 @@ const writeBackGates: ReadonlyArray<readonly [string, string]> = [
 
 /** The gates of the one Phase 7 push: [the label, the exact text]. */
 const pushGates: ReadonlyArray<readonly [string, string]> = [
-  ['a denied fork stops the push', 'Do not push when `fork_no_push` is set'],
-  ['a run with no fixes stops the push', 'when there were no fixes'],
-  ['a failed check stops the push', `or when ${FAILED_VALUE}`],
+  ['a denied fork stops the push', 'Do not push a worktree when its `fork_no_push` is set'],
+  ['a run with no fixes stops the push', 'it had no fixes'],
+  ['a failed check stops the push', `or its ${FAILED_VALUE}`],
   ['a stopped push goes to the route', ': go to **Route after push**.'],
 ]
 
@@ -362,10 +362,11 @@ describe('knowledge write-back prompt gates', () => {
   it.each([
     ['one worktree at a time, write-back then its push', 'then its push, then the next worktree.', 'then its push.'],
     ['write-back needs a passed gate', 'Final gate is `PASS`', 'Final gate is known'],
-    ['a denied fork stops the push', 'Do not push when `fork_no_push` is set', 'Push also when `fork_no_push` is set'],
+    ['a denied fork stops the push', 'Do not push a worktree when its `fork_no_push` is set', 'Push a worktree also when its `fork_no_push` is set'],
     ['count the Phase 7 and Phase 8 pushes only', "or the push of Phase 8's gate —", "the push of Phase 8's gate, or the knowledge push —"],
-    ['a failed check stops the route to Phase 8', 'is not `DEGRADED (knowledge check failed)`', 'is not `DEGRADED (push failed)`'],
-    ['a failed check stops Phase 8', 'is not PASS, or `PUSH_RESULT`', 'is not PASS and `PUSH_RESULT`'],
+    ['a failed check stops the route to Phase 8', 'and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)`', 'and `PUSH_RESULT` is not `DEGRADED (push failed)`'],
+    ['a failed check stops Phase 8', 'VERIFICATION_STATUS is PASS, `PUSH_RESULT` is not', 'VERIFICATION_STATUS is PASS or `PUSH_RESULT` is not'],
+    ['a failed check stops Phase 8', 'For each worktree with fixes, by its own values: gate it', 'Gate the run'],
   ])('reports a weakened resolve gate: %s (%s → %s)', (label, clause, replacement) => {
     expect(collectResolveDefects(seedOnce(onResolve, clause, replacement))).toEqual([label])
   })

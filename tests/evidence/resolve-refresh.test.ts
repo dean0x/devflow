@@ -73,8 +73,10 @@ const KNOWLEDGE_STEP = '**Knowledge before the push.**'
 /** The write-back step of Phase 7 up to the write-back itself: its three conditions and the reference Read. */
 const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
-const PUSH_STEP = '**Push.** Do not push when `fork_no_push` is set, when there were no fixes, or when `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
+const PUSH_STEP = '**Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
 const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
+const CI_GATE_OPEN = '<!-- PATTERN: ci-status-gate -->'
+const CI_GATE_CLOSE = '<!-- /PATTERN: ci-status-gate -->'
 const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
 const KEEP_TEST_COUNT = 'Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word).'
 const BLOCKED_TEST = 'Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.'
@@ -109,16 +111,16 @@ const REVERIFY_ORDER: readonly OrderRule[] = [
 ]
 
 /**
- * Named collector: the write-back out of its place in Phase 7, anything of the write-back or a push in Phase 9b, and a writer that can change the worktree between the write-back and the push. A later Fix is allowed
- * only after the route: the CI gate of Phase 8 has one.
+ * Named collector: the write-back out of its place in Phase 7, anything of the write-back or a push in Phase 9b, and a writer
+ * after the write-back. The one Fix allowed there is inside the CI gate block of Phase 8, which pushes its commits.
  */
 function collectKnowledgePlacementDefects(md: string): string[] {
   const out = collectOrderViolations('resolve.md', md, KNOWLEDGE_ORDER)
   const phase9b = sectionBetween(md, PHASE9B, PHASE9C) ?? ''
   if (phase9b.includes(KNOWLEDGE_LEAD) || phase9b.includes(KNOWLEDGE_STEP) || phase9b.includes(PUSH_CALL)) out.push('Phase 9b writes or pushes')
-  const beforePush = sectionBetween(md, KNOWLEDGE_LEAD, '**Route after push:**') ?? ''
   const after = sectionBetween(md, KNOWLEDGE_LEAD, null) ?? ''
-  if (isAgentBlock(beforePush, 'Fix') || ['Code', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
+  const outsideGate = after.replace(sectionBetween(md, CI_GATE_OPEN, CI_GATE_CLOSE) ?? '', '')
+  if (isAgentBlock(outsideGate, 'Fix') || ['Code', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
   return out
 }
 
@@ -249,14 +251,19 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
       const weakened = seedOnce(md, KNOWLEDGE_CONDITIONS, seedOnce(KNOWLEDGE_CONDITIONS, condition, ''))
       expect(collectKnowledgePlacementDefects(weakened), condition).toContainEqual(expect.stringContaining('[the write-back sits in Phase 7]'))
     }
-    for (const stop of ['`fork_no_push` is set, ', 'when there were no fixes, ']) {
+    for (const stop of ['its `fork_no_push` is set, ', 'it had no fixes, ']) {
       const open = seedOnce(md, PUSH_STEP, seedOnce(PUSH_STEP, stop, ''))
       expect(collectKnowledgePlacementDefects(open), stop).toContainEqual(expect.stringContaining('[write-back precedes the push step]'))
     }
     const writer = seedOnce(md, PUSH_STEP, `Spawn \`Agent(subagent_type="Fix")\`.\n\n${PUSH_STEP}`)
     expect(collectKnowledgePlacementDefects(writer)).toEqual(['a code writer follows write-back'])
-    const lateCode = seedOnce(md, STEP0, `Spawn \`Agent(subagent_type="Code")\`.\n\n${STEP0}`)
-    expect(collectKnowledgePlacementDefects(lateCode)).toEqual(['a code writer follows write-back'])
+    for (const type of ['Code', 'Fix', 'Polish']) {
+      const late = seedOnce(md, STEP0, `Spawn \`Agent(subagent_type="${type}")\`.\n\n${STEP0}`)
+      expect(collectKnowledgePlacementDefects(late), type).toEqual(['a code writer follows write-back'])
+    }
+    // A Fix between the route and the CI gate block is not the gate's own.
+    const early = seedOnce(md, PHASE8, `Spawn \`Agent(subagent_type="Fix")\`.\n\n${PHASE8}`)
+    expect(collectKnowledgePlacementDefects(early)).toEqual(['a code writer follows write-back'])
   })
 
   it('reports a missing unpushed-head skip, a late claim rule and claims for non-stale IDs', () => {
