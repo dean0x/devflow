@@ -1304,7 +1304,45 @@ describe('provider off key', () => {
     await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
       '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off","kimi":"off","codex":"off"}}', { mode: 0o600 });
     expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [] });
-    expect(await providers()).toEqual({ kimi: {}, zai: {}, agy: { enabled: false }, devin: { enabled: false } });
+    expect(await providers()).toEqual({ kimi: {}, agy: { enabled: false }, devin: { enabled: false } });
+  });
+
+  it('leaves the zai block when it applies only the offs that write the key', async () => {
+    await fs.writeFile(file(), '{"providers":{"zai":{}}}');
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle, { keyOnly: true }))).toEqual({ ok: true, value: [] });
+    expect(await providers()).toEqual({ zai: {}, agy: { enabled: false } });
+  });
+
+  it('needs no write through a link to a config that already turns each provider off', async () => {
+    const target = path.join(tmpDir, 'linked-target');
+    const source = '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}';
+    await fs.writeFile(target, source);
+    await fs.symlink(target, file());
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [] });
+    for (const id of ['agy', 'devin', 'zai'] as const) expect(await off(id, true)).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(target, 'utf8')).toBe(source);
+  });
+
+  it('names each provider that a linked config keeps on', async () => {
+    const target = path.join(tmpDir, 'linked-target');
+    await fs.writeFile(target, '{"providers":{"agy":{"enabled":false},"zai":{}}}');
+    await fs.symlink(target, file());
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: false,
+      error: [{ id: 'devin', error: 'linked-config' }, { id: 'zai', error: 'linked-config' }] });
+  });
+
+  it('keeps the user-rule warning for a provider that the config already turns off', async () => {
+    const source = JSON.stringify({ providers: { devin: { enabled: false } }, modelRedirects: { opus: devinRule } });
+    await fs.writeFile(file(), source);
+    expect(await off('devin', true)).toEqual({ ok: true, value: { kind: 'unchanged',
+      warning: 'Your routing rule opus uses Devin. Remove or disable that rule, then run the command again.' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
   });
 
   it.each(['on', 'absent'])('writes nothing for a saved %s', async kind => {

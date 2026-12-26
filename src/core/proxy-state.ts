@@ -591,6 +591,32 @@ export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'code
   return undefined;
 }
 
+/**
+ * @D-PROVIDER-OFF-KEY Says that the config already turns the provider off. It
+ * follows a link, as the relay does. A config that it cannot read proves nothing.
+ */
+async function configTurnsOff(devflowDir: string, id: OptInProviderId | 'codex'): Promise<boolean> {
+  const { offKey } = ROUTING_PROVIDERS[id];
+  if (offKey === 'none') return false;
+  const bytes = await readFileBytes(join(devflowDir, ROUTING_CONFIG), MAX_PROXY_FILE_BYTES);
+  const config = typeof bytes === 'string' ? undefined : decodeRoutingObject(bytes)?.config;
+  if (config === undefined) return false;
+  const providers = Object.hasOwn(config, 'providers') ? config.providers : {};
+  if (!isPlainObject(providers)) return false;
+  // With no block, a `read` provider is off. A `write` provider stays on.
+  return routingProviderFlags(providers).turnedOff.has(id) || (offKey === 'read' && !Object.hasOwn(providers, id));
+}
+
+/** A saved off that the config already holds needs no write. Keep its user-rule warning. */
+async function heldSavedOff(
+  handle: ProxyUpdateLock, id: OptInProviderId | 'codex', base: OwnFileRead,
+): Promise<ExplicitRemovalOutcome | undefined> {
+  if (!await configTurnsOff(handle.devflowDir, id)) return undefined;
+  const rules = readRoutingRules(handle.devflowDir, base);
+  const warning = rules.ok ? userRuleConflict(rules.value, id) : undefined;
+  return warning === undefined ? unchanged : { ...unchanged, warning };
+}
+
 /** @D-ROUTING-HOT-WRITE Put an explicit add and its hot keys in the same checked candidate. */
 export function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: { readonly add: OptInProviderId }, base: OwnFileRead, hot?: HotChange,
@@ -602,6 +628,11 @@ export async function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead, hot?: HotChange,
 ): Promise<Result<HotWriteOutcome | ExplicitRemovalOutcome, ExplicitBlockError>> {
   if (!handle.stillHeld()) return Err('lock-lost');
+  // Before the parse: the relay follows a linked config, and this writer refuses it.
+  if (change.remove !== undefined && change.storedOff === true) {
+    const held = await heldSavedOff(handle, change.remove, base);
+    if (held !== undefined) return Ok(held);
+  }
   const parsed = parseRoutingBase(base);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
@@ -693,19 +724,21 @@ export async function applyExplicitBlockChange(
 }
 
 /**
- * @D-PROVIDER-OFF-KEY Write each saved off that only the key can hold. Call it
- * before routing starts: with no key, the relay keeps these providers on.
+ * @D-PROVIDER-OFF-KEY Apply each saved off that `offKey` admits. Call it before
+ * routing starts: with no key, the relay keeps a `write` provider on. `keyOnly`
+ * leaves out a provider whose off removes the block: a refresh removes no block.
  * Try each one: a failure for one provider does not leave another one on.
  * @returns the user-rule warnings, or each provider that stays on.
  */
-export async function applySavedOffKeys(handle: ProxyUpdateLock,
+export async function applySavedOffKeys(handle: ProxyUpdateLock, { keyOnly = false }: { readonly keyOnly?: boolean } = {},
 ): Promise<Result<readonly UserRuleConflict[], readonly { readonly id: OptInProviderId; readonly error: ExplicitBlockError }[]>> {
   const override = readOverride(handle.devflowDir);
   const warnings: UserRuleConflict[] = [];
   const failed: { id: OptInProviderId; error: ExplicitBlockError }[] = [];
   if (override.kind !== 'valid') return Ok(warnings);
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    if (!isOptInProviderId(id) || ROUTING_PROVIDERS[id].offKey !== 'write' || override.map[id] !== 'off') continue;
+    const { offKey } = ROUTING_PROVIDERS[id];
+    if (!isOptInProviderId(id) || offKey === 'none' || (keyOnly && offKey !== 'write') || override.map[id] !== 'off') continue;
     const change = await applyExplicitBlockChange(handle, { remove: id, storedOff: true }, readRoutingBase(handle.devflowDir));
     if (!change.ok) failed.push({ id, error: change.error });
     else if (change.value.warning !== undefined) warnings.push(change.value.warning);

@@ -18,7 +18,7 @@ import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, rea
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
-import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
+import { applySavedOffKeys, commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
@@ -355,6 +355,15 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (peekDoctorMarker(devflowDir) === 'free') pruneAbandonedRoutingCandidates(handle);
 
   const log: Diagnostic = message => (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
+  // D-PROVIDER-OFF-KEY: A failed off write or a restored config can lose a saved off. Write it before the base read.
+  // A caller with its own base needs that base. A caller with its own off has just tried this write and reported it.
+  if (opts.doctorBase === undefined && opts.explicitOff === undefined) {
+    const offs = await applySavedOffKeys(handle, { keyOnly: true });
+    if (!offs.ok) {
+      const failed = offs.error.map(({ id, error }) => `${id} (${error})`).join(', ');
+      await log(`Cannot write a saved off into the routing config: ${failed}.`);
+    }
+  }
   const mapping = await readAgentMapping(devflowDir);
   const cacheDir = modelCacheDir(devflowDir);
   const logPath = join(devflowDir, 'logs', 'proxy.log');
