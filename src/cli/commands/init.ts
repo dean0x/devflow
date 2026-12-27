@@ -53,9 +53,10 @@ import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
-import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps, stillOnMessage } from './proxy.js';
+import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
+import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
@@ -225,6 +226,30 @@ export function formatSweepSummary(
   }
 
   return lines;
+}
+
+/** Why one off failed, or its repair where a second run alone fails again. */
+function savedOffCause(error: ExplicitBlockError): string {
+  switch (error) {
+    case 'linked-config':
+    case 'unreadable-config':
+    case 'live-changed':
+    case 'write-failed':
+    case 'lock-lost':
+      return routingConfigWriteMessage(error);
+    case 'invalid-config':
+      return 'In the routing config, make `providers` and each provider block a JSON object.';
+    default:
+      return `Devflow could not update the routing config (${error}).`;
+  }
+}
+
+/** A failed off can leave a provider on, so init starts no routing and says all of it in one line. */
+function savedOffFailureMessage(failed: Extract<SavedOffError, { kind: 'still-on' }>['providers']): string {
+  const names = new Intl.ListFormat('en-GB').format(failed.map(({ id }) => ROUTING_PROVIDERS[id].label));
+  const causes = [...new Set(failed.map(({ error }) => savedOffCause(error)))].join(' ');
+  return `Routing is off for this init, because Devflow could not write the saved off for ${names}. ` +
+    `${causes} Then run \`devflow proxy --enable\`.`;
 }
 
 /**
@@ -2854,8 +2879,7 @@ export const initCommand = new Command('init')
           if (offs.error.kind === 'unreadable-settings') {
             p.log.warn(`${unreadableOverrideMessage(devflowDir, offs.error.reason)} Routing is off for this init.`);
           } else {
-            for (const { id, error } of offs.error.providers) p.log.warn(stillOnMessage(id, error));
-            p.log.warn('Routing is off for this init. Run `devflow proxy --enable` to retry.');
+            p.log.warn(savedOffFailureMessage(offs.error.providers));
           }
           proxyEnabled = false;
         } else {

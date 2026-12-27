@@ -354,11 +354,7 @@ describe('init routing configuration', () => {
       const source = '{"port":5021}';
       const { text, events, routing } = await initWithSavedOff({ config: source, saved });
       const file = path.join(machineDir, 'proxy-providers.json');
-      const flat = text.replace(/[\s│]+/g, '');
-      const message = 'Devflow starts no routing while it cannot read the saved provider settings in ' +
-        `${file} (cause: invalid). Repair the file: it must be your own regular file with mode 600 and valid JSON. ` +
-        'Then run devflow proxy --enable. If you delete the file, you clear each saved off.';
-      expect(flat.split(message.replace(/\s/g, ''))).toHaveLength(2);
+      expect(unwrapped(text).split(unreadableLine(file))).toHaveLength(2);
       expect(events).toEqual(['state enabled=false']);
       expect(await fs.readFile(routing, 'utf8')).toBe(source);
       expect(await fs.readFile(file, 'utf8')).toBe(saved);
@@ -367,8 +363,7 @@ describe('init routing configuration', () => {
 
   it('leaves routing off if the saved provider settings cannot be read when it applies the offs', async () => {
     const { text, events } = await initWithSavedOff({ config: '{"port":5021}', spoilSaved: true });
-    const flat = text.replace(/[\s│]+/g, '');
-    expect(flat).toContain(`cannotreadthesavedprovidersettingsin${path.join(machineDir, 'proxy-providers.json')}(cause:invalid).`);
+    expect(unwrapped(text).split(unreadableLine(path.join(machineDir, 'proxy-providers.json')))).toHaveLength(2);
     expect(events).not.toContain('state enabled=true');
     expect(events).toContain('state enabled=false');
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
@@ -381,6 +376,13 @@ describe('init routing configuration', () => {
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
   });
 
+  /** The output with no line wraps. */
+  const unwrapped = (text: string) => text.replace(/[\s│]+/g, '');
+
+  const unreadableLine = (file: string) => unwrapped('Devflow starts no routing while it cannot read the saved provider settings in ' +
+    `${file} (cause: invalid). Repair the file: it must be your own regular file with mode 600 and valid JSON. ` +
+    'Then run devflow proxy --enable. If you delete the file, you clear each saved off. Routing is off for this init.');
+
   const offEvent = 'config {"agy":{"enabled":false},"devin":{"enabled":false}}';
 
   it.each([['an existing', '{"port":5021}'], ['a new', undefined]])(
@@ -391,9 +393,18 @@ describe('init routing configuration', () => {
       expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual({ agy: { enabled: false }, devin: { enabled: false } });
     });
 
-  it('leaves routing off, and finishes, if a saved off cannot be written', async () => {
-    const { text, events } = await initWithSavedOff({ config: '{"port":5021,"providers":{"agy":{"enabled":false}}}', refuseOff: true });
-    expect(text).toContain('Devin is still on. Devflow could not write the routing config (write-failed).');
+  it.each([
+    ['the write fails', { config: '{"port":5021,"providers":{"agy":{"enabled":false}}}', refuseOff: true as const },
+      'Devin', 'Cannot write the routing config.'],
+    ['the config is a link', { linked: '{"providers":{}}' },
+      'Antigravity and Devin', 'Replace the routing-config link with a regular file.'],
+    ['a provider block is not an object', { config: '{"port":5021,"providers":{"agy":null}}' },
+      'Antigravity', 'In the routing config, make `providers` and each provider block a JSON object.'],
+  ])('says in one line that routing is off, and finishes, if %s for a saved off', async (_name, setup, providers, cause) => {
+    const { text, events } = await initWithSavedOff(setup);
+    expect(unwrapped(text)).toContain(unwrapped(
+      `Routing is off for this init, because Devflow could not write the saved off for ${providers}. ` +
+      `${cause} Then run \`devflow proxy --enable\`.`));
     expect(events).not.toContain('state enabled=true');
     expect(events).toContain('state enabled=false');
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
