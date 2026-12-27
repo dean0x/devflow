@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`/devflow:resolve` now works in a checkout folder with a space or a shell character in its name** ([#972](https://github.com/dean0x/devflow/issues/972)). A `'` in the name still stops the run.
+- **The push, the CI wait and the evidence steps of `/devflow:resolve` work in a checkout folder with a space or a shell character in its name** ([#972](https://github.com/dean0x/devflow/issues/972)). A `'` in the name still stops the run.
 
 ---
 

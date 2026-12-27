@@ -49,7 +49,7 @@ Executes a single task through the complete development lifecycle. Accepts plan 
 
 With knowledge enabled, `/devflow:implement` can create the first feature knowledge base for the main changed folder. It requires an empty index and no existing base. If the index is absent, it counts as empty. If there is nothing durable to record, no file is written. The final report gives the result in one line.
 
-With knowledge enabled, the knowledge step also checks the wrong-knowledge claims of a plan file against the code. It takes no claim from an issue, a comment or the conversation. It corrects one knowledge base in each run: the one for the changed area, else the first existing one that a claim names. A claim never creates a knowledge base, and never weakens a security, trust-boundary, data-loss or fail-closed rule. The final report shows the result for each claim, and the claims that it did not check.
+With knowledge enabled, the knowledge step also checks the wrong-knowledge claims of a plan file against the code. It takes no claim from an issue, a comment or the conversation. It corrects one knowledge base in each run: the one for the changed area, else the first existing one that a claim names. A claim never creates a knowledge base, and never weakens a security, trust-boundary, data-loss or fail-closed rule. An ordinary refresh does not weaken such a rule either: the agent keeps it and reports the difference. The final report shows the result for each claim, and the claims that it did not check.
 
 The final report lists checks that Code did not run and assumptions it made under `Not tested or assumed`.
 
