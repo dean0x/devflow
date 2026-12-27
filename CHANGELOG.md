@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Fixed
+
+- **Safe-delete now works in Claude Code when your login shell is not zsh or bash** ([#975](https://github.com/dean0x/devflow/issues/975)). Claude Code runs its commands in zsh or bash. With fish, or with PowerShell on macOS and Linux, Devflow set up only that shell, and `rm` in a Claude Code session deleted files for good. With another login shell, Devflow set up nothing. Now `devflow init` and `devflow safe-delete --enable` also set up the file that Claude Code reads: `~/.zshrc` or `~/.bashrc`. If you installed safe-delete before, the next `devflow init` adds this part.
+- **Safe-delete now works with a startup file that stops early** ([#975](https://github.com/dean0x/devflow/issues/975)). On Debian and Ubuntu, the usual `~/.bashrc` stops at its first lines in a Claude Code session, so the `rm` function at its end had no effect there. The function is now at the start of `~/.bashrc` and `~/.zshrc`. The next `devflow init` moves it. It thus also applies to `rm` lines in that file, and to other shells that read the file.
+- **Safe-delete does not stop at a file that it cannot change** ([#975](https://github.com/dean0x/devflow/issues/975)). Init and `safe-delete --enable` name the file, keep its text and continue. An alias for `rm` in the file no longer breaks the function. A link in place of a startup file stays a link.
+
+### Changed
+
+- **`devflow safe-delete --status` shows each startup file** ([#975](https://github.com/dean0x/devflow/issues/975)). It says if your terminal and your Claude Code sessions have the function. The new state `partly installed` means that one of them does not. `--disable` and the uninstall now remove the function from every startup file that has it.
+
 ---
 
 ## [3.36.0] - 2026-12-27

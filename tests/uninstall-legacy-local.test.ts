@@ -224,7 +224,10 @@ describe('legacy local uninstall phases never touch HOME (AC-43, in-process)', (
   it('the same cleanup phase over the user scope does reach the machine-wide prompts (non-vacuity)', async () => {
     await runCleanupPhase({ scopesToUninstall: ['user'], keepDocs: false, verbose: false, cwd: repo, isTTY: true });
     expect(confirmMessages.some(m => /deny list/i.test(m))).toBe(true);
-    expect(confirmMessages.some(m => /safe-delete/i.test(m))).toBe(true);
+    // The login shell is zsh here, and the block in the other startup file goes too.
+    const files = [path.join(home, '.zshrc'), path.join(home, '.bashrc')];
+    expect(confirmMessages.filter(m => /safe-delete/i.test(m))).toEqual([`Remove safe-delete function from ${files.join(' and ')}?`]);
+    expect(await Promise.all(files.map(file => fs.readFile(file, 'utf-8')))).toEqual(['export A=1\n', 'export B=1\n']);
   });
 
   it('a selective local uninstall of the ambient plugin never purges the legacy rule under HOME', async () => {
