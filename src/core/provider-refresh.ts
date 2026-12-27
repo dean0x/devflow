@@ -505,7 +505,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     await demote();
     return finishPending(routing.value.enabled, false, repair.kind === 'failed' && repair.candidateConfigError);
   }
-  if (!live.ok || !live.value.versionOk) return finishPending(routing.value.enabled, true);
+  // A refresh never creates the config: only the full setup writes it, with its port.
+  if (!live.ok || !live.value.versionOk || base.kind === 'absent') return finishPending(routing.value.enabled, true);
 
   const now = Date.now();
   const context = { kind: opts.context ?? 'refresh', result: live.value, relay } as const;

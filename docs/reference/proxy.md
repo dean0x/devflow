@@ -96,7 +96,7 @@ With routing on, Devflow finds the key when you start a new session. To check at
 | `--off` | Write `enabled: false` into the provider block, and add the block if necessary. Keep your other settings. | Remove the block with its settings. |
 | `--on` or `--auto` | Remove `enabled: false`. Remove the block if it is then empty. | The same. |
 
-These commands change `~/.devflow/proxy-routing.json` also while routing is off, if the file exists. If it does not exist, Devflow saves the mode. Enable and init write each saved off before the relay starts. If a write fails, routing does not start. If `--off` cannot write the file, it says that the provider is still on and exits with code 1.
+These commands change `~/.devflow/proxy-routing.json` also while routing is off, if the file exists. If it does not exist, Devflow saves the mode. A refresh and `--off` never create the file. A relay that runs keeps its last config while the file does not exist. Enable and init write each saved off before the relay starts. If a write fails, routing does not start. If `--off` cannot write the file, it says that the provider is still on and exits with code 1.
 
 After `--off`, the relay refuses new requests for that provider, also direct requests. A program that already runs can stay for a short time.
 

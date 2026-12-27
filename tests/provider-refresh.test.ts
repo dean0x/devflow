@@ -692,6 +692,14 @@ it('logs one line that names the saved settings file when it cannot read the sav
     `[provider refresh] Cannot read the saved provider settings in ${file} (invalid). Devflow did not write the saved offs.`]]);
 });
 
+it.each([['a saved off', '{"version":1,"providers":{"devin":"off"}}'], ['no saved mode', undefined]])(
+  'creates no routing config with %s when the file is absent', async (_name, saved) => {
+    rmSync(config);
+    if (saved !== undefined) writeFileSync(join(dir, OVERRIDE_FILE), saved, { mode: 0o600 });
+    expect(await refreshProviderState(dir, {}, deps)).toBe('pending');
+    expect(existsSync(config)).toBe(false);
+  });
+
 function currentNotice() {
   const state = readProviderState(dir);
   return state.kind === 'valid' ? state.value.notice : undefined;

@@ -574,6 +574,17 @@ describe('off, on and auto change the relay config', () => {
       expect(output()).toContain(`${labels[id]}: saved mode ${mode.slice(2)}; applies when the proxy is enabled.`);
     });
 
+  // A running relay keeps its last accepted config while the file is absent, so no line says that the route is off.
+  it.each(['agy', 'devin', 'zai'] as const)('saves only the mode for %s with the proxy on and no config', async id => {
+    capable();
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(() => bytes(routing)).toThrow(/ENOENT/);
+    expect(json(override)).toMatchObject({ providers: { [id]: 'off' } });
+    expect(output()).toContain(`${labels[id]}: saved mode off; applies at the next devflow proxy --enable.`);
+    expect(output()).not.toMatch(/turned off|routing off|running relay/);
+  });
+
   it('says that a running relay cannot be confirmed with the proxy disabled', async () => {
     disabled();
     seed(routing, { port });

@@ -748,7 +748,9 @@ export type SavedOffError =
 /**
  * @D-PROVIDER-OFF-KEY Apply each saved off that `offKey` admits. Call it before
  * routing starts: with no key, the relay keeps a `write` provider on. `keyOnly`
- * leaves out a provider whose off removes the block: a refresh removes no block.
+ * is for a refresh. It leaves out a provider whose off removes the block: a
+ * refresh removes no block. It writes nothing with no config: only the full setup
+ * creates that file, with its port.
  * Saved modes that cannot be read are a failure, never an absence of offs.
  * Try each one: a failure for one provider does not leave another one on.
  * @returns the user-rule warnings, or why a saved off is possibly not in effect.
@@ -759,7 +761,7 @@ export async function applySavedOffKeys(handle: ProxyUpdateLock, { keyOnly = fal
   const warnings: UserRuleConflict[] = [];
   const failed: { id: OptInProviderId; error: ExplicitBlockError }[] = [];
   if (override.kind === 'unreadable') return Err({ kind: 'unreadable-settings', reason: override.reason });
-  if (override.kind === 'absent') return Ok(warnings);
+  if (override.kind === 'absent' || (keyOnly && readRoutingBase(handle.devflowDir).kind === 'absent')) return Ok(warnings);
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const { offKey } = ROUTING_PROVIDERS[id];
     if (!isOptInProviderId(id) || offKey === 'none' || (keyOnly && offKey !== 'write') || override.map[id] !== 'off') continue;

@@ -1438,12 +1438,17 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     const proxyOn = proxy.value.enabled;
     const writesNow = proxyOn || (offKey !== 'none' && readRoutingBase(devflowDir).kind !== 'absent');
     const deferred = !proxyOn && !(writesNow && mode === 'off');
-    p.log.info(`${label}: saved mode ${mode}${deferred ? '; applies when the proxy is enabled' : ''}.`);
+    // D-PROVIDER-OFF-KEY: An off never creates the config. A relay keeps its last config while the file is absent.
+    const noConfig = offBase?.kind === 'absent';
+    let applies = '';
+    if (deferred) applies = '; applies when the proxy is enabled';
+    else if (noConfig) applies = '; applies at the next devflow proxy --enable';
+    p.log.info(`${label}: saved mode ${mode}${applies}.`);
     if (!writesNow) return;
 
     const block = isOptInProviderId(id) ? id : undefined;
     // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
-    const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
+    const removed = offBase === undefined || noConfig ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
     let turnedOn = false;
     if (mode !== 'off' && block !== undefined && offKey !== 'none') {
       const restored = await applyExplicitBlockChange(handle, { turnOn: block }, readRoutingBase(devflowDir));
