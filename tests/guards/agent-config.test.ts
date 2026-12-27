@@ -1045,7 +1045,7 @@ describe('body-level decisions', () => {
   it('Knowledge refreshes with Edit and writes only to create (Direct Write Protocol)', () => {
     const protocol = flat(sectionOf(agent('knowledge').body, 'Direct Write Protocol'));
     expect(protocol).toContain('Refresh an existing `KNOWLEDGE.md` or `index.md` with `Edit`, changing only the lines that differ');
-    expect(protocol).toContain('use `Write` only to create a file that does not exist yet');
+    expect(protocol).toContain('Use `Write` only to create a file that does not exist yet');
     expect(agent('knowledge').fm.tools).toContain('Edit');
   });
 

@@ -3,7 +3,7 @@
 Merge the Plan outputs into one plan. When 3 Plan agents report (implementation, testing, execution strategy), Synthesize merges them. When one Plan agent runs, it applies only this file's Execution Strategy Decision and Context Risk, and reports in the order its prompt gives.
 
 **Process:**
-1. Merge implementation steps with testing strategy
+1. Merge implementation steps with testing strategy. Copy each `Outside users:` Must line unchanged.
 2. Apply the Execution Strategy Decision
 3. Identify dependencies between steps
 4. Assess context risk based on file count and module breadth

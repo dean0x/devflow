@@ -1490,7 +1490,7 @@ describe('full is today (AC-2)', () => {
     expect(defects(seed(ON, 're-run phases 10-12 with new constraints', 're-run phases 10-12'))).toContain(found(FULL.revise, 1, 0))
     expect(defects(seed(ON, '| Failure modes | quick | Error states, edge cases, known pitfalls |\n', '')))
       .toContain('Phase 3 focuses are "User perspective, Similar features, Constraints", expected "User perspective, Similar features, Constraints, Failure modes"')
-    expect(defects(seed(ON, '| performance | N+1 patterns', '| speed | N+1 patterns')).join('\n')).toMatch(/Phase 5 focuses are .*speed/)
+    expect(defects(seed(ON, '| performance |', '| speed |')).join('\n')).toMatch(/Phase 5 focuses are .*speed/)
     expect(defects(seed(ON, '| Execution strategy |', '| Strategy |')).join('\n')).toMatch(/Phase 10 focuses are/)
     expect(defects(seed(ON, FULL.explore + ', each with Skim', FULL.explore.replace('Explore', 'Design') + ', each with Skim'))).toContain('Phase 3 spawns "Design", expected Explore')
     expect(defects(seed(ON, 'Agent(subagent_type="Architect"):', 'Agent(subagent_type="Design"):'))).toContain('Phase 12 spawns "Design", expected Architect')
