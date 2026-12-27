@@ -581,7 +581,7 @@ type ExplicitRemovalOutcome = {
 };
 
 /** D-ROUTING-REDIRECTS-CARRY: Check user rules before an explicit off or a block removal. */
-export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'codex'): UserRuleConflict | undefined {
+function userRuleConflict(redirects: unknown, id: OptInProviderId | 'codex'): UserRuleConflict | undefined {
   if (!isPlainObject(redirects)) return undefined;
   for (const [source, rule] of Object.entries(redirects)) {
     if (source.startsWith(FALLBACK_SOURCE_PREFIX) || !userRuleTargets(rule).some(target => target.startsWith(`${id}:`))) continue;
@@ -591,10 +591,20 @@ export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'code
   return undefined;
 }
 
-/** The provider blocks that the relay sees. It follows a link. A config that Devflow cannot read proves nothing. */
-async function followedProviders(devflowDir: string): Promise<Record<string, unknown> | undefined> {
+/** The config that the relay sees. It follows a link. A config that Devflow cannot read proves nothing. */
+async function followedConfig(devflowDir: string): Promise<Record<string, unknown> | undefined> {
   const bytes = await readFileBytes(join(devflowDir, ROUTING_CONFIG), MAX_PROXY_FILE_BYTES);
-  const config = typeof bytes === 'string' ? undefined : decodeRoutingObject(bytes)?.config;
+  return typeof bytes === 'string' ? undefined : decodeRoutingObject(bytes)?.config;
+}
+
+/** D-ROUTING-REDIRECTS-CARRY: Check the user rules that the relay sees, also through a link. */
+export async function followedUserRuleConflict(devflowDir: string, id: OptInProviderId | 'codex'): Promise<UserRuleConflict | undefined> {
+  return userRuleConflict((await followedConfig(devflowDir))?.modelRedirects, id);
+}
+
+/** The provider blocks of that config. */
+async function followedProviders(devflowDir: string): Promise<Record<string, unknown> | undefined> {
+  const config = await followedConfig(devflowDir);
   if (config === undefined) return undefined;
   const providers = Object.hasOwn(config, 'providers') ? config.providers : {};
   return isPlainObject(providers) ? providers : undefined;
@@ -618,12 +628,9 @@ async function configHasNoOff(devflowDir: string, id: OptInProviderId): Promise<
 }
 
 /** An off that the config already holds needs no write. Keep its user-rule warning. */
-async function heldSavedOff(
-  handle: ProxyUpdateLock, id: OptInProviderId | 'codex', base: OwnFileRead,
-): Promise<ExplicitRemovalOutcome | undefined> {
+async function heldSavedOff(handle: ProxyUpdateLock, id: OptInProviderId | 'codex'): Promise<ExplicitRemovalOutcome | undefined> {
   if (!await configTurnsOff(handle.devflowDir, id)) return undefined;
-  const rules = readRoutingRules(handle.devflowDir, base);
-  const warning = rules.ok ? userRuleConflict(rules.value, id) : undefined;
+  const warning = await followedUserRuleConflict(handle.devflowDir, id);
   return warning === undefined ? unchanged : { ...unchanged, warning };
 }
 
@@ -640,7 +647,7 @@ export async function applyExplicitBlockChange(
   if (!handle.stillHeld()) return Err('lock-lost');
   // Before the parse: the relay follows a linked config, and this writer refuses it.
   if (change.remove !== undefined && change.storedOff === true) {
-    const held = await heldSavedOff(handle, change.remove, base);
+    const held = await heldSavedOff(handle, change.remove);
     if (held !== undefined) return Ok(held);
   }
   const parsed = parseRoutingBase(base);
@@ -649,7 +656,7 @@ export async function applyExplicitBlockChange(
         await configHasNoOff(handle.devflowDir, change.turnOn)) return Ok(unchanged);
     // An off that a linked config already holds needs no write, so this refusal is no failure.
     const held = change.remove !== undefined && parsed.error === 'linked-config'
-      ? await heldSavedOff(handle, change.remove, base) : undefined;
+      ? await heldSavedOff(handle, change.remove) : undefined;
     return held === undefined ? parsed : Ok(held);
   }
   const source = parsed.value;

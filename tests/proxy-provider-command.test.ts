@@ -679,6 +679,18 @@ describe('off, on and auto change the relay config', () => {
     expect(json(override)).toEqual({ version: 1, providers: { [id]: 'off' } });
   });
 
+  it('refuses an off through a link when a user rule uses the provider', async () => {
+    const source = JSON.stringify({ port, providers: { devin: { enabled: false } }, modelRedirects: { opus: { target: 'devin:model' } } });
+    seed('target', source);
+    symlinkSync(join(home, 'target'), join(home, routing));
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith('Your routing rule opus uses Devin. ' +
+      'Remove or disable that rule, then run the command again. Devin is still off.');
+    expect(() => bytes(override)).toThrow(/ENOENT/);
+    expect(bytes('target')).toBe(source);
+  });
+
   it.each([
     ['agy', '--on', {}], ['devin', '--auto', { devin: {} }], ['zai', '--on', { zai: {} }], ['zai', '--auto', {}],
   ] as const)('accepts %s %s when a linked config has no off setting to remove', async (id, mode, providers) => {

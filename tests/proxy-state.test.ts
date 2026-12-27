@@ -1352,6 +1352,16 @@ describe('provider off key', () => {
     expect(await fs.readFile(file(), 'utf8')).toBe(source);
   });
 
+  it.each([true, undefined])('keeps the user-rule warning through a link to a config that says off (stored %s)', async storedOff => {
+    const target = path.join(tmpDir, 'linked-target');
+    const source = JSON.stringify({ providers: { devin: { enabled: false } }, modelRedirects: { opus: devinRule } });
+    await fs.writeFile(target, source);
+    await fs.symlink(target, file());
+    expect(await off('devin', storedOff)).toEqual({ ok: true, value: { kind: 'unchanged',
+      warning: 'Your routing rule opus uses Devin. Remove or disable that rule, then run the command again.' } });
+    expect(await fs.readFile(target, 'utf8')).toBe(source);
+  });
+
   it.each(['on', 'absent'])('writes nothing for a saved %s', async kind => {
     if (kind === 'on') await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
       '{"version":1,"providers":{"agy":"on"}}', { mode: 0o600 });

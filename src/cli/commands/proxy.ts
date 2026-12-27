@@ -27,7 +27,7 @@ import {
   readRoutingProviders,
   readRoutingBase,
   readRoutingRules,
-  userRuleConflict,
+  followedUserRuleConflict,
   sameRoutingEntry,
   writeRoutingConfigHot,
   writeProxyState,
@@ -1417,8 +1417,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     // D-FALLBACK-USER-RULES: Refuse an off that conflicts with a user rule before the mode write.
     const offBase = mode === 'off' ? readRoutingBase(devflowDir) : undefined;
     if (offBase !== undefined) {
-      const rules = readRoutingRules(devflowDir, offBase);
-      const conflict = rules.ok ? userRuleConflict(rules.value, id) : undefined;
+      const conflict = await followedUserRuleConflict(devflowDir, id);
       if (conflict !== undefined && offKey === 'none') return proxyUpdateError(conflict);
       if (conflict !== undefined) {
         // With no block, the relay keeps a `write` provider on and a `read` provider off.
