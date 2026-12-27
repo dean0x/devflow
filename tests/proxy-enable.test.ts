@@ -43,8 +43,9 @@ import {
   type SpawnRelayResult,
 } from '../src/cli/commands/proxy.js';
 
+const { spinnerText } = vi.hoisted(() => ({ spinnerText: vi.fn<(message?: string) => void>() }));
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn(),
-  spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn() }),
+  spinner: () => ({ start: spinnerText, message: spinnerText, stop: spinnerText }),
 }));
 
 const PORT = 49152;
@@ -200,6 +201,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       cursorAgent?: true;
       savedOff?: { ids: readonly string[]; routing?: string; linked?: string; content?: string };
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
+      /** The rows that the check gives for Antigravity, Devin and GLM. The default is no row. */
+      optIn?: 'not_found' | 'found';
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -372,6 +375,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       discoverClaude.mockResolvedValue(claudeCatalog);
       discoverExternal.mockResolvedValue(externalCatalog);
     }
+    const found = options.optIn === 'found';
+    const program = found ? 'found' : 'not_found';
+    const optInRows = options.optIn === undefined ? [] : [
+      { id: 'agy', state: 'not_checked', program },
+      { id: 'devin', state: found ? 'signed_in' : 'signed_out', program },
+      { id: 'zai', state: found ? 'signed_in' : 'signed_out' },
+    ].map(row => ({ ...row, expiresAt: null, renewable: false }));
     const readyPath = path.join(home, 'ready');
     const doctorCalls = path.join(home, 'doctor-calls');
     const finishedPath = path.join(home, 'launcher-finished');
@@ -394,7 +404,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         }
         const signedIn = ${JSON.stringify(options.signedIn ?? (options.namedFallback ? ['codex'] : []))};
         console.log(JSON.stringify({ schema: 1, version: ${JSON.stringify(doctorJson.PINNED_RELAY_VERSION)}, checkedAt: '2026-12-05T10:00:00.000Z',
-          providers: ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: signedIn.includes(id) ? 'signed_in' : 'signed_out', expiresAt: null, renewable: false })),
+          providers: ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: signedIn.includes(id) ? 'signed_in' : 'signed_out', expiresAt: null, renewable: false }))
+            .concat(${JSON.stringify(optInRows)}),
         }));
         return;
       }
@@ -872,6 +883,32 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it('says nothing of Antigravity, Devin and GLM on enable for a user with none of them', async () => {
+    const printed = (['info', 'success', 'warn', 'error', 'message', 'step'] as const)
+      .map(level => vi.spyOn(p.log, level).mockImplementation(() => {}));
+    spinnerText.mockClear();
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { optIn: 'not_found', signedIn: ['kimi'] });
+    expect(process.exitCode).toBe(originalExitCode);
+    const text = [...printed.flatMap(spy => spy.mock.calls.flat()), ...spinnerText.mock.calls.flat()].join('\n');
+    // The Kimi add shows that the capture sees the provider lines of this run.
+    expect(text).toContain('Kimi: saved routing block addition.');
+    expect(text).not.toMatch(/Antigravity|Devin|GLM/);
+    expect(p.confirm).not.toHaveBeenCalled();
+    // The one warning is the picture notice that each user gets.
+    expect(printed[2]!.mock.calls.flat()).toEqual([expect.stringContaining('now sends pictures')]);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {} });
+  });
+
+  it('adds the Antigravity, Devin and GLM blocks on enable when each is proven', async () => {
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { optIn: 'found' });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ agy: {}, devin: {}, zai: {} });
+    for (const label of ['Antigravity', 'Devin', 'GLM']) {
+      expect(info.mock.calls.flat()).toContain(`${label}: saved routing block addition.`);
+    }
   });
 
   const offBlocks = { agy: { enabled: false }, devin: { enabled: false } };
