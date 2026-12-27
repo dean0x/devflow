@@ -2873,7 +2873,7 @@ export const initCommand = new Command('init')
         // D-PROVIDER-OFF-KEY: Apply each saved off before preflight and before the enabled state is saved.
         const offs = routing.ok ? await applySavedOffKeys(handle) : undefined;
         if (!routing.ok) {
-          p.log.warn(routingConfigWriteMessage(routing.error));
+          p.log.warn(`Routing is off for this init. ${routingConfigWriteMessage(routing.error)} Then run \`devflow proxy --enable\`.`);
           proxyEnabled = false;
         } else if (offs?.ok === false) {
           if (offs.error.kind === 'unreadable-settings') {

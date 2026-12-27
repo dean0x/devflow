@@ -459,13 +459,16 @@ describe('init routing configuration', () => {
     ], { cwd: home, env: sandboxEnv(home) });
 
     const text = stdout + stderr;
+    /** A config that init cannot write is one line: the state, the cause and, one time, the next command. */
+    const offLine = (cause: string) => `Routing is off for this init. ${cause} Then run \`devflow proxy --enable\`.`;
     const warning = {
-      link: 'Replace the routing-config link with a regular file.',
-      'wrong root': 'Cannot parse the routing config.',
-      'non-file': 'Cannot read the routing config.',
+      link: offLine('Replace the routing-config link with a regular file.'),
+      'wrong root': offLine('Cannot parse the routing config. No change was made.'),
+      'non-file': offLine('Cannot read the routing config. No change was made.'),
       'no log folder': 'Cannot create the proxy log folder.',
     }[kind];
-    expect(text).toContain(warning);
+    expect(unwrapped(text).split(unwrapped(warning))).toHaveLength(2);
+    expect(unwrapped(text).split(unwrapped('devflow proxy --enable'))).toHaveLength(kind === 'no log folder' ? 1 : 2);
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
     const settings = await fs.readFile(settingsPath, 'utf8');
     expect(settings).not.toContain('ensure-proxy');
