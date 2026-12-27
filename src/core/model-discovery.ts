@@ -327,12 +327,17 @@ export function parseModelsJson(raw: string): Result<ParsedCatalog> {
     if (row === null) continue;
     valid.push(row);
     claims.set(row.modelLine, (claims.get(row.modelLine) ?? 0) + 1);
-    const owner = idOwners.get(row.resolvedId);
-    idOwners.set(row.resolvedId, owner === undefined || owner === row.provider ? row.provider : null);
     if (row.picker && row.routable && !row.retired) {
       const key = `${row.provider}:${row.family ?? row.resolvedId}`;
       localClaims.set(key, (localClaims.get(key) ?? 0) + 1);
     }
+  }
+  // A provider with no bare line in the catalog needs its qualifier, so its IDs claim no bare line.
+  const bareProviders = new Set(valid.filter(row => row.modelLine !== row.routedName).map(row => row.provider));
+  for (const row of valid) {
+    if (!bareProviders.has(row.provider)) continue;
+    const owner = idOwners.get(row.resolvedId);
+    idOwners.set(row.resolvedId, owner === undefined || owner === row.provider ? row.provider : null);
   }
 
   const rows = valid.filter(row => {

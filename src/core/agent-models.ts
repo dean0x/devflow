@@ -31,8 +31,8 @@ import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from 
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
 import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
-import { readOverride, type OverrideRead } from './proxy-providers-override.js';
-import { isProxyEnabled, readProxyState } from './proxy-state.js';
+import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
+import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
@@ -1433,5 +1433,7 @@ export function countHeldAgents(mapping: AgentMappingFile, override: OverrideRea
 export async function readHeldCount(devflowDir: string): Promise<number> {
   const mapping = await readAgentMapping(devflowDir);
   if (!mapping.ok) return 0;
-  return countHeldAgents(mapping.value, readOverride(devflowDir), getExternalModelsCached(modelCacheDir(devflowDir)));
+  const { turnedOff } = await readRoutingProviders(devflowDir);
+  return countHeldAgents(mapping.value, withBlockOff(readOverride(devflowDir), turnedOff),
+    getExternalModelsCached(modelCacheDir(devflowDir)));
 }

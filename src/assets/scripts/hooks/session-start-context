@@ -497,7 +497,7 @@ ${CURATION_PAUSED_SECTION}"
         _SC_CM=${_SC_CM%x}
         _SC_NAME_MAX_LEN=64
         case "$_SC_CM" in
-          codex:*|kimi:*|gemini:*|cursor:*) _SC_CM=${_SC_CM#*:}; _SC_NAME_MAX_LEN=128 ;;
+          codex:*|kimi:*|gemini:*|cursor:*|agy:*|devin:*|zai:*) _SC_CM=${_SC_CM#*:}; _SC_NAME_MAX_LEN=128 ;;
         esac
         case "$_SC_CM" in
           ''|[!$_SC_NAME_HEAD]*|*[!$_SC_NAME_TAIL]*) ;;

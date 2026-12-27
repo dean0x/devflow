@@ -595,6 +595,14 @@ describe('readHeldCount', () => {
     expect(await readHeldCount(dir)).toBe(2);
   });
 
+  it('does not count a provider that the routing config turns off', async () => {
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+      code: { model: 'devin:swe' }, review: { model: 'kimi:k2' },
+    } }));
+    await fs.writeFile(path.join(dir, 'proxy-routing.json'), '{"providers":{"devin":{"enabled":false}}}');
+    expect(await readHeldCount(dir)).toBe(1);
+  });
+
   it('returns zero for a malformed mapping file', async () => {
     await fs.writeFile(path.join(dir, 'agent-models.json'), '{"agents":{"code":{"model":"kimi:k2"}}');
     expect(await readHeldCount(dir)).toBe(0);
@@ -957,7 +965,7 @@ describe('reapplyAgentMapping', async () => {
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
-        relayVersion: mode === 'changed' ? '0.18.0' : PINNED_RELAY_VERSION }));
+        relayVersion: mode === 'changed' ? '0.19.0' : PINNED_RELAY_VERSION }));
     expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
     if (mode === 'warm') expect(content).toContain('model: grok\nprovider: cursor\n');
@@ -2119,7 +2127,7 @@ describe('carryAgentOverrides', () => {
     const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
     expect(carryAgentOverrides(source, installed, { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(carried);
     expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.18.0' })).toBe(carried);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.19.0' })).toBe(carried);
     expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
   });
 

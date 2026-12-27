@@ -74,6 +74,46 @@ describe('doctor response', () => {
   });
 });
 
+describe('program proof', () => {
+  const report = (...rows: readonly Record<string, unknown>[]) => {
+    const parsed = parse({ ...good, providers: rows });
+    if (!parsed.ok) throw new Error(parsed.error);
+    return parsed.value.providers;
+  };
+  const relayRow = (id: string, state: string, program?: unknown) =>
+    ({ id, state, expiresAt: null, renewable: false, ...(program === undefined ? {} : { program }) });
+
+  it.each([
+    ['agy', 'not_checked', 'found', 'installed'],
+    ['agy', 'signed_in', 'found', 'installed'],
+    ['agy', 'not_checked', 'not_found', 'not_checked'],
+    ['agy', 'signed_in', 'unknown', 'not_checked'],
+    ['agy', 'signed_out', null, 'not_checked'],
+    ['devin', 'signed_in', 'found', 'signed_in'],
+    ['devin', 'signed_in', 'not_found', 'not_checked'],
+    ['devin', 'signed_in', 'unknown', 'not_checked'],
+    ['devin', 'signed_in', null, 'not_checked'],
+    ['devin', 'signed_out', 'found', 'signed_out'],
+    ['devin', 'not_checked', 'found', 'not_checked'],
+    ['zai', 'signed_in', undefined, 'signed_in'],
+    ['zai', 'signed_out', undefined, 'signed_out'],
+  ] as const)('reads %s with state %s and program %s as %s', (id, state, program, expected) => {
+    expect(report(relayRow(id, state, program))[id]).toMatchObject({ valid: true, state: expected });
+  });
+
+  it.each([undefined, null, 'unknown', 'FOUND', 'found\n', true, 1, ['found'], { found: true }])(
+    'proves neither Antigravity nor Devin with program %j and keeps the other rows', program => {
+      const providers = report(relayRow('agy', 'not_checked', program), relayRow('devin', 'signed_in', program), signedIn);
+      expect(providers.agy).toMatchObject({ valid: true, state: 'not_checked' });
+      expect(providers.devin).toMatchObject({ valid: true, state: 'not_checked' });
+      expect(providers.codex).toMatchObject({ valid: true, state: 'signed_in' });
+    });
+
+  it.each(['codex', 'agy', 'devin', 'zai'] as const)('refuses a %s row that claims the installed state', id => {
+    expect(report(relayRow(id, 'installed', 'found'))[id]).toEqual(badRow);
+  });
+});
+
 describe('doctor admission and child collection', () => {
   let devflowDir: string;
   let marker: string;

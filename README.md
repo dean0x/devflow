@@ -96,6 +96,8 @@ See every step in the [command guide](https://github.com/dean0x/devflow/blob/mai
 
 Let Claude plan, Codex review and Kimi test. Choose the provider, the model and the effort for each agent, with Cursor models too. Claude hits its limit? Your agents move to the fallback you picked and keep working.
 
+Antigravity, Devin and GLM models work too, with their own CLI or your own key ([setup](https://github.com/dean0x/devflow/blob/main/docs/reference/proxy.md#antigravity-devin-and-glm), experimental).
+
 Sign in to your other providers (`codex login`, `kimi login`, or `agent login` for Cursor). Then turn on the relay, pick a model for each agent, and open a new session:
 
 ```bash

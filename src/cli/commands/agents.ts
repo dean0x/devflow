@@ -22,10 +22,10 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
+import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingProviders, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
 import { classifyLiveRelay, classifyRelayVersion, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../../core/relay-upgrade.js';
-import { readOverride } from '../../core/proxy-providers-override.js';
+import { readOverride, withBlockOff } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
@@ -332,13 +332,13 @@ function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, vi
   const { provider } = owner;
   const row = view.providers[provider];
   if (row.usable || row.mode === 'never') return warnings;
-  const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
+  const { label, activation, signIn, quiet } = ROUTING_PROVIDERS[provider];
   const configured = view.configured.has(provider);
-  const setup = providerSetupLine(provider, configured, row);
+  const setup = providerSetupLine(provider, configured, row, true);
   if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
   else if (setup !== null) warnings.push(setup);
   else if (!configured) warnings.push(`${label} has no routing block yet.`);
-  else if (view.phase === 'disabled' && activation === 'block') {
+  else if (view.phase === 'disabled' && activation === 'block' && !quiet && signIn !== null) {
     warnings.push(`${label} sign-in is required. To sign in, run ${signIn}.`);
   }
   return warnings;
@@ -520,7 +520,6 @@ const DEFAULT_COLUMN_MIN_WIDTH = 10;
 
 /** Narrowest the MODEL column of `--list` renders; it widens to fit a longer model. */
 const MODEL_COLUMN_MIN_WIDTH = 16;
-const PROVIDER_COLUMN_WIDTH = Math.max('PROVIDER'.length, ...Object.values(ROUTING_PROVIDERS).map(({ label }) => label.length));
 
 function providerLabel(provider: ListRow['provider']): string {
   if (provider === undefined) return '—';
@@ -549,13 +548,14 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     ...rows.map(row => listModelLabel(row).length),
   );
   const EFFORT_W = EFFORT_COLUMN_WIDTH;
+  const PROVIDER_W = Math.max('PROVIDER'.length, ...rows.map(row => providerLabel(row.provider).length));
 
   // Header
   lines.push(
     [
       color.gray('AGENT'.padEnd(AGENT_W)),
       color.gray('DEFAULT'.padEnd(DEFAULT_W)),
-      color.gray('PROVIDER'.padEnd(PROVIDER_COLUMN_WIDTH)),
+      color.gray('PROVIDER'.padEnd(PROVIDER_W)),
       color.gray('MODEL'.padEnd(MODEL_W)),
       color.gray('EFFORT'.padEnd(EFFORT_W)),
       color.gray('STATE'),
@@ -596,7 +596,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       [
         stripAnsi(row.name).padEnd(AGENT_W).slice(0, AGENT_W),
         stripAnsi(row.defaultModel).padEnd(DEFAULT_W).slice(0, DEFAULT_W),
-        providerLabel(row.provider).padEnd(PROVIDER_COLUMN_WIDTH),
+        providerLabel(row.provider).padEnd(PROVIDER_W),
         listModelLabel(row).padEnd(MODEL_W),
         stripAnsi(formatEffortDisplay(row.effort, row.shippedEffort)).padEnd(EFFORT_W).slice(0, EFFORT_W),
         stateStr,
@@ -737,7 +737,7 @@ async function buildTuiState(
     viewportHeight: computeViewportHeight(terminalRows, wrapProviderHints(providerHint, process.stdout.columns ?? 80, terminalRows).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
-    providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    providerSignIn: provider => providerSignInLabel(provider, view.providers[provider].evidence),
     ...(proxyEnabled && relayOutdated ? { relayOutdated } : {}),
     picker,
     providerHint,
@@ -1188,7 +1188,7 @@ export const agentsCommand = new Command('agents')
           mapping, view, catalog, readFallbackRouting(devflowDir, installDir)), relayVersion }) : undefined;
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
-        providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+        providerSignIn: provider => providerSignInLabel(provider, view.providers[provider].evidence),
         catalog, relayVersion, fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
@@ -1259,8 +1259,9 @@ export const agentsCommand = new Command('agents')
 
     const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
+    const { turnedOff } = await readRoutingProviders(devflowDir);
     const heldCount = listener !== undefined && isVersionHold(listener.proof)
-      ? countHeldAgents(mapping, readOverride(devflowDir), getExternalModelsCached(cacheDir)) : undefined;
+      ? countHeldAgents(mapping, withBlockOff(readOverride(devflowDir), turnedOff), getExternalModelsCached(cacheDir)) : undefined;
     const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener, runtime, undefined, heldCount);
     const restartHints = upgrade?.notice === undefined || (upgrade.decision === 'restart' && canLaunchRelayUpgrade(devflowDir))
       ? undefined : upgrade.parts ?? [upgrade.notice];

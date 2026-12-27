@@ -70,10 +70,20 @@ export function computeViewportHeight(termRows: number, hintRows: number): numbe
 }
 
 const COL_AGENT = 12;
+/** The narrowest PROVIDER column. */
 const COL_PROVIDER = 9;
+/** A focused cell adds two arrows and the unsaved mark to its value. */
+const FOCUSED_CELL_EXTRA = 3;
 const COL_MODEL = 21;
 const COL_EFFORT = 22;
 const COL_STATE = 14;
+
+/** The column widens only for a long name that this frame can show: a saved one or an offered one. */
+function providerColumnWidth({ picker, rows }: AgentsViewState): number {
+  const shown = [...picker.providers, ...rows.map(persistedProviderFor)];
+  return Math.max(COL_PROVIDER, ...shown.map(id =>
+    id === undefined || id === 'claude' ? 0 : ROUTING_PROVIDERS[id].label.length + FOCUSED_CELL_EXTRA));
+}
 
 // ---------------------------------------------------------------------------
 // Name formatter — TUI only
@@ -237,11 +247,15 @@ export function renderFrame(
   const viewportHeight = Math.max(MIN_VIEWPORT, state.viewportHeight);
 
   // Column widths — shrink gracefully at narrow terminals.
-  const totalContent = 2 + COL_AGENT + COL_PROVIDER + COL_MODEL + COL_EFFORT + COL_STATE;
+  const providerColumn = providerColumnWidth(state);
+  const fullWidth = 2 + COL_AGENT + providerColumn + COL_MODEL + COL_EFFORT + COL_STATE;
+  // The model column gives up the space of a wider provider column first, so no other column shrinks for it.
+  const modelColumn = COL_MODEL - Math.min(providerColumn - COL_PROVIDER, Math.max(0, fullWidth - dims.cols));
+  const totalContent = fullWidth - COL_MODEL + modelColumn;
   const scale = Math.min(1, dims.cols / Math.max(totalContent, 1));
   const agentW = Math.max(6, Math.floor(COL_AGENT * scale));
-  const providerW = Math.max(4, Math.floor(COL_PROVIDER * scale));
-  const modelW = Math.max(8, Math.floor(COL_MODEL * scale));
+  const providerW = Math.max(4, Math.floor(providerColumn * scale));
+  const modelW = Math.max(8, Math.floor(modelColumn * scale));
   const effortW = Math.max(7, Math.floor(COL_EFFORT * scale));
   const stateW = Math.max(5, Math.floor(COL_STATE * scale));
 

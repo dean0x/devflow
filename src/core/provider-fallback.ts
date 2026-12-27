@@ -3,12 +3,12 @@ import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
 import { isDormantExternalModel } from './external-models.js';
 import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
-import type { DoctorSignInState } from './provider-sign-in.js';
-import { readOverride, type OverrideRead } from './proxy-providers-override.js';
-import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
+import { INSTALLED_LABEL, type ProviderSignInState } from './provider-sign-in.js';
+import { readOverride, savedOffWithoutKey, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
+import { isProxyEnabled, readRoutingBase, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
-import { FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
-  type ProviderMode, type RoutingProviderId } from './routing-providers.js';
+import { ACCESS_WORDS, FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+  type ProviderMode, type RelayOn, type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
 export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undefined {
@@ -19,15 +19,16 @@ export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undef
 }
 export type LiveRelayClass = 'absent' | 'capable' | 'identity' | 'old' | 'foreign' | 'unreadable';
 export type ProviderContext =
-  | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead }
-  | { readonly kind: 'picker'; readonly snapshot: ProviderStateRead; readonly result?: DoctorResult; readonly relayCapable: boolean }
+  | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead; readonly relayOn?: ReadonlySet<RoutingProviderId> }
+  | { readonly kind: 'picker'; readonly snapshot: ProviderStateRead; readonly result?: DoctorResult; readonly relayCapable: boolean;
+    readonly relayOn?: ReadonlySet<RoutingProviderId> }
   | { readonly kind: 'refresh' | 'explicit'; readonly result: DoctorResult | null; readonly relay: LiveRelayClass };
 type SignInEvidence =
   | { readonly kind: 'ok' | 'problem' | 'not_checked'; readonly validRow: true }
   | { readonly kind: 'unknown'; readonly validRow: boolean };
 export type Evidence = SignInEvidence | { readonly kind: 'norun' } |
   { readonly kind: 'nodata'; readonly segment: 'hidden' | 'checking' | 'stale' };
-type EvidenceDetail = Evidence & { readonly state: DoctorSignInState; readonly ageMs: number | null };
+type EvidenceDetail = Evidence & { readonly state: ProviderSignInState; readonly ageMs: number | null };
 
 function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now: number, ageMs: number | null): EvidenceDetail {
   if (row === undefined) return { kind: 'unknown', validRow: false, state: 'unknown', ageMs }; // E3
@@ -36,6 +37,7 @@ function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now
   switch (state) {
     case 'expired':
     case 'signed_out': return { kind: 'problem', validRow: true, state, ageMs }; // E5
+    case 'installed':
     case 'signed_in': return { kind: 'ok', validRow: true, state, ageMs }; // E6
     case 'unknown': return { kind: 'unknown', validRow: true, state, ageMs }; // E7
     case 'not_checked': return { kind: 'not_checked', validRow: true, state, ageMs }; // E8
@@ -61,11 +63,12 @@ export function normalizeEvidence(id: RoutingProviderId, context: ProviderContex
     segment: pending && providers.length === 0 ? 'checking' : 'stale' };
 }
 
-export type ModeDecision = Readonly<{ mode: ProviderMode; source: 'stored' | 'default' | 'unreadable' | 'policy' }>;
+export type ModeDecision = Readonly<{ mode: ProviderMode; source: 'config' | 'stored' | 'default' | 'unreadable' | 'policy' }>;
 
 /** @D-PROVIDER-DECISION-ORDER M1–M6. Block presence does not change the default mode. */
 export function decideMode(id: RoutingProviderId, override: OverrideRead): ModeDecision {
   if (ROUTING_PROVIDERS[id].activation === 'never') return { mode: 'never', source: 'policy' };
+  if (override.kind !== 'absent' && override.blockOff?.has(id)) return { mode: 'off', source: 'config' };
   if (override.kind === 'unreadable') return { mode: 'unknown', source: 'unreadable' };
   if (override.kind === 'valid' && id !== 'together' && Object.hasOwn(override.map, id)) {
     const mode = override.map[id];
@@ -110,18 +113,22 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
   }
 }
 
-export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
-export type ProviderSignInLabel = 'signed in' | 'signed out' | 'sign-in expired' | 'sign-in unknown' | 'sign-in stale';
+/** `relayOn` says that a relay keeps a provider on against its off. */
+export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail; relayOn?: RelayOn }>;
+type AccessWords = (typeof ACCESS_WORDS)[keyof typeof ACCESS_WORDS];
+export type ProviderSignInLabel = AccessWords['held' | 'missing'] | `${AccessWords['noun']} ${'expired' | 'unknown' | 'stale'}` |
+  typeof INSTALLED_LABEL;
 
 /** D-PROVIDER-AUTHORITY: Show the evidence, even when the saved route cannot be offered. */
-export function providerSignInLabel(evidence: EvidenceDetail): ProviderSignInLabel {
+export function providerSignInLabel(id: RoutingProviderId, evidence: EvidenceDetail): ProviderSignInLabel {
+  const { noun, held, missing } = ACCESS_WORDS[ROUTING_PROVIDERS[id].access];
   switch (evidence.kind) {
-    case 'ok': return 'signed in';
-    case 'problem': return evidence.state === 'expired' ? 'sign-in expired' : 'signed out';
-    case 'nodata': return evidence.segment === 'stale' ? 'sign-in stale' : 'sign-in unknown';
+    case 'ok': return evidence.state === 'installed' ? INSTALLED_LABEL : held;
+    case 'problem': return evidence.state === 'expired' ? `${noun} expired` : missing;
+    case 'nodata': return evidence.segment === 'stale' ? `${noun} stale` : `${noun} unknown`;
     case 'unknown':
     case 'not_checked':
-    case 'norun': return 'sign-in unknown';
+    case 'norun': return `${noun} unknown`;
   }
 }
 export interface ProviderView {
@@ -165,7 +172,8 @@ export function buildProviderView(
     const active = proxyEnabled && isActive(id, committedBlocks);
     const output = decideOutputs(mode.mode, active, evidence, relayCapable);
     if (output.usable) authorized.add(id);
-    return [id, { ...mode, ...output, active, evidence }];
+    const relayOn = 'relayOn' in context && context.relayOn?.has(id) === true;
+    return [id, { ...mode, ...output, active, evidence, ...(relayOn ? { relayOn } : {}) }];
   })) as Record<RoutingProviderId, ProviderViewRow>; // inputs contains every table id.
   return { phase, delivery, providers, authorized, usable: authorized };
 }
@@ -186,12 +194,16 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   readonly forPicker: (time: number, relayCapable: boolean, result?: DoctorResult) => PickerProviderView;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
-  const { enabled: configured } = await readRoutingProviders(devflowDir);
+  const flags = await readRoutingProviders(devflowDir);
+  const { enabled: configured, turnedOff } = flags;
   const snapshot = readProviderState(devflowDir, now);
-  const override = readOverride(devflowDir);
-  const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
+  const saved = readOverride(devflowDir);
+  const override = withBlockOff(saved, turnedOff);
+  // D-PROVIDER-OFF-KEY: With the proxy disabled, or with no config, the off is only saved for later.
+  const relayOn = proxyEnabled && readRoutingBase(devflowDir).kind !== 'absent' ? savedOffWithoutKey(saved, flags) : undefined;
+  const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot, relayOn }, time);
   const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
-    const context = { kind: 'picker', snapshot, relayCapable, result } as const;
+    const context = { kind: 'picker', snapshot, relayCapable, result, relayOn } as const;
     const view = buildProviderView(proxyEnabled, override, configured, context, time);
     const offered = new Set(view.authorized);
     /** D-PROVIDER-AUTHORITY: Eligible adds give picker choices, not promotion or delivery authority. */
@@ -229,6 +241,7 @@ export function buildAuthFallbacks(
     const pair = providerOfEntry(catalog, choice, relayVersion);
     if (!('provider' in pair) || pair.provider === null || !isActive(pair.provider, proposedBlocks)) continue;
     const provider = pair.provider;
+    if (!ROUTING_PROVIDERS[provider].authFallback) continue;
     const { mode } = decideMode(provider, override);
     if (mode !== 'auto' && mode !== 'on') continue;
     const target = FALLBACK_RANK.find(alias => alias === shippedDefault);
@@ -257,12 +270,17 @@ function agentCount(count: number | undefined): number {
   return count !== undefined && Number.isSafeInteger(count) ? Math.max(0, Math.min(count, MAX_NOTICE_AGENTS)) : 0;
 }
 
+/** A quiet provider changes with no notice of any kind. A provider that Devflow never offers has none either. */
+function announces(id: RoutingProviderId): boolean {
+  const { activation, quiet } = ROUTING_PROVIDERS[id];
+  return activation !== 'never' && !quiet;
+}
+
 /** @D-NOTICE-TEMPLATES Report only committed effects and explicit off defaults. */
 export function buildNoticeItems(effects: NoticeEffects): readonly NoticeItem[] {
   const items: NoticeItem[] = [];
   for (const provider of providerIds) {
-    const { activation } = ROUTING_PROVIDERS[provider];
-    if (activation === 'never') continue;
+    if (!announces(provider)) continue;
     if (isOptInProviderId(provider) && effects.committedAdds.has(provider) && effects.authorized.has(provider)) items.push({ kind: 'turned-on', provider, agents: 0 });
     const writtenBack = agentCount(effects.writtenBack[provider]);
     if (writtenBack > 0) items.push({ kind: 'written-back', provider, agents: writtenBack });
@@ -279,9 +297,8 @@ export function renderNotice(items: readonly NoticeItem[]): string {
   const lines: string[] = [];
   let bytes = 0;
   for (const { kind, provider, agents } of items.slice(0, MAX_NOTICE_ITEMS)) {
-    if (!isRoutingProviderId(provider)) continue;
-    const { label, signIn } = ROUTING_PROVIDERS[provider];
-    if (signIn === null || agentCount(agents) !== agents) continue;
+    if (!isRoutingProviderId(provider) || !announces(provider) || agentCount(agents) !== agents) continue;
+    const { label } = ROUTING_PROVIDERS[provider];
     const stop = `To turn it off, run devflow proxy --provider ${provider} --off.`;
     let line: string;
     switch (kind) {

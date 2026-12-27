@@ -396,6 +396,16 @@ describe('schema 4 catalog', () => {
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }], droppedRows: 1 } });
   });
 
+  it('keeps a bare line when a provider that needs its qualifier has the same ID', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('gemini', 'gemini-4-hydrogen-high'),
+      modelRow('agy', 'gemini-4-hydrogen-high', { bareName: null, modelLine: 'agy:gemini-4-hydrogen-high' }),
+    ])));
+    assert(result.ok);
+    expect(result.value.droppedRows).toBe(0);
+    expect(result.value.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+  });
+
   it('drops conflicting provider-local family choices instead of picking a winner', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
       modelRow('codex', 'sol'), modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
@@ -588,14 +598,14 @@ describe('getExternalModelsCached', () => {
   it('proves bare ownership only for the current relay, even if another fresh cache entry is newer', async () => {
     const pair = { model: 'carbon', provider: 'kimi' };
     const current = modelPayload([modelRow('kimi', 'carbon')]);
-    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.18.0' };
+    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.19.0' };
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
-    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.18.0`, JSON.stringify(newer), CACHE_TTL_MS);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.19.0`, JSON.stringify(newer), CACHE_TTL_MS);
     const exact = getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION, { displayFallback: true });
-    const display = getExternalModelsCached(cacheDir, '0.19.0', { displayFallback: true });
+    const display = getExternalModelsCached(cacheDir, '0.20.0', { displayFallback: true });
     expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'kimi' });
-    expect(providerOfEntry(display, pair, '0.18.0')).toEqual({ kind: 'mismatch' });
-    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'unproven' });
+    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'mismatch' });
+    expect(providerOfEntry(display, pair, '0.20.0')).toEqual({ kind: 'unproven' });
   });
 
   it('returns known:false when the only entry has a corrupt payload', async () => {
@@ -1271,17 +1281,26 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    expect(result.subswitchVersion).toBe('0.17.0');
+    expect(result.subswitchVersion).toBe('0.18.0');
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
-      ['cursor', ['composer', 'grok']],
+      ['zai', ['glm', 'glm-flash']], ['agy', ['hydrogen', 'neon', 'carbon']], ['cursor', ['composer', 'grok']],
+      ['devin', ['swe', 'fable', 'opus', 'sonnet', 'gemini', 'gpt', 'claude']],
     ]);
+    // The new qualified-only rows take no bare line from another provider.
+    expect(result.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+    // A Devin model with a Claude family name stays, under its qualified name only.
+    expect(result.rows.find(row => row.modelLine === 'devin:opus')).toMatchObject({
+      provider: 'devin', family: 'opus', picker: true, routable: true, billing: 'subscription',
+    });
+    expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine))
+      .toEqual(expect.arrayContaining(['devin:opus', 'devin:sonnet', 'devin:fable', 'zai:glm', 'agy:hydrogen']));
     expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
       provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
     });
     expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.17.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.18.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
@@ -1293,8 +1312,8 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
       assert(provider !== null && typeof provider === 'object' && 'id' in provider && typeof provider.id === 'string');
       return provider.id;
     });
-    // Devflow does not offer these relay providers, so they have no table row.
-    const unlisted = ['agy', 'devin', 'ollama', 'zai'];
+    // Devflow does not offer this relay provider, so it has no table row.
+    const unlisted = ['ollama'];
     expect(ids.filter((id) => id !== 'anthropic').sort()).toEqual([...Object.keys(ROUTING_PROVIDERS), ...unlisted].sort());
     expect(getExternalModelsCached(cacheDir)).toEqual({ ...result, source: 'cache' });
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);

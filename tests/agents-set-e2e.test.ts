@@ -489,6 +489,65 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
+    it.each([
+      ['agy', 'agy:hydrogen', 'installed'],
+      ['zai', 'zai:glm', 'signed_in'],
+    ])('asks for no sign-in command when %s has none', async (id, model, state) => {
+      const dir = modelCacheDir(devflowDir);
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const data = JSON.stringify(modelPayload([modelRow(id, model.slice(id.length + 1), { bareName: null, modelLine: model })]));
+      await fs.writeFile(path.join(dir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":false}');
+      await fs.writeFile(routingFile(), JSON.stringify({ providers: { [id]: {} } }), { mode: 0o600 });
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id, state, active: false, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+
+      const result = await run('--set', 'code', '--model', model);
+
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(result.out).toContain('inactive until you run devflow proxy --enable');
+      expect(result.out).not.toMatch(/run null|sign-in is required/);
+    });
+
+    async function seedDevin(configured: boolean, state: 'signed_in' | null): Promise<void> {
+      const dir = modelCacheDir(devflowDir);
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const data = JSON.stringify(modelPayload([modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus' })]));
+      await fs.writeFile(path.join(dir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":false}');
+      await fs.writeFile(routingFile(), JSON.stringify({ providers: configured ? { devin: {} } : {} }), { mode: 0o600 });
+      if (state === null) return;
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id: 'devin', state, active: false, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+    }
+
+    it.each([
+      ['the qualified name', ['--model', 'devin:opus']],
+      ['the provider and the model', ['--provider', 'devin', '--model', 'opus']],
+    ])('saves a proven Devin model from %s, with no sign-in warning', async (_name, args) => {
+      await seedDevin(true, 'signed_in');
+
+      const result = await run('--set', 'code', ...args);
+
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'devin:opus', provider: 'devin' } } });
+      expect(result.out).not.toMatch(/sign-in is required|devin auth login/);
+    });
+
+    it('names the Devin line, not a missing block, when the command names Devin without proof', async () => {
+      await seedDevin(false, null);
+
+      const result = await run('--set', 'code', '--model', 'devin:opus');
+
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(result.out).toContain('Devin: sign-in status unavailable.');
+      expect(result.out).not.toContain('has no routing block');
+    });
+
     it('shows the paid note for an exact routable Cursor line outside the picker', async () => {
       const dir = modelCacheDir(devflowDir);
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -711,8 +770,8 @@ describe('devflow agents (in process, temp HOME)', () => {
       const result = await run('--set', 'code', '--model', model, ...flags);
 
       expect(result.exitCode).toBe(1);
-      expect(result.out).toContain('Valid providers: claude, codex, kimi, cursor.');
-      expect(result.out).not.toMatch(/sign.in|\bagy\b/i);
+      expect(result.out).toContain('Valid providers: claude, codex, kimi, cursor, agy, devin, zai.');
+      expect(result.out).not.toMatch(/sign.in/i);
       expect(await fs.readFile(mappingFile, 'utf8')).toBe(savedMapping);
       expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
       expect(await fs.readFile(agent, 'utf8')).toBe(content);

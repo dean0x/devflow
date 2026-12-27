@@ -312,16 +312,7 @@ async function validConfig(target: Target, bytes: Buffer): ReturnType<RelayUpgra
     if (!object(api) || typeof api.loadConfig !== 'function') return 'unavailable';
     const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const input = { configPath: target.configPath, env: scrubChildEnv(), readFile: () => source };
-    const sourceModule = join(dist, 'devin-config-source.js');
-    let parsed: unknown;
-    if (fileAbsent(sourceModule)) {
-      parsed = api.loadConfig(input);
-    } else {
-      if (!checkTrustedPath(sourceModule, dirs)) return 'unavailable';
-      const sourceApi: unknown = await import(pathToFileURL(sourceModule).href);
-      if (!object(sourceApi) || typeof sourceApi.checkDevinConfigSource !== 'function') return 'unavailable';
-      parsed = api.loadConfig({ ...input, checkDevinSource: sourceApi.checkDevinConfigSource });
-    }
+    const parsed: unknown = api.loadConfig(input);
     if (!object(parsed)) return 'unavailable';
     if (parsed.ok === false && object(parsed.error)) {
       const { reason } = parsed.error;

@@ -11,10 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A plan says what a change means for other services** ([#972](https://github.com/dean0x/devflow/issues/972)). If a step changes or removes an API, event, shared schema or config that another service uses, `/devflow:plan` names the users. It says if old and new work together, what to deploy first and how to go back. If it does not know the users, the plan says that they were not checked. It searches no other repository.
 - **Wrong saved knowledge that a plan finds is now corrected** ([#972](https://github.com/dean0x/devflow/issues/972)). `/devflow:plan` lists in the plan file the saved feature knowledge that it found wrong. `/devflow:implement` checks these claims against the code and corrects the knowledge file, for one knowledge base in each run. The list holds no claim about a security or data-loss rule, and a claim never weakens such a rule. The report shows the claims that it did not check. Start `/devflow:implement` from the plan file, because an issue does not carry the claims.
+- **Antigravity, Devin and GLM models for your agents** ([#969](https://github.com/dean0x/devflow/issues/969)). Devflow offers Antigravity when its program is installed. It offers Devin when its program is installed and signed in, and GLM when a key is in the macOS Keychain. Pick the models in `devflow agents`. If you have none of these, you see nothing new. Devflow does not check the Antigravity sign-in: the first request shows if it is missing. These three are experimental and have no automatic return to Claude after a sign-out. See [Antigravity, Devin and GLM](docs/reference/proxy.md#antigravity-devin-and-glm).
+- **`devflow proxy --provider` takes `agy`, `devin` and `zai`** ([#969](https://github.com/dean0x/devflow/issues/969)). For Antigravity and Devin, `--off` writes `enabled: false` into the routing config and keeps your other settings. For GLM, `--off` removes the block. `--on` and `--auto` remove `enabled: false`. To turn Antigravity or Devin off, use `--off`: the removal of the block does not turn the route off.
+
+### Changed
+
+- **A direct request with an `agy:` or `devin:` model name now works** ([#969](https://github.com/dean0x/devflow/issues/969)). With routing on, you need only the sign-in of that CLI, with no setup in Devflow. Thus a program that you are signed in to can get the request text. To stop this, run `devflow proxy --provider agy --off` or `devflow proxy --provider devin --off`.
+- **`devflow proxy --provider <id> --off` fails when the provider stays on** ([#969](https://github.com/dean0x/devflow/issues/969)). A running relay that refuses the routing config keeps its last one. `--off` now says that the provider is still on, names the file and exits 1. Before, it reported success.
+- **Enable and init do not start routing when they cannot read the saved provider settings** ([#969](https://github.com/dean0x/devflow/issues/969)). `devflow proxy --enable` exits 1 and writes nothing. `devflow init` warns and leaves routing off. The message names the file and the cause. Repair `~/.devflow/proxy-providers.json`, then run `devflow proxy --enable`. If you delete the file, you clear each saved off.
+- **The Devflow proxy moves to relay 0.18.0** ([#969](https://github.com/dean0x/devflow/issues/969)).
 
 ### Fixed
 
 - **The push, the CI wait and the evidence steps of `/devflow:resolve` work in a checkout folder with a space or a shell character in its name** ([#972](https://github.com/dean0x/devflow/issues/972)). A `'` in the name still stops the run.
+
+### Upgrade notes
+
+- After you update Devflow, run `devflow init`, then start a new Claude Code session.
+- If you removed the `agy` or `devin` block from the routing config to turn a route off, the route is on now. Run `devflow proxy --provider <id> --off`.
+- An older Devflow cannot read the new saved modes. If you set `agy`, `devin` or `zai` to on or off, clear that mode before a downgrade: run `devflow proxy --disable`, then `devflow proxy --provider <id> --auto` for each of these. Then follow [Go back to an older Devflow version](docs/reference/proxy.md#go-back-to-an-older-devflow-version).
 
 ---
 

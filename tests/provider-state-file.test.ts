@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { isFresh, isRefreshThrottled, PROVIDER_STATE_FILE, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 
 const now = Date.parse('2026-12-05T10:00:00.000Z');
 const provider = { id: 'codex', state: 'signed_in', expiresAt: null, renewable: true, active: true } as const;
@@ -118,3 +119,32 @@ it('distinguishes the reader age from the refresh throttle', () => {
   expect(isFresh(pending, now)).toBe(false);
   expect(isRefreshThrottled(pending, now)).toBe(true);
 });
+
+it('reads one row for each provider of the table', () => {
+  const providers = Object.keys(ROUTING_PROVIDERS)
+    .map(id => ({ id, state: 'unknown', expiresAt: null, renewable: false, active: false }));
+  const snapshot = { ...state, providers };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
+});
+
+it('accepts the installed state for Antigravity only', () => {
+  const installed = { ...state, providers: [{ ...provider, id: 'agy', state: 'installed' }] };
+  writeFileSync(file, JSON.stringify(installed), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: installed });
+});
+
+it.each([
+  ['codex', 'installed'], ['kimi', 'installed'], ['devin', 'installed'], ['zai', 'installed'],
+  ['agy', 'signed_in'], ['agy', 'signed_out'], ['agy', 'expired'],
+])('refuses a saved %s row with state %s', (id, value) => {
+  writeFileSync(file, JSON.stringify({ ...state, providers: [{ ...provider, id, state: value }] }), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
+});
+
+it('reads a snapshot from before the three providers', () => {
+  const older = { ...state, providers: ['codex', 'kimi', 'gemini', 'cursor', 'together'].map(id => ({ ...provider, id })) };
+  writeFileSync(file, JSON.stringify(older), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: older });
+});
+

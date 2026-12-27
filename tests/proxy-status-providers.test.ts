@@ -306,3 +306,97 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(info.join('\n')).not.toContain('turns on at the next routing check');
   });
 });
+
+it('prints no line about Antigravity, Devin or GLM for a user with none of them', async () => {
+  const output = (await statusInfo({})).join('\n');
+  expect(output).toContain('Kimi: routing off');
+  expect(output).not.toMatch(/Antigravity|Devin|GLM/);
+});
+
+it('prints the line of a provider that has a routing block', async () => {
+  const output = (await statusInfo({ devin: {} })).join('\n');
+  expect(output).toContain('Devin: routing off');
+  expect(output).not.toMatch(/Antigravity|GLM/);
+});
+
+const stateRows = (rows: readonly (readonly [string, string, boolean])[]) => seedFile('.devflow/proxy-provider-state.json',
+  JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    providers: rows.map(([id, state, active]) => ({ id, state, expiresAt: null, renewable: false, active })) }));
+
+it('says installed, sign-in not checked for Antigravity and never signed in', async () => {
+  stateRows([['agy', 'installed', true]]);
+  const status = stripVTControlCharacters((await statusInfo({ agy: {} })).join('\n'));
+  expect(status).toMatch(/^Antigravity: routing on, .*authorized yes, installed, sign-in not checked \(\d+s ago\)$/m);
+
+  const { proxyCommand } = await import('../src/cli/commands/proxy.js');
+  proxyCommand.setOptionValue('status', undefined);
+  vi.mocked(p.log.info).mockClear();
+  await proxyCommand.parseAsync(['--provider', 'agy'], { from: 'user' });
+  const shown = vi.mocked(p.log.info).mock.calls.map(([message]) => String(message)).join('\n');
+  expect(shown).toMatch(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)\n/);
+  expect(status).not.toContain('If a request fails');
+  expect(`${status}\n${shown}`).not.toContain('signed in');
+});
+
+it('says installed, sign-in not checked when Antigravity waits for its routing block', async () => {
+  stateRows([['agy', 'installed', false]]);
+  const output = (await statusInfo({})).join('\n');
+  expect(output).toContain('Antigravity: installed, sign-in not checked. Devflow adds the routing block at the next check.');
+  expect(output).not.toContain('signed in');
+});
+
+it('prints the same status when a check proved none of Antigravity, Devin and GLM', async () => {
+  stateRows([]);
+  const without = await statusInfo({});
+  vi.mocked(p.log.info).mockClear();
+  stateRows([['agy', 'not_checked', false], ['devin', 'signed_out', false], ['zai', 'not_checked', false]]);
+  expect((await statusInfo(null)).join('\n')).toBe(without.join('\n'));
+});
+
+it.each([
+  ['agy', 'Antigravity', 'installed'], ['devin', 'Devin', 'signed_in'], ['zai', 'GLM', 'signed_in'],
+] as const)('says that %s is off, not on, when its block sets enabled false', async (id, label, state) => {
+  stateRows([[id, state, true]]);
+  const output = stripVTControlCharacters((await statusInfo({ [id]: { enabled: false } })).join('\n'));
+  expect(output).toMatch(new RegExp(`^${label}: routing off, mode off \\(config\\), provisioned no, authorized no,`, 'm'));
+  expect(output).toContain(`${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`);
+  expect(output).not.toMatch(new RegExp(`${label}: routing on|adds the routing block`));
+});
+
+it.each([
+  ['no key', [['zai', 'signed_out', true]] as const, /^GLM: routing \w+, .*, no key \(\d+s ago\)$/m, 'GLM: Add a GLM API key to the macOS Keychain.'],
+  ['a key', [['zai', 'signed_in', true]] as const, /^GLM: routing on, .*, key found \(\d+s ago\)$/m, null],
+  ['no check yet', [] as const, /^GLM: routing off, .*, key status unavailable$/m, 'GLM: key status unknown. Devflow shows GLM models after a check finds the key.'],
+])('speaks of a key on each GLM status line with %s', async (_name, rows, statusLine, setupLine) => {
+  stateRows(rows);
+  const output = stripVTControlCharacters((await statusInfo({ zai: {} })).join('\n'));
+
+  expect(output).toMatch(statusLine);
+  if (setupLine !== null) expect(output).toContain(setupLine);
+  expect(output.split('\n').filter(line => line.startsWith('GLM')).join('\n')).not.toMatch(/sign|login/i);
+});
+
+it('keeps the status of a Kimi block that sets enabled false', async () => {
+  const output = (await statusInfo({ kimi: { enabled: false } })).join('\n');
+  expect(output).toMatch(/Kimi: routing \w+, mode auto \(default\), provisioned yes/);
+});
+
+it.each([['devin', 'Devin'], ['zai', 'GLM']])(
+  'says that %s is still on in the relay when the config does not say off', async (id, label) => {
+    seedFile('.devflow/proxy-providers.json', `{"version":1,"providers":{"${id}":"off"}}`);
+    const lines = await statusInfo({ [id]: {} });
+    expect(lines).toContainEqual(expect.stringMatching(
+      new RegExp(`^${label}: routing on, mode off \\(stored\\), provisioned yes, authorized no,`)));
+    expect(lines.join('\n')).toContain(`${label} is saved as off, but it is still on in the relay. ` +
+      `To turn it off, run devflow proxy --provider ${id} --off again.`);
+    expect(lines.join('\n')).not.toContain(`${label} is turned off.`);
+  });
+
+it.each(['the config says off', 'the proxy is disabled'])('shows Devin as off when %s', async kind => {
+  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"devin":"off"}}');
+  if (kind === 'the proxy is disabled') seedFile('.devflow/proxy.json', JSON.stringify({ enabled: false, port: 49200 }));
+  const lines = await statusInfo({ devin: kind === 'the config says off' ? { enabled: false } : {} });
+  expect(lines).toContainEqual(expect.stringMatching(/^Devin: routing off, mode off /));
+  expect(lines.join('\n')).toContain('Devin is turned off.');
+  expect(lines.join('\n')).not.toContain('still on in the relay');
+});
