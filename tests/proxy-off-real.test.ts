@@ -74,6 +74,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(p.log.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(
       `Devin is still on. The relay refuses the routing config ${file('proxy-routing.json')}.`));
     expect(output()).not.toMatch(/saved the route as off|next reload|cannot confirm/);
+    // The message sends the user to the log for the cause.
+    expect(await readFile(file('logs/proxy.log'), 'utf8')).toContain('config');
     expect(JSON.parse(await readFile(file('proxy-routing.json'), 'utf8'))).toHaveProperty('providers.devin.enabled', false);
   }, 30000);
 
