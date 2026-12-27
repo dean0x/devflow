@@ -9,8 +9,8 @@
  * D-SNAPSHOT-SANDBOX: every run gets one `mkdtemp` root under `os.tmpdir()` holding
  * `home/` (the child's `$HOME`, with an empty `.claude/` so init sees Claude Code),
  * `repo/` (a git repo with one commit, where init and uninstall run), `repo/sub/`,
- * `wt/` (a real `git worktree add` of `repo`), `nongit/`, `bin/` (a fake `claude`
- * and a fake `gh`, first on PATH, so no spawn reaches a machine binary whose version
+ * `wt/` (a real `git worktree add` of `repo`), `nongit/`, `bin/` (a fake `claude`,
+ * `gh` and `which`, first on PATH, so no spawn reaches a machine binary whose version
  * decides what it writes) and `tmp/` (the hooks' TMPDIR, so a temp write is a
  * recorded write rather than an escape). Every CLI and hook env comes from `sandboxEnv`, which
  * asserts the HOME is a temp dir and never the real one, and every init
@@ -169,6 +169,12 @@ export function createSandbox(): Sandbox {
   // It writes nothing: a real gh seeds `$HOME/.local/state/gh/device-id` on its
   // first run, and whether it does depends on the gh release installed on the
   // machine — third-party state no fence or golden may depend on.
+  // init looks for the trash command with `which`. The fake never finds it, so init
+  // writes no safe-delete block: that block is a machine fact, not an install fact.
+  const fakeWhich = path.join(sb.bin, 'which')
+  writeFileSync(fakeWhich, '#!/bin/sh\ncase "$1" in trash | trash-put) exit 1 ;; esac\nexec /usr/bin/which "$@"\n')
+  chmodSync(fakeWhich, 0o755)
+
   const fakeGh = path.join(sb.bin, 'gh')
   writeFileSync(fakeGh, `#!/bin/sh\necho 'gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.' >&2\nexit 4\n`)
   chmodSync(fakeGh, 0o755)
@@ -186,10 +192,8 @@ export function removeSandbox(sb: Sandbox | undefined): void {
 }
 
 /**
- * The child env for CLI and hook spawns: sandboxed HOME, the fake `claude` and `gh`
- * first on PATH, and no SHELL. With a known SHELL, init writes a safe-delete block into that shell's
- * profile whenever the platform's trash tool is on PATH (`trash` on macOS, `trash-put`
- * on Linux) — a machine fact, not an install fact, so it is kept out of the golden.
+ * The child env for CLI and hook spawns: sandboxed HOME, the fake `claude`, `gh` and
+ * `which` first on PATH, and no SHELL.
  */
 export function sandboxChildEnv(sb: Sandbox, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
   const env = sandboxEnv(sb.home, { PATH: `${sb.bin}${path.delimiter}${process.env.PATH ?? '/usr/bin:/bin'}`, ...extra })

@@ -1,12 +1,26 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import type { Shell } from './safe-delete.js';
+import type { SafeDeleteTarget, Shell } from './safe-delete.js';
 
 const START_MARKER = '# >>> Devflow safe-delete >>>';
 const END_MARKER = '# <<< Devflow safe-delete <<<';
 
-/** Bump this when the safe-delete block changes. */
-export const SAFE_DELETE_BLOCK_VERSION = 2;
+/** Bump this when the safe-delete block, or its place in the file, changes. */
+export const SAFE_DELETE_BLOCK_VERSION = 3;
+
+/** The safe-delete block in a startup file, compared with the one this CLI writes. */
+export type SafeDeleteState = 'current' | 'outdated' | 'missing';
+
+/** What a setup did to one startup file. */
+export type ProfileChange = SafeDeleteTarget & (
+  | { readonly kind: 'installed' | 'upgraded' | 'current' }
+  | { readonly kind: 'failed'; readonly reason: string }
+);
+
+/** What a removal did to one startup file that holds the block. */
+export type ProfileRemoval =
+  | { readonly kind: 'removed'; readonly profilePath: string }
+  | { readonly kind: 'failed'; readonly profilePath: string; readonly reason: string };
 
 /**
  * Generate the safe-delete shell function block with markers.
@@ -136,22 +150,97 @@ export async function isAlreadyInstalled(profilePath: string): Promise<boolean> 
 }
 
 /**
- * Append the safe-delete block to a profile file.
+ * Add the safe-delete block to a profile file, by default at its end.
  * Creates parent directories and the file if they don't exist.
+ * Throws, and changes nothing, if the file exists but cannot be read.
  */
-export async function installToProfile(profilePath: string, block: string): Promise<void> {
+export async function installToProfile(
+  profilePath: string,
+  block: string,
+  place: 'start' | 'end' = 'end',
+): Promise<void> {
   await fs.mkdir(path.dirname(profilePath), { recursive: true });
 
   let existing: Buffer = Buffer.alloc(0);
   try {
     existing = await fs.readFile(profilePath);
-  } catch {
-    // Create the file if it does not exist.
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+
+  if (place === 'start') {
+    const separator = existing.length > 0 ? '\n' : '';
+    await fs.writeFile(profilePath, Buffer.concat([Buffer.from(block + '\n' + separator), existing]));
+    return;
   }
 
   let separator = '';
   if (existing.length > 0) separator = existing.at(-1) === 0x0a ? '\n' : '\n\n';
-  await fs.writeFile(profilePath, Buffer.concat([existing, Buffer.from(separator + block + '\n')]));
+  await fs.appendFile(profilePath, separator + block + '\n');
+}
+
+export async function readSafeDeleteState(profilePath: string): Promise<SafeDeleteState> {
+  const version = await getInstalledVersion(profilePath);
+  if (version === 0) return 'missing';
+  return version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
+}
+
+/** One state for all startup files. 'outdated' means that some of them need work. */
+export function combineSafeDeleteStates(states: readonly SafeDeleteState[]): SafeDeleteState {
+  if (states.every(state => state === 'missing')) return 'missing';
+  return states.every(state => state === 'current') ? 'current' : 'outdated';
+}
+
+/**
+ * Install or upgrade the block in each target. A file that cannot be changed is
+ * reported, and does not stop the others.
+ */
+export async function setUpSafeDelete(
+  targets: readonly SafeDeleteTarget[],
+  trashCommand: string | null,
+): Promise<ProfileChange[]> {
+  const changes: ProfileChange[] = [];
+  for (const target of targets) {
+    changes.push(await setUpProfile(target, trashCommand));
+  }
+  return changes;
+}
+
+async function setUpProfile(target: SafeDeleteTarget, trashCommand: string | null): Promise<ProfileChange> {
+  const { shell, profilePath } = target;
+  const block = generateSafeDeleteBlock(shell, process.platform, trashCommand);
+  if (block === null) return { ...target, kind: 'failed', reason: `no safe-delete function for ${shell}` };
+
+  try {
+    const state = await readSafeDeleteState(profilePath);
+    if (state === 'current') return { ...target, kind: 'current' };
+    if (state === 'outdated' && !await removeFromProfile(profilePath)) {
+      return { ...target, kind: 'failed', reason: 'the safe-delete block in it has no end line' };
+    }
+    // Debian and Ubuntu start ~/.bashrc with a return for a non-interactive shell, and
+    // Claude Code uses such a shell. Only a block above that line reaches it.
+    await installToProfile(profilePath, block, shell === 'bash' ? 'start' : 'end');
+    return { ...target, kind: state === 'outdated' ? 'upgraded' : 'installed' };
+  } catch (error) {
+    return { ...target, kind: 'failed', reason: reasonOf(error) };
+  }
+}
+
+/** Remove the block from each file that holds it. Files without the block give no entry. */
+export async function removeSafeDelete(profilePaths: readonly string[]): Promise<ProfileRemoval[]> {
+  const removals: ProfileRemoval[] = [];
+  for (const profilePath of profilePaths) {
+    try {
+      if (await removeFromProfile(profilePath)) removals.push({ kind: 'removed', profilePath });
+    } catch (error) {
+      removals.push({ kind: 'failed', profilePath, reason: reasonOf(error) });
+    }
+  }
+  return removals;
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -174,7 +263,7 @@ export async function getInstalledVersion(profilePath: string): Promise<number> 
 /**
  * Remove the safe-delete block from a profile file.
  * Returns true if the block was found and removed, false otherwise.
- * For fish function files, deletes the file if it becomes empty.
+ * Deletes the file if it becomes empty. A link stays, and its target becomes empty.
  */
 export async function removeFromProfile(profilePath: string): Promise<boolean> {
   let content: string;
@@ -199,7 +288,8 @@ export async function removeFromProfile(profilePath: string): Promise<boolean> {
   while (after < lines.length && blank.test(lines[after])) after++;
 
   if (before === 0 && after === lines.length) {
-    await fs.unlink(profilePath);
+    const isLink = (await fs.lstat(profilePath)).isSymbolicLink();
+    await (isLink ? fs.writeFile(profilePath, '') : fs.unlink(profilePath));
   } else {
     const prefix = before === 0 ? '' : lines.slice(0, before).join('\n') + '\n';
     await fs.writeFile(profilePath, prefix + lines.slice(after).join('\n'), 'latin1');
