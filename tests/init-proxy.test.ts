@@ -177,7 +177,7 @@ describe('init routing configuration', () => {
     }
   });
 
-  it('keeps fallback members byte for byte and asks no Gemini question in a terminal', async () => {
+  it('keeps fallback members byte for byte, asks no Gemini question in a terminal and names no unused provider', async () => {
     const listener = createServer(socket => socket.once('data', () => {
       socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
     }));
@@ -220,6 +220,8 @@ describe('init routing configuration', () => {
       expect(saved).toContain(fallbacks);
       expect(saved).toContain(hints);
       expect(result.stdout + result.stderr).not.toMatch(/Gemini.*(?:terms|consent)|Unexpected prompt/i);
+      // This user has none of these providers: init asks, warns and says nothing about them.
+      expect(result.stdout + result.stderr).not.toMatch(/\b(?:Antigravity|Devin|GLM)\b/);
       await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(fs.lstat(path.join(home, 'unexpected-relay-command'))).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
