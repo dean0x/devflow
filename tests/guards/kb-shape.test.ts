@@ -251,6 +251,43 @@ describe('the legacy fallback and the refresh rule are stated once each (D-KB-LE
 })
 
 // ---------------------------------------------------------------------------
+// A refresh never weakens a guard rule
+// ---------------------------------------------------------------------------
+
+/** The refresh exception of the agent body. It binds each refresh, with or without claims. */
+const REFRESH_GUARD_RULE = 'Even there, a refresh never removes, weakens or reverses a security, trust-boundary, data-loss or fail-closed rule: keep it and report the mismatch.'
+
+/** Named collector: an Orient step that lets a refresh drop a guard rule that the code breaks. */
+export function collectRefreshGuardDefects(agent: string): string[] {
+  const orient = agentSections(agent).responsibilities.split('\n').find(l => l.startsWith('1. **Orient**')) ?? ''
+  return orient.includes(REFRESH_GUARD_RULE) ? [] : ['the Orient step does not keep a guard rule that the code breaks']
+}
+
+describe('a refresh keeps a guard rule that the code breaks', () => {
+  const builds = [
+    ['curation on', agentBody()],
+    ['curation off', resolveCurationOffSource('agents', 'knowledge') ?? ''],
+  ] as const
+  const defect = ['the Orient step does not keep a guard rule that the code breaks']
+
+  it.each(builds)('%s states the exception in the Orient step', (_label, text) => {
+    expect(collectRefreshGuardDefects(text)).toEqual([])
+  })
+
+  it.each(builds)('known-bad probe (%s): a lost, a claim-only and a moved exception are each reported', (_label, text) => {
+    const lost = text.replace(` ${REFRESH_GUARD_RULE}`, '')
+    expect(lost, 'the seed must land').not.toBe(text)
+    expect(collectRefreshGuardDefects(lost)).toEqual(defect)
+    const claimOnly = text.replace('a refresh never removes', 'a claim never removes')
+    expect(claimOnly, 'the seed must land').not.toBe(text)
+    expect(collectRefreshGuardDefects(claimOnly)).toEqual(defect)
+    const moved = lost.replace('2. **Refresh**:', `2. **Refresh**: ${REFRESH_GUARD_RULE}`)
+    expect(moved, 'the seed must land').not.toBe(lost)
+    expect(collectRefreshGuardDefects(moved)).toEqual(defect)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Size ceilings and the new-KB branch (#722)
 // ---------------------------------------------------------------------------
 
