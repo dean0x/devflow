@@ -17,6 +17,7 @@ After you update Devflow, run `devflow init`, then start a new Claude Code sessi
 
 ### Changed
 
+- **`devflow proxy --status` names both logs** ([#502](https://github.com/dean0x/devflow/issues/502)). It showed only `proxy.log`, but the relay writes its request lines to `relay.log`. Status now shows the path of each log and says what is in it.
 - **`devflow safe-delete --status` shows each startup file** ([#975](https://github.com/dean0x/devflow/issues/975)). It says if your terminal and your Claude Code sessions have the function. The new state `partly installed` means that one of them does not. `--disable` and the uninstall now remove the function from every startup file that has it.
 
 ---

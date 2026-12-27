@@ -154,6 +154,17 @@ After a late handover, a relay can answer on the port with a PID that differs fr
 
 `devflow init` runs preflight but does not start the relay or run doctor. If preflight fails, init turns routing off and continues. If preflight succeeds and routing is on, the [ensure-proxy hook](hooks.md#external-model-routing-ensure-proxy) starts the relay at session start if needed. Enable and init no longer need a Codex sign-in.
 
+### Logs
+
+There are two logs. `devflow proxy --status` shows the path of each one.
+
+| Log | Path | Content |
+|---|---|---|
+| Proxy log | `~/.devflow/logs/proxy.log` | The lines of Devflow: relay checks, starts and updates, and model discovery errors. |
+| Relay log | `~/.cache/subswitch/relay/<port>/relay.log` | The lines of the relay: one for each request, with its model, route, status and time. It also has the starts, stops and errors of the relay. |
+
+To see what happened to a request, read the relay log. With `logLevel` at `warn` or `error`, the relay does not write a line for each request. The relay keeps older lines in `relay.1.log` and higher numbers in the same folder.
+
 ### Routing config updates
 
 A supported refresh can add provider blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It changes an existing provider block only to write back a saved off for Antigravity or Devin. A block goes away only through `--off`, through enable or init with a saved off mode, or, for an empty Antigravity, Devin, or GLM block, through `--on` or `--auto`. Only the full setup in enable or init can write the routing port.
