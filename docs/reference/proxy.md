@@ -160,10 +160,10 @@ There are two logs. `devflow proxy --status` shows the path of each one.
 
 | Log | Path | Content |
 |---|---|---|
-| Proxy log | `~/.devflow/logs/proxy.log` | The lines of Devflow: relay checks, starts and updates, and model discovery errors. |
-| Relay log | `~/.cache/subswitch/relay/<port>/relay.log` | The lines of the relay: one for each request, with its model, route, status and time. It also has the starts, stops and errors of the relay. |
+| Proxy log | `~/.devflow/logs/proxy.log` | How Devflow runs the relay: checks, starts and updates, and errors of sign-in and model checks. It can also have some output of the relay program. |
+| Relay log | `~/.cache/subswitch/relay/<port>/relay.log` | What the relay does: one line for each request with its model, route, status and time, and the starts, stops and errors of the relay. |
 
-To see what happened to a request, read the relay log. With `logLevel` at `warn` or `error`, the relay does not write a line for each request. The relay keeps older lines in `relay.1.log` and higher numbers in the same folder.
+To see what happened to a request, read the relay log. This needs `logLevel` at `info`, the default, or at `debug`. At `warn` or `error`, the log has no request lines and no start lines. The relay keeps older lines in `relay.1.log` and higher numbers in the same folder.
 
 ### Routing config updates
 

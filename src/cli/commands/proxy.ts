@@ -1329,8 +1329,8 @@ async function runStatus(): Promise<void> {
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
   if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
-  p.log.info(`Proxy log: ${color.dim(logPath)}\n  Devflow's own lines: relay checks, starts and updates, and model discovery errors.`);
-  p.log.info(`Relay log: ${color.dim(relayLogPath(port))}\n  The relay's own lines: one for each request, with its model, route, status and time.`);
+  p.log.info(`Proxy log: ${color.dim(logPath)}\n  How Devflow runs the relay: checks, starts and updates, and errors of sign-in and model checks.`);
+  p.log.info(`Relay log: ${color.dim(relayLogPath(port))}\n  What the relay does: at log level info, one line for each request with its model, route, status and time.`);
 
   if (featureEnabled && processState === 'running-ours') {
     p.note(

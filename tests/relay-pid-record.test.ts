@@ -231,8 +231,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     await run('--status');
 
-    expect(lines()).toContain(`Proxy log: ${join(devflowDir, 'logs', 'proxy.log')}\n  Devflow's own lines`);
-    const relayLog = /^Relay log: (.+)\n {2}The relay's own lines: one for each request/m.exec(lines())?.[1] ?? '';
+    expect(lines()).toContain(`Proxy log: ${join(devflowDir, 'logs', 'proxy.log')}\n  How Devflow runs the relay: `);
+    const relayLog = /^Relay log: (.+)\n {2}What the relay does: at log level info, one line for each request /m.exec(lines())?.[1] ?? '';
     await vi.waitFor(async () => expect(await fs.readFile(relayLog, 'utf8')).toContain('event=relay_started'), { timeout: 5_000 });
   });
 
