@@ -684,6 +684,14 @@ it('does not promote a saved choice with an unreadable override', async () => {
   expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
 });
 
+it('logs one line that names the saved settings file when it cannot read the saved offs', async () => {
+  const file = join(dir, OVERRIDE_FILE);
+  writeFileSync(file, '{', { mode: 0o600 });
+  expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
+  expect(deps.log.mock.calls.filter(call => String(call.at(1)).includes(OVERRIDE_FILE))).toEqual([[dir,
+    `[provider refresh] Cannot read the saved provider settings in ${file} (invalid). Devflow did not write the saved offs.`]]);
+});
+
 function currentNotice() {
   const state = readProviderState(dir);
   return state.kind === 'valid' ? state.value.notice : undefined;

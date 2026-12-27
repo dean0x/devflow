@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
-import { readOverride } from './proxy-providers-override.js';
+import { readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { displayRuleSource, FALLBACK_SOURCE_PREFIX, isOwnedRedirectRule, MAX_ROUTING_RULES,
   removeRulesForProvider, retireOwnedRedirects, userRuleTargets, type RedirectRule } from './fallback-rules.js';
 import { getPackageRoot } from './paths.js';
@@ -740,19 +740,26 @@ export async function applyExplicitBlockChange(
   return write;
 }
 
+/** Why Devflow cannot say that the config holds each saved off. */
+export type SavedOffError =
+  | { readonly kind: 'unreadable-settings'; readonly reason: Extract<OverrideRead, { kind: 'unreadable' }>['reason'] }
+  | { readonly kind: 'still-on'; readonly providers: readonly { readonly id: OptInProviderId; readonly error: ExplicitBlockError }[] };
+
 /**
  * @D-PROVIDER-OFF-KEY Apply each saved off that `offKey` admits. Call it before
  * routing starts: with no key, the relay keeps a `write` provider on. `keyOnly`
  * leaves out a provider whose off removes the block: a refresh removes no block.
+ * Saved modes that cannot be read are a failure, never an absence of offs.
  * Try each one: a failure for one provider does not leave another one on.
- * @returns the user-rule warnings, or each provider that stays on.
+ * @returns the user-rule warnings, or why a saved off is possibly not in effect.
  */
 export async function applySavedOffKeys(handle: ProxyUpdateLock, { keyOnly = false }: { readonly keyOnly?: boolean } = {},
-): Promise<Result<readonly UserRuleConflict[], readonly { readonly id: OptInProviderId; readonly error: ExplicitBlockError }[]>> {
+): Promise<Result<readonly UserRuleConflict[], SavedOffError>> {
   const override = readOverride(handle.devflowDir);
   const warnings: UserRuleConflict[] = [];
   const failed: { id: OptInProviderId; error: ExplicitBlockError }[] = [];
-  if (override.kind !== 'valid') return Ok(warnings);
+  if (override.kind === 'unreadable') return Err({ kind: 'unreadable-settings', reason: override.reason });
+  if (override.kind === 'absent') return Ok(warnings);
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const { offKey } = ROUTING_PROVIDERS[id];
     if (!isOptInProviderId(id) || offKey === 'none' || (keyOnly && offKey !== 'write') || override.map[id] !== 'off') continue;
@@ -760,7 +767,7 @@ export async function applySavedOffKeys(handle: ProxyUpdateLock, { keyOnly = fal
     if (!change.ok) failed.push({ id, error: change.error });
     else if (change.value.warning !== undefined) warnings.push(change.value.warning);
   }
-  return failed.length > 0 ? Err(failed) : Ok(warnings);
+  return failed.length > 0 ? Err({ kind: 'still-on', providers: failed }) : Ok(warnings);
 }
 
 // ---------------------------------------------------------------------------

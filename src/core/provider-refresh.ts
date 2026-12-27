@@ -360,8 +360,10 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (opts.doctorBase === undefined && opts.explicitOff === undefined) {
     const offs = await applySavedOffKeys(handle, { keyOnly: true });
     if (!offs.ok) {
-      const failed = offs.error.map(({ id, error }) => `${id} (${error})`).join(', ');
-      await log(`Cannot write a saved off into the routing config: ${failed}.`);
+      await log(offs.error.kind === 'unreadable-settings'
+        ? `Cannot read the saved provider settings in ${join(devflowDir, OVERRIDE_FILE)} (${offs.error.reason}). ` +
+          'Devflow did not write the saved offs.'
+        : `Cannot write a saved off into the routing config: ${offs.error.providers.map(({ id, error }) => `${id} (${error})`).join(', ')}.`);
     }
   }
   const mapping = await readAgentMapping(devflowDir);

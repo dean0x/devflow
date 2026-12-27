@@ -2850,8 +2850,12 @@ export const initCommand = new Command('init')
           p.log.warn(routingConfigWriteMessage(routing.error));
           proxyEnabled = false;
         } else if (offs?.ok === false) {
-          for (const { id, error } of offs.error) p.log.warn(stillOnMessage(id, error));
-          p.log.warn('Routing is off for this init. Run `devflow proxy --enable` to retry.');
+          if (offs.error.kind === 'unreadable-settings') {
+            p.log.warn(`${unreadableOverrideMessage(devflowDir)} Routing is off for this init.`);
+          } else {
+            for (const { id, error } of offs.error.providers) p.log.warn(stillOnMessage(id, error));
+            p.log.warn('Routing is off for this init. Run `devflow proxy --enable` to retry.');
+          }
           proxyEnabled = false;
         } else {
           for (const warning of offs?.value ?? []) p.log.warn(warning);

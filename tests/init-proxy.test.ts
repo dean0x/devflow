@@ -299,7 +299,9 @@ describe('init routing configuration', () => {
    * Run init with saved offs for agy and devin. A preload records each replaced
    * config and proxy state file, in order, and can refuse the write of an off key.
    */
-  async function initWithSavedOff(options: { config?: string; refuseOff?: true; saved?: string; linked?: string }) {
+  async function initWithSavedOff(options: {
+    config?: string; refuseOff?: true; spoilSaved?: true; saved?: string; linked?: string;
+  }) {
     const probe = createServer();
     await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
     const address = probe.address();
@@ -332,6 +334,10 @@ describe('init routing configuration', () => {
         const off = JSON.stringify(next.providers?.devin?.enabled) === 'false';
         if (isConfig && off && ${JSON.stringify(options.refuseOff === true)}) throw new Error('fixture write failure');
         await rename(from, to);
+        // The saved modes pass the first check of init, then cannot be read.
+        if (isConfig && ${JSON.stringify(options.spoilSaved === true)}) {
+          fs.writeFileSync(${JSON.stringify(path.join(machineDir, 'proxy-providers.json'))}, '{');
+        }
         const event = isConfig ? 'config ' + JSON.stringify(next.providers ?? {}) : 'state enabled=' + next.enabled;
         fs.appendFileSync(${JSON.stringify(events)}, event + '\\n');
       };
@@ -356,6 +362,15 @@ describe('init routing configuration', () => {
       expect(await fs.readFile(file, 'utf8')).toBe(saved);
       expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
     });
+
+  it('leaves routing off if the saved provider settings cannot be read when it applies the offs', async () => {
+    const { text, events } = await initWithSavedOff({ config: '{"port":5021}', spoilSaved: true });
+    const flat = text.replace(/[\s│]+/g, '');
+    expect(flat).toContain(`Cannotreadthesavedprovidersettingsin${path.join(machineDir, 'proxy-providers.json')}.`);
+    expect(events).not.toContain('state enabled=true');
+    expect(events).toContain('state enabled=false');
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
 
   it('keeps routing on with a linked config that already says off', async () => {
     const { text, events } = await initWithSavedOff({ linked: '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}' });

@@ -1334,7 +1334,14 @@ describe('provider off key', () => {
     await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
       '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off"}}', { mode: 0o600 });
     expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: false,
-      error: [{ id: 'devin', error: 'linked-config' }, { id: 'zai', error: 'linked-config' }] });
+      error: { kind: 'still-on', providers: [{ id: 'devin', error: 'linked-config' }, { id: 'zai', error: 'linked-config' }] } });
+  });
+
+  it.each([{ keyOnly: false }, { keyOnly: true }])('fails, and writes nothing, when it cannot read the saved modes (%o)', async options => {
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'), '{', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle, options)))
+      .toEqual({ ok: false, error: { kind: 'unreadable-settings', reason: 'invalid' } });
+    await expect(fs.stat(file())).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('keeps the user-rule warning for a provider that the config already turns off', async () => {
@@ -1357,7 +1364,7 @@ describe('provider off key', () => {
     await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
       '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
     expect(await run(handle => proxyState.applySavedOffKeys(handle)))
-      .toEqual({ ok: false, error: [{ id: 'agy', error: 'invalid-config' }] });
+      .toEqual({ ok: false, error: { kind: 'still-on', providers: [{ id: 'agy', error: 'invalid-config' }] } });
     expect(await providers()).toEqual({ agy: null, devin: { enabled: false } });
   });
 
