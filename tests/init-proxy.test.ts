@@ -300,7 +300,7 @@ describe('init routing configuration', () => {
    * config and proxy state file, in order, and can refuse the write of an off key.
    */
   async function initWithSavedOff(options: {
-    config?: string; refuseOff?: true; spoilSaved?: true; saved?: string; linked?: string;
+    config?: string; refuseOff?: true; spoilSaved?: true; saved?: string; linked?: string; reset?: true;
   }) {
     const probe = createServer();
     await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
@@ -343,8 +343,9 @@ describe('init routing configuration', () => {
       };
     `);
     const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--require', hook, requireBuiltCli(), 'init',
-      '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation',
-      '--no-knowledge', '--no-rules',
+      // Init refuses --reset with --plugin.
+      '--recommended', ...(options.reset ? ['--reset'] : ['--plugin', 'implement']), '--proxy', '--no-hud', '--no-ambient',
+      '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
     ], { cwd: home, env: sandboxEnv(home) });
     return { text: stdout + stderr, events: (await fs.readFile(events, 'utf8')).trim().split('\n'), routing };
   }
@@ -409,6 +410,22 @@ describe('init routing configuration', () => {
     expect(events).toContain('state enabled=false');
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
+
+  it('keeps each off that the config holds, and routing on, through a reset', async () => {
+    const offs = { agy: { enabled: false }, devin: { enabled: false } };
+    const { events, routing } = await initWithSavedOff({ config: JSON.stringify({ providers: offs }), reset: true });
+    await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual(offs);
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('deletes saved provider settings that it cannot read, and starts routing, on a reset', async () => {
+    const { events } = await initWithSavedOff({ config: '{"port":5021}', saved: '{', reset: true });
+    await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
   });
 
   it('warns that a user rule keeps a saved GLM off from effect, and keeps routing on', async () => {
