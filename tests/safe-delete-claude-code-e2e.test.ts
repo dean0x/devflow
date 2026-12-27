@@ -68,6 +68,7 @@ async function rmGoesToTrash(shell: 'bash' | 'zsh' = 'bash', sources = 1): Promi
   await fs.writeFile(script, `${`source "$HOME/.${shell}rc" < /dev/null\n`.repeat(sources)}rm -f "$1"\n`);
   const run = spawnSync(`/bin/${shell}`, [script, victim], { cwd: root, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS });
   if (run.error) throw run.error;
+  expect(run.stderr, 'the startup file has no error').toBe('');
   expect(existsSync(victim), 'rm ran').toBe(false);
   const kept = path.join(trashed, 'victim.txt');
   const found = existsSync(kept);
