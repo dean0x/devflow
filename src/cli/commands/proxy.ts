@@ -19,6 +19,7 @@ import { fileURLToPath } from 'url';
 import * as path from 'path';
 import { execFile, spawn as cpSpawn } from 'child_process';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import {
@@ -43,7 +44,8 @@ import {
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
-import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps, type RelayProbe } from '../../core/relay-identity.js';
+import { liveRouteState, realHttpGet, realProbeTcp, verifyRelayIdentity, type LiveRouteState, type RelayIdentity, type RelayIdentityDeps,
+  type RelayProbe } from '../../core/relay-identity.js';
 import { proveOwnedRelay, readPidFile, realResolveListeningPid, RELAY_PID_POLICY, relayStartRecord } from '../../core/relay-ownership.js';
 import { findStartedRelay, restoreRelayPidRecord } from '../../core/relay-pid-record.js';
 import { realColdSwapDeps, releaseColdSwapClaim, runColdSwapLocked, waitForIdleRelay, type StartResult } from '../../core/relay-cold-swap.js';
@@ -67,7 +69,7 @@ import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
-import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
+import { readProviderView, type ProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { INSTALLED_LABEL } from '../../core/provider-sign-in.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
 import { readOverride, unreadableOverrideMessage, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
@@ -87,7 +89,7 @@ import {
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
-  type OptInProviderId, type RoutingProviderId } from '../../core/routing-providers.js';
+  type OptInProviderId, type RelayOn, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -1284,6 +1286,7 @@ async function runStatus(): Promise<void> {
   const relayVersion = identity.ok ? identity.value.version : undefined;
   const catalog = getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true });
   const view = await readProviderView(devflowDir);
+  const rows = await withLiveRoutes(devflowDir, view.providers, identity, stateEnabled);
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
     const count = countExternalMappedAgents(mappingResult.value, (_, provider) =>
@@ -1304,7 +1307,7 @@ async function runStatus(): Promise<void> {
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    const row = view.providers[id];
+    const row = rows[id];
     if (!showsProviderLine(id, view.configured.has(id), row)) continue;
     const { activation, label } = ROUTING_PROVIDERS[id];
     let provisioned = view.configured.has(id) ? 'yes' : 'no';
@@ -1316,7 +1319,7 @@ async function runStatus(): Promise<void> {
       p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
     }
   }
-  const setupLines = providerSetupLines(view.configured, view.providers);
+  const setupLines = providerSetupLines(view.configured, rows);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
   if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
@@ -1401,9 +1404,16 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   const { label, offKey, step } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
-    const row = view.providers[id];
+    let row = view.providers[id];
+    if (row.mode === 'off' && offKey === 'write') {
+      const proxy = await readProxyState(devflowDir);
+      if (proxy.ok) {
+        const listener = await verifyRelayIdentity(proxy.value.port);
+        row = (await withLiveRoutes(devflowDir, view.providers, listener, proxy.value.enabled))[id];
+      }
+    }
     p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(id, row)}`);
-    if (row.relayOn) p.log.warn(stillOnInRelayLine(id));
+    if (row.relayOn) p.log.warn(stillOnInRelayLine(id, row.relayOn));
     // D-PROVIDER-PROOF: A program proves no sign-in, so the step is only what to do after a failed request.
     else if (step !== null && row.mode !== 'off' && row.evidence.ageMs !== null && row.evidence.state === 'installed') {
       p.log.info(`If a request fails: ${step}`);
@@ -1443,11 +1453,18 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (deferred) applies = '; applies when the proxy is enabled';
     else if (noConfig) applies = '; applies at the next devflow proxy --enable';
     p.log.info(`${label}: saved mode ${mode}${applies}.`);
-    if (!writesNow) return;
+    const off = { port: proxy.value.port, proxyOn, refused: false, changes: {} };
+    if (!writesNow) {
+      // With no config to write, a relay that still runs keeps its last one.
+      if (mode === 'off' && offKey === 'write') await reportOff(devflowDir, id, off);
+      return;
+    }
 
     const block = isOptInProviderId(id) ? id : undefined;
     // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
-    const removed = offBase === undefined || noConfig ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
+    let retiredRules: number | undefined;
+    const removed = offBase === undefined || noConfig ? 'unchanged'
+      : await removeProviderBlock(handle, id, undefined, offBase, count => { retiredRules = count; });
     let turnedOn = false;
     if (mode !== 'off' && block !== undefined && offKey !== 'none') {
       const restored = await applyExplicitBlockChange(handle, { turnOn: block }, readRoutingBase(devflowDir));
@@ -1456,12 +1473,21 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     }
     const blocks = (changed: boolean) => changed && block !== undefined ? [block] : [];
     const changes = { removed: blocks(removed === 'removed'), off: blocks(removed === 'switched'), on: blocks(turnedOn) };
-    if (!proxyOn) return reportBlockEffects(devflowDir, proxy.value.port, changes, { proxyOn });
+    // A failed write has said that the provider is still on.
+    const proves = mode === 'off' && removed !== 'failed';
+    if (!proxyOn) {
+      if (!proves) return reportBlockEffects(devflowDir, proxy.value.port, changes, { proxyOn });
+      // No refresh runs with the proxy disabled, so ask about the config here.
+      const refused = await relayRefusesConfig(handle);
+      return reportOff(devflowDir, id, { ...off, refused, changes, retiredRules });
+    }
+    let configRefused = false;
     let effects: ProviderRefreshEffects | undefined;
     let restartRequired = false;
     const refreshed = await refreshLocked(handle, {
       claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined, explicitOn: mode === 'on',
       onRestartRequired: () => { restartRequired = mode === 'on'; },
+      onConfigRefused: () => { configRefused = true; },
       stageChange: block === undefined ? undefined : (lock, change, base) => change.addBlocks.includes(block)
         ? applyExplicitBlockChange(lock, { add: block }, base, change) : writeRoutingConfigHot(lock, change, base),
       onEffects: result => { effects = result; },
@@ -1471,18 +1497,122 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
     reportUnprovedAgents(label, effects?.unprovedAgents ?? []);
+    if (proves) return reportOff(devflowDir, id, { ...off, refused: configRefused, changes, retiredRules });
     await reportBlockEffects(devflowDir, proxy.value.port, { ...changes, added: effects?.added }, { restartRequired });
   });
 }
 
+/** @D-PROVIDER-OFF-PROOF A relay that reports a provider as on wins over each file that says off. */
+async function withLiveRoutes(
+  devflowDir: string, rows: ProviderView['providers'], listener: RelayProbe, proxyOn: boolean,
+): Promise<ProviderView['providers']> {
+  const health = listener.ok ? listener.value.health : undefined;
+  const on = Object.keys(rows).filter(isRoutingProviderId)
+    .filter(id => rows[id].mode === 'off' && liveRouteState(health, id) === 'on');
+  if (on.length === 0) return rows;
+  const config = path.join(devflowDir, 'proxy-routing.json');
+  const absent = readRoutingBase(devflowDir).kind === 'absent';
+  const { turnedOff } = await readRoutingProviders(devflowDir);
+  const relayOn = (id: RoutingProviderId): RelayOn => {
+    if (absent) {
+      return { advice: `The relay keeps its last config, because ${config} does not exist. ` +
+        `Run devflow proxy ${proxyOn ? '--enable' : '--disable'}.` };
+    }
+    if (!turnedOff.has(id)) return true;
+    return { advice: `The relay did not take ${config}. Repair that file, then run devflow proxy --provider ${id} --off again.` };
+  };
+  return { ...rows, ...Object.fromEntries(on.map(id => [id, { ...rows[id], relayOn: relayOn(id) }])) };
+}
+
+const LIVE_ROUTE_CHECKS = 8;
+const LIVE_ROUTE_INTERVAL_MS = 400;
+const LIVE_ROUTE_DEADLINE_MS = 3_200;
+
+/** The relay reads a changed config on a request, at most one time each second, so a few health reads give its answer. */
+async function readLiveRoute(port: number, id: string): Promise<{ listener: RelayProbe; state: LiveRouteState | undefined }> {
+  const deadline = performance.now() + LIVE_ROUTE_DEADLINE_MS;
+  let listener = await verifyRelayIdentity(port);
+  let state = listener.ok ? liveRouteState(listener.value.health, id) : undefined;
+  for (let check = 1; check < LIVE_ROUTE_CHECKS && state === 'on'; check++) {
+    await delay(LIVE_ROUTE_INTERVAL_MS);
+    const budget = Math.ceil(deadline - performance.now());
+    if (budget <= 0) break;
+    const next = await verifyRelayIdentity(port, undefined, budget);
+    // A reply that cannot be read does not end an on state.
+    if (!next.ok && next.error !== 'absent') continue;
+    listener = next;
+    state = next.ok ? liveRouteState(next.value.health, id) : undefined;
+  }
+  return { listener, state };
+}
+
+/** With the proxy disabled no refresh runs, so this asks the installed relay whether it accepts the config. */
+async function relayRefusesConfig(handle: ProxyUpdateLock): Promise<boolean> {
+  const runtime = await resolveProxyBin();
+  if (!runtime.ok) return false;
+  const configPath = path.join(handle.devflowDir, 'proxy-routing.json');
+  const checked = await runDoctorJson(handle, { binPath: runtime.value.binPath, configPath, devflowDir: handle.devflowDir });
+  return !checked.ok && checked.error === 'config-error';
+}
+
+interface OffReport {
+  readonly port: number;
+  readonly proxyOn: boolean;
+  /** The relay refuses the routing config as it is now. */
+  readonly refused: boolean;
+  readonly changes: BlockChanges;
+  readonly retiredRules?: number;
+}
+
+/**
+ * @D-PROVIDER-OFF-PROOF Report an off only as far as the running relay or a config check proves it. A relay that
+ * refuses the changed config keeps its last one, so the provider stays on while the files say off.
+ */
+async function reportOff(devflowDir: string, id: OptInProviderId | 'codex', off: OffReport): Promise<void> {
+  const { port, proxyOn, refused, changes, retiredRules } = off;
+  const { label, offKey } = ROUTING_PROVIDERS[id];
+  const config = path.join(devflowDir, 'proxy-routing.json');
+  const cause = path.join(devflowDir, 'logs', 'proxy.log');
+  const live = offKey === 'write' || refused ? await readLiveRoute(port, id) : undefined;
+  // Only a refused connect or another program on the port proves that no relay runs.
+  const mayRun = live !== undefined && (live.listener.ok || live.listener.error === 'unreadable');
+  // Codex has no block. Only a retired rule is a change that the relay must take.
+  const waits = id !== 'codex' || retiredRules !== undefined;
+  const again = `then run devflow proxy --provider ${id} --off again.`;
+  let why: string | undefined;
+  if (refused && waits && mayRun && live.state !== 'off') {
+    why = `The relay refuses the routing config ${config}. Repair that file (cause in ${cause}), ${again}`;
+  } else if (live?.state === 'on') {
+    why = readRoutingBase(devflowDir).kind === 'absent'
+      ? `The running relay keeps its last config, because ${config} does not exist. ` +
+        `Run devflow proxy ${proxyOn ? '--enable' : '--disable'}, ${again}`
+      : `The running relay did not take the change in ${config}. Check that file and ${cause}, ${again}`;
+  }
+  if (why !== undefined) return proxyUpdateError(`${label} is still on. ${why}`);
+
+  if (retiredRules !== undefined) p.log.info(`Turned off ${retiredRules} fallback ${retiredRules === 1 ? 'rule' : 'rules'}.`);
+  if (live?.state === 'off') {
+    logBlockChanges(changes);
+    p.log.info(`${label}: the running relay reports the route as off.`);
+  } else if (refused) {
+    logBlockChanges(changes);
+  } else {
+    await reportBlockEffects(devflowDir, port, changes, { proxyOn });
+  }
+  if (refused) {
+    p.log.warn(`The relay refuses the routing config ${config}, so it cannot start with that file. ` +
+      `Repair that file (cause in ${cause}).`);
+  }
+}
+
 async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true,
-  base = readRoutingBase(handle.devflowDir),
+  base = readRoutingBase(handle.devflowDir), onRetired?: (rules: number) => void,
 ): Promise<'removed' | 'switched' | 'unchanged' | 'failed'> {
   const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, base);
   if (removed.ok) {
     if (removed.value.warning !== undefined) p.log.warn(removed.value.warning);
     const { retiredRules } = removed.value;
-    if (!storedOff && retiredRules !== undefined) p.log.info(`Turned off ${retiredRules} fallback ${retiredRules === 1 ? 'rule' : 'rules'}.`);
+    if (retiredRules !== undefined) onRetired?.(retiredRules);
     return removed.value.kind;
   }
   const { label, offKey } = ROUTING_PROVIDERS[id];
@@ -1529,11 +1659,8 @@ const BLOCK_CHANGE_TEXT = {
 } as const;
 type BlockChanges = Readonly<Partial<Record<keyof typeof BLOCK_CHANGE_TEXT, readonly OptInProviderId[]>>>;
 
-/** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
-async function reportBlockEffects(
-  devflowDir: string, port: number, changes: BlockChanges,
-  { restartRequired = false, disableStopsRelay = true, proxyOn = true } = {},
-): Promise<void> {
+/** Print one line for each block change, and count them. */
+function logBlockChanges(changes: BlockChanges): number {
   let count = 0;
   for (const kind of ['removed', 'off', 'on', 'added'] as const) {
     for (const id of changes[kind] ?? []) {
@@ -1541,6 +1668,15 @@ async function reportBlockEffects(
       count++;
     }
   }
+  return count;
+}
+
+/** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
+async function reportBlockEffects(
+  devflowDir: string, port: number, changes: BlockChanges,
+  { restartRequired = false, disableStopsRelay = true, proxyOn = true } = {},
+): Promise<void> {
+  const count = logBlockChanges(changes);
   if (restartRequired) {
     if (disableStopsRelay) p.log.warn(OLD_RELAY_NOTICE);
     return;

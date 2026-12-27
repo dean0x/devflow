@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A direct request with an `agy:` or `devin:` model name now works** ([#969](https://github.com/dean0x/devflow/issues/969)). With routing on, you need only the sign-in of that CLI, with no setup in Devflow. Thus a program that you are signed in to can get the request text. To stop this, run `devflow proxy --provider agy --off` or `devflow proxy --provider devin --off`.
+- **`devflow proxy --provider <id> --off` fails when the provider stays on** ([#969](https://github.com/dean0x/devflow/issues/969)). A running relay that refuses the routing config keeps its last one. `--off` now says that the provider is still on, names the file and exits 1. Before, it reported success.
 - **Enable and init do not start routing when they cannot read the saved provider settings** ([#969](https://github.com/dean0x/devflow/issues/969)). `devflow proxy --enable` exits 1 and writes nothing. `devflow init` warns and leaves routing off. The message names the file and the cause. Repair `~/.devflow/proxy-providers.json`, then run `devflow proxy --enable`. If you delete the file, you clear each saved off.
 - **The Devflow proxy moves to relay 0.18.0** ([#969](https://github.com/dean0x/devflow/issues/969)).
 

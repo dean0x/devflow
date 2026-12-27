@@ -8,7 +8,7 @@ import { readOverride, savedOffWithoutKey, withBlockOff, type OverrideRead } fro
 import { isProxyEnabled, readRoutingBase, readRoutingProviders } from './proxy-state.js';
 import type { FallbackMap, FallbackValue } from './routing-owned.js';
 import { ACCESS_WORDS, FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
-  type ProviderMode, type RoutingProviderId } from './routing-providers.js';
+  type ProviderMode, type RelayOn, type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
 export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undefined {
@@ -113,8 +113,8 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
   }
 }
 
-/** `relayOn` says that a saved off is not in the config, so a relay keeps the provider on. */
-export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail; relayOn?: true }>;
+/** `relayOn` says that a relay keeps a provider on against its off. */
+export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail; relayOn?: RelayOn }>;
 type AccessWords = (typeof ACCESS_WORDS)[keyof typeof ACCESS_WORDS];
 export type ProviderSignInLabel = AccessWords['held' | 'missing'] | `${AccessWords['noun']} ${'expired' | 'unknown' | 'stale'}` |
   typeof INSTALLED_LABEL;

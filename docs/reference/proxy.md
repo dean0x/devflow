@@ -38,7 +38,7 @@ Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. Th
 
 For `agy`, `devin`, and `zai`, these commands change the routing config in more cases. See [Off, on, and auto](#off-on-and-auto).
 
-When the proxy is on, `--off` removes the Kimi or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it applies the removal at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
+When the proxy is on, `--off` removes the Kimi or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it applies the removal at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal. If the relay refuses the config, `--off` says that the provider is still on and exits with code 1.
 
 Without the block, the relay can still accept a direct request for Kimi or Cursor while you are signed in. Such a request can come from your own agent or from an open session.
 
@@ -99,6 +99,8 @@ With routing on, Devflow finds the key when you start a new session. To check at
 These commands change `~/.devflow/proxy-routing.json` also while routing is off, if the file exists. If it does not exist, Devflow saves the mode. A refresh and `--off` never create the file. A relay that runs keeps its last config while the file does not exist. Enable and init write each saved off before the relay starts. If a write fails, routing does not start. If `--off` cannot write the file, it says that the provider is still on and exits with code 1.
 
 After `--off`, the relay refuses new requests for that provider, also direct requests. A program that already runs can stay for a short time.
+
+A running relay that refuses a changed config keeps its last one. An unknown key is one cause. If the relay refuses the config, or still reports Antigravity or Devin as on, `--off` says that the provider is still on and exits with code 1. It keeps the saved mode. Repair the file that it names, then run the command again. `devflow proxy --status` and `devflow proxy --provider <id>` also say when a running relay reports Antigravity or Devin as on against an off.
 
 To turn Antigravity or Devin off, use `--off`. The removal of its block does not turn the route off.
 

@@ -58,6 +58,8 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly explicitOn?: boolean;
   readonly stageChange?: typeof writeRoutingConfigHot;
   readonly onRestartRequired?: () => void;
+  /** The check refused the routing config, so a running relay keeps the last one that it accepted. */
+  readonly onConfigRefused?: () => void;
   readonly onEffects?: (effects: ProviderRefreshEffects) => void;
 }
 export interface ProviderRefreshDeps {
@@ -500,13 +502,19 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     await demote();
     return finishPending(fresh.ok ? fresh.value.enabled : alwaysOn, false);
   }
+  const configRefused = !live.ok && live.error === 'config-error' && base.kind !== 'absent';
   if (!live.ok && live.error === 'config-error' && hasOwned && (relay === 'capable' || relay === 'absent')) {
     const repair = await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin, claudeDir, demote }, deps);
+    // A committed repair passed its own check, so the relay accepts the new file.
+    if (configRefused && repair.kind !== 'committed') opts.onConfigRefused?.();
     await demote();
     return finishPending(routing.value.enabled, false, repair.kind === 'failed' && repair.candidateConfigError);
   }
   // A refresh never creates the config: only the full setup writes it, with its port.
-  if (!live.ok || !live.value.versionOk || base.kind === 'absent') return finishPending(routing.value.enabled, true);
+  if (!live.ok || !live.value.versionOk || base.kind === 'absent') {
+    if (configRefused) opts.onConfigRefused?.();
+    return finishPending(routing.value.enabled, true);
+  }
 
   const now = Date.now();
   const context = { kind: opts.context ?? 'refresh', result: live.value, relay } as const;

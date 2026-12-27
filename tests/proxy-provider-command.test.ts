@@ -562,7 +562,8 @@ describe('off, on and auto change the relay config', () => {
     expect(relayState(id)).toBe('off');
     expect(output()).toContain(`${labels[id]}: saved mode off.`);
     expect(output()).not.toMatch(/applies when the proxy is enabled|running relay/);
-    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+    // No refresh runs, so the off asks one time whether the relay accepts the written config.
+    expect(doctor.runDoctorJson).toHaveBeenCalledOnce();
   });
 
   it.each([['agy', '--off'], ['devin', '--off'], ['agy', '--on'], ['devin', '--auto'], ['zai', '--off']] as const)(
@@ -932,5 +933,176 @@ describe('the Antigravity sign-in step', () => {
     if (kind === 'off') savedOff('agy');
     await run('agy', ...(kind === 'a change of mode' ? ['--on'] : []));
     expect(output()).not.toContain('If a request fails');
+  });
+});
+
+// A running relay that refuses a changed config keeps its last good config, so the file alone proves no off.
+describe('an off that the running relay does not take', () => {
+  const names = { agy: 'Antigravity', devin: 'Devin', zai: 'GLM', kimi: 'Kimi', cursor: 'Cursor' } as const;
+  type Id = keyof typeof names;
+  const config = () => join(home, routing);
+  const log = () => join(home, '.devflow/logs/proxy.log');
+  const again = (id: Id) => `then run devflow proxy --provider ${id} --off again.`;
+  const refused = (id: Id) => `${names[id]} is still on. The relay refuses the routing config ${config()}. ` +
+    `Repair that file (cause in ${log()}), ${again(id)}`;
+  const notTaken = (id: Id) => `${names[id]} is still on. The running relay did not take the change in ${config()}. ` +
+    `Check that file and ${log()}, ${again(id)}`;
+  const cannotStart = () => `The relay refuses the routing config ${config()}, so it cannot start with that file. ` +
+    `Repair that file (cause in ${log()}).`;
+  const reportsOff = (id: Id) => `${names[id]}: the running relay reports the route as off.`;
+  const NEXT_RELOAD = 'applies this change at its next reload';
+  const bad = (id: Id) => `{ "port": ${port}, "unknownKey": true, "providers": { "${id}": {} } }\n`;
+
+  const refuse = () => vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error: 'config-error' });
+  const relay = (id: Id, state: 'on' | 'off') => ({ ok: true as const, value: {
+    version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable' as const, pid: 1, nonce: 'a'.repeat(32),
+    health: { providers: [{ id, configured: true, state }] } } });
+  const running = (id: Id, state: 'on' | 'off') => vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(relay(id, state));
+
+  function expectStillOn(line: string) {
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(line);
+    for (const success of [STILL_OFF, 'saved routing block', 'Turned off', NEXT_RELOAD, unconfirmed, 'reports the route as off']) {
+      expect(output()).not.toContain(success);
+    }
+  }
+
+  beforeEach(() => {
+    seed(mapping, { version: 1, agents: {} });
+    // Status looks for the listener of a relay that has no PID record.
+    bindPid.mockReturnValue({ stdout: '', code: 1 });
+  });
+  afterEach(() => { bindPid.mockReset(); });
+
+  it.each(['agy', 'devin'] as const)('says that %s is still on when the relay refuses the config', async id => {
+    seed(routing, bad(id));
+    refuse();
+    running(id, 'on');
+    await run(id, '--off');
+    expectStillOn(refused(id));
+    expect(json(override)).toMatchObject({ providers: { [id]: 'off' } });
+    expect(json(routing)).toHaveProperty(`providers.${id}.enabled`, false);
+  });
+
+  it.each(['zai', 'kimi', 'cursor'] as const)('says that %s is still on when the relay refuses the block removal', async id => {
+    seed(routing, bad(id));
+    refuse();
+    capable();
+    await run(id, '--off');
+    expectStillOn(refused(id));
+  });
+
+  it.each(['devin', 'zai'] as const)('says that %s is still on with the proxy disabled and a relay that runs', async id => {
+    disabled();
+    seed(routing, bad(id));
+    refuse();
+    capable();
+    await run(id, '--off');
+    expectStillOn(refused(id));
+  });
+
+  it('counts a relay with an unreadable health reply as one that can run', async () => {
+    seed(routing, bad('devin'));
+    refuse();
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: false, error: 'unreadable' });
+    await run('devin', '--off');
+    expectStillOn(refused('devin'));
+  });
+
+  it('says that Devin is still on when an accepted config leaves the live state on', async () => {
+    seed(routing, { port, providers: { devin: {} } });
+    running('devin', 'on');
+    await run('devin', '--off');
+    expectStillOn(notTaken('devin'));
+  });
+
+  it.each([['--enable', true], ['--disable', false]] as const)(
+    'says that Devin is still on with no config and a relay that runs (%s)', async (command, enabled) => {
+      seed('.devflow/proxy.json', { enabled, port });
+      running('devin', 'on');
+      await run('devin', '--off');
+      expectStillOn(`Devin is still on. The running relay keeps its last config, because ${config()} does not exist. ` +
+        `Run devflow proxy ${command}, ${again('devin')}`);
+      expect(() => bytes(routing)).toThrow(/ENOENT/);
+    });
+
+  it.each([['on', true], ['disabled', false]] as const)('says plainly that the relay reports the route off (proxy %s)', async (_, enabled) => {
+    seed('.devflow/proxy.json', { enabled, port });
+    seed(routing, { port, providers: { devin: {} } });
+    running('devin', 'off');
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain(`Devin: ${STILL_OFF}\n${reportsOff('devin')}`);
+    expect(output()).not.toContain(NEXT_RELOAD);
+    expect(output()).not.toContain(unconfirmed);
+    expect(p.log.warn).not.toHaveBeenCalled();
+  });
+
+  it('reads the health again until the relay reports the route off', async () => {
+    // With the proxy disabled no refresh reads the health, so each read here is from the off check.
+    disabled();
+    seed(routing, { port, providers: { devin: {} } });
+    running('devin', 'off');
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValueOnce(relay('devin', 'on'))
+      .mockResolvedValueOnce({ ok: false, error: 'unreadable' }).mockResolvedValueOnce(relay('devin', 'on'));
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain(reportsOff('devin'));
+    expect(identity.verifyRelayIdentity).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([['on', true], ['disabled', false]] as const)('names the refused config when no relay runs (proxy %s)', async (_, enabled) => {
+    seed('.devflow/proxy.json', { enabled, port });
+    seed(routing, bad('devin'));
+    refuse();
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(p.log.warn).toHaveBeenCalledExactlyOnceWith(cannotStart());
+    expect(p.log.error).not.toHaveBeenCalled();
+  });
+
+  it('names the refused config when the relay already reports the route off', async () => {
+    seed(routing, bad('devin'));
+    refuse();
+    running('devin', 'off');
+    await run('devin', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain(reportsOff('devin'));
+    expect(p.log.warn).toHaveBeenCalledExactlyOnceWith(cannotStart());
+  });
+
+  const notTakenStatus = (id: 'agy' | 'devin', advice: string) => `${names[id]} is saved as off, but it is still on in the relay. ${advice}`;
+  const repair = (id: 'agy' | 'devin') => `The relay did not take ${config()}. Repair that file, ${again(id)}`;
+
+  it.each(['agy', 'devin'] as const)('status and the %s query name the repair when the relay keeps a written off on', async id => {
+    seed(routing, { port, providers: { [id]: { enabled: false } } });
+    seed(override, { version: 1, providers: { [id]: 'off' } });
+    running(id, 'on');
+    await run(id);
+    expect(p.log.warn).toHaveBeenCalledExactlyOnceWith(notTakenStatus(id, repair(id)));
+    vi.mocked(p.log.info).mockClear();
+    for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(output()).toContain(`${names[id]}: routing on, mode off (config)`);
+    expect(output()).toContain(notTakenStatus(id, repair(id)));
+    expect(output()).not.toContain(`${names[id]} is turned off`);
+  });
+
+  it.each([['--enable', true], ['--disable', false]] as const)(
+    'the query keeps a relay that runs on with no config (%s)', async (command, enabled) => {
+      seed('.devflow/proxy.json', { enabled, port });
+      seed(override, { version: 1, providers: { devin: 'off' } });
+      running('devin', 'on');
+      await run('devin');
+      expect(p.log.warn).toHaveBeenCalledExactlyOnceWith(notTakenStatus('devin',
+        `The relay keeps its last config, because ${config()} does not exist. Run devflow proxy ${command}.`));
+    });
+
+  it('the query reads no health for a provider that is not off', async () => {
+    seed(routing, { port, providers: {} });
+    running('devin', 'on');
+    await run('devin');
+    expect(identity.verifyRelayIdentity).not.toHaveBeenCalled();
+    expect(p.log.warn).not.toHaveBeenCalled();
   });
 });
