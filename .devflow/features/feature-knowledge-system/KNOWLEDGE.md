@@ -149,7 +149,7 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 
 ## Gotchas
 
-**KB-AP-4, write-back is conditional.** The partial checks the settings-line gate AND the area-change condition before spawning, so a workflow that changes no documented area and finds nothing cross-cutting skips the spawn entirely (no unconditional spawns). `/implement` adds one reason outside the partial, in its **Knowledge errors** paragraph: a `KB-WRONG` line of the plan file. Agents check knowledge against the code, but a wrong entry stays in the file until a write-back corrects it.
+**KB-AP-4, write-back is conditional.** The partial checks the settings-line gate AND the area-change condition before spawning, so a workflow that changes no documented area and finds nothing cross-cutting skips the spawn entirely (no unconditional spawns). Outside the partial, `/implement` has two more reasons: no knowledge base exists yet (**First knowledge base**), or the plan file has a `KB-WRONG` line (**Knowledge errors**). Agents check knowledge against the code, but a wrong entry stays in the file until a write-back corrects it.
 
 **KB-INV-1, the index is a cache.** The CLI gets descriptions from KB frontmatter even if the index has an entry. If the cache is absent, the CLI can get the areas from the directories in frontmatter.
 

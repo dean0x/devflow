@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A plan says what a change means for other services** ([#972](https://github.com/dean0x/devflow/issues/972)). If a step changes or removes an API, event, shared schema or config that another service uses, `/devflow:plan` names the users. It says if old and new work together, what to deploy first and how to go back. If it does not know the users, the plan says that they were not checked. It searches no other repository.
-- **Wrong saved knowledge that a plan finds is now corrected** ([#972](https://github.com/dean0x/devflow/issues/972)). `/devflow:plan` lists in the plan file the saved feature knowledge that it found wrong. `/devflow:implement` checks these claims against the code and corrects the knowledge file, for one knowledge base in each run. A claim never weakens a security or data-loss rule. The report shows the claims that it did not check. Start `/devflow:implement` from the plan file, because an issue does not carry the claims.
+- **Wrong saved knowledge that a plan finds is now corrected** ([#972](https://github.com/dean0x/devflow/issues/972)). `/devflow:plan` lists in the plan file the saved feature knowledge that it found wrong. `/devflow:implement` checks these claims against the code and corrects the knowledge file, for one knowledge base in each run. The list holds no claim about a security or data-loss rule, and a claim never weakens such a rule. The report shows the claims that it did not check. Start `/devflow:implement` from the plan file, because an issue does not carry the claims.
 
 ### Fixed
 
