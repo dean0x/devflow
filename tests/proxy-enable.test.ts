@@ -883,8 +883,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       savedOff: { ids: [], routing: source, content: '{' },
     });
     expect(process.exitCode).toBe(1);
-    expect(error).toHaveBeenCalledExactlyOnceWith('Cannot read the saved provider settings in ' +
-      `${path.join(result.machineDir, 'proxy-providers.json')}. Repair or delete that file, then run devflow proxy --enable.`);
+    expect(error).toHaveBeenCalledExactlyOnceWith('Devflow starts no routing while it cannot read the saved provider settings in ' +
+      `${path.join(result.machineDir, 'proxy-providers.json')} (cause: invalid). ` +
+      'Repair the file: it must be your own regular file with mode 600 and valid JSON. ' +
+      'Then run devflow proxy --enable. If you delete the file, you clear each saved off.');
     expect(result.routingBytes).toBe(source);
     expect(result.enabledSaves).toEqual([]);
     expect(result.call).toBeUndefined();

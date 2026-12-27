@@ -355,8 +355,10 @@ describe('init routing configuration', () => {
       const { text, events, routing } = await initWithSavedOff({ config: source, saved });
       const file = path.join(machineDir, 'proxy-providers.json');
       const flat = text.replace(/[\s│]+/g, '');
-      const message = `Cannotreadthesavedprovidersettingsin${file}.Repairordeletethatfile,thenrundevflowproxy--enable.`;
-      expect(flat.split(message)).toHaveLength(2);
+      const message = 'Devflow starts no routing while it cannot read the saved provider settings in ' +
+        `${file} (cause: invalid). Repair the file: it must be your own regular file with mode 600 and valid JSON. ` +
+        'Then run devflow proxy --enable. If you delete the file, you clear each saved off.';
+      expect(flat.split(message.replace(/\s/g, ''))).toHaveLength(2);
       expect(events).toEqual(['state enabled=false']);
       expect(await fs.readFile(routing, 'utf8')).toBe(source);
       expect(await fs.readFile(file, 'utf8')).toBe(saved);
@@ -366,7 +368,7 @@ describe('init routing configuration', () => {
   it('leaves routing off if the saved provider settings cannot be read when it applies the offs', async () => {
     const { text, events } = await initWithSavedOff({ config: '{"port":5021}', spoilSaved: true });
     const flat = text.replace(/[\s│]+/g, '');
-    expect(flat).toContain(`Cannotreadthesavedprovidersettingsin${path.join(machineDir, 'proxy-providers.json')}.`);
+    expect(flat).toContain(`cannotreadthesavedprovidersettingsin${path.join(machineDir, 'proxy-providers.json')}(cause:invalid).`);
     expect(events).not.toContain('state enabled=true');
     expect(events).toContain('state enabled=false');
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);

@@ -10,8 +10,9 @@ const policy = { maxBytes: 4 * 1024, mode: 'private' } as const;
 export type OverrideMap = Readonly<Partial<Record<Exclude<RoutingProviderId, 'together'>, 'on' | 'off'>>>;
 /** `blockOff` names the providers whose routing block says off. Only `withBlockOff` sets it. */
 type BlockOff = { blockOff?: ReadonlySet<RoutingProviderId> };
+export type UnreadableReason = Extract<OwnFileRead, { kind: 'rejected' }>['reason'] | 'invalid';
 export type OverrideRead = { kind: 'absent' } | ({ kind: 'valid'; map: OverrideMap } & BlockOff) |
-  ({ kind: 'unreadable'; reason: Extract<OwnFileRead, { kind: 'rejected' }>['reason'] | 'invalid' } & BlockOff);
+  ({ kind: 'unreadable'; reason: UnreadableReason } & BlockOff);
 export type OverrideWriteError = 'lock-lost' | 'unreadable-override' | 'invalid-override' | 'override-changed' | 'override-io';
 /** One saved mode for each provider of the table, except Together. */
 const MAX_SAVED_MODES = Object.keys(ROUTING_PROVIDERS).filter(id => id !== 'together').length;
@@ -57,10 +58,14 @@ export function withBlockOff(override: OverrideRead, turnedOff: ReadonlySet<Rout
   return override.kind === 'absent' ? { kind: 'valid', map: {}, blockOff: turnedOff } : { ...override, blockOff: turnedOff };
 }
 
-/** The text for a start that cannot apply the saved offs, because it cannot read them. */
-export function unreadableOverrideMessage(devflowDir: string): string {
-  return `Cannot read the saved provider settings in ${join(devflowDir, OVERRIDE_FILE)}. ` +
-    'Repair or delete that file, then run devflow proxy --enable.';
+/**
+ * The text for a start that cannot apply the saved offs, because it cannot read
+ * them. A delete of the file clears each saved off, so the repair comes first.
+ */
+export function unreadableOverrideMessage(devflowDir: string, reason: UnreadableReason): string {
+  return `Devflow starts no routing while it cannot read the saved provider settings in ${join(devflowDir, OVERRIDE_FILE)} ` +
+    `(cause: ${reason}). Repair the file: it must be your own regular file with mode 600 and valid JSON. ` +
+    'Then run devflow proxy --enable. If you delete the file, you clear each saved off.';
 }
 
 /**

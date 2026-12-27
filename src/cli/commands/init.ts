@@ -2830,8 +2830,9 @@ export const initCommand = new Command('init')
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
       // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read, so routing does not start.
-      if (proxyEnabled && readOverride(devflowDir).kind === 'unreadable') {
-        p.log.warn(`${unreadableOverrideMessage(devflowDir)} Routing is off for this init.`);
+      const savedModes = proxyEnabled ? readOverride(devflowDir) : undefined;
+      if (savedModes?.kind === 'unreadable') {
+        p.log.warn(`${unreadableOverrideMessage(devflowDir, savedModes.reason)} Routing is off for this init.`);
         proxyEnabled = false;
       }
       if (proxyEnabled) {
@@ -2851,7 +2852,7 @@ export const initCommand = new Command('init')
           proxyEnabled = false;
         } else if (offs?.ok === false) {
           if (offs.error.kind === 'unreadable-settings') {
-            p.log.warn(`${unreadableOverrideMessage(devflowDir)} Routing is off for this init.`);
+            p.log.warn(`${unreadableOverrideMessage(devflowDir, offs.error.reason)} Routing is off for this init.`);
           } else {
             for (const { id, error } of offs.error.providers) p.log.warn(stillOnMessage(id, error));
             p.log.warn('Routing is off for this init. Run `devflow proxy --enable` to retry.');

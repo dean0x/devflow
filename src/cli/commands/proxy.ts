@@ -1636,7 +1636,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read. Stop before the first write.
   const override = readOverride(devflowDir);
-  if (override.kind === 'unreadable') return proxyUpdateError(unreadableOverrideMessage(devflowDir));
+  if (override.kind === 'unreadable') return proxyUpdateError(unreadableOverrideMessage(devflowDir, override.reason));
 
   const s = p.spinner();
   s.start('Running preflight checks...');

@@ -136,7 +136,7 @@ Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, 
 
 Devflow updates the machine routing config under a shared lock with one atomic write. A read or parse error leaves the existing file unchanged. Devflow does not write through a symbolic link or replace it. If a linked config needs a change, replace the link with a regular file.
 
-Enable and init do not start routing if Devflow cannot read the saved modes in `~/.devflow/proxy-providers.json`. `--enable` exits with code 1 and writes nothing. `devflow init` warns and leaves routing off. Repair or delete that file, then run `devflow proxy --enable`.
+Enable and init do not start routing if Devflow cannot read the saved modes in `~/.devflow/proxy-providers.json`. `--enable` exits with code 1 and writes nothing. `devflow init` warns and leaves routing off. The message names the file and the cause. Repair the file: it must be your own regular file with mode 600 and valid JSON. Then run `devflow proxy --enable`. If you delete the file, you clear each saved off.
 
 `--enable` checks the relay binary, port, and settings. It checks a live listener's health response before it adopts that listener. After it starts or adopts the relay, it checks the listener's identity again and requires a supported `doctor --json` result before it changes Claude Code settings. Provider sign-in states do not decide whether enable succeeds.
 

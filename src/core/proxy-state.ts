@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
-import { readOverride, type OverrideRead } from './proxy-providers-override.js';
+import { readOverride, type UnreadableReason } from './proxy-providers-override.js';
 import { displayRuleSource, FALLBACK_SOURCE_PREFIX, isOwnedRedirectRule, MAX_ROUTING_RULES,
   removeRulesForProvider, retireOwnedRedirects, userRuleTargets, type RedirectRule } from './fallback-rules.js';
 import { getPackageRoot } from './paths.js';
@@ -749,7 +749,7 @@ export async function applyExplicitBlockChange(
 
 /** Why Devflow cannot say that the config holds each saved off. */
 export type SavedOffError =
-  | { readonly kind: 'unreadable-settings'; readonly reason: Extract<OverrideRead, { kind: 'unreadable' }>['reason'] }
+  | { readonly kind: 'unreadable-settings'; readonly reason: UnreadableReason }
   | { readonly kind: 'still-on'; readonly providers: readonly { readonly id: OptInProviderId; readonly error: ExplicitBlockError }[] };
 
 /**
