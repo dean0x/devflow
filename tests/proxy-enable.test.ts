@@ -969,6 +969,22 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(JSON.parse(result.routingBytes).providers).toEqual({ devin: { binaryPath: '/opt/d' } });
   });
 
+  it('tries each saved off and reports the completed one when an earlier one fails', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    // An array is not a provider block, so the Devin off fails. Devin is the first saved off.
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: ['devin', 'agy'], routing: '{"providers":{"devin":[]}}' },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(result.call).toBeUndefined();
+    expect(result.enabledSaves).toEqual([]);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(error.mock.calls.flat()).toContain('Devin is still on. Devflow could not write the routing config (invalid-config).');
+    expect(info.mock.calls.flat()).toContain('Antigravity: saved the route as off in the routing config.');
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ devin: [], agy: { enabled: false } });
+  });
+
   it('leaves routing that was already on as it was if a saved off cannot be written', async () => {
     vi.spyOn(p.log, 'error').mockImplementation(() => {});
     refuseOffWrite();
