@@ -846,8 +846,11 @@ function collectCorrectionDefects(texts: CorrectionTexts): string[] {
 /** The count command of the trigger, as an implement build states it. */
 const countCommand = (md: string): string => /run `(command grep -c '[^']*' '\{PLAN_FILE\}')`/.exec(md)?.[1] ?? ''
 
+/** Runs a command of the prompts as a script file in the scratch folder. */
 function shellResult(home: string, command: string) {
-  const result = spawnSync('bash', ['-c', command], {
+  const script = join(home, 'command.sh')
+  writeFileSync(script, `${command}\n`)
+  const result = spawnSync('bash', [script], {
     cwd: home, env: scopedEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   })
   expect(result.error).toBeUndefined()
