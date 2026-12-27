@@ -106,6 +106,8 @@ To turn Antigravity or Devin off, use `--off`. The removal of its block does not
 
 An `enabled: false` that you write by hand stays in auto mode. `--on` or `--auto` removes it. If the config loses a saved off for Antigravity or Devin, a refresh writes it again. Until then, status says that the provider is still on in the relay. Status says the same if a GLM block stays after a saved off. A refresh does not remove that block, so run `--off` again.
 
+`devflow init --reset` clears the saved modes, but it keeps a provider off that the routing config says is off. `devflow proxy --provider <id> --on` turns that provider on.
+
 With no block, Antigravity and Devin are on in the relay. While you are signed in to their CLIs, the relay accepts a direct request for an `agy:` or `devin:` model. Such a request can come from your own agent or from an open session. Thus a program that you are signed in to can get the request text.
 
 ### Removed Gemini route
