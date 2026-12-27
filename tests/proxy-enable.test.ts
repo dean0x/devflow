@@ -43,8 +43,9 @@ import {
   type SpawnRelayResult,
 } from '../src/cli/commands/proxy.js';
 
+const { spinnerText } = vi.hoisted(() => ({ spinnerText: vi.fn<(message?: string) => void>() }));
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn(),
-  spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn() }),
+  spinner: () => ({ start: spinnerText, message: spinnerText, stop: spinnerText }),
 }));
 
 const PORT = 49152;
@@ -198,7 +199,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       cursorPaid?: true;
       cursorOff?: true;
       cursorAgent?: true;
+      savedOff?: { ids: readonly string[]; routing?: string; linked?: string; content?: string };
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
+      /** The rows that the check gives for Antigravity, Devin and GLM. The default is no row. */
+      optIn?: 'not_found' | 'found';
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -332,6 +336,26 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         } }));
       }
     }
+    /** What the config and settings held at each save of the enabled proxy state. */
+    const enabledSaves: { routing: string; settings: string; started: boolean }[] = [];
+    if (options.savedOff) {
+      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), options.savedOff.content ?? JSON.stringify({
+        version: 1, providers: Object.fromEntries(options.savedOff.ids.map(id => [id, 'off'])),
+      }), { mode: 0o600 });
+      if (options.savedOff.routing !== undefined) await fs.writeFile(routingPath, options.savedOff.routing);
+      if (options.savedOff.linked !== undefined) {
+        // Enable accepts a link only if its bytes equal the config that it would write.
+        const target = path.join(machineDir, 'linked-routing.json');
+        await fs.writeFile(target, proxyState.buildRoutingConfigJson(port, options.savedOff.linked, { preserveFallbackMembers: true }));
+        await fs.symlink(target, routingPath);
+      }
+      const save = proxyState.writeProxyState;
+      vi.spyOn(proxyState, 'writeProxyState').mockImplementation(async (dir, state) => {
+        if (state.enabled) enabledSaves.push({ routing: await fs.readFile(routingPath, 'utf-8'),
+          settings: await fs.readFile(settingsPath, 'utf-8'), started: existsSync(callPath) });
+        return save(dir, state);
+      });
+    }
     const repair = options.repair;
     if (repair !== undefined) {
       const redirects = {
@@ -351,6 +375,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       discoverClaude.mockResolvedValue(claudeCatalog);
       discoverExternal.mockResolvedValue(externalCatalog);
     }
+    const found = options.optIn === 'found';
+    const program = found ? 'found' : 'not_found';
+    const optInRows = options.optIn === undefined ? [] : [
+      { id: 'agy', state: 'not_checked', program },
+      { id: 'devin', state: found ? 'signed_in' : 'signed_out', program },
+      { id: 'zai', state: found ? 'signed_in' : 'signed_out' },
+    ].map(row => ({ ...row, expiresAt: null, renewable: false }));
     const readyPath = path.join(home, 'ready');
     const doctorCalls = path.join(home, 'doctor-calls');
     const finishedPath = path.join(home, 'launcher-finished');
@@ -373,7 +404,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         }
         const signedIn = ${JSON.stringify(options.signedIn ?? (options.namedFallback ? ['codex'] : []))};
         console.log(JSON.stringify({ schema: 1, version: ${JSON.stringify(doctorJson.PINNED_RELAY_VERSION)}, checkedAt: '2026-12-05T10:00:00.000Z',
-          providers: ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: signedIn.includes(id) ? 'signed_in' : 'signed_out', expiresAt: null, renewable: false })),
+          providers: ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: signedIn.includes(id) ? 'signed_in' : 'signed_out', expiresAt: null, renewable: false }))
+            .concat(${JSON.stringify(optInRows)}),
         }));
         return;
       }
@@ -461,7 +493,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable, healthReads,
       doctorCalls: await fs.readFile(doctorCalls, 'utf-8').catch(() => ''),
       settingsBytes: await fs.readFile(settingsPath, 'utf-8'),
-      routingBeforeEnable, routingBytes: await fs.readFile(routingPath, 'utf-8'),
+      routingBeforeEnable, routingBytes: await fs.readFile(routingPath, 'utf-8'), enabledSaves,
       agent: await fs.readFile(agentPath, 'utf-8').catch(() => undefined),
       mappingBytes: await fs.readFile(mappingPath, 'utf-8').catch(() => undefined),
     };
@@ -851,6 +883,155 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it('says nothing of Antigravity, Devin and GLM on enable for a user with none of them', async () => {
+    const printed = (['info', 'success', 'warn', 'error', 'message', 'step'] as const)
+      .map(level => vi.spyOn(p.log, level).mockImplementation(() => {}));
+    spinnerText.mockClear();
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { optIn: 'not_found', signedIn: ['kimi'] });
+    expect(process.exitCode).toBe(originalExitCode);
+    const text = [...printed.flatMap(spy => spy.mock.calls.flat()), ...spinnerText.mock.calls.flat()].join('\n');
+    // The Kimi add shows that the capture sees the provider lines of this run.
+    expect(text).toContain('Kimi: saved routing block addition.');
+    expect(text).not.toMatch(/Antigravity|Devin|GLM/);
+    expect(p.confirm).not.toHaveBeenCalled();
+    // The one warning is the picture notice that each user gets.
+    expect(printed[2]!.mock.calls.flat()).toEqual([expect.stringContaining('now sends pictures')]);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {} });
+  });
+
+  it('adds the Antigravity, Devin and GLM blocks on enable when each is proven', async () => {
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { optIn: 'found' });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ agy: {}, devin: {}, zai: {} });
+    for (const label of ['Antigravity', 'Devin', 'GLM']) {
+      expect(info.mock.calls.flat()).toContain(`${label}: saved routing block addition.`);
+    }
+  });
+
+  const offBlocks = { agy: { enabled: false }, devin: { enabled: false } };
+
+  it('refuses to enable with saved provider settings that it cannot read, before any write', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const source = '{"providers":{"devin":{}}}';
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: [], routing: source, content: '{' },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith('Devflow starts no routing while it cannot read the saved provider settings in ' +
+      `${path.join(result.machineDir, 'proxy-providers.json')} (cause: invalid). ` +
+      'Repair the file: it must be your own regular file with mode 600 and valid JSON. ' +
+      'Then run devflow proxy --enable. If you delete the file, you clear each saved off.');
+    expect(result.routingBytes).toBe(source);
+    expect(result.enabledSaves).toEqual([]);
+    expect(result.call).toBeUndefined();
+    expect(result.settingsBytes).toBe('{}');
+    expect(existsSync(path.join(result.machineDir, 'proxy.json'))).toBe(false);
+  });
+
+  it('enables with a linked config that already says off', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: ['agy', 'devin'], linked: JSON.stringify({ providers: offBlocks }) },
+    });
+    expect(error.mock.calls.flat().join('\n')).not.toContain('still on');
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.enabledSaves).toHaveLength(1);
+    expect(JSON.parse(result.routingBytes).providers).toEqual(offBlocks);
+  });
+
+  it('writes each saved off before the enabled state is saved and before the relay starts', async () => {
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: ['agy', 'devin', 'zai'], routing: '{"providers":{"devin":{"binaryPath":"/opt/d"},"zai":{}}}' },
+    });
+    expect(process.exitCode).toBe(originalExitCode);
+    const expected = { agy: { enabled: false }, devin: { binaryPath: '/opt/d', enabled: false } };
+    expect(result.enabledSaves).toHaveLength(1);
+    expect(result.enabledSaves[0]?.started).toBe(false);
+    expect(JSON.parse(result.enabledSaves[0]?.routing ?? '').providers).toEqual(expected);
+    // The relay child recorded the config that it read at its start.
+    expect(result.call?.blocks).toEqual(expected);
+    const text = info.mock.calls.flat().join('\n');
+    expect(text).toContain('Antigravity: saved the route as off in the routing config.');
+    expect(text).toContain('Devin: saved the route as off in the routing config.');
+    expect(text).toContain('GLM: saved routing block removal.');
+    expect(text).not.toMatch(/(Antigravity|Devin): saved routing block removal/);
+  });
+
+  it('writes a saved off into the config that this enable creates', async () => {
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { savedOff: { ids: ['agy', 'devin'] } });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.enabledSaves[0]?.started).toBe(false);
+    expect(result.call?.blocks).toEqual(offBlocks);
+    expect(JSON.parse(result.routingBytes)).toMatchObject({ port: result.port, providers: offBlocks });
+  });
+
+  it('writes a saved off before an adopted relay gets traffic', async () => {
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      adopted: true, savedOff: { ids: ['agy', 'devin'] },
+    });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.enabledSaves[0]?.settings).toBe('{}');
+    expect(JSON.parse(result.enabledSaves[0]?.routing ?? '').providers).toEqual(offBlocks);
+    expect(result.settingsBytes).toContain('ANTHROPIC_BASE_URL');
+  });
+
+  /** Refuse each write of the config that holds an off key. */
+  function refuseOffWrite() {
+    const write = atomic.writeFileAtomicExclusive;
+    vi.spyOn(atomic, 'writeFileAtomicExclusive').mockImplementation(async (file, content, ...rest) => {
+      if (file.endsWith('proxy-routing.json') && String(content).includes('"enabled": false')) throw new Error('fixture write failure');
+      return write(file, content, ...rest);
+    });
+  }
+
+  it.each([false, true])('does not start routing if a saved off cannot be written (adopted: %s)', async adopted => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    refuseOffWrite();
+    const source = '{"providers":{"devin":{"binaryPath":"/opt/d"}}}';
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      adopted, savedOff: { ids: ['devin'], routing: source },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(result.call).toBeUndefined();
+    expect(result.enabledSaves).toEqual([]);
+    expect(result.settingsBytes).toBe('{}');
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(error.mock.calls.flat()).toContain('Devin is still on. Devflow could not write the routing config (write-failed).');
+    expect(info.mock.calls.flat().join('\n')).not.toContain('saved the route as off');
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ devin: { binaryPath: '/opt/d' } });
+  });
+
+  it('tries each saved off and reports the completed one when an earlier one fails', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    // An array is not a provider block, so the Devin off fails. Devin is the first saved off.
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      savedOff: { ids: ['devin', 'agy'], routing: '{"providers":{"devin":[]}}' },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(result.call).toBeUndefined();
+    expect(result.enabledSaves).toEqual([]);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(error.mock.calls.flat()).toContain('Devin is still on. Devflow could not write the routing config (invalid-config).');
+    expect(info.mock.calls.flat()).toContain('Antigravity: saved the route as off in the routing config.');
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ devin: [], agy: { enabled: false } });
+  });
+
+  it('leaves routing that was already on as it was if a saved off cannot be written', async () => {
+    vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    refuseOffWrite();
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
+      prior: 'managed', savedOff: { ids: ['agy'] },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(result.call).toBeUndefined();
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: result.priorPort } });
   });
 
   it.each(['fresh', 'stale'] as const)('restores a held agent on its saved port with a %s exact cache', { timeout: heldRecoveryTimeoutMs }, async heldCatalog => {

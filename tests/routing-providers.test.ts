@@ -11,26 +11,35 @@ import {
   buildRelayHoldText,
   isRoutingProviderId,
   parseQualifiedModel,
+  providerSetupLine,
   providerSetupLines,
 } from '../src/core/routing-providers.js';
 
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
+      devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
+      zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false, offKey: 'none' },
     });
   });
 
   it('allows Codex and Kimi fallbacks and excludes Together even when the relay supports it', () => {
     const flags = Object.fromEntries(Object.entries(ROUTING_PROVIDERS).map(([id, row]) => [id, row.fallback]));
-    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, together: false });
+    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, agy: false, devin: false, zai: false, together: false });
   });
 
-  it.each(['codex', 'kimi', 'gemini', 'cursor', 'together'])('recognizes the exact id %s', (id) => {
+  it('lets only Codex, Kimi and Cursor models be a sign-in fallback source', () => {
+    const sources = Object.entries(ROUTING_PROVIDERS).filter(([, row]) => row.authFallback).map(([id]) => id);
+    expect(sources).toEqual(['codex', 'kimi', 'cursor']);
+  });
+
+  it.each(['codex', 'kimi', 'gemini', 'cursor', 'agy', 'devin', 'zai', 'together'])('recognizes the exact id %s', (id) => {
     expect(isRoutingProviderId(id)).toBe(true);
   });
 
@@ -63,8 +72,76 @@ describe('provider setup lines', () => {
   });
 });
 
+describe('lines of a quiet provider', () => {
+  const quietIds = ['agy', 'devin', 'zai'] as const;
+  const unproven = { mode: 'auto', evidence: { kind: 'unknown' } } as const;
+
+  it('gives a user with none of them no line, with or without provider rows', () => {
+    const rows = Object.fromEntries(quietIds.map(id => [id, unproven]));
+    for (const lines of [providerSetupLines(new Set(['codex']), rows), providerSetupLines(new Set(['codex']))]) {
+      expect(lines.join('\n')).toContain('Kimi');
+      expect(lines.join('\n')).not.toMatch(/Antigravity|Devin|GLM/);
+    }
+  });
+
+  it.each([
+    ['agy', 'Antigravity: Devflow shows Antigravity models after a check finds the program.'],
+    ['devin', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
+    ['zai', 'GLM: key status unknown. Devflow shows GLM models after a check finds the key.'],
+  ] as const)('shows the line of %s when the routing config has its block, and names no empty command', (id, line) => {
+    expect(providerSetupLines(new Set([id]), { [id]: unproven })).toContain(line);
+  });
+
+  it.each([
+    ['agy', 'Antigravity: Sign in to the Antigravity CLI, then open a new session.'],
+    ['devin', 'Devin: To sign in, run devin auth login.'],
+    ['zai', 'GLM: Add a GLM API key to the macOS Keychain.'],
+  ] as const)('gives the step of %s as the table words it', (id, line) => {
+    expect(providerSetupLines(new Set([id]), { [id]: { mode: 'auto', evidence: { kind: 'problem' } } })).toContain(line);
+  });
+
+  it('speaks of a key, never of a sign-in, on each GLM line', () => {
+    for (const kind of ['unknown', 'not_checked', 'norun', 'nodata', 'problem'] as const) {
+      const lines = providerSetupLines(new Set(['zai']), { zai: { mode: 'auto', evidence: { kind } } })
+        .filter(line => line.startsWith('GLM'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/key/i);
+      expect(lines[0]).not.toMatch(/sign|login|subswitch/i);
+    }
+  });
+
+  it('gives a quiet provider that the command names its line, with no block, mode or proof', () => {
+    expect(providerSetupLine('devin', false, unproven)).toBeNull();
+    expect(providerSetupLine('devin', false, unproven, true))
+      .toBe('Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.');
+  });
+
+  it('names no sign-in for a provider that only its program proves', () => {
+    for (const kind of ['unknown', 'not_checked', 'norun', 'nodata'] as const) {
+      expect(providerSetupLines(new Set(['agy']), { agy: { mode: 'auto', evidence: { kind } } }))
+        .toContain('Antigravity: Devflow shows Antigravity models after a check finds the program.');
+    }
+    expect(providerSetupLines(new Set(), { agy: { mode: 'auto', evidence: { kind: 'ok' } } }))
+      .toContain('Antigravity: installed, sign-in not checked. Devflow adds the routing block at the next check.');
+  });
+
+  it.each([
+    ['off', 'Devin is turned off. To turn it on, run devflow proxy --provider devin --on.'],
+    ['on', 'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.'],
+  ] as const)('shows the line after the user sets the mode %s by name', (mode, line) => {
+    expect(providerSetupLines(new Set(), { devin: { mode, evidence: { kind: 'unknown' } } })).toContain(line);
+  });
+});
+
+it.each(['agy', 'devin'] as const)('says that %s is still on in the relay, also with no routing block', id => {
+  const { label } = routing.ROUTING_PROVIDERS[id];
+  const row = { mode: 'off', evidence: { kind: 'unknown' }, relayOn: true } as const;
+  expect(providerSetupLine(id, false, row)).toBe(`${label} is saved as off, but it is still on in the relay. ` +
+    `To turn it off, run devflow proxy --provider ${id} --off again.`);
+});
+
 it('uses a neutral hint with no provider command', () => {
-  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check confirms sign-in.');
+  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow adds a provider only if it supports it and a check passes.');
 });
 
 it('reserves the re-enable notice for the old relay (TP-192)', () => {

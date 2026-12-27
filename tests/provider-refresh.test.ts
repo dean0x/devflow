@@ -564,7 +564,7 @@ it.each([
   writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, PINNED_RELAY_VERSION));
   const exact = { ...modelCatalog([modelRow('cursor', 'grok')]), subswitchVersion: PINNED_RELAY_VERSION };
-  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.18.0' };
+  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.19.0' };
   const readCatalog = (_cacheDir: string, version?: string) => version === PINNED_RELAY_VERSION ? exact : newer;
   const verifyIdentity = vi.fn(identity(PINNED_RELAY_VERSION, recheckPid)).mockImplementationOnce(identity(PINNED_RELAY_VERSION));
 
@@ -683,6 +683,22 @@ it('does not promote a saved choice with an unreadable override', async () => {
   expect(readFileSync(config, 'utf8')).toBe(routing);
   expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
 });
+
+it('logs one line that names the saved settings file when it cannot read the saved offs', async () => {
+  const file = join(dir, OVERRIDE_FILE);
+  writeFileSync(file, '{', { mode: 0o600 });
+  expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
+  expect(deps.log.mock.calls.filter(call => String(call.at(1)).includes(OVERRIDE_FILE))).toEqual([[dir,
+    `[provider refresh] Cannot read the saved provider settings in ${file} (invalid). Devflow did not write the saved offs.`]]);
+});
+
+it.each([['a saved off', '{"version":1,"providers":{"devin":"off"}}'], ['no saved mode', undefined]])(
+  'creates no routing config with %s when the file is absent', async (_name, saved) => {
+    rmSync(config);
+    if (saved !== undefined) writeFileSync(join(dir, OVERRIDE_FILE), saved, { mode: 0o600 });
+    expect(await refreshProviderState(dir, {}, deps)).toBe('pending');
+    expect(existsSync(config)).toBe(false);
+  });
 
 function currentNotice() {
   const state = readProviderState(dir);
@@ -876,13 +892,14 @@ it('keeps an enabled rule and its installed use after sign-out', async () => {
 it.each([
   ['Run `devflow proxy --provider {id} --on`.', true],
   ['Devflow enables this provider after a check confirms sign-in.', true],
+  ['Devflow adds a provider only if it supports it and a check confirms sign-in.', true],
   ['Ask your administrator.', false],
 ] as const)('refreshes a Devflow hint but keeps a user hint: %s', async (previous, replace) => {
   const base = JSON.stringify({ port, hints: { notEnabled: previous } });
   writeFileSync(config, base);
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
   if (replace) {
-    expect(routingData()).toHaveProperty('hints.notEnabled', 'Devflow adds a provider only if it supports it and a check confirms sign-in.');
+    expect(routingData()).toHaveProperty('hints.notEnabled', 'Devflow adds a provider only if it supports it and a check passes.');
   } else expect(readFileSync(config, 'utf8')).toBe(base);
 });
 
@@ -1301,4 +1318,28 @@ it('does not promote a partial set when the reload poll reaches its limit', asyn
   await refreshProviderState(dir, { claudeDir }, harness);
   expect(harness.httpGet).toHaveBeenCalledTimes(12);
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});
+
+it.each([
+  ['found', ['agy', 'devin', 'zai'], 'installed', 'signed_in'],
+  ['not_found', ['zai'], 'not_checked', 'not_checked'],
+  ['installed', ['zai'], 'not_checked', 'not_checked'],
+  [undefined, ['zai'], 'not_checked', 'not_checked'],
+])('replaces an older snapshot and adds a program provider only with program %s', async (program, adds, agy, devin) => {
+  const older = { schema: 1, resultAt: Date.now() - 120_000, checkStatus: 'ok', pendingSince: null, notice: null,
+    providers: ['codex', 'kimi', 'gemini', 'cursor', 'together']
+      .map(id => ({ id, state: 'signed_out', expiresAt: null, renewable: false, active: false })) };
+  writeFileSync(join(dir, PROVIDER_STATE_FILE), JSON.stringify(older), { mode: 0o600 });
+  expect(readProviderState(dir).kind).toBe('valid');
+  writeFileSync(config, '{"port":60132}');
+  const row = (id: string, state: string) => ({ id, state, expiresAt: null, renewable: false, program });
+  deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0',
+    providers: [row('agy', 'not_checked'), row('devin', 'signed_in'), row('zai', 'signed_in')] })), 0));
+
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
+
+  expect(routingData()).toEqual({ port: 60132, hints: hint, providers: Object.fromEntries(adds.map(id => [id, {}])) });
+  const saved = readProviderState(dir);
+  const states = saved.kind === 'valid' ? Object.fromEntries(saved.value.providers.map(entry => [entry.id, entry.state])) : {};
+  expect(states).toMatchObject({ agy, devin, zai: 'signed_in' });
 });

@@ -8,8 +8,10 @@ import { walkFiles } from '../helpers.js';
 const sourceDir = fileURLToPath(new URL('../../src/', import.meta.url));
 const proxyCommandFile = 'cli/commands/proxy.ts';
 const removalHelper = 'removeProviderBlock';
+const savedOffFile = 'core/proxy-state.ts';
+const savedOffHelper = 'applySavedOffKeys';
 const wrappers = new Set(['reapplyAgentMapping', 'revertExternalAgents']);
-const locked = new Set(['writeRoutingConfig', 'writeRoutingConfigHot', 'commitCandidate', 'applyExplicitBlockChange', 'reapplyAgentMappingLocked', removalHelper]);
+const locked = new Set(['writeRoutingConfig', 'writeRoutingConfigHot', 'commitCandidate', 'applyExplicitBlockChange', 'reapplyAgentMappingLocked', removalHelper, savedOffHelper]);
 
 function scan(source: string, filename: string): string[] {
   const tree = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
@@ -17,8 +19,9 @@ function scan(source: string, filename: string): string[] {
   function visit(node: ts.Node, insideLock = false, owner?: string): void {
     const declaration = ts.isFunctionDeclaration(node) ? node : undefined;
     const name = declaration?.name?.text;
-    const blockOwner = filename === proxyCommandFile ? name ?? owner : undefined;
-    const mayChangeBlock = blockOwner === 'runEnableLocked' || blockOwner === 'runProvider';
+    const blockOwner = filename === proxyCommandFile || filename === savedOffFile ? name ?? owner : undefined;
+    const mayChangeBlock = filename === savedOffFile ? blockOwner === savedOffHelper
+      : blockOwner === 'runEnableLocked' || blockOwner === 'runProvider';
     const holdsLock = insideLock || (ts.isFunctionLike(node) && (
       node.parameters.some(param => param.type?.getText() === 'ProxyUpdateLock' && param.questionToken === undefined) ||
       (ts.isCallExpression(node.parent) && /^(withProxyUpdateLock|runProxyUpdate)$/.test(node.parent.expression.getText()))));
@@ -59,6 +62,13 @@ describe('proxy update lock call sites', () => {
     `, 'other.ts')).toEqual([
       'Nested lock: reapplyAgentMapping', 'Missing handle: writeRoutingConfig', 'Unexpected block writer: other.ts',
     ]);
+  });
+
+  it('allows the saved-off writer only its own block change', () => {
+    const call = (name: string) => `function ${name}(handle: ProxyUpdateLock) { applyExplicitBlockChange(handle, change, base); }`;
+    expect(scan(call('applySavedOffKeys'), 'core/proxy-state.ts')).toEqual([]);
+    expect(scan(call('other'), 'core/proxy-state.ts')).toEqual(['Unexpected block writer: core/proxy-state.ts']);
+    expect(scan(call('applySavedOffKeys'), 'other.ts')).toEqual(['Unexpected block writer: other.ts']);
   });
 
   it.each([

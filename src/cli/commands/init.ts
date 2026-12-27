@@ -55,7 +55,9 @@ import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHoo
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
+import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
@@ -224,6 +226,30 @@ export function formatSweepSummary(
   }
 
   return lines;
+}
+
+/** Why one off failed, or its repair where a second run alone fails again. */
+function savedOffCause(error: ExplicitBlockError): string {
+  switch (error) {
+    case 'linked-config':
+    case 'unreadable-config':
+    case 'live-changed':
+    case 'write-failed':
+    case 'lock-lost':
+      return routingConfigWriteMessage(error);
+    case 'invalid-config':
+      return 'In the routing config, make `providers` and each provider block a JSON object.';
+    default:
+      return `Devflow could not update the routing config (${error}).`;
+  }
+}
+
+/** A failed off can leave a provider on, so init starts no routing and says all of it in one line. */
+function savedOffFailureMessage(failed: Extract<SavedOffError, { kind: 'still-on' }>['providers']): string {
+  const names = new Intl.ListFormat('en-GB').format(failed.map(({ id }) => ROUTING_PROVIDERS[id].label));
+  const causes = [...new Set(failed.map(({ error }) => savedOffCause(error)))].join(' ');
+  return `Routing is off for this init, because Devflow could not write the saved off for ${names}. ` +
+    `${causes} Then run \`devflow proxy --enable\`.`;
 }
 
 /**
@@ -2828,6 +2854,12 @@ export const initCommand = new Command('init')
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
+      // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read, so routing does not start.
+      const savedModes = proxyEnabled ? readOverride(devflowDir) : undefined;
+      if (savedModes?.kind === 'unreadable') {
+        p.log.warn(`${unreadableOverrideMessage(devflowDir, savedModes.reason)} Routing is off for this init.`);
+        proxyEnabled = false;
+      }
       if (proxyEnabled) {
         try {
           await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
@@ -2838,10 +2870,20 @@ export const initCommand = new Command('init')
       }
       if (proxyEnabled) {
         const routing = await writeRoutingConfig(handle, devflowDir, effectivePort);
+        // D-PROVIDER-OFF-KEY: Apply each saved off before preflight and before the enabled state is saved.
+        const offs = routing.ok ? await applySavedOffKeys(handle) : undefined;
         if (!routing.ok) {
-          p.log.warn(routingConfigWriteMessage(routing.error));
+          p.log.warn(`Routing is off for this init. ${routingConfigWriteMessage(routing.error)} Then run \`devflow proxy --enable\`.`);
+          proxyEnabled = false;
+        } else if (offs?.ok === false) {
+          if (offs.error.kind === 'unreadable-settings') {
+            p.log.warn(`${unreadableOverrideMessage(devflowDir, offs.error.reason)} Routing is off for this init.`);
+          } else {
+            p.log.warn(savedOffFailureMessage(offs.error.providers));
+          }
           proxyEnabled = false;
         } else {
+          for (const warning of offs?.value ?? []) p.log.warn(warning);
           const { configPath } = routing.value;
           // Init creates settings.json. Preflight tolerates an absent file on this path.
           const preflight = await runProxyPreflight(

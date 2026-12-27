@@ -1,5 +1,6 @@
 import { isDormantExternalModel } from './external-models.js';
 import type { ModelChoice } from './model-choices.js';
+import { INSTALLED_LABEL } from './provider-sign-in.js';
 import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
@@ -7,13 +8,35 @@ import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
  * Keep Gemini for its label, saved data and the HUD quota. Keep Together for
  * parity with the relay. Devflow does not offer either provider. The fallback
  * column follows the relay's credential policy, except for Together's metered opt-in.
+ * `authFallback` marks a provider whose model can be the source of a sign-in
+ * fallback. The relay refuses the whole config for any other source.
+ * `evidence` names what proves that the user can use a provider: a `sign-in`
+ * report, the `program` alone, or both. Without that proof Devflow does not offer
+ * the provider. A `quiet` provider gets no notice, and shows no line until the
+ * user has it or names it.
+ * `access` picks the words for what the user holds: a sign-in or an API key.
+ * `signIn` is the command that signs in. A provider with no command has its
+ * whole instruction in `step`.
+ * `offKey` says what `enabled: false` in a provider block means to Devflow.
+ * `write`: the relay keeps the provider on with no block, so off writes the key.
+ * `read`: off removes the block, and a block with the key counts as off.
+ * `none`: Devflow does not look at the key.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-  gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
+  devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
+  zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, evidence: 'sign-in', quiet: false, offKey: 'none' },
+} as const;
+
+/** The words of each kind of access. An API key has no sign-in, so no line of its provider names one. */
+export const ACCESS_WORDS = {
+  'sign-in': { noun: 'sign-in', held: 'signed in', missing: 'signed out', check: 'confirms sign-in' },
+  key: { noun: 'key', held: 'key found', missing: 'no key', check: 'finds the key' },
 } as const;
 
 export const CLAUDE_PROVIDER_LABEL = 'Claude';
@@ -91,8 +114,9 @@ export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
 export const OLD_NOT_ENABLED_HINTS = [
   'Run `devflow proxy --provider {id} --on`.',
   'Devflow enables this provider after a check confirms sign-in.',
+  'Devflow adds a provider only if it supports it and a check confirms sign-in.',
 ] as const;
-export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check confirms sign-in.';
+export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check passes.';
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 /** The text that opens every message about a failed relay swap. The renderer wraps after the reason. */
 export const RELAY_FAILED_PREFIX = 'The relay update failed: ';
@@ -137,21 +161,48 @@ export type ProviderMode = 'off' | 'on' | 'auto' | 'unknown' | 'never';
 type SetupRow = Readonly<{
   mode: ProviderMode;
   evidence: { readonly kind: import('./provider-fallback.js').Evidence['kind'] };
+  readonly relayOn?: RelayOn;
 }>;
 type SetupRows = Readonly<Partial<Record<RoutingProviderId, SetupRow>>>;
 
-/** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. */
-export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow): string | null {
-  const { label, activation, signIn } = ROUTING_PROVIDERS[id];
-  if (activation === 'never') return null;
-  if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
-  switch (row?.evidence.kind ?? (enabled ? 'ok' : 'unknown')) {
-    case 'ok': return !enabled && activation === 'block' ? `${label}: Devflow adds the routing block at the next check.` : null;
-    case 'problem': return `${label}: To sign in, run ${signIn}.`;
-    case 'unknown': return `${label}: sign-in status unknown. Devflow shows ${label} models after a check confirms sign-in: ${signIn}.`;
+/** A quiet provider shows no line until it has a routing block, a saved mode or proof. A command that names it counts as the block. */
+export function showsProviderLine(id: RoutingProviderId, configured: boolean, row?: SetupRow): boolean {
+  return !ROUTING_PROVIDERS[id].quiet || configured || row?.mode === 'on' || row?.mode === 'off' || row?.evidence.kind === 'ok';
+}
+
+/**
+ * Why a relay keeps a saved off on. `true`: the config does not hold the off, and the off command writes it again.
+ * A live check that finds more gives its own advice.
+ */
+export type RelayOn = true | Readonly<{ advice: string }>;
+
+export function stillOnInRelayLine(id: RoutingProviderId, relayOn: RelayOn = true): string {
+  const advice = relayOn === true ? `To turn it off, run devflow proxy --provider ${id} --off again.` : relayOn.advice;
+  return `${ROUTING_PROVIDERS[id].label} is saved as off, but it is still on in the relay. ${advice}`;
+}
+
+/** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. `named` says that the command names the provider. */
+export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow, named = false): string | null {
+  const { label, activation, signIn, step, evidence, access } = ROUTING_PROVIDERS[id];
+  if (activation === 'never' || !showsProviderLine(id, enabled || named, row)) return null;
+  if (row?.mode === 'off') {
+    return row.relayOn ? stillOnInRelayLine(id, row.relayOn) : `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
+  }
+  const kind = row?.evidence.kind ?? (enabled ? 'ok' : 'unknown');
+  // D-PROVIDER-PROOF: A program proves no sign-in, so a line of its provider claims none. Only a reported problem asks for one.
+  const byProgram = evidence === 'program';
+  if (kind === 'ok') {
+    if (enabled || activation !== 'block') return null;
+    return `${label}: ${byProgram ? `${INSTALLED_LABEL}. ` : ''}Devflow adds the routing block at the next check.`;
+  }
+  if (byProgram && kind !== 'problem') return `${label}: Devflow shows ${label} models after a check finds the program.`;
+  const { noun, check } = ACCESS_WORDS[access];
+  switch (kind) {
+    case 'problem': return `${label}: ${signIn === null ? step ?? `${noun} required.` : `To sign in, run ${signIn}.`}`;
+    case 'unknown': return `${label}: ${noun} status unknown. Devflow shows ${label} models after a check ${check}${signIn === null ? '' : `: ${signIn}`}.`;
     case 'norun':
     case 'nodata':
-    case 'not_checked': return `${label}: sign-in status unavailable.`;
+    case 'not_checked': return `${label}: ${noun} status unavailable.`;
   }
 }
 

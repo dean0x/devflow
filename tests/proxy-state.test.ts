@@ -21,7 +21,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { getPackageRoot } from '../src/core/paths.js';
 import { claimOwned, readOwned } from '../src/core/routing-owned.js';
-import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { HINT_NOT_ENABLED, type OptInProviderId } from '../src/core/routing-providers.js';
 import { PINNED_RELAY_VERSION, parseDoctorJson } from '../src/core/doctor-json.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
 import { promises as fs } from 'fs';
@@ -181,7 +181,7 @@ it('reads each route collision set from the routing file', async () => {
   }));
 
   expect(proxyState.inspectRoutingBase(proxyState.readRoutingBase(tmpDir))).toEqual({ ok: true, value: {
-    enabled: new Set(['codex']), authFallbacks: {},
+    enabled: new Set(['codex']), turnedOff: new Set(), authFallbacks: {},
     providerAliases: new Set(['provider-alias']), codexIngressAliases: new Set(['ingress-alias']), routes: new Set(['route-name']),
   } });
 });
@@ -230,6 +230,15 @@ describe('hot routing config', () => {
     const text = await fs.readFile(file(), 'utf8');
     expect(text).toContain(gemini);
     expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, cursor: {} });
+  });
+
+  it('accepts one added block for each provider that needs one, and refuses one more', async () => {
+    await fs.writeFile(file(), '{"port":5021}');
+    const addBlocks = ['kimi', 'cursor', 'agy', 'devin', 'zai'] as const;
+    const stage = (ids: typeof change.addBlocks | readonly OptInProviderId[]) => run(handle =>
+      proxyState.writeRoutingConfigHot(handle, { ...change, addBlocks: ids, authFallbacks: {} }, proxyState.readRoutingBase(handle.devflowDir)));
+    expect(await stage([...addBlocks, 'kimi'])).toEqual({ ok: false, error: 'invalid-hot-change' });
+    expect(await stage(addBlocks)).toMatchObject({ ok: true, value: { kind: 'candidate' } });
   });
 
   it.each([
@@ -533,7 +542,7 @@ describe('readProxyState — read and parse errors', () => {
 
 describe('readRoutingProviders', () => {
   const routingConfig = () => path.join(tmpDir, 'proxy-routing.json');
-  const defaults = { enabled: new Set(['codex']) };
+  const defaults = { enabled: new Set(['codex']), turnedOff: new Set<string>() };
 
   it('defaults to Codex and does not create a missing config', async () => {
     expect(await readRoutingProviders(tmpDir)).toStrictEqual(defaults);
@@ -551,6 +560,7 @@ describe('readRoutingProviders', () => {
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
       enabled: new Set(['codex', 'cursor', 'kimi']),
+      turnedOff: new Set(),
     });
     expect(await fs.readFile(routingConfig(), 'utf-8')).toBe(content);
   });
@@ -562,6 +572,7 @@ describe('readRoutingProviders', () => {
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
       enabled: new Set(['codex', 'kimi']),
+      turnedOff: new Set(),
     });
   });
 
@@ -571,6 +582,7 @@ describe('readRoutingProviders', () => {
 
       expect(await readRoutingProviders(tmpDir)).toStrictEqual({
         enabled: new Set(['codex', 'cursor']),
+        turnedOff: new Set(),
       });
     },
   );
@@ -1138,5 +1150,249 @@ describe('proxyJsonExists — FIX 2 (issue #313)', () => {
     // proxyJsonExists is the correct discriminator — file is absent
     const exists = await proxyJsonExists(tmpDir);
     expect(exists).toBe(false);
+  });
+});
+
+describe('provider off key', () => {
+  const file = () => path.join(tmpDir, 'proxy-routing.json');
+  const odd = '{ "port" :  5021, "providers": { "devin": { "binaryPath" :   "/opt/a devin" } , "cursor" : { "allowPaidModels" : false } }, "limits": {  "maxConcurrentRequests": 1 } }\n';
+  const devinRule = { ...kimiRule, fallbacks: [{ target: 'devin:swe' }] };
+
+  async function run<T>(work: (handle: import('../src/core/proxy-update-lock.js').ProxyUpdateLock) => Promise<T>) {
+    const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, work);
+    if (!result.ok) throw new Error(result.error);
+    return result.value;
+  }
+  const off = (id: 'agy' | 'devin' | 'zai', storedOff?: true) => run(handle => proxyState.applyExplicitBlockChange(handle,
+    storedOff ? { remove: id, storedOff } : { remove: id }, proxyState.readRoutingBase(tmpDir)));
+  const turnOn = (id: 'agy' | 'devin' | 'zai') => run(handle =>
+    proxyState.applyExplicitBlockChange(handle, { turnOn: id }, proxyState.readRoutingBase(tmpDir)));
+  const providers = async () => JSON.parse(await fs.readFile(file(), 'utf8')).providers;
+
+  it.each(['agy', 'devin'] as const)('writes the %s off into a new file of mode 0600', async id => {
+    expect(await off(id)).toEqual({ ok: true, value: { kind: 'switched' } });
+    expect(await providers()).toEqual({ [id]: { enabled: false } });
+    expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
+  });
+
+  it('keeps each other key and its bytes when it sets the key', async () => {
+    await fs.writeFile(file(), odd);
+    expect(await off('devin')).toEqual({ ok: true, value: { kind: 'switched' } });
+    const text = await fs.readFile(file(), 'utf8');
+    for (const kept of ['"port" :  5021', '"binaryPath" :   "/opt/a devin"', '"cursor" : { "allowPaidModels" : false }',
+      '"limits": {  "maxConcurrentRequests": 1 }']) expect(text).toContain(kept);
+    expect(await providers()).toMatchObject({ devin: { binaryPath: '/opt/a devin', enabled: false } });
+  });
+
+  it.each(['{"port":5021}', '{"port":5021,"providers":{"kimi":{}}}', '{"providers":{"agy":{"enabled":true}}}'])(
+    'creates the block or sets the key in %s', async source => {
+      await fs.writeFile(file(), source);
+      expect(await off('agy')).toEqual({ ok: true, value: { kind: 'switched' } });
+      expect((await providers()).agy).toEqual({ enabled: false });
+    });
+
+  it.each([
+    ['providers null', '{"providers":null}'], ['providers array', '{"providers":[]}'],
+    ['a null block', '{"providers":{"devin":null}}'], ['an array block', '{"providers":{"devin":[]}}'],
+  ])('refuses %s and keeps the bytes for off and on', async (_name, source) => {
+    await fs.writeFile(file(), source);
+    expect(await off('devin')).toEqual({ ok: false, error: 'invalid-config' });
+    expect(await turnOn('devin')).toEqual({ ok: false, error: 'invalid-config' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it('removes the zai block and keeps a zai off with no block unchanged', async () => {
+    await fs.writeFile(file(), '{"providers":{"zai":{"region":"global"},"kimi":{}}}');
+    expect(await off('zai')).toEqual({ ok: true, value: { kind: 'removed' } });
+    expect(await providers()).toEqual({ kimi: {} });
+    expect(await off('zai')).toEqual({ ok: true, value: { kind: 'unchanged' } });
+  });
+
+  it.each(['providers null', 'providers array'])('refuses a zai off with %s', async name => {
+    const source = name === 'providers null' ? '{"providers":null}' : '{"providers":[]}';
+    await fs.writeFile(file(), source);
+    expect(await off('zai')).toEqual({ ok: false, error: 'invalid-config' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it.each(['agy', 'devin', 'zai'] as const)('removes the off key of %s and then the empty block', async id => {
+    await fs.writeFile(file(), `{"providers":{"${id}":{"enabled":false},"kimi":{}}}`);
+    expect(await turnOn(id)).toEqual({ ok: true, value: { kind: 'switched' } });
+    expect(await providers()).toEqual({ kimi: {} });
+  });
+
+  it('keeps the other keys of the block when it removes the off key', async () => {
+    await fs.writeFile(file(), '{"providers":{"devin":{ "binaryPath" :   "/opt/a devin" , "enabled": false }}}');
+    expect(await turnOn('devin')).toEqual({ ok: true, value: { kind: 'switched' } });
+    expect(await fs.readFile(file(), 'utf8')).toContain('"binaryPath" :   "/opt/a devin"');
+    expect(await providers()).toEqual({ devin: { binaryPath: '/opt/a devin' } });
+  });
+
+  it.each([
+    '{"providers":{"agy":{"enabled":true}}}', '{ "providers": { "agy": {} } }', '{ "providers": {} }',
+    '{ "port": 5021 }', '{"providers":{"agy":{"enabled":"false"}}}',
+  ])('changes no byte on turn-on of %s', async source => {
+    await fs.writeFile(file(), source);
+    expect(await turnOn('agy')).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it('does not create a file on turn-on', async () => {
+    expect(await turnOn('agy')).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readdir(tmpDir)).toEqual([]);
+  });
+
+  it('changes no byte on a second off', async () => {
+    await fs.writeFile(file(), odd);
+    await off('devin');
+    const after = await fs.readFile(file(), 'utf8');
+    const { ino } = await fs.stat(file());
+    expect(await off('devin')).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(after);
+    expect((await fs.stat(file())).ino).toBe(ino);
+  });
+
+  it('refuses an explicit off for a user rule, and writes the stored off with a warning', async () => {
+    const source = JSON.stringify({ modelRedirects: { opus: devinRule, 'devflow-a': devinRule } });
+    await fs.writeFile(file(), source);
+    const message = 'Your routing rule opus uses Devin. Remove or disable that rule, then run the command again.';
+    expect(await off('devin')).toEqual({ ok: false, error: message });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+    expect(await off('devin', true)).toEqual({ ok: true, value: { kind: 'switched', warning: message, retiredRules: 1 } });
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
+      modelRedirects: { opus: devinRule, 'devflow-a': { ...devinRule, enabled: false } },
+      providers: { devin: { enabled: false } },
+    });
+  });
+
+  it.each([
+    ['off', () => ({ remove: 'devin' as const }), '{"providers":{"devin":{}}}'],
+    ['turn-on', () => ({ turnOn: 'devin' as const }), '{"providers":{"devin":{"enabled":false}}}'],
+  ])('refuses a changed file and a failed write on %s', async (_name, change, source) => {
+    const replacement = '{ "providers": { "devin": { "binaryPath": "x" } } }\n';
+    await fs.writeFile(file(), source);
+    const changed = await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      await fs.writeFile(file(), replacement);
+      return Reflect.apply(proxyState.applyExplicitBlockChange, undefined, [handle, change(), base]);
+    });
+    expect(changed).toEqual({ ok: false, error: 'live-changed' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(replacement);
+
+    await fs.writeFile(file(), source);
+    const io = vi.spyOn(fs, 'rename').mockRejectedValue(new Error('inert fixture'));
+    try {
+      expect(await run(handle => Reflect.apply(proxyState.applyExplicitBlockChange, undefined,
+        [handle, change(), proxyState.readRoutingBase(tmpDir)]))).toEqual({ ok: false, error: 'write-failed' });
+    } finally { io.mockRestore(); }
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it.each([
+    { turnOn: 'kimi' }, { turnOn: 'codex' }, { turnOn: 'together' }, { turnOn: 'devin', extra: true },
+    { turnOn: 'devin', remove: 'devin' },
+  ])('refuses the turn-on change %j at the writer', async change => {
+    const source = '{"providers":{"devin":{"enabled":false},"kimi":{"enabled":false}}}';
+    await fs.writeFile(file(), source);
+    expect(await run(handle => Reflect.apply(proxyState.applyExplicitBlockChange, undefined,
+      [handle, change, proxyState.readRoutingBase(tmpDir)]))).toEqual({ ok: false, error: 'invalid-hot-change' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it('applies each saved off that needs the key, and no other one', async () => {
+    await fs.writeFile(file(), '{"providers":{"kimi":{},"zai":{}}}');
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off","kimi":"off","codex":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [] });
+    expect(await providers()).toEqual({ kimi: {}, agy: { enabled: false }, devin: { enabled: false } });
+  });
+
+  it('leaves the zai block when it applies only the offs that write the key', async () => {
+    await fs.writeFile(file(), '{"providers":{"zai":{}}}');
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle, { keyOnly: true }))).toEqual({ ok: true, value: [] });
+    expect(await providers()).toEqual({ zai: {}, agy: { enabled: false } });
+  });
+
+  it('warns that a user rule keeps a saved zai off from effect', async () => {
+    await fs.writeFile(file(), JSON.stringify({ providers: { zai: {} }, modelRedirects: { opus: { target: 'zai:glm' } } }));
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'), '{"version":1,"providers":{"zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [
+      'Your routing rule opus uses GLM. Remove or disable that rule, then run the command again.'] });
+    expect(await providers()).toEqual({ zai: {} });
+  });
+
+  it('needs no write through a link to a config that already turns each provider off', async () => {
+    const target = path.join(tmpDir, 'linked-target');
+    const source = '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}';
+    await fs.writeFile(target, source);
+    await fs.symlink(target, file());
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [] });
+    for (const id of ['agy', 'devin', 'zai'] as const) expect(await off(id, true)).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(target, 'utf8')).toBe(source);
+  });
+
+  it('names each provider that a linked config keeps on', async () => {
+    const target = path.join(tmpDir, 'linked-target');
+    await fs.writeFile(target, '{"providers":{"agy":{"enabled":false},"zai":{}}}');
+    await fs.symlink(target, file());
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off","zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: false,
+      error: { kind: 'still-on', providers: [{ id: 'devin', error: 'linked-config' }, { id: 'zai', error: 'linked-config' }] } });
+  });
+
+  it.each([{ keyOnly: false }, { keyOnly: true }])('fails, and writes nothing, when it cannot read the saved modes (%o)', async options => {
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'), '{', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle, options)))
+      .toEqual({ ok: false, error: { kind: 'unreadable-settings', reason: 'invalid' } });
+    await expect(fs.stat(file())).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps the user-rule warning for a provider that the config already turns off', async () => {
+    const source = JSON.stringify({ providers: { devin: { enabled: false } }, modelRedirects: { opus: devinRule } });
+    await fs.writeFile(file(), source);
+    expect(await off('devin', true)).toEqual({ ok: true, value: { kind: 'unchanged',
+      warning: 'Your routing rule opus uses Devin. Remove or disable that rule, then run the command again.' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it.each([true, undefined])('keeps the user-rule warning through a link to a config that says off (stored %s)', async storedOff => {
+    const target = path.join(tmpDir, 'linked-target');
+    const source = JSON.stringify({ providers: { devin: { enabled: false } }, modelRedirects: { opus: devinRule } });
+    await fs.writeFile(target, source);
+    await fs.symlink(target, file());
+    expect(await off('devin', storedOff)).toEqual({ ok: true, value: { kind: 'unchanged',
+      warning: 'Your routing rule opus uses Devin. Remove or disable that rule, then run the command again.' } });
+    expect(await fs.readFile(target, 'utf8')).toBe(source);
+  });
+
+  it.each(['on', 'absent'])('writes nothing for a saved %s', async kind => {
+    if (kind === 'on') await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"on"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [] });
+    await expect(fs.stat(file())).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('tries each saved off and names each provider that stays on', async () => {
+    await fs.writeFile(file(), '{"providers":{"agy":null}}');
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'),
+      '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle)))
+      .toEqual({ ok: false, error: { kind: 'still-on', providers: [{ id: 'agy', error: 'invalid-config' }] } });
+    expect(await providers()).toEqual({ agy: null, devin: { enabled: false } });
+  });
+
+  it.each(['agy', 'devin', 'zai'])('reads a %s block with enabled false as off', async id => {
+    await fs.writeFile(file(), `{"providers":{"${id}":{"enabled":false},"kimi":{"enabled":false},"cursor":{"enabled":false}}}`);
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+      enabled: new Set(['codex', 'kimi', 'cursor']), turnedOff: new Set([id]),
+    });
+    expect(proxyState.inspectRoutingBase(proxyState.readRoutingBase(tmpDir))).toMatchObject({ ok: true, value: {
+      enabled: new Set(['codex', 'kimi', 'cursor']), turnedOff: new Set([id]),
+    } });
   });
 });

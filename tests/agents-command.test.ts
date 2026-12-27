@@ -154,7 +154,7 @@ describe('validateSetArgs', () => {
       [{ provider: 'cursor', model: 'default' }, 'default'],
       [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
       [{ provider: 'together', model: 'anything' }, 'together'],
-      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor, agy, devin, zai'],
     ] as const)('refuses %j with a useful reason', (args, hint) => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });
@@ -169,7 +169,7 @@ describe('validateSetArgs', () => {
     });
 
     it('refuses a bare catalog pair from a different relay version', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.18.0' }))
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.19.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
     });
 
@@ -1029,6 +1029,20 @@ describe('agents TUI saves and provider view', () => {
         'If devflow did not start the relay, stop it first.',
         restartLine,
       ]);
+    });
+
+    it('does not count an agent of a provider that the routing config turns off', async () => {
+      await prepare({ pair, state: 'waiting', at: Date.now() - 1_000 });
+      await fs.writeFile(path.join(devflowDir(), 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+        code: { model: 'devin:swe' }, review: { model: 'kimi:k2' }, git: { model: 'devin:swe' },
+      } }));
+      const config = path.join(devflowDir(), 'proxy-routing.json');
+      onTestFinished(() => fs.rm(config, { force: true }));
+      await fs.writeFile(config, '{"providers":{"devin":{"enabled":false}}}');
+      vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+
+      expect((await heldPickerHints())[0]).toBe(
+        `External agents held: 1 (relay ${pair.running}; need ${doctor.PINNED_RELAY_VERSION} or newer).`);
     });
 
     it('keeps the held notice in the picker when handover would use another routing config', async () => {

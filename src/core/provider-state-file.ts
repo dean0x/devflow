@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import type { NoticeItem } from './provider-fallback.js';
-import { isCanonicalUtc, isDoctorSignInState, type DoctorSignInState } from './provider-sign-in.js';
+import { isCanonicalUtc, isDoctorSignInState, type ProviderSignInState } from './provider-sign-in.js';
 import type { Result } from './proxy-state.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
@@ -15,7 +15,7 @@ const filePolicy = { maxBytes: 16 * 1024, mode: 'exact-0600' } as const;
 
 export interface ProviderStateRow {
   readonly id: RoutingProviderId;
-  readonly state: DoctorSignInState;
+  readonly state: ProviderSignInState;
   readonly expiresAt: string | null;
   readonly renewable: boolean;
   readonly active: boolean;
@@ -50,10 +50,16 @@ function isTime(value: unknown, now: number): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= now;
 }
 
+/** D-PROVIDER-PROOF: The file is untrusted input. A provider that its program proves never holds a sign-in result. */
+function isSavedState(id: RoutingProviderId, state: unknown): state is ProviderSignInState {
+  if (ROUTING_PROVIDERS[id].evidence === 'program') return state === 'installed' || state === 'not_checked' || state === 'unknown';
+  return isDoctorSignInState(state);
+}
+
 function parseRow(value: unknown): ProviderStateRow | null {
   if (!hasExactKeys(value, ['id', 'state', 'expiresAt', 'renewable', 'active'])) return null;
   const { id, state, expiresAt, renewable, active } = value;
-  if (typeof id !== 'string' || !isRoutingProviderId(id) || !isDoctorSignInState(state) ||
+  if (typeof id !== 'string' || !isRoutingProviderId(id) || !isSavedState(id, state) ||
       (expiresAt !== null && !isCanonicalUtc(expiresAt)) || typeof renewable !== 'boolean' || typeof active !== 'boolean') return null;
   return { id, state, expiresAt, renewable, active };
 }

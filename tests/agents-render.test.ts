@@ -448,7 +448,7 @@ describe('provider hint and labels', () => {
   });
 
   it('keeps the held command pair whole at startup and on resize', async () => {
-    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.17.0 or newer).';
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.18.0 or newer).';
     const reason = 'The relay update failed: the new relay did not start.';
     const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
     const held = [count, 'This step affects all Claude Code sessions on this computer.',
@@ -1489,5 +1489,52 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
     expect(line).toBeDefined();
     expect(line).toBe(yellow(stripAnsi(line ?? '')));
     expect(stripAnsi(line ?? '').length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe('renderFrame — provider column', () => {
+  const catalog = modelCatalog([modelRow('codex', 'sol'),
+    modelRow('agy', 'hydrogen', { bareName: null, modelLine: 'agy:hydrogen' })]);
+  const rows = [makeRow({ configuredModel: 'agy:hydrogen', originalModel: 'agy:hydrogen',
+    configuredProvider: 'agy', originalProvider: 'agy' })];
+  const header = (state: AgentsViewState, cols: number) =>
+    renderStripped(state, { rows: 24, cols }).find(line => line.includes('PROVIDER')) ?? '';
+  const width = (line: string) => line.indexOf('MODEL') - line.indexOf('PROVIDER');
+
+  it('keeps its width when no offered or saved provider has a long name', () => {
+    expect(width(header(makeState({ catalog }), 100))).toBe(9);
+  });
+
+  it.each([
+    ['saved', makeState({ catalog, rows, cursor: 0, activeField: 'provider' })],
+    ['offered', { ...makeState({ catalog }), picker: buildPickerAxes(catalog, new Set(['codex', 'agy'])) }],
+  ] as const)('holds the whole Antigravity name when that provider is %s', (_case, state) => {
+    expect(width(header(state, 100))).toBe(14);
+  });
+
+  const rowLine = (state: AgentsViewState, cols: number) =>
+    renderStripped(state, { rows: 24, cols }).find(line => line.startsWith('❯ ')) ?? '';
+
+  it.each(['provider', 'model'] as const)(
+    'keeps the Antigravity name apart from the model at 80 columns, with the focus on the %s', activeField => {
+      const state = { ...makeState({ catalog, rows, cursor: 0, activeField }), picker: buildPickerAxes(catalog, new Set(['codex', 'agy'])) };
+      expect(rowLine(state, 80)).toMatch(/Antigravity›? +‹? ?hydrogen/);
+      expect(width(header(state, 80))).toBe(14);
+    });
+
+  it('takes the extra width from the model column alone at 80 columns', () => {
+    const wide = header(makeState({ catalog, rows }), 80);
+    const plain = header(makeState({ catalog }), 80);
+    for (const [from, to] of [['AGENT', 'PROVIDER'], ['EFFORT', 'STATE']] as const) {
+      expect(wide.indexOf(to) - wide.indexOf(from)).toBe(plain.indexOf(to) - plain.indexOf(from));
+    }
+    expect(wide.indexOf('STATE')).toBe(plain.indexOf('STATE'));
+  });
+
+  it('cuts the name with a mark on a narrow terminal and does not fail', () => {
+    const line = rowLine(makeState({ catalog, rows, cursor: 0 }), 50);
+    expect(line).toContain('Antigr');
+    expect(line).toContain('…');
+    expect(line).not.toContain('Antigravity');
   });
 });

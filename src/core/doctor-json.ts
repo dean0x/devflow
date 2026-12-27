@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
-import { isCanonicalUtc, isDoctorSignInState, type DoctorSignInState } from './provider-sign-in.js';
+import { isCanonicalUtc, isDoctorSignInState, type DoctorSignInState, type ProviderSignInState } from './provider-sign-in.js';
 export { isCanonicalUtc, type DoctorSignInState } from './provider-sign-in.js';
 import type { Result } from './proxy-state.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
@@ -23,7 +23,7 @@ const STDERR_CAP = 2 * 1024;
 const MARKER_POLICY = { maxBytes: 1024, mode: 'private' } as const;
 export type DoctorProviderRow = {
   readonly valid: boolean;
-  readonly state: DoctorSignInState;
+  readonly state: ProviderSignInState;
   readonly expiresAt: string | null;
   readonly renewable: boolean;
 };
@@ -49,10 +49,23 @@ export function isDoctorVersionOk(version: unknown): boolean {
   return order !== null && order >= 0;
 }
 
-function parseRow(row: Record<string, unknown>): DoctorProviderRow {
-  const { state, expiresAt, renewable } = row;
+/**
+ * D-PROVIDER-PROOF: Fold the `program` field into the state here, the one place that reads relay rows.
+ * Only the exact value `found` counts. A sign-in state without its program is not proof.
+ */
+function provenState(id: RoutingProviderId, state: DoctorSignInState, program: unknown): ProviderSignInState {
+  const found = program === 'found';
+  switch (ROUTING_PROVIDERS[id].evidence) {
+    case 'program': return found ? 'installed' : 'not_checked';
+    case 'program-and-sign-in': return state === 'signed_in' && !found ? 'not_checked' : state;
+    case 'sign-in': return state;
+  }
+}
+
+function parseRow(id: RoutingProviderId, row: Record<string, unknown>): DoctorProviderRow {
+  const { state, expiresAt, renewable, program } = row;
   if (!isDoctorSignInState(state) || typeof renewable !== 'boolean' || (expiresAt !== null && !isCanonicalUtc(expiresAt))) return BAD_ROW;
-  return { valid: true, state, expiresAt, renewable };
+  return { valid: true, state: provenState(id, state, program), expiresAt, renewable };
 }
 
 /** @D-DOCTOR-JSON-CONTRACT Parse one bounded object. A bad row is not sign-in evidence. */
@@ -70,7 +83,7 @@ export function parseDoctorJson(bytes: Buffer, exitCode: number | null): Result<
   const seen = new Set<RoutingProviderId>();
   for (const row of value.providers as unknown[]) {
     if (!object(row) || !Object.hasOwn(row, 'id') || typeof row.id !== 'string' || !isRoutingProviderId(row.id)) continue;
-    providers[row.id] = seen.has(row.id) ? BAD_ROW : parseRow(row);
+    providers[row.id] = seen.has(row.id) ? BAD_ROW : parseRow(row.id, row);
     seen.add(row.id);
   }
   const version = typeof value.version === 'string' ? value.version : undefined;
