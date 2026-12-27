@@ -717,6 +717,17 @@ describe('off, on and auto change the relay config', () => {
 
   it.each(['agy', 'devin', 'zai'] as const)('keeps the config bytes and says %s is still on with the proxy disabled', async id => {
     disabled();
+    const source = `{ "port": ${port}, "providers": { "${id}":   {} } }\n`;
+    seed(routing, source);
+    refuseConfigWrite();
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(bytes(routing)).toBe(source);
+    expect(output()).toContain(`${labels[id]} is still on. Devflow could not write the routing config (write-failed).`);
+  });
+
+  it.each(['agy', 'devin', 'zai'] as const)('says that %s is still on with the proxy disabled and an unreadable config', async id => {
+    disabled();
     mkdirSync(join(home, routing), { recursive: true });
     await run(id, '--off');
     expect(process.exitCode).toBe(1);
