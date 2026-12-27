@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`/devflow:resolve` pushes one branch, whatever your `push.default` is** ([#972](https://github.com/dean0x/devflow/issues/972)). Before, the push followed your Git setting. With `matching`, Git pushed more than one branch. With `simple`, Git refused a branch with no upstream or with an upstream of another name. The command now sets the value for each push. As before, a `remote.<name>.push` or `remote.<name>.mirror` setting of yours still comes first. Your branch goes to the same name, or to the pull request branch that it tracks. It does not go to the base branch or another protected branch because it tracks that branch. For a pull request from a fork, Git uses its default `simple` rule. The same applies when your branch tracks a remote other than `origin`. When the branch of the pull request has another name and your branch does not track it, Git refuses the push and the report shows it.
+- **`/devflow:resolve` now works in a checkout folder with a space or a shell character in its name** ([#972](https://github.com/dean0x/devflow/issues/972)). A `'` in the name still stops the run.
 
 ---
 

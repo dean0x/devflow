@@ -333,7 +333,7 @@ describe('D-VALIDATE-STATUS-ROUTE (#695): /self-review continues only on a Valid
 // D-CI-WAIT-INLINE — /resolve's pushes
 // ---------------------------------------------------------------------------
 
-const RESOLVE_PUSH = 'git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"'
+const RESOLVE_PUSH = 'git -C \'{worktree}\' push; echo "exit=$?"'
 const PUSH_FENCE = `\`\`\`bash\n${RESOLVE_PUSH}\n\`\`\``
 const PHASE7 = '### Phase 7: Verification Gate'
 const PHASE8 = '### Phase 8: CI Status Gate'
@@ -419,7 +419,7 @@ describe('#964: no /resolve push fence is reachable with a failed knowledge chec
     expect(collectFailedCheckPushDefects(seedOnce(md, STEP0, `${PUSH_FENCE}\n\n${STEP0}`))).toEqual(['expected two literal push fences, found 3'])
     const phase7 = sectionBetween(md, PHASE7, PHASE8) ?? ''
     const reseed = (from: string, to: string) => collectFailedCheckPushDefects(seedOnce(md, phase7, seedOnce(phase7, from, to)))
-    expect(reseed(RESOLVE_PUSH, 'git -C {worktree} -c push.default={PUSH_DEFAULT} push --force; echo "exit=$?"')).toEqual(['expected two literal push fences, found 2', 'a push may force', 'the Phase 7 push has no stop paragraph before it'])
+    expect(reseed(RESOLVE_PUSH, 'git -C \'{worktree}\' push --force; echo "exit=$?"')).toEqual(['expected two literal push fences, found 2', 'a push may force', 'the Phase 7 push has no stop paragraph before it'])
     expect(reseed(PUSH_STEP, `${PUSH_FENCE}\n\n${PUSH_STEP}`)).toEqual([
       'expected two literal push fences, found 3',
       'Phase 7 does not hold one push fence',
@@ -465,6 +465,24 @@ describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path'
       'Phase 8 does not spell its push exactly once',
     ])
     expect(collectResolvePushDefects(seedOnce(md, '- Push: {PUSH_RESULT, plus any knowledge result}', '- Push: {pushed}'))).toEqual(['the Report\'s Push line does not use the last code push result'])
+  })
+})
+
+/** A `cd` or `git -C` that takes the worktree path bare: a space or a shell character in the path splits the command. */
+const BARE_WORKTREE = /\b(?:cd|git -C) \{worktree\}/g
+const collectBareWorktreeCommands = (md: string): string[] => md.match(BARE_WORKTREE) ?? []
+
+describe('/resolve quotes the worktree path in each command', () => {
+  it.each(compiledBuilds('commands', 'resolve'))('$label holds no bare form', ({ text, label }) => {
+    expect(text, label).toContain('cd \'{worktree}\' && ')
+    expect(text, label).toContain('git -C \'{worktree}\' push')
+    expect(collectBareWorktreeCommands(text), label).toEqual([])
+  })
+
+  it('known-bad probes: a bare `cd` and a bare `git -C` are each reported', () => {
+    const md = requireDistFile('resolve.md')
+    expect(collectBareWorktreeCommands(seedOnce(md, 'cd \'{worktree}\' && HEAD_SHA', 'cd {worktree} && HEAD_SHA'))).toEqual(['cd {worktree}'])
+    expect(collectBareWorktreeCommands(md.replaceAll('git -C \'{worktree}\' push', 'git -C {worktree} push'))).toEqual(['git -C {worktree}', 'git -C {worktree}'])
   })
 })
 

@@ -128,6 +128,8 @@ Pass `DECISIONS_CONTEXT` to the Triage agent in Phase 2 and to Code agents in Ph
 
 {{knowledge_load()}}
 
+Pass `FEATURE_KNOWLEDGE` to the Triage agent in Phase 2.
+
 {{evidence_policy()}}
 <!-- compliance:off -->
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 10 report.
@@ -151,9 +153,9 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:` and Phase 9b-2 passes it.
 <!-- compliance:off -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`.
 <!-- compliance:end -->
 
 ### Phase 1: Parse Issues
@@ -238,7 +240,7 @@ Parse the Triage ledger:
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: Inherit the primary's outcome. A duplicate of NO_EFFECT gets no fix or ticket.
+- **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
 - **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
@@ -316,7 +318,7 @@ Collect from each Code agent:
 
 ### Phase 5: Write resolution-summary.md
 
-**Produces:** RESOLUTION_FILE
+**Produces:** RESOLUTION_FILE (early write for compaction safety)
 **Requires:** TRIAGE_RESULTS, CODE_AGENT_RESULTS, TARGET_DIR, TARGET_DIR_REL, BRANCH_INFO, RESOLUTION_TS, GATE_LEVEL
 
 **Immediately write `resolution-summary.md`** to `{TARGET_DIR}`.
@@ -397,9 +399,10 @@ Run build, typecheck, lint, test. Report pass/fail with failure details."
 
 Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, exit the loop; never PASS.
 
-Record `## Verification` outcome in resolution-summary.md (on every loop exit) as | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
+Record `## Verification` outcome in resolution-summary.md (on every loop exit):
+- Rewrite the `## Verification` section with | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
 
-If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`.
+If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. Skip the push and Phase 8.
 
 **Knowledge before the push.** Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is `PASS`, `fork_no_push` is unset and `pr_number` is digits only; if not, skip this step. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 
@@ -407,12 +410,9 @@ If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`.
 
 **Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:
 
-Push all commits to remote once, whether the gate PASSED or FAILED. Run `git -C {worktree} rev-parse --symbolic-full-name '@{upstream}'`. From it and the PR head facts, set `{PUSH_DEFAULT}` (keep `headRefName` out of commands):
-- No facts, or `headRefName` is `branch`: `current`, but `simple` if `isCrossRepository` or the branch has an upstream outside `refs/remotes/origin/`.
-- Else `upstream` if the upstream is `refs/remotes/<remote>/<headRefName>` and `headRefName` is not `base_branch`, main, master, develop, integration, trunk, release/*, staging or production; else `nothing`.
-
+Push all commits to remote once, whether the gate PASSED or FAILED (Code and Fix ran `PUSH: false`):
 ```bash
-git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"
+git -C '{worktree}' push; echo "exit=$?"
 ```
 
 After each Phase 7 or 8 push, set `PUSH_RESULT`:
@@ -437,18 +437,18 @@ Use Phase 0's `pr_number` as `PR_NUMBER`. If absent, skip: "No PR/CI configured,
 **Push first, outside the gate block**, never forced, and no retry:
 
 ```bash
-git -C {worktree} -c push.default={PUSH_DEFAULT} push; echo "exit=$?"
+git -C '{worktree}' push; echo "exit=$?"
 ```
 
 If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)` and stop the gate. Report "CI status unknown — verify manually before merging". Pass `WORKTREE_PATH: {worktree_path}` on the fix spawn below.
 
 <!-- PATTERN: ci-status-gate -->
-1. Wait: run `cd {worktree} && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
+1. Wait: run `cd '{worktree}' && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
 2. **If `NEXT=wait`** → step 1 again.
 <!-- curation:on -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
 <!-- curation:off -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)` and stops.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
 <!-- curation:end -->
 4. **If `NEXT=proceed`** → report SAY unless it is `none`, and the failing checks of a FAILING line, then proceed to next phase.
 <!-- /PATTERN: ci-status-gate -->
@@ -489,7 +489,7 @@ After manage-debt completes:
 **Produces:** STALE_REVERIFICATION, EVIDENCE_REFRESH
 **Requires:** CODE_AGENT_RESULTS, BRANCH_INFO, TARGET_DIR_REL
 
-**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /devflow:implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
+**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /devflow:implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd '{worktree}' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
 <!-- compliance:end -->
 
 Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.
@@ -502,7 +502,7 @@ If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pus
 Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines that the PR's trusted evidence record vouches for:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
 ```
 
 Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the PR body, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
@@ -510,7 +510,7 @@ Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other 
 Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
 ```
 
 Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the evidence file, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
@@ -532,11 +532,11 @@ Write one claim per `### Test Plan Evidence` row for IDs in `stale:` only. `<hea
 
 <!-- compliance:on -->
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence {TARGET_DIR_REL}/evidence.md --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence {TARGET_DIR_REL}/evidence.md --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 ```
 <!-- compliance:off -->
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence .devflow/docs/evidence-{branch_slug}.md --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evidence .devflow/docs/evidence-{branch_slug}.md --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 ```
 <!-- compliance:end -->
 
@@ -606,7 +606,7 @@ Capture the Git agent's `**Publication**:` and `**Status**:` lines as `PR_COMMEN
 Run this step only when Step 9b-0 ran — the head moved — and its `EVIDENCE` line did not read `total:0` with `exceptions:none` (nothing to record); otherwise record `EVIDENCE_REFRESH` as `SKIPPED ({reason})`. Run the script inline — it is the whole `update-pr-evidence` operation, with no Git agent spawn — through the Bash tool with `timeout: 180000`:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish --pr {pr_number} --evidence "{TARGET_DIR_REL}/evidence.md" --publication {9b-2's publication mode}; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish --pr {pr_number} --evidence "{TARGET_DIR_REL}/evidence.md" --publication {9b-2's publication mode}; echo "exit=$?"
 ```
 
 Drop the `--evidence` pair when Step 9b-0 appended no claim. Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$` and `{pr_number}` is digits only; treat any other value as a failed run. The publication value is the mode 9b-2 reported on its `**Publication**:` line — `FULL…` → `full`, `STUB…` → `stub`, `OFF…` → `off` — else `{REVIEW_PUBLICATION}` as resolved in Step 0d. Capture its stdout as `EVIDENCE_REFRESH`; empty stdout, or an exit other than 0 or 2, is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
@@ -614,7 +614,7 @@ Drop the `--evidence` pair when Step 9b-0 appended no claim. Run it only when `T
 Run this step only when Step 9b-0 ran — the head moved — and its `EVIDENCE` line did not read `total:0` with `exceptions:none` (nothing to record); otherwise record `EVIDENCE_REFRESH` as `SKIPPED ({reason})`. Run the script inline, with no Git agent spawn; it writes nothing to GitHub:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out ".devflow/docs/evidence-result-{branch_slug}.md"; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out ".devflow/docs/evidence-result-{branch_slug}.md"; echo "exit=$?"
 ```
 
 `{pr_number}` is digits only; treat any other value as a failed run. Capture its stdout (exit 0 or 2) as `EVIDENCE_REFRESH`; empty stdout or any other exit is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
@@ -631,7 +631,7 @@ Run this phase only when `REQUIRE_NON_AUTHOR_APPROVAL` is `true`; otherwise skip
 Run the script inline — it is the whole `check-merge-readiness` operation, with no Git agent spawn — through the Bash tool with `timeout: 180000`:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval true; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval true; echo "exit=$?"
 ```
 
 Pass `--require-non-author-approval true`: `REQUIRE_NON_AUTHOR_APPROVAL` is `true` here, or this phase would not run. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`.
@@ -641,13 +641,15 @@ Run this phase on every cycle, for each worktree with a known PR, whatever `REQU
 Run the script inline — it is the whole `check-merge-readiness` operation, with no Git agent spawn:
 
 ```bash
-cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL} --evidence ".devflow/docs/evidence-{branch_slug}.md" --out ".devflow/docs/readiness-{branch_slug}.md"; echo "exit=$?"
+cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL} --evidence ".devflow/docs/evidence-{branch_slug}.md" --out ".devflow/docs/readiness-{branch_slug}.md"; echo "exit=$?"
 ```
 
-Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
+Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
-Never block on this result — report-only. On a `TRACEABILITY: DEGRADED` line, warn.
+In Phase 10, report readiness and its `- Test plan:`. Never block on this result — report-only.
+
+If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
 
 ### Phase 10: Report
 

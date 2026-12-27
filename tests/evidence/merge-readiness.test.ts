@@ -476,7 +476,7 @@ describe('#421 AC-6/7: the gate blocks wait through ci-wait, pass it the counts,
       const resolve = gateBlockOf('resolve', build)
       expect(heads(implement), build).toEqual(heads(resolve))
       expect(heads(implement).length, `${build}: steps parsed`).toBe(4)
-      const call = (block: string): string => /`cd \{worktree\} && HEAD_SHA[^`]*`/.exec(block)?.[0] ?? ''
+      const call = (block: string): string => /`cd '\{worktree\}' && HEAD_SHA[^`]*`/.exec(block)?.[0] ?? ''
       expect(call(implement), build).not.toBe('')
       expect(call(implement), build).toBe(call(resolve))
     }
