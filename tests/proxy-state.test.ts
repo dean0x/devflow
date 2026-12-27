@@ -1315,6 +1315,14 @@ describe('provider off key', () => {
     expect(await providers()).toEqual({ zai: {}, agy: { enabled: false } });
   });
 
+  it('warns that a user rule keeps a saved zai off from effect', async () => {
+    await fs.writeFile(file(), JSON.stringify({ providers: { zai: {} }, modelRedirects: { opus: { target: 'zai:glm' } } }));
+    await fs.writeFile(path.join(tmpDir, 'proxy-providers.json'), '{"version":1,"providers":{"zai":"off"}}', { mode: 0o600 });
+    expect(await run(handle => proxyState.applySavedOffKeys(handle))).toEqual({ ok: true, value: [
+      'Your routing rule opus uses GLM. Remove or disable that rule, then run the command again.'] });
+    expect(await providers()).toEqual({ zai: {} });
+  });
+
   it('needs no write through a link to a config that already turns each provider off', async () => {
     const target = path.join(tmpDir, 'linked-target');
     const source = '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}';

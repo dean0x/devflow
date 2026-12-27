@@ -411,6 +411,15 @@ describe('init routing configuration', () => {
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
   });
 
+  it('warns that a user rule keeps a saved GLM off from effect, and keeps routing on', async () => {
+    const config = JSON.stringify({ providers: { zai: {} }, modelRedirects: { opus: { target: 'zai:glm' } } });
+    const { text, events, routing } = await initWithSavedOff({ config, saved: '{"version":1,"providers":{"zai":"off"}}' });
+    expect(unwrapped(text)).toContain(unwrapped(
+      'Your routing rule opus uses GLM. Remove or disable that rule, then run the command again.'));
+    expect(events).toContain('state enabled=true');
+    expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual({ zai: {} });
+  });
+
   it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
     const config = path.join(machineDir, 'proxy-routing.json');
     const target = path.join(home, 'target');
