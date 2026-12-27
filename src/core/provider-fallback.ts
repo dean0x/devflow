@@ -194,12 +194,13 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   readonly forPicker: (time: number, relayCapable: boolean, result?: DoctorResult) => PickerProviderView;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
-  const { enabled: configured, turnedOff } = await readRoutingProviders(devflowDir);
+  const flags = await readRoutingProviders(devflowDir);
+  const { enabled: configured, turnedOff } = flags;
   const snapshot = readProviderState(devflowDir, now);
   const saved = readOverride(devflowDir);
   const override = withBlockOff(saved, turnedOff);
   // D-PROVIDER-OFF-KEY: With the proxy disabled, or with no config, the off is only saved for later.
-  const relayOn = proxyEnabled && readRoutingBase(devflowDir).kind !== 'absent' ? savedOffWithoutKey(saved, turnedOff) : undefined;
+  const relayOn = proxyEnabled && readRoutingBase(devflowDir).kind !== 'absent' ? savedOffWithoutKey(saved, flags) : undefined;
   const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot, relayOn }, time);
   const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
     const context = { kind: 'picker', snapshot, relayCapable, result, relayOn } as const;

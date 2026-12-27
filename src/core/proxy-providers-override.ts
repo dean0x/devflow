@@ -63,11 +63,20 @@ export function unreadableOverrideMessage(devflowDir: string): string {
     'Repair or delete that file, then run devflow proxy --enable.';
 }
 
-/** The providers with a saved off that only the key can hold, in a block that does not say off. */
-export function savedOffWithoutKey(override: OverrideRead, turnedOff: ReadonlySet<RoutingProviderId>): ReadonlySet<RoutingProviderId> {
+/**
+ * The providers with a saved off that the config does not hold. A `write`
+ * provider stays on unless its block says off. A `read` provider stays on while
+ * its block is on.
+ */
+export function savedOffWithoutKey(
+  override: OverrideRead, { enabled, turnedOff }: Readonly<Record<'enabled' | 'turnedOff', ReadonlySet<RoutingProviderId>>>,
+): ReadonlySet<RoutingProviderId> {
   const map: OverrideMap = override.kind === 'valid' ? override.map : {};
-  return new Set(Object.keys(map).filter(isRoutingProviderId).filter(id =>
-    id !== 'together' && map[id] === 'off' && ROUTING_PROVIDERS[id].offKey === 'write' && !turnedOff.has(id)));
+  return new Set(Object.keys(map).filter(isRoutingProviderId).filter(id => {
+    if (id === 'together' || map[id] !== 'off') return false;
+    const { offKey } = ROUTING_PROVIDERS[id];
+    return offKey === 'write' ? !turnedOff.has(id) : offKey === 'read' && enabled.has(id);
+  }));
 }
 
 /** @D-PROVIDER-OVERRIDE Only the provider command writes this file. Require the lock and a readable base. */

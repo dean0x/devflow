@@ -381,14 +381,16 @@ it('keeps the status of a Kimi block that sets enabled false', async () => {
   expect(output).toMatch(/Kimi: routing \w+, mode auto \(default\), provisioned yes/);
 });
 
-it('says that Devin is still on in the relay when the config does not say off', async () => {
-  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"devin":"off"}}');
-  const lines = await statusInfo({ devin: {} });
-  expect(lines).toContainEqual(expect.stringMatching(/^Devin: routing on, mode off \(stored\), provisioned yes, authorized no,/));
-  expect(lines.join('\n')).toContain('Devin is saved as off, but it is still on in the relay. ' +
-    'To turn it off, run devflow proxy --provider devin --off again.');
-  expect(lines.join('\n')).not.toContain('Devin is turned off.');
-});
+it.each([['devin', 'Devin'], ['zai', 'GLM']])(
+  'says that %s is still on in the relay when the config does not say off', async (id, label) => {
+    seedFile('.devflow/proxy-providers.json', `{"version":1,"providers":{"${id}":"off"}}`);
+    const lines = await statusInfo({ [id]: {} });
+    expect(lines).toContainEqual(expect.stringMatching(
+      new RegExp(`^${label}: routing on, mode off \\(stored\\), provisioned yes, authorized no,`)));
+    expect(lines.join('\n')).toContain(`${label} is saved as off, but it is still on in the relay. ` +
+      `To turn it off, run devflow proxy --provider ${id} --off again.`);
+    expect(lines.join('\n')).not.toContain(`${label} is turned off.`);
+  });
 
 it.each(['the config says off', 'the proxy is disabled'])('shows Devin as off when %s', async kind => {
   seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"devin":"off"}}');

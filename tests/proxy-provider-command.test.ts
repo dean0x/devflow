@@ -764,7 +764,7 @@ describe('off, on and auto change the relay config', () => {
   });
 });
 
-const stillOnInRelay = (id: 'agy' | 'devin', label: string) =>
+const stillOnInRelay = (id: 'agy' | 'devin' | 'zai', label: string) =>
   `${label} is saved as off, but it is still on in the relay. To turn it off, run devflow proxy --provider ${id} --off again.`;
 const RELAY_ON = 'still on in the relay';
 
@@ -862,11 +862,25 @@ describe('a saved off that the relay does not see', () => {
       expect(output()).not.toContain(RELAY_ON);
     });
 
-  it('does not say it for GLM, whose block is the switch', async () => {
+  it.each([['says off', { zai: { enabled: false } }], ['has no zai block', {}]])(
+    'does not say that the relay keeps GLM on when the config %s', async (_name, providers) => {
+      seed(routing, { port, providers });
+      savedOff('zai');
+      await run('zai');
+      expect(output()).toContain('GLM: mode off');
+      expect(output()).not.toContain(RELAY_ON);
+    });
+
+  it('says that GLM is still on in the relay after a failed off write', async () => {
     seed(routing, { port, providers: { zai: {} } });
-    savedOff('zai');
+    const refused = refuseConfigWrite();
+    await run('zai', '--off');
+    expect(process.exitCode).toBe(1);
+    refused.mockRestore();
+    vi.mocked(p.log.warn).mockClear();
+
     await run('zai');
-    expect(output()).not.toContain(RELAY_ON);
+    expect(p.log.warn).toHaveBeenCalledExactlyOnceWith(stillOnInRelay('zai', 'GLM'));
   });
 });
 
