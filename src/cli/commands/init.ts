@@ -350,8 +350,8 @@ export function formatClaudeignoreStatus(results: readonly { readonly root: stri
 
 /** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
 const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
-  install: 'Safe delete:     installed',
-  upgrade: 'Safe delete:     upgraded',
+  install: 'Safe delete:     will be installed',
+  upgrade: 'Safe delete:     will be upgraded',
   skip: '',
 };
 

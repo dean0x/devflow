@@ -25,7 +25,7 @@ import {
  * - 'partial'   — some files have the block and some do not
  * - 'outdated'  — every file has the block, and one or more are at an older version
  * - 'absent'    — no file has the block
- * - 'unknown'   — no shell with a known startup file was found
+ * - 'unknown'   — no shell with a known startup file was found, or no file can be read
  */
 export type SafeDeleteStatus = 'installed' | 'partial' | 'outdated' | 'absent' | 'unknown';
 
@@ -45,11 +45,11 @@ export async function getSafeDeleteStatus(): Promise<{
 }
 
 function overallStatus(states: readonly SafeDeleteState[]): SafeDeleteStatus {
-  if (states.length === 0) return 'unknown';
+  if (states.every(state => state === 'unreadable')) return 'unknown';
   const combined = combineSafeDeleteStates(states);
   if (combined === 'current') return 'installed';
   if (combined === 'missing') return 'absent';
-  return states.includes('missing') ? 'partial' : 'outdated';
+  return states.includes('missing') || states.includes('unreadable') ? 'partial' : 'outdated';
 }
 
 const STATUS_LABEL: Readonly<Record<SafeDeleteStatus, string>> = {
@@ -64,6 +64,7 @@ const STATE_LABEL: Readonly<Record<SafeDeleteState, string>> = {
   current: 'installed',
   outdated: 'outdated',
   missing: 'absent',
+  unreadable: 'cannot read the file',
 };
 
 function readerOf(target: SafeDeleteTarget): string {

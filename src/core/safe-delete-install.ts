@@ -9,7 +9,7 @@ const END_MARKER = '# <<< Devflow safe-delete <<<';
 export const SAFE_DELETE_BLOCK_VERSION = 3;
 
 /** The safe-delete block in a startup file, compared with the one this CLI writes. */
-export type SafeDeleteState = 'current' | 'outdated' | 'missing';
+export type SafeDeleteState = 'current' | 'outdated' | 'missing' | 'unreadable';
 
 /** What a setup did to one startup file. */
 export type ProfileChange = SafeDeleteTarget & (
@@ -35,10 +35,11 @@ export function generateSafeDeleteBlock(
 
   if (shell === 'bash' || shell === 'zsh') {
     const cmd = trashCommand ?? 'trash';
+    // The `function` keyword: a user alias for `rm` breaks the parse of `rm() {`.
     return [
       START_MARKER,
       `# v${SAFE_DELETE_BLOCK_VERSION}`,
-      `rm() {`,
+      `function rm {`,
       `  local files=()`,
       `  for arg in "$@"; do`,
       `    [[ "$arg" =~ ^- ]] || files+=("$arg")`,
@@ -51,7 +52,7 @@ export function generateSafeDeleteBlock(
       `    ${cmd} "\${existing[@]}"`,
       `  fi`,
       `}`,
-      `command() {`,
+      `function command {`,
       `  if [[ "$1" == "rm" ]]; then`,
       `    shift; rm "$@"`,
       `  else`,
@@ -165,7 +166,7 @@ export async function installToProfile(
   try {
     existing = await fs.readFile(profilePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!isMissingFile(error)) throw error;
   }
 
   if (place === 'start') {
@@ -180,14 +181,26 @@ export async function installToProfile(
 }
 
 export async function readSafeDeleteState(profilePath: string): Promise<SafeDeleteState> {
+  try {
+    await fs.readFile(profilePath);
+  } catch (error) {
+    return isMissingFile(error) ? 'missing' : 'unreadable';
+  }
   const version = await getInstalledVersion(profilePath);
   if (version === 0) return 'missing';
-  return version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
+  // A block with no end line needs work too, whatever its version is.
+  const complete = await isAlreadyInstalled(profilePath);
+  return complete && version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
+}
+
+function isMissingFile(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 /** One state for all startup files. 'outdated' means that some of them need work. */
 export function combineSafeDeleteStates(states: readonly SafeDeleteState[]): SafeDeleteState {
-  if (states.every(state => state === 'missing')) return 'missing';
+  if (states.every(state => state === 'missing' || state === 'unreadable')) return 'missing';
   return states.every(state => state === 'current') ? 'current' : 'outdated';
 }
 
@@ -219,7 +232,7 @@ async function setUpProfile(target: SafeDeleteTarget, trashCommand: string | nul
     }
     // Debian and Ubuntu start ~/.bashrc with a return for a non-interactive shell, and
     // Claude Code uses such a shell. Only a block above that line reaches it.
-    await installToProfile(profilePath, block, shell === 'bash' ? 'start' : 'end');
+    await installToProfile(profilePath, block, shell === 'bash' || shell === 'zsh' ? 'start' : 'end');
     return { ...target, kind: state === 'outdated' ? 'upgraded' : 'installed' };
   } catch (error) {
     return { ...target, kind: 'failed', reason: reasonOf(error) };
@@ -263,6 +276,7 @@ export async function getInstalledVersion(profilePath: string): Promise<number> 
 /**
  * Remove the safe-delete block from a profile file.
  * Returns true if the block was found and removed, false otherwise.
+ * Throws, and changes nothing, if the file exists but cannot be read or written.
  * Deletes the file if it becomes empty. A link stays, and its target becomes empty.
  */
 export async function removeFromProfile(profilePath: string): Promise<boolean> {
@@ -270,8 +284,9 @@ export async function removeFromProfile(profilePath: string): Promise<boolean> {
   try {
     // Map each byte to one code unit. The markers and line breaks use ASCII.
     content = await fs.readFile(profilePath, 'latin1');
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingFile(error)) return false;
+    throw error;
   }
 
   const lines = content.split('\n');

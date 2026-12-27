@@ -4,7 +4,7 @@
  * Claude Code runs its commands in zsh or bash, whatever the login shell is. It
  * starts a non-interactive shell and sources ~/.zshrc or ~/.bashrc. These tests
  * run the built CLI with a scratch HOME, then source the startup file the same
- * way and run `rm`. Bash stands in for both shells, because CI has no zsh.
+ * way and run `rm`. The zsh cases need a zsh on the machine.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'child_process';
@@ -61,12 +61,12 @@ function runDevflow(...args: readonly string[]): { status: number | null; out: s
 }
 
 /** Delete a new file as a Claude Code session does. True if the file went to the trash. */
-async function rmGoesToTrash(): Promise<boolean> {
+async function rmGoesToTrash(shell: 'bash' | 'zsh' = 'bash', sources = 1): Promise<boolean> {
   const victim = path.join(root, 'victim.txt');
   await fs.writeFile(victim, 'keep me');
   const script = path.join(root, 'session.sh');
-  await fs.writeFile(script, 'source "$HOME/.bashrc" < /dev/null\nrm -f "$1"\n');
-  const run = spawnSync('/bin/bash', [script, victim], { cwd: root, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS });
+  await fs.writeFile(script, `${`source "$HOME/.${shell}rc" < /dev/null\n`.repeat(sources)}rm -f "$1"\n`);
+  const run = spawnSync(`/bin/${shell}`, [script, victim], { cwd: root, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS });
   if (run.error) throw run.error;
   expect(existsSync(victim), 'rm ran').toBe(false);
   const kept = path.join(trashed, 'victim.txt');
@@ -99,6 +99,22 @@ describe('D-SAFE-DELETE-CLAUDE-SHELL: rm in a Claude Code session', () => {
     devflow('safe-delete', '--enable');
     expect(await rmGoesToTrash()).toBe(true);
     expect(await fs.readFile(bashrc(), 'utf-8')).toContain(`${INTERACTIVE_ONLY}export A=1\n`);
+  }, 3 * SUBPROCESS_TIMEOUT_MS);
+
+  for (const shell of ['bash', 'zsh'] as const) it.skipIf(!existsSync(`/bin/${shell}`))(`goes to the trash in ${shell} when the file has an rm alias and is read twice`, async () => {
+    env = { ...env, CLAUDE_CODE_SHELL: `/bin/${shell}` };
+    // Bash expands aliases in a script only with this option. Zsh always does.
+    const setup = shell === 'bash' ? 'shopt -s expand_aliases\n' : '';
+    await fs.writeFile(path.join(home, `.${shell}rc`), `${setup}alias rm='rm -i'\n`);
+    devflow('safe-delete', '--enable');
+    expect(await rmGoesToTrash(shell, 2)).toBe(true);
+  }, 3 * SUBPROCESS_TIMEOUT_MS);
+
+  it.skipIf(!existsSync('/bin/zsh'))('goes to the trash when ~/.zshrc returns early for a non-interactive shell', async () => {
+    env = { ...env, CLAUDE_CODE_SHELL: '/bin/zsh' };
+    await fs.writeFile(path.join(home, '.zshrc'), '[[ -o interactive ]] || return\n');
+    devflow('safe-delete', '--enable');
+    expect(await rmGoesToTrash('zsh')).toBe(true);
   }, 3 * SUBPROCESS_TIMEOUT_MS);
 
   it.each([

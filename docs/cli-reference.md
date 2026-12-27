@@ -565,7 +565,7 @@ The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, 
 
 Claude Code [runs its commands in zsh or bash](https://code.claude.com/docs/en/tools-reference#what-persists-between-commands), also when your login shell is a different one. It reads `~/.zshrc` or `~/.bashrc`. Devflow thus writes the function to the file of your login shell and to the file that Claude Code reads. If your login shell is zsh or bash, this is one file. If you set `CLAUDE_CODE_SHELL` in your shell, Devflow uses that shell. It does not read this variable from the Claude Code settings.
 
-In `~/.bashrc`, the function is at the start of the file. Many such files stop at their first lines when the shell is not interactive, and Claude Code uses a shell that is not interactive.
+In `~/.zshrc` and `~/.bashrc`, the function is at the start of the file. Some of these files stop at their first lines when the shell is not interactive, and Claude Code uses a shell that is not interactive. The function thus also applies to `rm` lines in the file itself, and to other shells that read the file. For example, bash reads `~/.bashrc` for `ssh <host> '<command>'`.
 
 On Windows, safe-delete works only in your own PowerShell terminal, not in Claude Code sessions. The PowerShell tool of Claude Code loads no profile on any system, so it does not get the function.
 

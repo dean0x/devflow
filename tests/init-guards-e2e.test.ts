@@ -223,7 +223,7 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     expect(run.status, run.out).toBe(0);
     // Non-vacuity: the run replaced the older block.
     expect(await fs.readFile(profile, 'utf-8')).not.toContain('# v1\n');
-    expect(run.out).toContain('Safe delete:     upgraded');
+    expect(run.out).toContain('Safe delete:     will be upgraded');
     expect(run.out).toContain(`Safe-delete upgraded in ${profile}`);
   }, SUBPROCESS_TIMEOUT_MS);
 });
