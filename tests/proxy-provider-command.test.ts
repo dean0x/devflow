@@ -1106,3 +1106,51 @@ describe('an off that the running relay does not take', () => {
     expect(p.log.warn).not.toHaveBeenCalled();
   });
 });
+
+describe('a refused off names the file, the cause and the present state', () => {
+  const file = () => join(home, override);
+  const unreadable = () => `Cannot read the saved provider settings in ${file()} (invalid). No change was made.`;
+  const unsaved = () => `Cannot save the provider settings in ${file()} (override-io). No change was made.`;
+  const refuseSave = () => {
+    const write = atomic.writeFileAtomicExclusive;
+    vi.spyOn(atomic, 'writeFileAtomicExclusive').mockImplementation(async (target, content, ...rest) => {
+      if (target === file()) throw new Error('fixture write failure');
+      return write(target, content, ...rest);
+    });
+  };
+
+  it.each([
+    ['devin', { devin: {} }, 'Devin is still on.'], ['agy', {}, 'Antigravity is still on.'],
+    ['devin', { devin: { enabled: false } }, 'Devin is still off.'], ['zai', { zai: {} }, 'GLM is still on.'],
+    ['zai', {}, 'GLM is still off.'], ['kimi', { kimi: {} }, 'Kimi is still on.'], ['codex', {}, 'Codex is still on.'],
+  ] as const)('%s with the providers %j: %s', async (id, providers, state) => {
+    seed(routing, { port, providers });
+    seed(override, 'not json');
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`${unreadable()} ${state}`);
+    expect(bytes(override)).toBe('not json');
+
+    rmSync(file());
+    vi.mocked(p.log.error).mockClear();
+    refuseSave();
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`${unsaved()} ${state}`);
+  });
+
+  it('says that the provider is still on when the running relay says so, against a written off', async () => {
+    seed(routing, { port, providers: { devin: { enabled: false } } });
+    seed(override, 'not json');
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: doctor.PINNED_RELAY_VERSION,
+      relayClass: 'capable', health: { providers: [{ id: 'devin', state: 'on' }] } } });
+    await run('devin', '--off');
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`${unreadable()} Devin is still on.`);
+  });
+
+  it.each(['--on', '--auto'])('adds no state to a refused %s', async mode => {
+    seed(override, 'not json');
+    await run('devin', mode);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(unreadable());
+  });
+});

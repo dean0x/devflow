@@ -72,7 +72,7 @@ import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProvi
 import { readProviderView, type ProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { INSTALLED_LABEL } from '../../core/provider-sign-in.js';
 import { showRoutingNotices } from '../../core/routing-notices.js';
-import { readOverride, unreadableOverrideMessage, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
+import { OVERRIDE_FILE, readOverride, unreadableOverrideMessage, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fallback-rules.js';
@@ -1397,6 +1397,21 @@ function proxyUpdateError(message: string): void {
   process.exitCode = 1;
 }
 
+/**
+ * The state that a refused off leaves. Codex has no off. With no off key, the relay keeps a `write` provider on, and a
+ * running relay that says on wins over the key. Each other provider is on while its block is.
+ */
+async function presentState(devflowDir: string, id: OverrideProvider, port: number): Promise<string> {
+  const { label, offKey } = ROUTING_PROVIDERS[id];
+  const { enabled, turnedOff } = await readRoutingProviders(devflowDir);
+  let on = id === 'codex' || (offKey === 'write' ? !turnedOff.has(id) : enabled.has(id));
+  if (!on && offKey === 'write') {
+    const listener = await verifyRelayIdentity(port);
+    on = listener.ok && liveRouteState(listener.value.health, id) === 'on';
+  }
+  return `${label} is still ${on ? 'on' : 'off'}.`;
+}
+
 /** @D-PROVIDER-OVERRIDE Save the chosen mode before any routing or agent effect. */
 async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
   const devflowDir = getDevFlowDirectory();
@@ -1429,20 +1444,21 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (offBase !== undefined) {
       const conflict = await followedUserRuleConflict(devflowDir, id);
       if (conflict !== undefined && offKey === 'none') return proxyUpdateError(conflict);
-      if (conflict !== undefined) {
-        // With no block, the relay keeps a `write` provider on and a `read` provider off.
-        const { enabled, turnedOff } = await readRoutingProviders(devflowDir);
-        const on = offKey === 'write' ? !turnedOff.has(id) : enabled.has(id);
-        return proxyUpdateError(`${conflict} ${label} is still ${on ? 'on' : 'off'}.`);
-      }
+      if (conflict !== undefined) return proxyUpdateError(`${conflict} ${await presentState(devflowDir, id, proxy.value.port)}`);
     }
+    // A refused off says which state it leaves.
+    const refuse = async (reason: string) => proxyUpdateError(mode === 'off'
+      ? `${reason} ${await presentState(devflowDir, id, proxy.value.port)}` : reason);
+    const settings = path.join(devflowDir, OVERRIDE_FILE);
     const override = readOverride(devflowDir);
-    if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
+    if (override.kind === 'unreadable') {
+      return refuse(`Cannot read the saved provider settings in ${settings} (${override.reason}). No change was made.`);
+    }
     const next: { -readonly [K in keyof OverrideMap]: OverrideMap[K] } = { ...(override.kind === 'valid' ? override.map : {}) };
     if (mode === 'auto') delete next[id];
     else next[id] = mode;
     const saved = await writeOverride(handle, next);
-    if (!saved.ok) return proxyUpdateError('Cannot save provider settings. No change was made.');
+    if (!saved.ok) return refuse(`Cannot save the provider settings in ${settings} (${saved.error}). No change was made.`);
     // D-PROVIDER-OFF-KEY: A relay can run with the proxy disabled, so this config write does not wait for enable.
     const proxyOn = proxy.value.enabled;
     const writesNow = proxyOn || (offKey !== 'none' && readRoutingBase(devflowDir).kind !== 'absent');
