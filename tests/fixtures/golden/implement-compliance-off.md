@@ -164,7 +164,7 @@ When `EVIDENCE_POLICY` is `standard`, a missing test plan is never asked about. 
 
 After a missing-plan exception, reseed once with `--no-plan` and the updated headed exceptions file. Require `SEEDED tp:0 sha256:none` at exit 0.
 
-**Test-plan outputs** (once before Code). Seed count > 0: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Else all three: `(none)`.
+**Test-plan outputs**: Seed count > 0: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Else all three: `(none)`.
 - `EVIDENCE_FILE`, its `## Evidence Exceptions` section now a byte copy of `EVIDENCE_EXCEPTIONS` (absent when that is `(none)`).
 
 **Resolve the settings line** once per worktree root, reusing a line this run already resolved for the same root. `{root}` is the worktree the values are for:
@@ -446,7 +446,7 @@ Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-re
 
 **Knowledge first**, once per run, before the first Validate spawn, never after a validation-fix. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 
-**Knowledge errors.** With `PLAN_FILE`, if Step 1 permits write-back, run `command grep -c '^- KB-WRONG ' '{PLAN_FILE}'`. At 1 or more, Step 2 also passes. Use no other source.
+**Knowledge errors.** With `PLAN_FILE`, if Step 1 permits write-back, run the PLAN_SHA check, then run `command grep -c '^- KB-WRONG ' '{PLAN_FILE}'`. At 1 or more, Step 2 also passes. Use no other source.
 
 **First knowledge base.** If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty. Failed or cut loads and rejected entries do not prove absence. Run Step 3 once with `FIRST_KB: true` for the main changed folder only. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
 
@@ -540,7 +540,7 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 - `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 '{TEST_PLAN_SHA256}'`, not `--plan`. Stop on digest refusal.
 - No `CLAIM appended` line: report no claim in Phase 12.
 
-**TP digest check.** With a test plan, run this before every Test spawn and every TP claim (also retries):
+**TP digest check.** With a test plan, run this before every Test spawn and every TP claim:
 
 ```bash
 node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{TEST_PLAN_FILE}' --sha256 '{TEST_PLAN_SHA256}'; echo "exit=$?"
@@ -681,7 +681,7 @@ git -C '{worktree}' push origin HEAD; echo "exit=$?"
 `exit=0` continues to the gate. Any other result, a rejected non-fast-forward push included, records `TRACEABILITY: DEGRADED (ci push failed)` for the Phase 12 report, reports "CI status unknown — verify manually before merging" and proceeds to Phase 11 without waiting.
 
 <!-- PATTERN: ci-status-gate -->
-1. Wait: run `cd {worktree} && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far, this one included, and `{m}` is the Fix agents run so far. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to Phase 11.
+1. Wait: run `cd '{worktree}' && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far, this one included, and `{m}` is the Fix agents run so far. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to Phase 11.
 2. **If `NEXT=wait`** → step 1 again.
 3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to Phase 11; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports the same line and stops waiting.
 4. **If `NEXT=proceed`** → report SAY unless it is `none`, and the failing checks of a FAILING line, then proceed to Phase 11.
