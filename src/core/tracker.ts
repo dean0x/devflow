@@ -580,7 +580,9 @@ export async function readBoundedHead(filePath: string, limit: number): Promise<
 
 /** Read the first line with the same 16-byte bound and decimal format as SessionStart. */
 export async function readTrackerAttemptsUsed(devflowDir: string, provider: TrackerProvider): Promise<TrackerResult<number>> {
-  const file = trackerAttemptsPath(devflowDir, provider);
+  const registered = TRACKER_PROVIDERS.find(entry => entry.id === provider);
+  if (registered === undefined) return { ok: false, error: 'Unknown tracker provider' };
+  const file = trackerAttemptsPath(devflowDir, registered.id);
   const head = await readBoundedHead(file, 16);
   if (head === undefined) {
     try {
