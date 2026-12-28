@@ -203,6 +203,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
       /** The rows that the check gives for Antigravity, Devin and GLM. The default is no row. */
       optIn?: 'not_found' | 'found';
+      /** proxy.log is a folder, so nothing can write to it. */
+      unwritableLog?: true;
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -222,7 +224,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         childPid: running ? process.pid : null, at: Date.now(),
       }), { mode: 0o600 });
     }
-    await fs.writeFile(logPath, 'original log\n');
+    if (options.unwritableLog) await fs.mkdir(logPath);
+    else await fs.writeFile(logPath, 'original log\n');
     vi.stubEnv('HOME', home);
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
     vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
@@ -425,7 +428,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         }
         if (!args.includes('--detach')) console.log('legacy start output');
         else {
-          if (mode === 'detach_fails') { process.exitCode = 1; return; }
+          if (mode === 'detach_fails') {
+            console.error('subswitch: child_exited\\n\\x1b[31mport is not free ' + 'x'.repeat(5000));
+            process.exitCode = 1;
+            return;
+          }
           if (mode === 'no_listener') return;
           if (mode === 'late') {
             setTimeout(() => fs.writeFileSync(${JSON.stringify(finishedPath)}, ''), 2500);
@@ -487,7 +494,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
     await expect(enable).resolves.toBe(proxyCommand);
     const call = existsSync(callPath) ? JSON.parse(await fs.readFile(callPath, 'utf-8')) : undefined;
-    const log = await fs.readFile(logPath, 'utf-8');
+    const log = options.unwritableLog ? '' : await fs.readFile(logPath, 'utf-8');
     const pid = await fs.readFile(path.join(machineDir, 'proxy.pid'), 'utf-8').catch(() => '');
     return {
       machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable, healthReads,
@@ -632,11 +639,30 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('fails enable and restores disabled state when detach fails', async () => {
-    const { machineDir, log, pid } = await enableWithRelay('1.0.0', 'detach_fails');
+    const { machineDir, pid } = await enableWithRelay('1.0.0', 'detach_fails');
     expect(process.exitCode).toBe(1);
     expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     expect(pid).toBe('');
-    expect(log).toBe('original log\n');
+  });
+
+  it('writes the output of the failed launcher to the log that the message names', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const { machineDir, log } = await enableWithRelay('1.0.0', 'detach_fails');
+    expect(error.mock.calls).toEqual([[expect.stringContaining(path.join(machineDir, 'logs', 'proxy.log'))]]);
+    // One bounded line, with no control characters from the launcher.
+    expect(log).toMatch(/^original log\n\[proxy enable\] relay start failed: launcher exit 1: subswitch: child_exited +\[31mport is not free x+\n$/);
+    expect(log.length).toBeLessThan(2200);
+  });
+
+  it.each([
+    ['the launcher', '1.0.0', 'launcher exit 1: subswitch: child_exited'],
+    ['the legacy start', '0.8.9', 'EISDIR'],
+  ])('shows the reason itself when it cannot write the log (%s)', async (_label, version, reason) => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    await enableWithRelay(version, 'detach_fails', { unwritableLog: true });
+    expect(process.exitCode).toBe(1);
+    expect(error.mock.calls).toEqual([[expect.stringContaining(`Proxy failed to start: ${reason}`)]]);
+    expect(error.mock.calls.join()).not.toContain('check ');
   });
 
   it.each([['nonnumeric PID', 'not-a-pid'], ['empty stdout', '']])(
@@ -648,15 +674,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   );
 
   it('restores disabled state if detach exits 0 but the port stays down', async () => {
-    const { machineDir } = await enableWithRelay('0.9.0', 'no_listener');
+    const { machineDir, log, port } = await enableWithRelay('0.9.0', 'no_listener');
     expect(process.exitCode).toBe(1);
     expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(log).toBe(`original log\n[proxy enable] relay start failed: launcher exit 0, but port ${port} does not answer\n`);
   });
 
   it('stops the launcher at its deadline and restores disabled state', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { machineDir, call, finishedPath } = await enableWithRelay('0.9.0', 'late');
+    const { machineDir, call, finishedPath, log } = await enableWithRelay('0.9.0', 'late');
     expect(process.exitCode).toBe(1);
+    expect(log).toBe('original log\n[proxy enable] relay start failed: launcher did not finish in 12 s\n');
     expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     await vi.waitFor(() => expect(() => process.kill(call.pid, 0)).toThrow(/ESRCH/));
     expect(existsSync(finishedPath)).toBe(false);
@@ -773,6 +801,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     expect(result.call).toBeUndefined();
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(result.log).toContain('[proxy enable] relay start failed: cannot open relay log\n');
     await expectRoutingOff(result);
   });
 

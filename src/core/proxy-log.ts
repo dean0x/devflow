@@ -109,12 +109,20 @@ export async function openProxyLog(
   return handle;
 }
 
-/** Append a fixed diagnostic without changing the caller's result. */
-export async function logProxyDiagnostic(devflowDir: string, text: string): Promise<void> {
+/** Append one line to proxy.log. False when the log does not hold the line. Never throws. */
+export async function appendProxyLog(devflowDir: string, text: string): Promise<boolean> {
   try {
     const handle = await openProxyLog(path.join(devflowDir, 'logs', 'proxy.log'));
     try { await handle.appendFile(`${text}\n`); } finally { await handle.close(); }
-  } catch { /* A diagnostic must not block routing. */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Append a fixed diagnostic without changing the caller's result: a diagnostic must not block routing. */
+export async function logProxyDiagnostic(devflowDir: string, text: string): Promise<void> {
+  await appendProxyLog(devflowDir, text);
 }
 
 /**

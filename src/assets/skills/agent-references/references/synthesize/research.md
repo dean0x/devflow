@@ -2,9 +2,7 @@
 
 **Mode inputs:**
 - **RESEARCH_BASE_DIR**: Directory for this run.
-- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type.
-
-Synthesize outputs from multiple Research agents with trust-aware merging.
+- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type. `not saved` may add `Kept: {path}`. Never open it.
 
 **Process:**
 1. Read `${RESEARCH_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:`. Do not list the folder.
@@ -15,11 +13,11 @@ Synthesize outputs from multiple Research agents with trust-aware merging.
    - Mixed findings (technology) get medium weight
    - Untrusted findings (external, market, competitor) get lowest weight — require cross-validation
 5. When trusted and untrusted findings conflict, trusted wins with explicit note
-6. Identify convergent findings (multiple Research agents agree) and divergent findings (Research agents disagree)
+6. Identify where Research agents agree (convergent) or disagree (divergent).
 
 **Output:**
 1. If all reports are `not saved`, show `0 (none)` for Research agents. Give no findings or recommendations. Use `unknown` for any missing metadata.
-2. Name each `not saved` type under Limitations.
+2. Name each `not saved` type under Limitations: findings can be missing. Copy any `Kept:` text only to `## Private notes`, with its type, as the last section before the end line.
 
 Report format:
 
