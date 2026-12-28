@@ -99,19 +99,11 @@ A **bare number** ⇒ `TRACEABILITY: DEGRADED (ambiguous issue reference)` — u
 @end
 
 @define finished_issue_word():
-Closes
+Refs
 @end
 
 @define finished_issue_link(ref):
 {{finished_issue_word()}} {{ref}}
-@end
-
-@define jira_link_pattern():
-^({{finished_issue_word()}}|Refs) [A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$
-@end
-
-@define linear_link_pattern():
-^({{finished_issue_word()}}|Refs) [A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$
 @end
 
 @define last_release_tag_step():
@@ -132,7 +124,5 @@ Closes
 @export handoff_values
 @export finished_issue_word
 @export finished_issue_link
-@export jira_link_pattern
-@export linear_link_pattern
 @export last_release_tag_step
 @export trace_map_step
