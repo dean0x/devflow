@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- On Jira and Linear, `/devflow:plan` and `/devflow:debug` accept bare keys in a list of references. Start a request with `#KEY-n` to add a description after the reference. A bare number still goes to Track for refusal. `/devflow:implement` accepts a single Jira or Linear key with or without `#`.
-- Finished Jira and Linear issues now appear in the release when the merge keeps the closing link. `/devflow:implement` puts the same link in one commit and the pull request. Partial work does not mark an issue as shipped.
+- **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` take a Jira or Linear key as you know it**, such as `ACME-142`. Before, `/devflow:plan ACME-142` read the key as a description and could create a second issue, and `/devflow:implement #ACME-142` was refused. With `/devflow:plan` or `/devflow:debug`, start with `#ACME-142` if a description follows the key.
+- **A finished Jira or Linear issue is now in the release.** Before, its pull request always got `Refs`, which does not count as finished. Now finished work gets `Closes` and partial work gets `Refs`. `/devflow:implement` also puts this line in one commit, because a release on Jira or Linear reads commit messages. A squash merge that keeps only the pull request title loses the line. The [CLI reference](docs/cli-reference.md#release-trace-on-jira-and-linear) names the GitHub settings that keep it.
 - If you connect Linear to GitHub, a pull request merge can move the issue to the team's merge status. It is **Done** by default. Each team can change it.
 - Devflow now recognizes `linear-server` by default. With two connected Linear servers that qualify, Devflow makes no tracker call until you choose one. Run `devflow tracker --servers <one name>`.
 - `devflow tracker --status` now shows attempts left without a reset. Use `devflow tracker --set <provider>` to get new attempts.
