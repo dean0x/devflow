@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - ISO 27001: secure development is A.8.25 to A.8.29, not A.14.2. Configuration is A.8.9. Test data is A.8.33.
   - GDPR: audit trails are Art. 32 and Art. 5(2). The sources list now cites NIST SSDF PW.1 and OWASP ASVS V13 and V15, and says which numbers come from secondary sources.
 - **HIPAA and the Devflow relay** — the CLI reference now says that Anthropic's HIPAA configuration does not apply to a session with a custom base URL, and the relay sets one.
+- **`/devflow:resolve` sees an approval on a branch that requires no review** — before, it said `no approving review`. An approval now counts when it is of the current head, from a person who can push who is not the PR author. A change request from a person who can push blocks. An approval of an older commit does not count, and the report says so.
+- **Your `.gitignore` stays as it is when Git ignores `.devflow/` already** — the session start and `devflow init` then change no ignore file. This applies to a `.devflow/` line, `.git/info/exclude` and a global excludes file. There, use `git add -f` to share `.devflow/project.json`, `policy.json`, `conventions.md` or a knowledge base. An old `.devflow/` line is no longer replaced by the block of Devflow. Remove the line to get the block.
 
 ---
 

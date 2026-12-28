@@ -1429,9 +1429,6 @@ async function resolveGitignoreTarget(gitRoot: string, gitignorePath: string): P
   return resolved.slice(rootPrefix.length).split('/').some(part => DOT_GIT_PART.test(part)) ? null : resolved;
 }
 
-/** The most time the one `git check-ignore` call may take. */
-const CHECK_IGNORE_TIMEOUT_MS = 10_000;
-
 /**
  * True when git ignores the folder `.devflow` itself, by any way.
  *
@@ -1450,7 +1447,6 @@ async function isDevflowFolderIgnored(gitRoot: string): Promise<boolean> {
   try {
     execFileSync('git', ['-C', gitRoot, 'check-ignore', '-q', '--no-index', '.devflow'], {
       stdio: 'ignore',
-      timeout: CHECK_IGNORE_TIMEOUT_MS,
     });
     return true;
   } catch {
