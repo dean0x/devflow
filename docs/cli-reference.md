@@ -357,11 +357,11 @@ If no attempts remain, run `devflow tracker --set <provider>` as shown in the st
 
 ### Release trace on Jira and Linear
 
-`/devflow:implement` puts the same issue link in the pull request and one commit. A closing link marks a finished issue as shipped. `Refs` traces partial work without marking the issue as shipped.
+`/devflow:implement` links the issue with `Refs KEY-n` in the pull request and in one commit. The release reads commit messages and traces that commit to the issue. Devflow does not mark a Jira or Linear issue as shipped by itself.
 
-On GitHub, under [Allow squash merging](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-squashing-for-pull-requests), choose **Pull request title and description** or **Pull request title and commit details**. The **Pull request title** choice loses the issue link unless the title has the link. With [merge commits](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-merging-for-pull-requests), the release always finds the issue in the branch commits. Choose **Pull request title and description** there too. With another choice, the release lists the merge commit as untraced.
+To put an issue in the shipped list, write `Closes KEY-n` in the pull request text and keep it in the merge message. If you [connect Linear to GitHub](https://linear.app/docs/github), `Closes` also lets a merge move the issue to the team's merge status. The default is **Done**. The team can change it.
 
-If you [connect Linear to GitHub](https://linear.app/docs/github), the closing link lets a merge move the issue to the team's merge status. The default is **Done**. The team can change it.
+On GitHub, under [Allow squash merging](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-squashing-for-pull-requests), choose **Pull request title and description**. **Pull request title and commit details** keeps the `Refs` line of the commit, but not a `Closes` line that is only in the pull request text. The **Pull request title** choice loses the issue link unless the title has it. With [merge commits](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-merging-for-pull-requests), choose **Pull request title and description** too. With another choice, the release lists the merge commit as untraced.
 
 ### Known Unknowns — Linear
 
