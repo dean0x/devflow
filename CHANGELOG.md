@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **The compliance reviewer runs in every code review** — while compliance is on, each `/devflow:code-review` starts it, also for docs, tests and lockfiles, at every gate level. Before, it started only when a change looked like regulated code. The cost is one more Review agent for each review. Run `devflow init`.
+- **The review comment names the reviewed commit** — the full commit ID is under the heading. The resolution comment does not change.
 - **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
 - **The release commit includes `.release/`** — the clean-tree check ignores the files in that folder.
 - **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit.

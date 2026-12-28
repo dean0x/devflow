@@ -96,11 +96,13 @@ Load for `post-review-summary` under every tracker provider.
 2. Load `references/publication-gate.md` and resolve `REVIEW_PUBLICATION` by its step 2; `off` ends the op without posting.
 3. Probe (if mode not yet determined): `gh repo view --json visibility --jq '.visibility'`, case-insensitive. `PRIVATE`/`INTERNAL` → FULL; `PUBLIC` → `STUB (public repository)`; empty output, an error or any other value → `STUB (visibility undeterminable)`. **Fail-closed: on any error or unrecognised value, treat as PUBLIC (mode STUB).**
 4. Read `REVIEW_SUMMARY_PATH` (repo-relative) under `WORKTREE_PATH` (else cwd); strip it (above).
-5. Compose body:
+5. Compose body. Keep the `Reviewed commit:` line only when `HEAD_SHA` is exactly 40 or 64 lowercase hex characters; else leave that line out and post the rest.
    - **FULL mode:**
      ```
      <!-- devflow:review-summary cycle:{CYCLE_NUMBER} ts:{REVIEW_TIMESTAMP} -->
      ## Code Review — Cycle {CYCLE_NUMBER}
+
+     Reviewed commit: {HEAD_SHA}
 
      {stripped review-summary.md}
 
@@ -111,6 +113,8 @@ Load for `post-review-summary` under every tracker provider.
      ```
      <!-- devflow:review-summary cycle:{CYCLE_NUMBER} ts:{REVIEW_TIMESTAMP} -->
      ## Code Review — Cycle {CYCLE_NUMBER}
+
+     Reviewed commit: {HEAD_SHA}
 
      Full summary withheld (public repository).
 
