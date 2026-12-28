@@ -17,7 +17,7 @@
 
 **Output:**
 1. If all reports are `not saved`, show `0 (none)` for Research agents. Give no findings or recommendations. Use `unknown` for any missing metadata.
-2. Under Limitations, name each `not saved` type: findings can be missing. Copy any `Kept:` text only to `## Private notes`, with its type, as the last section before the end line.
+2. Name each `not saved` type under Limitations: findings can be missing. Copy any `Kept:` text only to `## Private notes`, with its type, as the last section before the end line.
 
 Report format:
 

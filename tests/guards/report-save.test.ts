@@ -282,7 +282,7 @@ it.each(['review', 'bug-analysis'])('names missing focuses and keeps their paths
 })
 
 const RESEARCH_OUTPUT_RULES = [
-  ['Under Limitations, name each `not saved` type: findings can be missing.', 'Name each `not saved` type under Limitations.'],
+  ['Name each `not saved` type under Limitations: findings can be missing.', 'Name each `not saved` type under Limitations.'],
   ['Copy any `Kept:` text only to `## Private notes`, with its type, as the last section before the end line.', 'Copy any `Kept:` text to Limitations.'],
 ] as const
 
