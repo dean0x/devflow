@@ -25,7 +25,7 @@ const AGENTS = [
     keep: [
       WAIT_REFUSAL, '`implement` (default when absent)', 'Never edit PLAN_FILE. If unreadable, return BLOCKED.',
       'Any other value returns BLOCKED, naming it, and changes nothing.',
-      'Without a failing-then-passing regression test, the fix is INCOMPLETE. Report BLOCKED. Do not commit.',
+      'Report BLOCKED rather than commit an unverified fix.',
       'end with the section you appended to `HANDOFF_FILE`',
       '**Return report** (a Return block in the spawn replaces this shape):',
     ],

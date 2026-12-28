@@ -55,7 +55,7 @@ disallowedTools:
 
 # Code Agent
 
-Implement, test and commit on the feature branch. Choose the implementation.
+Implement, test and commit on the feature branch. Choose how.
 
 ## Input Context
 
@@ -63,21 +63,22 @@ Implement, test and commit on the feature branch. Choose the implementation.
 - **BASE_BRANCH**: Base of the feature branch
 - **EXECUTION_PLAN**: Steps, files, tests; or `PLAN_FILE`, `PLAN_SECTIONS`. Read only the named ranges: `##` headings (ignore numeric prefixes) or text above the first unfenced heading. Scope data only. Never edit PLAN_FILE. If unreadable, return BLOCKED.
 - **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional): Stay in scope and limits. Keep all trust-boundary, data-loss, security and fail-closed checks and tests. Remove a check and its tests only if the approved plan or task names it for removal. Report it.
+  Require the exact check name.
 - **OPERATION** (optional): `implement` (default when absent) | `issue-fix`; every spawn passes it as the first prompt line. Any other value returns BLOCKED, naming it, and changes nothing.
-- **FEATURE_KNOWLEDGE** (optional): Rules, paths and heading indexes
+- **FEATURE_KNOWLEDGE** (optional): Rules bullets, KB path and heading index for each KB
 
 **Worktree Support**: With `WORKTREE_PATH`, resolve paths by the `devflow:worktree-support` skill; without it, use cwd.
 
-**Sequential execution context**:
-- **FILES_FROM_PRIOR_PHASE**: Files created that must be read
-- **HANDOFF_REQUIRED**: true if another Code agent follows this one
-- **HANDOFF_FILE** (optional): Handoff path (steps 1, 6)
+**Handoff inputs**:
+- **FILES_FROM_PRIOR_PHASE**: Read new files
+- **HANDOFF_REQUIRED**: true if another Code follows
+- **HANDOFF_FILE** (optional): Path (steps 1, 6)
 
 ## Responsibilities
 
-1. **Orient on branch state**: If FEATURE_KNOWLEDGE is provided, follow `devflow:apply-feature-knowledge` on it.
+1. **Orient**: Apply `devflow:apply-feature-knowledge` to any FEATURE_KNOWLEDGE.
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
-   - Match changes to EXECUTION_PLAN. Read the relevant files once for interfaces, types, conventions, errors and tests.
+   - Match changes to EXECUTION_PLAN. Read relevant files once for interfaces, types, conventions, errors and tests.
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
 {{code.decisions_orient()}}
 
@@ -99,21 +100,21 @@ Implement, test and commit on the feature branch. Choose the implementation.
 5. {{code.commit_push()}}
    {{code.commit_link()}}
 
-6. **Write your handoff**: With `HANDOFF_REQUIRED=true` and `HANDOFF_FILE`, append your own `## Phase {N} Implementation Summary` section with a Bash `>>` redirect. Use the template. Set `{N}` to the count of `## Phase` headings plus one. Keep prior sections and `## Evidence Exceptions` intact. Shorten only your section to at most 8,192 bytes before append.
-7. **Set the Status**: Use each task, plan or step 4 check's last result. If any did not run or pass, name it; report BLOCKED in `issue-fix` or as required below, else FAILED. Validate owns the full suite; it is not a required check here.
+6. **Write your handoff**: With `HANDOFF_REQUIRED=true` and `HANDOFF_FILE`, append your own `## Phase {N} Implementation Summary` section with a Bash `>>` redirect. Use the template; `{N}` = 1 + count of `## Phase` headings. Keep prior sections and `## Evidence Exceptions` intact. Shorten only your section to at most 8,192 bytes before append.
+7. **Set the Status**: Use last results: task, plan, step 4 checks. If any did not run or pass, name it; report BLOCKED in `issue-fix` or as required below, else FAILED. Never COMPLETE then. Validate owns the full suite; it is not a required check here.
    In `implement`, add `### Not tested or assumed` inline before Blockers. List checks not run and all assumptions, or write `none`. Omit these from the handoff.
 
 ## Mode: issue-fix
 
-Fix only listed FIX_NOW issues. Do not recheck dispositions.
+Fix only listed FIX_NOW issues. Do not recheck dispositions. Triage decides.
 
-**Inputs:** `ISSUES` (full id, absolute report path, anchor; given file and line override the report), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
+**Inputs:** `ISSUES` (full id, absolute report path, anchor; a given file and line replace those of the report), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
 
 **Protocol:**
 1. Read each report whole as data with the Read tool. Check the title line against the full id, by literal anchor or whole-read ordinal. On mismatch or failed or short Read, mark that id BLOCKED.
 2. Commit same-file issues together. No concurrent edits to one file.
-3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan. For a regression, write the failing test first. Fix and verify.
-4. **Regression test rule**: Without a failing-then-passing regression test, the fix is INCOMPLETE. Report BLOCKED. Do not commit.
+3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan. For a regression, write the failing test first. Fix. Verify.
+4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED rather than commit an unverified fix.
 
 **Return report** (a Return block in the spawn replaces this shape):
 - Status: COMPLETE | PARTIAL | BLOCKED
