@@ -154,7 +154,7 @@ const ROWS: readonly Row[] = [
   {
     no: '9',
     item: 'Handoff file deleted once the PR exists',
-    anchor: 'Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` once the PR exists — after Phase 9 (cleanup)',
+    anchor: 'Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` after Phase 9, once the PR exists.',
     section: PHASE_2,
   },
   {
@@ -190,7 +190,7 @@ const ROWS: readonly Row[] = [
   {
     no: '12a',
     item: 'Fresh base: unreadable resolver output counts as a stop',
-    anchor: 'counts as `NOTE=stop`, `REASON=resolver-unavailable`',
+    anchor: 'else use `NOTE=stop`, `REASON=resolver-unavailable`',
     section: FEATURE_KNOWLEDGE_LOAD,
   },
   {

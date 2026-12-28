@@ -54,10 +54,10 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
     ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
-    ['Phase 2: Implement', 'Code', 1, '582fbdbddc85297ebdc48dbca95acd8d769e19dcf9e38a801344c8756db66857'],
-    ['Phase 2: Implement', 'Code', 2, '0bdb69b6c975fbefe0b0cb4fe64ef73df94d238e45b7175d5005169aa9417be1'],
+    ['Phase 2: Implement', 'Code', 1, '162bd67e58c6de52ebd331afd4ba1daaa8f3650f0c5a9d3113373c9dcc900e64'],
+    ['Phase 2: Implement', 'Code', 2, '9f6a10181530759b473b2d1a4ca0a3c216f6cef00e6dd6a7dd69a2c564e415b8'],
     ['Phase 2: Implement', 'Code', 3, 'f0b72985fccb80b98e79f37eaf863ef15e268c9556d731db0a1f06e215130388'],
-    ['Phase 2: Implement', 'Code+Code', 1, 'b215d79cbbcd2396218c1b40b349a4e926d512221ca284422563425887ff1d81'],
+    ['Phase 2: Implement', 'Code+Code', 1, 'e969f7c56c29c00515ed26895b82fa36c08d5d1e66c22ef3e512e9df2ded9d71'],
     ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, 'a1d15c2c4ad3838f9bd8a62915387007d727e4534ca3420f3412d1d1d9817701'],
@@ -91,10 +91,10 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/curation-off/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
     ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
-    ['Phase 2: Implement', 'Code', 1, '735b5a9556a9525c88c89064be8aba99c60f50f98ad39feb4f778b700f8b38f7'],
-    ['Phase 2: Implement', 'Code', 2, '7a6cb6b5d8db4aec72367648c6f2bd04061f0fa5ac5b5718c5de2a6399e587eb'],
+    ['Phase 2: Implement', 'Code', 1, '401fa28f421294839f93c3ee56801bb39faee9ad32071c4b0a58d354d97ddfcf'],
+    ['Phase 2: Implement', 'Code', 2, 'e0a92c48ad9afb803eae99da1a9139e6ca4a6a53d2a6a836a4f5e92b00a0ffcb'],
     ['Phase 2: Implement', 'Code', 3, '239dd1990b19aeffb09bc68f20ac22fc6c8b56db0d7f20fd187eaeb270b78c9a'],
-    ['Phase 2: Implement', 'Code+Code', 1, 'c5f21f99c28f5c32346672b17aaaf7ff095d5480e401ab64fb55b5d7c2b013cf'],
+    ['Phase 2: Implement', 'Code+Code', 1, '95d4ba6e0cdd007ccfb49b59cc28bd627a9346672261ac68cd45c74d533cba93'],
     ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, '8d8a5f8c2983e2da8843f1cfd64ef8c1efab56721893f0b5d46493a777a90aef'],

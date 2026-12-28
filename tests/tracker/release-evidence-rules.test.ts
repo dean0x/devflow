@@ -31,6 +31,8 @@ import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { ROOT, extractOpSectionFromCorpus, gitOperationReferenceCorpus, requireDistFile, resolveAgentSource, walkFiles } from '../helpers.js'
 import { scratchRelease, statedCommand, type ScratchRelease } from '../evidence/scratch-release-repo.js'
 
+import { collectClosingKeywordStep, extractCandidates, parseClosingKeywordRule } from '../fixtures/tracker-rules.js'
+
 const REFS_DIR = compiledSkillRefsDir()
 const PROVIDERS = ['github', 'jira', 'linear'] as const
 
@@ -45,50 +47,6 @@ function requireRef(rel: string): string {
 
 const gatherRef = (provider: string): string =>
   requireRef(`tracker/${provider}/gather-release-evidence.md`)
-
-/** Named collector: the step-3a line of a gather reference, or null when absent. */
-export function collectClosingKeywordStep(text: string): string | null {
-  return text.split('\n').find(line => line.startsWith('3a. **Closing-keyword rule.**')) ?? null
-}
-
-/** The two literals the procedure needs, read out of the step's own code spans. */
-interface ClosingKeywordRule {
-  readonly keyword: string
-  readonly trailingClass: string
-}
-
-/** Named collector: the keyword regex and the trailing-strip class a step-3a line states. */
-export function parseClosingKeywordRule(step: string): ClosingKeywordRule | null {
-  const keyword = step.match(/whitespace token matching `([^`]+)`/)?.[1]
-  const trailingClass = step.match(/every trailing character in `(\[[^`]+\])`/)?.[1]
-  return keyword && trailingClass ? { keyword, trailingClass } : null
-}
-
-/**
- * Step 3a, executed: the candidates a text yields under a rule.
- *
- * Bounded by the input's own token count — every loop below walks a finite array
- * forward and never re-enters.
- */
-export function extractCandidates(text: string, rule: ClosingKeywordRule): string[] {
-  const keyword = new RegExp(rule.keyword, 'i')
-  const trailing = new RegExp(`${rule.trailingClass}+$`)
-  const candidates: string[] = []
-  for (const line of text.split('\n')) {
-    const tokens = line.split(/\s+/).filter(Boolean)
-    for (let i = 0; i < tokens.length; i++) {
-      if (!keyword.test(tokens[i])) continue
-      for (let j = i + 1; j < tokens.length; j++) {
-        for (const part of tokens[j].split(',')) {
-          const stripped = part.replace(/^\(/, '').replace(trailing, '')
-          if (stripped !== '') candidates.push(stripped)
-        }
-        if (!tokens[j].endsWith(',')) break
-      }
-    }
-  }
-  return candidates
-}
 
 /** Named collector: the anchored history grammar a gather reference states. */
 export function collectHistoryGrammar(text: string): string | null {
