@@ -271,7 +271,7 @@ const SAVE_RULES = [
   [5, 'For each name of this group, set `{name}: {answer}` for the answer `saved` or `saved (format fault)`, else set `{name}: not saved`.', 'set status only from a saved answer'],
   [5, 'For each not-saved name, print this in your reply: `Report not saved: ', 'use the not-saved status line'],
   [5, '/{name}.md ({reason}). Run {rerun} again.` Print it for every reason, also for `no reply` or after a failed call.', 'print each missing report'],
-  [5, 'Add its `KEPT` path, if any, to this reply line and the status as `Kept: {path} (temporary copy)`.', 'give the path of the kept text'],
+  [5, 'Add its `KEPT` path, if any, to this reply line and the status as `Kept: {path}`.', 'give the path of the kept text'],
   [5, 'Never run a spawn again to save its report.', 'never spawn again to save'],
   [5, 'After this save point, pass paths, not report text.', 'pass paths after saving'],
 ] as const
@@ -282,7 +282,11 @@ it('names a missing report and its kept text in both summaries and in resolve', 
     expect(focuses, mode).toMatch(/list focuses from REPORTS.*`\(no report\)` with the words `findings can be missing`.*`Kept:` text only to `## Private notes`/)
   }
   for (const { text } of compiledBuilds('commands', 'resolve')) {
-    expect(text).toMatch(/tell the user each `\(no report\)` focus, that its findings can be missing, and its `Kept:` text if given\. Never open or post that path\./)
+    const scan = text.split('**5b. Bug analysis fallback**')[1]?.split('If none match')[0]
+    expect(scan).toContain('Set TARGET_DIR to the first with a focus report')
+    expect(scan).toContain('If `*.md.cut` exist but no focus report or `resolution-summary.md`, tell the user the folder and cut names: findings can be missing. Skip that folder.')
+    const phase = text.split('### Phase 1: Parse Issues')[1]?.split('### Phase 2:')[0]
+    expect(phase).toContain('Even with no issues, tell the user each `*.md.cut` path and `(no report)` focus with its `Kept:` text if any: findings can be missing. Never open or post these paths.')
   }
 })
 
