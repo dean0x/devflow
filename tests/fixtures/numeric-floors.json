@@ -998,11 +998,11 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 48567,
-      "pattern": "['implement', 'on-design-on', 48_567]",
+      "ceiling": 48695,
+      "pattern": "['implement', 'on-design-on', 48_695]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 48700 bytes. New value: 48567 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 48567 bytes. New value: 48695 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-implement-max",
@@ -1014,11 +1014,11 @@
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 46786,
-      "pattern": "['implement', 'off-design-on', 46_786]",
+      "ceiling": 46914,
+      "pattern": "['implement', 'off-design-on', 46_914]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 46919 bytes. New value: 46786 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 46786 bytes. New value: 46914 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-implement-curation-off-max",
@@ -1142,51 +1142,51 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 50613,
-      "pattern": "['implement', 'compliance-off-design-on', 50_613]",
+      "ceiling": 50741,
+      "pattern": "['implement', 'compliance-off-design-on', 50_741]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 50746 bytes. New value: 50613 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 50613 bytes. New value: 50741 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 49169,
-      "pattern": "['implement', 'compliance-off', 49_169],",
+      "ceiling": 49297,
+      "pattern": "['implement', 'compliance-off', 49_297],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 49302 bytes. New value: 49169 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 49169 bytes. New value: 49297 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 48832,
-      "pattern": "['implement', 'both-off-design-on', 48_832]",
+      "ceiling": 48960,
+      "pattern": "['implement', 'both-off-design-on', 48_960]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 48965 bytes. New value: 48832 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 48832 bytes. New value: 48960 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 47388,
-      "pattern": "['implement', 'both-off', 47_388],",
+      "ceiling": 47516,
+      "pattern": "['implement', 'both-off', 47_516],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 47521 bytes. New value: 47388 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 47388 bytes. New value: 47516 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-plan-compliance-off-max",
-      "ceiling": 35345,
-      "pattern": "['plan', 'compliance-off', 35_345],",
+      "ceiling": 35312,
+      "pattern": "['plan', 'compliance-off', 35_312],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 35396 bytes. New value: 35345 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 35345 bytes. New value: 35312 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-plan-both-off-max",
-      "ceiling": 33822,
-      "pattern": "['plan', 'both-off', 33_822],",
+      "ceiling": 33789,
+      "pattern": "['plan', 'both-off', 33_789],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Old value: 33873 bytes. New value: 33822 bytes. Reason: Shorten the shared issue rule and add Jira and Linear keys."
+      "description": "Old value: 33822 bytes. New value: 33789 bytes. Reason: Correct tracker arguments and keep the issue link in one commit."
     },
     {
       "id": "command-release-compliance-off-max",

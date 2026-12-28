@@ -342,13 +342,33 @@ function ownsToken(path: string, token: string): boolean {
   return PROVIDER_OWNED_PATHS.some(owned => owned.token === token && path.startsWith(owned.prefix));
 }
 
+/** Allow only the named uses of an already resolved tracker. */
+function stripResolvedProviderUses({ path, content }: CorpusEntry): string {
+  const command = path.match(/^(?:src\/assets|dist(?:\/[a-z-]+-off)?)\/commands\/(debug|implement|plan)\.mds?$/)?.[1];
+  if (command !== undefined) {
+    const input = content.replace(/^For `TRACKER=jira` or `TRACKER=linear`, split on commas too\./m, '');
+    if (command === 'plan') {
+      return input.replace('/devflow:plan ACME-142 (Jira or Linear)', '/devflow:plan ACME-142')
+        .replace('Strip one leading # on Jira or Linear.', 'Strip one leading #.')
+        .replace('on GitHub or `{ISSUE_NUMBER}` on Jira or Linear.', 'on GitHub or `{ISSUE_NUMBER}` off GitHub.');
+    }
+    return command === 'implement'
+      ? input.replace(/^For Jira or Linear only, set `COMMIT_LINK_FIELDS`/m, 'Set `COMMIT_LINK_FIELDS`')
+      : input;
+  }
+  if (path === 'src/assets/agents/_partials/_code.mds' || /^dist(?:\/[a-z-]+-off)?\/agents\/code\.md$/.test(path)) {
+    return content.replace('require the Jira or Linear whole-line gate in `LINK_GATE`', 'require the whole-line gate in `LINK_GATE`');
+  }
+  return content;
+}
+
 /**
  * Remove every allowlisted block that lives in this file, every copy of it;
  * identity elsewhere. Each pass removes one copy and shortens the text, so the
  * loop is bounded by the number of copies.
  */
 function stripAllowlistedRegion(entry: CorpusEntry): string {
-  let content = entry.content;
+  let content = stripResolvedProviderUses(entry);
   for (const region of ALLOWLISTED_PROVIDER_REGIONS) {
     if (!region.files.includes(entry.path)) continue;
     for (let start = content.indexOf(region.from); start !== -1; start = content.indexOf(region.from, start)) {

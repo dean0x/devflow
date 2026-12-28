@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { loadFile, requireDistFile } from '../helpers.js'
+import { compiledBuilds, loadFile, requireDistFile } from '../helpers.js'
+import { issueCandidates } from '../fixtures/tracker-rules.js'
 
 // -------------------------------------------------------------------------
 // Issue-reference vocabulary across the command layer (GAP-27 / GAP-47).
@@ -22,41 +23,47 @@ const PLAN_MD = requireDistFile('plan.md')
 const RESOLVE_MD = requireDistFile('resolve.md')
 const DEBUG_MD = requireDistFile('debug.md')
 
+for (const host of ['plan', 'debug', 'implement'] as const) {
+  it.each(compiledBuilds('commands', host))('$label resolves the tracker before the issue rule', ({ text }) => {
+    const grammar = text.indexOf('**Issue-reference grammar.**')
+    const settings = text.indexOf('**Resolve the settings line**')
+    expect(settings).toBeGreaterThan(0)
+    expect(grammar).toBeGreaterThan(settings)
+  })
+}
+
 for (const [host, prompt] of [['plan', PLAN_MD], ['debug', DEBUG_MD]] as const) {
   describe(`${host} issue candidates`, () => {
-    it('resolves the tracker before it classifies the input', () => {
-      const grammar = prompt.indexOf('**Issue-reference grammar.**')
-      expect(grammar).toBeGreaterThan(0)
-      const settings = prompt.indexOf('**Resolve the settings line**')
-      expect(settings).toBeGreaterThan(0)
-      expect(settings).toBeLessThan(grammar)
-    })
-
     it.each([
-      ['jira', 'ACME-142', true],
-      ['linear', '#ACME-142', true],
-      ['linear', 'ACME-142 #ACME-143', true],
-      ['jira', '#ACME-142 add support', false],
-      ['github', '142', true],
-      ['github', '#142', true],
-      ['github', '#142 #143', true],
-      ['github', 'UTF-8', false],
-      ['jira', 'UTF-8 support for names', false],
-      ['linear', 'SHA-256 support for digests', false],
-      ['jira', 'ISO-8601 support for dates', false],
-    ] as const)('%s classifies %s as issue input: %s', (provider, input, issueMode) => {
-      const line = provider === 'github'
-        ? prompt.split('\n').find(text => text.startsWith('Note: under `github`,'))
-        : prompt.split('\n').find(text => text.startsWith('For `TRACKER=jira` or `TRACKER=linear`,'))
-      const pattern = line?.match(/`(\^[^`]+\$)`/)?.[1]
-      expect(pattern, 'the deployed rule must state an anchored token shape').toBeDefined()
-      const tokens = input.split(/\s+/)
-      const matches = new RegExp(pattern ?? '(?!)')
-      if (provider !== 'github') expect(line).toContain('only if every token matches')
-      expect(tokens.every(token => matches.test(token))).toBe(issueMode)
+      ['jira', 'ACME-142', ['ACME-142']],
+      ['linear', 'acme-142', ['acme-142']],
+      ['jira', 'acme-142', ['acme-142']],
+      ['linear', 'ACME-142, #ACME-143, 144', ['ACME-142', '#ACME-143', '144']],
+      ['jira', '#ACME-142 add a retry', ['#ACME-142']],
+      ['linear', '#ACME-142 crash at login', ['#ACME-142']],
+      ['jira', '142', ['142']],
+      ['jira', '#142', ['#142']],
+      ['linear', '142', ['142']],
+      ['linear', '#142', ['#142']],
+      ['github', '142', ['142']],
+      ['github', '#142', ['#142']],
+      ['github', '#142 #143', ['#142', '#143']],
+      ['github', '#142 add a retry', ['#142']],
+      ['github', 'ACME-142', []],
+      ['github', 'UTF-8', []],
+      ['jira', 'UTF-8 support for names', []],
+      ['linear', 'SHA-256 support for digests', []],
+      ['jira', 'ISO-8601 support for dates', []],
+    ] as const)('%s selects the candidates from %s', (provider, input, candidates) => {
+      expect(issueCandidates(prompt, provider, input)).toEqual(candidates)
     })
   })
 }
+
+it('passes the issue-mode candidate to the final Track spawn, not a task description', () => {
+  expect(PLAN_MD).toContain('ISSUE_INPUT: {issue-mode candidate')
+  expect(PLAN_MD).toContain('Strip one leading # on Jira or Linear')
+})
 
 it('suggests the tracker form of the issue, without a second #', () => {
   const nextStep = PLAN_MD.split('\n').find(line => line.startsWith('- Suggested next step:'))

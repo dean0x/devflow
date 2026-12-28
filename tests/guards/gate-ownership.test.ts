@@ -37,8 +37,8 @@ const ONLY_VALIDATE = 'Only Validate runs the full suite.'
 const SCAN_BEFORE_TEST = 'If step 5 orders a scan, scan and fix before that run.'
 const STATUS_STEP = '\n7. **Set the Status**:'
 const ISSUE_FIX = '\n## Mode: issue-fix\n'
-const CHECK_STATUS = 'If one did not start or did not pass, never report COMPLETE. Report BLOCKED in `issue-fix` or where a rule below orders it, else FAILED. Name the check.'
-const SUITE_EXCEPTION = 'The full suite is the only exception: Validate owns it.'
+const CHECK_STATUS = 'If any did not run or pass, name it; report BLOCKED in `issue-fix` or as required below, else FAILED.'
+const SUITE_EXCEPTION = 'Validate owns the full suite; it is not a required check here.'
 
 /** The eight bodies that carry a gate row: the three Code variants (D-CODE-VARIANTS) and five reviewing or gating agents. */
 const GATE_ROWS: Readonly<Record<string, string>> = {

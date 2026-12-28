@@ -2137,8 +2137,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       bullets.issueId,
       bullets.prLink,
       bullets.content,
-      'Never re-derive one issue value from another',
-      'never infer one from a `TRACEABILITY: DEGRADED ({reason})` status line',
+      'Do not derive a value from another value or from the status line.',
     ];
   }
 

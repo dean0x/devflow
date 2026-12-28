@@ -31,6 +31,8 @@ it, so the merged step list is one list in one file:
   The three status-line lines the D11 paragraph and the Related Issues rows hold are
   frozen fixture bytes (D-FROZEN-REPOINT): reword nothing in them.
 
+@import "../tracker/_common.mds" as common
+
 @define fetch_issue_step_1():
 1. Strip a leading `#` from `ISSUE_INPUT` (`#42` ≡ `42`) before the numeric/text branch, so a `#`-prefixed reference takes the numeric path and is never treated as a search term. If numeric, fetch directly; if text, search and select first open match
 @end
@@ -120,10 +122,10 @@ For each issue reference in `SHIPPED_ISSUES` (sequentially, the first ≤50 in l
    | Tracker grammar | `ISSUE_PR_LINK` must match |
    |---|---|
    | `github` | `^(Closes|Refs) #[1-9][0-9]{0,8}$` |
-   | `jira` | `^Refs [A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$` |
-   | `linear` | `^Refs [A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$` |
+   | `jira` | `{{common.jira_link_pattern()}}` |
+   | `linear` | `{{common.linear_link_pattern()}}` |
 
-   Under `github`, `Closes #{n}` closes the issue at merge and `Refs #{n}` only links it. A caller passes `Refs #{n}` for a PR that is one part of the issue; the last PR keeps `Closes #{n}`.
+   On GitHub, `Closes #{n}` closes the issue at merge. For any tracker, use `Refs` for partial work. Keep the closing line for the last PR.
 
    This is a sink check, not a provider check. Use the rendered line as data. Also reject any newline or length over **60 characters**.
 

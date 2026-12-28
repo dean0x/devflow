@@ -432,6 +432,12 @@ const MODULE_DEFINES: readonly ModuleDefine[] = [
       'in a file provider-scope scans and no provider owns. Owned by the two tool-call providers ' +
       'on purpose: github renders `#{n}` and needs no fallback, because its section is never read.',
   },
+  {
+    name: 'pr_link_finished',
+    providers: ['jira', 'linear'],
+    bodyShape: /^\{\{common\.finished_issue_link\("\{(?:KEY|REF)\}-\{n\}"\)\}\}$/,
+    why: 'Both issue operations use the shared closing word with the provider key form.',
+  },
 ];
 
 /** The registered non-operation define names. */

@@ -17,7 +17,7 @@ output-dir: dist/commands
 
 ```
 /devflow:plan <feature description>
-/devflow:plan #42 (GitHub)
+/devflow:plan #42 (GitHub issue)
 /devflow:plan ACME-142 (Jira or Linear)
 ```
 
@@ -449,7 +449,7 @@ Spawn the Track agent:
 ```
 Agent(subagent_type="Track"):
 "OPERATION: ensure-traceable-issue
-ISSUE_INPUT: {raw candidate in issue mode; on Jira or Linear, omit its leading #. Omit for prose.}
+ISSUE_INPUT: {issue-mode candidate only. Strip one leading # on Jira or Linear.}
 TASK_DESCRIPTION: {Gate 0 confirmed scope — one-line title}
 INITIAL_REQUEST: {the Gate 0 confirmed scope statement}
 <!-- compliance:on -->

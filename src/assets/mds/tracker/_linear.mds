@@ -126,6 +126,10 @@ drift at one of them while every other site and a presence-only guard stay green
 Refs {REF}-{n}
 @end
 
+@define pr_link_finished():
+{{common.finished_issue_link("{REF}-{n}")}}
+@end
+
 @define prepare_task_issue():
 ## Operation: prepare-task-issue
 
@@ -153,7 +157,7 @@ Load when the resolved tracker provider is `linear` and the operation is `prepar
    - Preconditions: the *create issue* and *fetch by key* capabilities are both available. Either one absent or denied ⇒ `TRACEABILITY: DEGRADED (no tracker tool for {capability})` naming the capability, and return no issue. The caller proceeds with `Tracked (pending)` and the reason. **NEVER create a GitHub issue as a fallback**.
 2. Apply step 1’s gate before each *fetch by key*. Map the exact match in `## Issue Types` to Issue type, only from the types enumerated at Setup. If there is no match or no section, return `feature`.
 3. **Transition** (optional; only when `## Transitions` names one for this step): move the issue with the *transitions* capability by **exact match** against the states enumerated this run. An unenumerated state ⇒ `TRACEABILITY: DEGRADED (unsupported transition)` and continue — **never infer a nearby state**; a failed transition never withholds the facts. `## Transitions` absent ⇒ `none`: nothing attempted, nothing degraded.
-4. Return only a team-key ID matching `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$`, even after an internal-ID fetch. No team key ⇒ both fields `(none)` and `TRACEABILITY: DEGRADED (no team key)`. Link: `Refs {REF}-{n}` from that key. `## Reference Rendering` governs display, not the ID or link. Do not rely on the server’s branch auto-link: `ensure-pr-ready` writes the link explicitly.
+4. Return only a team-key ID matching `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$`, even after an internal-ID fetch. No team key ⇒ both fields `(none)` and `TRACEABILITY: DEGRADED (no team key)`. Link: `{{pr_link_finished()}}` from that key. `## Reference Rendering` governs display, not the ID or link. Do not rely on the server’s branch auto-link: `ensure-pr-ready` writes the link explicitly.
 @end
 
 @define fetch_issue():
@@ -175,7 +179,7 @@ Load when the resolved tracker provider is `linear` and the operation is `fetch-
 
 {{steps.fetch_issue_neutralise()}}
 
-{{common.handoff_values("`{REF}-{n}`", pr_link_default())}}
+{{common.handoff_values("`{REF}-{n}`", pr_link_finished())}}
 @end
 
 @define fetch_issues_batch():

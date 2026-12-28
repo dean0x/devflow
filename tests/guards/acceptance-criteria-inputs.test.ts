@@ -52,9 +52,9 @@ const INPUT_HEAD = '- **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional):'
 const NEVER_CUT_CLAUSE = 'A limit or a missing criterion never drops a trust-boundary, data-loss, security or fail-closed check or its test.'
 const HARDEN_REMOVAL = 'Exception: do not restore a check that the approved plan or the task names for removal. List it in the report.'
 
-const CODE_LIMIT = 'Stay within scope and limits.'
-const CODE_NEVER_CUT = 'Keep trust-boundary, data-loss, security and fail-closed checks and tests even if not listed.'
-const CODE_REMOVAL = 'Exception: if the approved plan or the task names that exact check for removal, remove only it and its tests, and list it in the report.'
+const CODE_LIMIT = 'Stay in scope and limits.'
+const CODE_NEVER_CUT = 'Keep all trust-boundary, data-loss, security and fail-closed checks and tests.'
+const CODE_REMOVAL = 'Remove a check and its tests only if the approved plan or task names it for removal. Report it.'
 const CODE_INPUT_LINE = `${INPUT_HEAD} ${CODE_LIMIT} ${CODE_NEVER_CUT} ${CODE_REMOVAL}`
 
 const HARDEN_INPUT_LINE =

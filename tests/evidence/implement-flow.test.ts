@@ -819,7 +819,7 @@ describe('AC-28: /implement separates issue facts from branch setup', () => {
     ]
     expect(collectOrderViolations(key, md, order)).toEqual([])
     const trackCapture = md.slice(md.indexOf('**Capture from Track agent output**'), md.indexOf('OPERATION: setup-task'))
-    expect(trackCapture).toContain('an exact `Closes #{n}` becomes `Refs #{n}`')
+    expect(trackCapture).toContain('replace only the closing word with `Refs` in an exact tracker link line')
     expect(trackCapture).toMatch(/DEGRADED[^\n]*Issue ID[^\n]*show that line once[^\n]*no issue facts[^\n]*Do not retry Track/)
     const gitCapture = md.slice(md.indexOf(CAPTURE), md.indexOf(TICKET_ASK))
     expect(gitCapture).toMatch(/no branch[^\n]*DEGRADED[^\n]*stop[^\n]*Never name a branch yourself/)
@@ -2726,8 +2726,8 @@ const FRESH_BASE_CALL = `${NAME_DIR_TRAP} cd "{worktree}" && node "$HOME/.devflo
 const FRESH_BASE_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['the name written with the Write tool to a new file in a mktemp -d folder', 'write `BASE_BRANCH` with the Write tool to a new file in a `mktemp -d` folder (`{name file}`).'],
   ['a failed Write counts as a missing value and is never done by a shell command', WRITE_FAILURE],
-  ['the local-rule call over the name file on stdin, in the worktree, with the trap and the exit status echoed', `run \`${FRESH_BASE_CALL}\``],
-  ['the accepted-line test (40 or 64 hex, or none) with exit=0', 'Output other than one `BASE_REF=` line (40 or 64 hex, or `none`) with `exit=0`'],
+  ['the local-rule call over the name file on stdin, in the worktree, with the trap and the exit status echoed', `Run \`${FRESH_BASE_CALL}\``],
+  ['the accepted-line test (40 or 64 hex, or none) with exit=0', 'Require one `BASE_REF=` line (40 or 64 hex, or `none`) and `exit=0`'],
   ['unusable output reads as resolver-unavailable', '`REASON=resolver-unavailable`'],
   ['BASE_REF is recorded', 'Record `BASE_REF`.'],
   ['info prints one plain line', '`info` prints one plain line'],

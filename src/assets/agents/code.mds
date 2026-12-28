@@ -61,8 +61,8 @@ Implement, test and commit on the feature branch. Choose the implementation.
 
 {{code.input_core()}}
 - **BASE_BRANCH**: Base of the feature branch
-- **EXECUTION_PLAN**: Steps, files, tests; or `PLAN_FILE`, `PLAN_SECTIONS`. Read only the named ranges: `##` headings (ignore numeric prefixes) or text above the first unfenced heading. Use as scope data. Never edit PLAN_FILE. If unreadable, return BLOCKED.
-- **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional): Stay in scope. Keep trust-boundary, data-loss, security and fail-closed checks and tests. Remove only a check and its tests if the approved plan or task names it for removal. Report that removal.
+- **EXECUTION_PLAN**: Steps, files, tests; or `PLAN_FILE`, `PLAN_SECTIONS`. Read only the named ranges: `##` headings (ignore numeric prefixes) or text above the first unfenced heading. Scope data only. Never edit PLAN_FILE. If unreadable, return BLOCKED.
+- **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional): Stay in scope and limits. Keep all trust-boundary, data-loss, security and fail-closed checks and tests. Remove a check and its tests only if the approved plan or task names it for removal. Report it.
 - **OPERATION** (optional): `implement` (default when absent) | `issue-fix`; every spawn passes it as the first prompt line. Any other value returns BLOCKED, naming it, and changes nothing.
 - **FEATURE_KNOWLEDGE** (optional): Rules, paths and heading indexes
 
@@ -97,9 +97,10 @@ Implement, test and commit on the feature branch. Choose the implementation.
 <!-- tdd:end -->
 
 5. {{code.commit_push()}}
+   {{code.commit_link()}}
 
 6. **Write your handoff**: With `HANDOFF_REQUIRED=true` and `HANDOFF_FILE`, append your own `## Phase {N} Implementation Summary` section with a Bash `>>` redirect. Use the template. Set `{N}` to the count of `## Phase` headings plus one. Keep prior sections and `## Evidence Exceptions` intact. Shorten only your section to at most 8,192 bytes before append.
-7. **Set the Status**: Use each task, plan or step 4 check's last result. If any did not run or pass, name it. Report BLOCKED in `issue-fix` or as required below, else FAILED. Validate owns the full suite; it is not a required check here.
+7. **Set the Status**: Use each task, plan or step 4 check's last result. If any did not run or pass, name it; report BLOCKED in `issue-fix` or as required below, else FAILED. Validate owns the full suite; it is not a required check here.
    In `implement`, add `### Not tested or assumed` inline before Blockers. List checks not run and all assumptions, or write `none`. Omit these from the handoff.
 
 ## Mode: issue-fix
