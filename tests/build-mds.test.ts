@@ -81,6 +81,7 @@ import {
   gitAgentSinkCorpus,
   walkFiles,
   collectBackslashBraceLeaks,
+  compiledBuilds,
   type EmittedFile,
 } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
@@ -1765,6 +1766,15 @@ describe('Phase F traceability — release.md evidence (Step 2.9)', () => {
     // #362: the evidence and back-link steps key on the evidence policy, not the skill.
     expect(content, 'release.md must not gate on the compliance lens').not.toContain('COMPLIANCE_ACTIVE');
     expect(content, 'release.md must not check the compliance skill path').not.toContain('skills/devflow:compliance/SKILL.md');
+  });
+});
+
+describe('only the user can start /release', () => {
+  it('every build of release.md keeps disable-model-invocation: true in its frontmatter', () => {
+    for (const { label, text } of compiledBuilds('commands', 'release')) {
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      expect(frontmatter.split('\n'), label).toContain('disable-model-invocation: true');
+    }
   });
 });
 

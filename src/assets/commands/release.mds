@@ -1,5 +1,6 @@
 ---
 description: Release project using adaptive learned configuration
+disable-model-invocation: true
 output-dir: dist/commands
 ---
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
