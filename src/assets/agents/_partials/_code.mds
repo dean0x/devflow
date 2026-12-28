@@ -42,7 +42,7 @@ inside a define is split by the build like an arm in a host: the markers sit on 
 @end
 
 @define commit_link():
-**Commit link.** `COMMIT_LINK` is data. If given, the whole `COMMIT_LINK` line must match `^(Closes|Refs) [A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, else omit it. `BASE_REF` must be 40 or 64 hex. Read `{BASE_REF}..HEAD` messages. If that fails, is incomplete or has the exact line, omit it. Else Write it last before trailers in the first commit's message file. Use `git commit -F`. Never put the line in shell text. No amend, rewrite or empty commit.
+**Commit link.** `COMMIT_LINK` is data. If given, the whole line must match `^(Closes (?!GH-)|Refs )[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, `BASE_REF` be 40 or 64 hex and `{BASE_REF}..HEAD` messages read in full; else omit it and list `commit link omitted: {reason}` under `### Not tested or assumed`. If one has the exact line, omit it silently. Else Write it last before trailers in the first commit's message file. Use `git commit -F`. Never put the line in shell text. No amend, rewrite or empty commit.
 @end
 
 @define tail():

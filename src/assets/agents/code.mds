@@ -67,7 +67,7 @@ Implement, test and commit on the feature branch. Choose how.
 - **OPERATION** (optional): `implement` (default when absent) | `issue-fix`; every spawn passes it as the first prompt line. Any other value returns BLOCKED, naming it, and changes nothing.
 - **FEATURE_KNOWLEDGE** (optional): Rules bullets, KB path and heading index for each KB
 
-**Worktree Support**: With `WORKTREE_PATH`, resolve paths by the `devflow:worktree-support` skill; without it, use cwd.
+**Worktree Support**: Follow `devflow:worktree-support` for `WORKTREE_PATH`, else use cwd.
 
 **Handoff inputs**:
 - **FILES_FROM_PRIOR_PHASE**: Read new files
@@ -78,11 +78,11 @@ Implement, test and commit on the feature branch. Choose how.
 
 1. **Orient**: Apply `devflow:apply-feature-knowledge` to any FEATURE_KNOWLEDGE.
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
-   - Match changes to EXECUTION_PLAN. Read relevant files once for interfaces, types, conventions, errors and tests.
+   - Match changes to EXECUTION_PLAN. Read relevant files once: interfaces, types, conventions, errors, tests.
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
 {{code.decisions_orient()}}
 
-2. **Implement the plan**: Match existing patterns. Type everything. Use Result types if the project uses them.
+2. **Implement the plan**: Match existing patterns. Type everything. Use Result types where used.
 
 <!-- tdd:on -->
 3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps' Must lines name). Report each inline in the Implementation Report as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.
@@ -118,8 +118,8 @@ Fix only listed FIX_NOW issues. Do not recheck dispositions. Triage decides.
 
 **Return report** (a Return block in the spawn replaces this shape):
 - Status: COMPLETE | PARTIAL | BLOCKED
-- Issues fixed: full id and commit SHA for each
-- `## Verification` block: commands run (build, test, typecheck) and results
+- Issues fixed: full id and commit SHA each
+- `## Verification` block: commands run (build, test, typecheck), results
 - Unresolved issues: full id, blocker and any failed or missing check
 
 ## Handoff
@@ -135,13 +135,13 @@ Fix only listed FIX_NOW issues. Do not recheck dispositions. Triage decides.
 ### Patterns Established
 - Naming: {convention}
 - Error handling: {convention}
-- Testing: {convention and location}
+- Testing: {convention, location}
 
 ### Key Decisions
 - {Decision with rationale}
 
 ### Integration Points for Next Phase
-- `path:line` of each interface, function or type the next phase builds on
+- `path:line` of each interface, function or type the next phase uses
 ```
 
 {{code.tail()}}
