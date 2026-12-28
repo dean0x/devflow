@@ -302,7 +302,7 @@ HANDOFF_REQUIRED: {true if not last phase}
 HANDOFF_FILE: {worktree}/.devflow/docs/handoff-{branch_slug}.md"
 ```
 
-**Handoff Protocol**: Each Code agent with HANDOFF_REQUIRED=true appends its own `## Phase {N} Implementation Summary` section, at most 8,192 bytes, to HANDOFF_FILE, never rewriting an earlier section and keeping any `## Evidence Exceptions` section byte-identical; the next Code agent reads only the section of the phase immediately before its own. The orchestrator writes no phase section. Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` once the PR exists — after Phase 9 (cleanup).
+**Handoff Protocol**: Each Code agent with HANDOFF_REQUIRED=true appends its own `## Phase {N} Implementation Summary` to HANDOFF_FILE, at most 8,192 bytes, never rewriting an earlier section. Keep `## Evidence Exceptions` byte-identical. Read only the section of the phase immediately before yours. Only Code writes sections. Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` after Phase 9, once the PR exists.
 
 **PARALLEL_CODE_AGENTS**: Spawn one Code agent per subtask in one message.
 
