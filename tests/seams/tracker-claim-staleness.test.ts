@@ -288,8 +288,7 @@ describe('tracker claim-staleness seam: the hook and the Setup agent agree on on
 //   - shell — `session-start-context` Section 3 ENFORCES it: `TRACKER_ATTEMPTS_MAX`
 //     is what the counter is compared against before a directive is emitted;
 //   - TypeScript — `src/core/tracker.ts` exports `TRACKER_ATTEMPTS_MAX`, which is
-//     the number `devflow tracker --status` QUOTES BACK to the user when it re-arms
-//     the counter;
+//     the limit that `devflow tracker --status` shows with the attempts left;
 //   - the Setup agent — `## Finishing` step 1 declines to spend an attempt of its
 //     own *because* the gate's cap engages without it, and names the cap to say
 //     which budget it is relying on [DR-02].

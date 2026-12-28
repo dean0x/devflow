@@ -300,7 +300,7 @@ Select which issue tracker devflow's traceability speaks to. `github` is the def
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit tracker --status` | Show the provider, this repo's effective one and conventions; re-arms inference |
+| `npx devflow-kit tracker --status` | Show the effective provider, conventions and attempts left. Change nothing. |
 | `npx devflow-kit tracker --set jira` | Set the machine's default provider |
 | `npx devflow-kit tracker --set github` | Back to the default (there is no --no-tracker) |
 | `npx devflow-kit tracker --servers atlassian,linear` | Tracker servers that Track and Setup can use |
@@ -344,16 +344,16 @@ Upgrading moves an existing `~/.devflow/tracker.md` to `~/.devflow/tracker/{prov
 
 ### The inference attempt cap
 
-Background inference is capped at **5** attempts per provider, counted in `~/.devflow/.tracker.{provider}.attempts`, so a permanently unreachable tracker cannot respawn a background agent at every session start forever — and one broken provider cannot use up another's attempts. Every `devflow init` run and `devflow tracker --set` and `--status` reset every provider's counter and give inference another five tries:
+Background inference is capped at **5** attempts per provider, counted in `~/.devflow/.tracker.{provider}.attempts`, so a permanently unreachable tracker cannot respawn a background agent at every session start forever — and one broken provider cannot use up another's attempts. `devflow init` and `devflow tracker --set <provider>` reset all counters. `devflow tracker --status` shows attempts left for the effective provider without a reset:
 
 | Command | Re-arms? |
 |---|---|
 | `devflow init` (any run, any path) | Yes |
 | `devflow tracker --set <id>` | Yes |
-| `devflow tracker --status` | Yes — asking why nothing is being learned is what hands back another five tries |
+| `devflow tracker --status` | No |
 | `devflow tracker --servers <names>` | No |
 
-Deleting a `~/.devflow/.tracker.{provider}.attempts` file by hand has the same effect for that provider.
+If no attempts remain, run `devflow tracker --set <provider>` as shown in the status note. This command also sets the machine default. You can use the current machine default to reset all counters without a provider change.
 
 ### Known Unknowns — Linear
 
