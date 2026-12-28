@@ -80,6 +80,11 @@ interface ScanRoot {
 const SRC_AGENTS_LABEL = 'src/assets/agents';
 const SAFETY_HOSTS = SAFETY_AGENTS.map(agent => `${SRC_AGENTS_LABEL}/${agent}.mds`);
 const SHARED_SAFETY_SOURCE = `${SRC_AGENTS_LABEL}/_partials/_safety.mds`;
+const COMMIT_LINK_SOURCES = new Set([
+  `${SRC_AGENTS_LABEL}/_partials/_code.mds`,
+  path.relative(ROOT, resolveAgentSource('code').path),
+  `${CURATION_OFF_AGENTS}/code.md`,
+]);
 /** The source of the tracker contract: the provider resolution, moved out of the Git agent. */
 const CONTRACT_HOST = 'src/assets/mds/tracker/_contract.mds';
 
@@ -356,7 +361,7 @@ function stripResolvedProviderUses({ path, content }: CorpusEntry): string {
       ? input.replace(/^For Jira or Linear only, set `COMMIT_LINK_FIELDS`/m, 'Set `COMMIT_LINK_FIELDS`')
       : input;
   }
-  if (path === 'src/assets/agents/_partials/_code.mds' || /^dist(?:\/[a-z-]+-off)?\/agents\/code\.md$/.test(path)) {
+  if (COMMIT_LINK_SOURCES.has(path)) {
     return content.replace('require the Jira or Linear whole-line gate in `LINK_GATE`', 'require the whole-line gate in `LINK_GATE`');
   }
   return content;
