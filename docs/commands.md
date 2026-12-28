@@ -213,10 +213,16 @@ Multi-type research with parallel investigators and trust-aware synthesis:
 
 Adaptive project release with learned configuration:
 
-1. **Pre-flight** — Validate branch state, changelog, and version. The last release tag comes from `release-trace.cjs last-tag`, which ignores tags that are not `vX.Y.Z` versions
+1. **Pre-flight** — Set the version, check for a clean tree (files below `.release/` do not count) and a new tag, then run your checks, the build and the tests. The last release tag comes from `release-trace.cjs last-tag`, which ignores tags that are not `vX.Y.Z` versions
 2. **Traceability** — Under `required` or with `--dry-run`, Track collects the release evidence and per-commit trace map if compliance is on. With compliance off, Git supplies only the commit list from local history. With compliance on and policy `required`, missing or unknown trace coverage needs a self-attested exception. Without one, the release stops.
-3. **Execute** — Bump the version and update the changelog. Commit, tag and create the GitHub release. Under `required`, the notes include the commit list and any exceptions. With compliance on and policy `required`, Track adds back-links to shipped issues and adds them to the release marker. The marker is a GitHub milestone, Jira fixVersion or Linear label. Track keeps its existing entries.
+3. **Execute** — Bump the version and update the changelog. Commit the changes with `.release/`, push the branch, then tag that commit and create the GitHub release. Under `required`, the notes include the commit list and any exceptions. With compliance on and policy `required`, Track adds back-links to shipped issues and adds them to the release marker. The marker is a GitHub milestone, Jira fixVersion or Linear label. Track keeps its existing entries.
 4. **Report** — Summary of release outcome
+
+Only you can start `/devflow:release`: Claude does not start it by itself. It asks you before it commits, and the question names the push. It never forces a push. If the push is refused, it stops before the tag.
+
+If your release ships by a pull request, it commits on a `chore/release-vX.Y.Z` branch, pushes it, opens the pull request and stops. Merge the pull request, then run `/devflow:release` again. It tags the merge commit. An open or closed pull request stops it.
+
+An interrupted release can resume at the first step that is not done. It never moves or deletes a tag: a tag on the release commit is kept and pushed, and a tag on another commit stops the release. It never edits a release that exists. If a workflow of your repository makes the GitHub release, it waits up to about 10 minutes for it and creates none itself.
 
 Release notes over 60,000 characters drop the commit list first, then cut the changelog at a line boundary with a truncation note; the exceptions are never dropped. Configuration is learned from prior releases and stored in `.release/RELEASE-FLOW.md`.
 

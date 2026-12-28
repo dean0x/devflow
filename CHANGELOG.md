@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+`/devflow:release` now pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind. After you update Devflow, run `devflow init`.
+
+### Changed
+- **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
+- **The release commit includes `.release/`** — the clean-tree check ignores the files in that folder.
+- **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit.
+
+### Fixed
+- **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
+- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced.
+- **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
+- **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits for it and creates none.
+
 ---
 
 ## [3.36.1] - 2026-12-28
