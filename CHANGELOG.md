@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced.
 - **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
 - **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits for it and creates none.
+- **Control numbers and texts of the compliance frameworks** — several were wrong or unclear. Run `devflow init` to get the new texts.
+  - HIPAA: the 6 years apply to required HIPAA documentation, not to all records. State law sets the period for medical records. PHI in logs is §164.502(b). Encryption is §164.312(a)(2)(iv) and (e)(2)(ii).
+  - SOC 2: removal of access is CC6.2 and CC6.3, not CC6.5. Incident response is CC7.4. Change gates include CC8.1. Retention is C1.2.
+  - PCI DSS: a stored full card number is permitted only if it is unreadable and has a stated business need. CVV, PIN and track data are not kept after authorization. Configuration is Req 1/2, and hard-coded credentials are Req 8.6.2.
+  - SOX: there is no fixed number of years for the company. The 7 years bind the auditor. To destroy records is a crime when there is intent to impede an investigation.
+  - ISO 27001: secure development is A.8.25 to A.8.29, not A.14.2. Configuration is A.8.9. Test data is A.8.33.
+  - GDPR: audit trails are Art. 32 and Art. 5(2). The sources list now cites NIST SSDF PW.1 and OWASP ASVS V13 and V15, and says which numbers come from secondary sources.
 
 ---
 

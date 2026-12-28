@@ -4,14 +4,15 @@
 
 ## Never Store
 
-PCI DSS prohibits storing these elements after authorization under any circumstances:
+PCI DSS prohibits storing these elements after authorization (issuers: see Req 3.3.3):
 
 | Element | Prohibition |
 |---------|------------|
 | Full magnetic-stripe / chip data (track data) | Never stored — Req 3.3.1.1 |
 | CAV2/CVC2/CVV2/CID (card verification codes) | Never stored — Req 3.3.1.2 |
 | PINs / PIN blocks | Never stored — Req 3.3.1.3 |
-| Full PAN unmasked | Render unreadable (tokenize or encrypt) — Req 3.5.1 |
+
+A stored full PAN must be unreadable (tokenize or encrypt, Req 3.5.1), and is kept only for a stated business need (Req 3.2.1).
 
 **Pattern**: grep model/schema files for `cvv|cvc|cvv2|track_data|track1|track2|pin_block`.
 
@@ -30,7 +31,7 @@ Limit cardholder data (CHD) to systems that require it:
 
 ### Req 6.x — Develop and Maintain Secure Systems
 - No injection flaws (parameterized queries)
-- No hard-coded credentials or cryptographic keys in source code
+- No hard-coded credentials (Req 8.6.2) or cryptographic keys in source code
 - Dependency scanning in CI/CD pipeline
 
 ### Req 10 — Log and Monitor All Access to System Components
