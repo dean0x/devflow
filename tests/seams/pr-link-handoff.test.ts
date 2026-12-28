@@ -115,8 +115,8 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
   // but each row is still held to its OWN provider's grammar below, so the two
   // shapes that part them, one each way, stay pinned.
   { label: 'a plain uppercase key', value: 'Refs PROJ-12', accepts: ['jira', 'linear'] },
-  { label: 'a closing key', value: `${TRACKER_FINISH_WORD} PROJ-12`, accepts: ['jira', 'linear'] },
-  { label: 'a closing key with a second line', value: `${TRACKER_FINISH_WORD} PROJ-12\nmore`, accepts: [] },
+  { label: 'a closing key', value: 'Closes PROJ-12', accepts: ['jira', 'linear'] },
+  { label: 'a closing key with a second line', value: 'Closes PROJ-12\nmore', accepts: [] },
   { label: 'a three-letter key', value: 'Refs ENG-12', accepts: ['jira', 'linear'] },
   { label: 'an underscored key (jira only)', value: 'Refs A_B-1', accepts: ['jira'] },
   { label: 'a single-character key (linear only)', value: 'Refs A-1', accepts: ['linear'] },
@@ -142,11 +142,11 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
     value: `Refs A${'B'.repeat(10)}-${'1'.repeat(57)}`, accepts: [] },
 ]
 
-describe('Jira and Linear Handoff Values carry a closing link', () => {
+describe('Jira and Linear Handoff Values carry the finished-issue link', () => {
   it.each([
     ['jira', '{KEY}-{n}'],
     ['linear', '{REF}-{n}'],
-  ] as const)('%s fetch and prepare return a closing link for the issue key', (provider, key) => {
+  ] as const)('%s fetch and prepare return the finished-issue word for the issue key', (provider, key) => {
     for (const op of ['fetch-issue', 'prepare-task-issue']) {
       const text = fs.readFileSync(path.join(REFS_DIR, 'tracker', provider, `${op}.md`), 'utf8')
       expect(text.split('\n').some(line => line.includes(`\`${TRACKER_FINISH_WORD} ${key}\``)), op).toBe(true)
@@ -308,13 +308,13 @@ describe('ensure-pr-ready — the paste gate, one row per tracker grammar', () =
 
       const arm = arms.get(provider)
       expect(arm, `no paste arm for ${provider}`).toBeDefined()
-      // The arm is the grammar with the rendered verb spliced in after `^`.
+      // The arm is the grammar with the closing and partial words spliced in after `^`.
       expect(
         arm,
         `${provider}: the paste gate admits a shape its own mechanics do not state. The gate is a ` +
         `SINK check, not a second authority — widen the provider's grammar or narrow the gate, ` +
         `never let the two drift.\n  gate:      ${arm}\n  mechanics: ${grammars[0]}`,
-      ).toBe(grammars[0].replace('^', `^(${TRACKER_FINISH_WORD}|Refs) `))
+      ).toBe(grammars[0].replace('^', '^(Closes|Refs) '))
     }
   })
 
@@ -1050,14 +1050,48 @@ describe('the first implementation commit can keep the PR link', () => {
     expect(sites.map(site => site.payload.includes('{COMMIT_LINK_FIELDS}'))).toEqual([true, true, false, true, false])
     const rule = text.split('\n').find(line => line.startsWith('For Jira or Linear only, set `COMMIT_LINK_FIELDS`'))
     expect(rule).toContain('`ISSUE_PR_LINK` verbatim')
-    expect(rule).toContain('`BASE_REF`')
-    expect(rule).toContain('`LINK_GATE`')
+    expect(rule).toContain('`BASE_REF:`')
+    expect(rule).toContain('On GitHub, or with no link line, omit the `{COMMIT_LINK_FIELDS}` line.')
+    expect(text).not.toContain('LINK_GATE')
   })
 
-  it('uses the shared gate, skips an exact prior line and writes it as data', () => {
+  /** The whole-line pattern the Code agent states for `COMMIT_LINK`. */
+  function commitLinkPattern(agent: string): RegExp {
+    const source = agent.match(/the whole `COMMIT_LINK` line must match `(\^[^`]+\$)`, else omit it/)?.[1]
+    if (source === undefined) throw new Error('the Code agent states no whole-line pattern for COMMIT_LINK')
+    return new RegExp(source)
+  }
+
+  it('the Code agent pattern admits every line a jira or linear gate row admits, and no unsafe line', () => {
+    const pattern = commitLinkPattern(fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8'))
+    const arms = collectPasteArms(PR_READY)
+    // The longest key and number each row takes, and the shortest.
+    const keys = ['A-1', 'AB-1', 'A_B-1', 'PROJ-12', `A${'B'.repeat(9)}-${'9'.repeat(9)}`, `A${'_'.repeat(9)}-1`]
+    const samples = [
+      ...PASTE_PAYLOADS.map(payload => payload.value),
+      ...['Closes', 'Refs'].flatMap(word => keys.map(key => `${word} ${key}`)),
+    ]
+    for (const provider of ['jira', 'linear']) {
+      const arm = arms.get(provider)
+      expect(arm, `no paste arm for ${provider}`).toBeDefined()
+      const admitted = samples.filter(sample => new RegExp(arm ?? '(?!)').test(sample))
+      expect(admitted.length, `${provider} row admits no sample`).toBeGreaterThan(5)
+      expect(admitted.filter(line => !pattern.test(line)), provider).toEqual([])
+    }
+    const refused = [
+      'Fixes PROJ-12', 'Part of PROJ-12', 'closes PROJ-12', 'PROJ-12',
+      'Closes PROJ-12\nmore', 'Refs PROJ-12\n', '\nRefs PROJ-12',
+      'Closes PROJ-12 now', 'Refs PROJ-12, PROJ-13', 'Refs PROJ-12 ', ' Refs PROJ-12',
+      'Closes #12', 'Refs #12', 'Closes proj-12', 'Closes PROJ-0',
+    ]
+    expect(refused.filter(line => pattern.test(line))).toEqual([])
+  })
+
+  it('states the pattern itself, skips an exact prior line and writes the link as data', () => {
     const code = fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8')
     const rule = code.split('\n').find(line => line.includes('**Commit link.**'))
-    expect(rule ?? '').toContain('require the Jira or Linear whole-line gate in `LINK_GATE`')
+    expect(rule ?? '').toContain('the whole `COMMIT_LINK` line must match')
+    expect(rule).not.toContain('LINK_GATE')
     expect(rule).toContain('`{BASE_REF}..HEAD`')
     expect(rule).toContain('has the exact line')
     expect(rule).toContain('last before trailers')
