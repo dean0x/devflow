@@ -349,7 +349,10 @@ describe('proxy status fallback rules', () => {
     expect(lines()).toContain('Fallbacks: 1 agent, 1 Devflow rule, 2 user rules.');
     expect(lines()).toContain('Main-session routing rules: opus.');
     expect(lines()).toContain(`Devflow fallback rules: ${state}.`);
-    expect(lines().join('\n')).not.toMatch(/subswitch|restart|paid|workspace/i);
+    // The path of the relay log holds the folder name of the relay. The words around it do not name the relay package.
+    const relayLog = path.join(home, '.cache', 'subswitch', 'relay', '49201', 'relay.log');
+    expect(lines().join('\n')).toContain(relayLog);
+    expect(lines().join('\n').replace(relayLog, '')).not.toMatch(/subswitch|restart|paid|workspace/i);
     expect(identity.verifyRelayIdentity).toHaveBeenCalledOnce();
     expect(healthGet).toHaveBeenCalledOnce();
     expect(cpSpawn).not.toHaveBeenCalled();

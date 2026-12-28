@@ -225,6 +225,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await readRecord()).toBeNull();
   });
 
+  it('shows in status both logs, and the relay writes to the relay log that status names', async () => {
+    await startRelay();
+    await seedState(true);
+
+    await run('--status');
+
+    expect(lines()).toContain(`Proxy log: ${join(devflowDir, 'logs', 'proxy.log')}\n  How Devflow runs the relay: `);
+    const relayLog = /^Relay log: (.+)\n {2}What the relay does: at log level info, one line for each request /m.exec(lines())?.[1] ?? '';
+    await vi.waitFor(async () => expect(await fs.readFile(relayLog, 'utf8')).toContain('event=relay_started'), { timeout: 5_000 });
+  });
+
   it.each([true, false])('shows in status the step for a relay that Devflow cannot prove (routing on: %s)', async enabled => {
     const relay = await startRelay(home);
     await seedState(enabled);

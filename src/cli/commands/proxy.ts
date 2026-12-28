@@ -95,6 +95,7 @@ import { formatLinksSummary } from './install-report.js';
 import {
   getClaudeDirectory,
   getDevFlowDirectory,
+  getHomeDirectory,
 } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
@@ -1043,6 +1044,11 @@ function formatProcessLine(
 
 // ─── Status formatters ────────────────────────────────────────────────────────
 
+/** The log that the relay itself writes. The relay picks this path; no setting moves it. */
+function relayLogPath(port: number): string {
+  return path.join(getHomeDirectory(), '.cache', 'subswitch', 'relay', String(port), 'relay.log');
+}
+
 /**
  * Pure formatter for the external models status line shown by `devflow proxy --status`.
  *
@@ -1323,8 +1329,8 @@ async function runStatus(): Promise<void> {
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
   if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
-  // Log path
-  p.log.info(`Proxy log: ${color.dim(logPath)}`);
+  p.log.info(`Proxy log: ${color.dim(logPath)}\n  How Devflow runs the relay: checks, starts and updates, and errors of sign-in and model checks.`);
+  p.log.info(`Relay log: ${color.dim(relayLogPath(port))}\n  What the relay does: at log level info, one line for each request with its model, route, status and time.`);
 
   if (featureEnabled && processState === 'running-ours') {
     p.note(

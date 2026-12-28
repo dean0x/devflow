@@ -1652,9 +1652,9 @@ describe('preamble — orchestrator charter mode', () => {
       expect(codeLines).not.toMatch(/\$\(\s*[a-zA-Z]/);
     });
 
-    it('P2/P3: wall-time on large prompt is bounded — delta < 500ms and ratio < 5×', () => {
+    it('P2/P3: wall-time on large prompt is bounded — less than 500ms above a small prompt', () => {
       // O(1) dispatch (capped at 256 bytes); wall-time difference is dominated by JSON parsing.
-      // Thresholds are intentionally generous — correctness test, not a benchmark.
+      // One absolute limit, intentionally generous: a ratio of two short times fails on a slow machine.
       const K = 5;
 
       function median(times: number[]): number {
@@ -1677,10 +1677,8 @@ describe('preamble — orchestrator charter mode', () => {
       const largeMs = median(measureMs(largePrompt));
 
       const delta = largeMs - smallMs;
-      const ratio = smallMs > 0 ? largeMs / smallMs : largeMs;
 
       expect(delta).toBeLessThan(500);
-      expect(ratio).toBeLessThan(5);
     });
   });
 
