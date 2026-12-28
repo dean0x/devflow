@@ -271,24 +271,51 @@ const SAVE_RULES = [
   [5, 'For each name of this group, set `{name}: {answer}` for the answer `saved` or `saved (format fault)`, else set `{name}: not saved`.', 'set status only from a saved answer'],
   [5, 'For each not-saved name, print this in your reply: `Report not saved: ', 'use the not-saved status line'],
   [5, '/{name}.md ({reason}). Run {rerun} again.` Print it for every reason, also for `no reply` or after a failed call.', 'print each missing report'],
-  [5, 'Add its `KEPT` path, if any, to this reply line and the status as `Kept: {path}`.', 'give the path of the kept text'],
+  [5, 'Copy any `KEPT` path and note after `Kept:` into both the reply and status lines.', 'give the kept path and its warning'],
   [5, 'Never run a spawn again to save its report.', 'never spawn again to save'],
   [5, 'After this save point, pass paths, not report text.', 'pass paths after saving'],
 ] as const
 
-it('names a missing report and its kept text in both summaries and in resolve', () => {
-  for (const mode of ['review', 'bug-analysis']) {
-    const focuses = readAgentReference(`synthesize/${mode}.md`).match(/^.*\*\*Focuses\*\*: .*$/m)?.[0]
-    expect(focuses, mode).toMatch(/list focuses from REPORTS.*`\(no report\)` with the words `findings can be missing`.*`Kept:` text only to `## Private notes`/)
-  }
-  for (const { text } of compiledBuilds('commands', 'resolve')) {
+it.each(['review', 'bug-analysis'])('names missing focuses and keeps their paths private in %s', mode => {
+  const focuses = readAgentReference(`synthesize/${mode}.md`).match(/^.*\*\*Focuses\*\*: .*$/m)?.[0]
+  expect(focuses).toMatch(/list focuses from REPORTS.*`\(no report\)` with the words `findings can be missing`.*`Kept:` text only to `## Private notes`/)
+})
+
+const RESEARCH_OUTPUT_RULES = [
+  ['Under Limitations, name each `not saved` type: findings can be missing.', 'Name each `not saved` type under Limitations.'],
+  ['Copy any `Kept:` text only to `## Private notes`, with its type.', 'Copy any `Kept:` text to Limitations.'],
+] as const
+
+it.each(RESEARCH_OUTPUT_RULES)('keeps the research output rule: %s', (rule, replacement) => {
+  const text = readAgentReference('synthesize/research.md')
+  const output = (body: string) => body.split('**Output:**')[1]?.split('Report format:')[0] ?? ''
+  expect(output(text)).toContain(rule)
+  expect(output(seedOnce(text, rule, replacement))).not.toContain(rule)
+})
+
+const RESOLVE_REPORT_RULES = [
+  ['**5b. Bug analysis fallback**', 'If none match',
+    'With `*.md.cut` or `*.md.part` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.',
+    'With `*.md.cut` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.'],
+  ['### Phase 1: Parse Issues', '### Phase 2:',
+    'Even with no issues, name every `*.md.cut` or `*.md.part` path and every `(no report)` focus with any `Kept:` text. Say findings can be missing. Never open or post these paths.',
+    'Even with no issues, give the user each `*.md.cut` path and `(no report)` focus with any `Kept:` text: findings can be missing. Never open or post these paths.'],
+  ['**Check ledger completeness first.**', '### Phase 3:',
+    'On empty output, `already running`, `Triage failure:`, or a failed ledger check, retry Triage once with the same inputs.',
+    'On empty output, `already running`, `Triage failure:`, or an incomplete ledger, retry Triage once with the same inputs.'],
+] as const
+
+for (const { label, text } of compiledBuilds('commands', 'resolve')) {
+  it.each(RESOLVE_REPORT_RULES)(`${label} keeps the report rule under %s`, (start, end, rule, replacement) => {
+    const region = (body: string) => body.split(start)[1]?.split(end)[0] ?? ''
+    expect(region(text)).toContain(rule)
+    expect(region(seedOnce(text, rule, replacement))).not.toContain(rule)
+  })
+  it(`${label} selects only a run with a focus report in the fallback`, () => {
     const scan = text.split('**5b. Bug analysis fallback**')[1]?.split('If none match')[0]
     expect(scan).toContain('Set TARGET_DIR to the first with a focus report')
-    expect(scan).toContain('If `*.md.cut` exist but no focus report or `resolution-summary.md`, tell the user the folder and cut names: findings can be missing. Skip that folder.')
-    const phase = text.split('### Phase 1: Parse Issues')[1]?.split('### Phase 2:')[0]
-    expect(phase).toContain('Even with no issues, tell the user each `*.md.cut` path and `(no report)` focus with its `Kept:` text if any: findings can be missing. Never open or post these paths.')
-  }
-})
+  })
+}
 
 describe('report save protocol', () => {
   const command = COMMANDS[0]

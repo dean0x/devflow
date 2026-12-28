@@ -1810,7 +1810,14 @@ describe('plan-files.cjs collect', () => {
   };
   const copy = (id: string, text: string | Buffer) => fs.writeFileSync(path.join(copies, `${id}.md`), text, { mode: 0o600 });
   const cutPath = (name = 'security') => path.join(dir, `${name}.md.cut`);
-  const keptLine = (name: string, file: string) => `plan-files: KEPT ${name}: ${JSON.stringify(file)}\n`;
+  const keptLine = (name: string, file: string, temporary = false) =>
+    `plan-files: KEPT ${name}: ${JSON.stringify(file)}${temporary ? ' (temporary copy; a new run deletes it)' : ''}\n`;
+  const claimRun = () => {
+    const { exec } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: `${root}\n` }]);
+    return planScript.main(['node', PLAN_SCRIPT, 'claim', 'reviews', 'topic'], {
+      exec, cwd: root, machineDir, sessionId: 'test-session',
+    });
+  };
   const saveLines = (...lines: string[]) => ({ code: 0, line: lines.join('\n') });
 
   it('saves two exact copies in argument order, with the normal new file mode, and consumes them', () => {
@@ -1839,10 +1846,7 @@ describe('plan-files.cjs collect', () => {
     copy('t', report('Testing'));
     expect(collect(['testing=t'])).toEqual(saveLines('testing: saved'));
     copy('old', 'clear on claim');
-    const { exec } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: `${root}\n` }]);
-    expect(planScript.main(['node', PLAN_SCRIPT, 'claim', 'reviews', 'topic'], {
-      exec, cwd: root, machineDir, sessionId: 'test-session',
-    })).toMatchObject({ code: 0, line: expect.stringMatching(/^RUN_DIR=/) });
+    expect(claimRun()).toMatchObject({ code: 0, line: expect.stringMatching(/^RUN_DIR=/) });
     expect(fs.existsSync(path.join(copies, 'old.md'))).toBe(false);
     expect(fs.readFileSync(cutPath()).equals(bytes)).toBe(true);
   });
@@ -1989,7 +1993,7 @@ describe('plan-files.cjs collect', () => {
     );
     expect(fs.readdirSync(dir)).toEqual(['security.md']);
     expect(fs.readdirSync(copies)).toEqual(['p.md']);
-    expect(stderr).toEqual([expect.stringMatching(/^plan-files: performance: [^\n]+\n$/), `plan-files: KEPT performance: ${JSON.stringify(path.join(copies, 'p.md'))}\n`]);
+    expect(stderr).toEqual([expect.stringMatching(/^plan-files: performance: [^\n]+\n$/), keptLine('performance', path.join(copies, 'p.md'), true)]);
   });
 
   it('gives each possible answer in argument order', () => {
@@ -2020,13 +2024,44 @@ describe('plan-files.cjs collect', () => {
     expect(stderr.join('')).not.toContain('KEPT testing:');
   });
 
-  it('falls back to the source when both publications fail', () => {
-    copy('s', report('Security'));
-    vi.spyOn(cjsFs, 'mkdtempSync').mockImplementation(() => { throw new Error('temp'); });
-    expect(collect(['security=s'])).toEqual(saveLines('security: not saved (write failed)'));
+  it('warns that the next claim deletes a private copy when the cut save fails', () => {
+    const source = path.join(copies, 's.md');
+    copy('s', 'Missing heading\n');
+    vi.spyOn(cjsFs, 'mkdtempSync').mockImplementationOnce(() => { throw new Error('temp'); });
+    expect(collect(['security=s'])).toEqual(saveLines('security: not saved (no start line)'));
     expect(fs.readdirSync(dir)).toEqual([]);
-    expect(fs.readdirSync(copies)).toEqual(['s.md']);
-    expect(stderr).toEqual([expect.stringMatching(/^plan-files: security: [^\n]+\n$/), keptLine('security', path.join(copies, 's.md'))]);
+    expect(fs.readFileSync(source, 'utf8')).toBe('Missing heading\n');
+    expect(stderr).toContain(keptLine('security', source, true));
+    expect(claimRun()).toMatchObject({ code: 0, line: expect.stringMatching(/^RUN_DIR=/) });
+    expect(fs.existsSync(source)).toBe(false);
+  });
+
+  it('keeps a single-link cut with the stage mode when hard links are unavailable', () => {
+    const stage = path.join(dir, 'security.md.part');
+    fs.writeFileSync(stage, 'Missing heading\n');
+    fs.chmodSync(stage, 0o644);
+    vi.spyOn(cjsFs, 'linkSync').mockImplementation(() => { throw new Error('hard links unavailable'); });
+    const mask = process.umask(0o077);
+    try {
+      expect(collect(['security=@written'])).toEqual(saveLines('security: not saved (no start line)'));
+    } finally {
+      process.umask(mask);
+    }
+    expect(fs.readdirSync(dir)).toEqual(['security.md.cut']);
+    const { mode, nlink } = fs.statSync(cutPath());
+    expect(mode & 0o777).toBe(0o644);
+    expect(nlink).toBe(1);
+    expect(stderr).toContain(keptLine('security', cutPath()));
+    expect(collect(['testing=none'])).toEqual(saveLines('testing: no copy'));
+  });
+
+  it.each(['none', 'no-such-copy'])('keeps a standing stage without approval or a copy (%s)', value => {
+    const text = report('Security');
+    fs.writeFileSync(path.join(dir, 'security.md.part'), text);
+    expect(collect([`security=${value}`])).toEqual(saveLines('security: not saved (check failed)'));
+    expect(fs.readdirSync(dir)).toEqual(['security.md.cut']);
+    expect(fs.readFileSync(cutPath(), 'utf8')).toBe(text);
+    expect(stderr).toContain(keptLine('security', cutPath()));
   });
 
   it.each(['before collection', 'during publication'])('never replaces a cut file that appears %s', when => {
@@ -2044,7 +2079,7 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['security=s'])).toEqual(saveLines('security: not saved (no start line)'));
     expect(fs.readFileSync(cut, 'utf8')).toBe('prior bytes');
     expect(fs.readFileSync(source, 'utf8')).toBe('Missing heading\r\n');
-    expect(stderr).toContain(keptLine('security', source));
+    expect(stderr).toContain(keptLine('security', source, true));
   });
 
   it('keeps the bytes after the report check throws', () => {
@@ -2117,7 +2152,6 @@ describe('plan-files.cjs collect', () => {
       fs.writeFileSync(stage, wrappers[index % wrappers.length](report(name)));
       fs.chmodSync(stage, 0o640);
     });
-    expect(collect(pairs('none'))).toEqual(saveLines(...focuses.map(name => `${name}: not saved (check failed)`)));
     if (savedBefore > 0) expect(collect([pairs('@written')[0]])).toEqual(saveLines('security: saved'));
     expect(collect(pairs('@written').slice(savedBefore))).toEqual(
       saveLines(...focuses.slice(savedBefore).map(name => `${name}: saved`)),

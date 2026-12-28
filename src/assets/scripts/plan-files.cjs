@@ -78,12 +78,14 @@
 // A report claim arms private copies for its session. `store` silently accepts hook JSON on stdin
 // and keeps the first report text for each agent. A different reply cancels the copy.
 // `collect` requires a real run folder under the git toplevel, or under the cwd outside git.
-// It permits only single-link regular files with a preparatory, report or staging name of the family.
+// It permits only single-link regular files with a preparatory, report, staging or cut name of the family.
 // Each pair stands alone: an unknown, repeated or malformed name gets its own refusal, and the call
 // still saves the other reports. A call permits up to 42 pairs.
 // Each final name must be absent. A source copy requires an absent staging name. An @written
 // pair requires a regular, single-link staging file. A refusal keeps readable source bytes
-// as {name}.md.cut, or leaves the source in place if it cannot save that file.
+// as {name}.md.cut, or leaves the source in place if it cannot save that file. With no copy,
+// a refused pair can keep its standing stage even without @written. KEPT warns if the next
+// run can delete the named source copy.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
 // It saves through the end line. It drops blank lines and platform trailers with no note.
@@ -990,8 +992,10 @@ function collectOne(dir, family, name, written, copy, uid, mark) {
   } catch (_) {
     answer = collectRefusal(name, 'check failed', 'the report could not be checked');
   }
-  if (source !== null && answer.startsWith('not saved')) {
-    keepRefusedReport(name, source, path.join(dir, name + CUT_EXT), written, uid, checked);
+  if (answer.startsWith('not saved')) {
+    const cut = path.join(dir, name + CUT_EXT);
+    const kept = source !== null && keepRefusedReport(name, source, cut, written, uid, checked);
+    if (!kept && !written) keepRefusedReport(name, stage, cut, true, uid, undefined);
   } else if (copy !== null && answer !== 'no copy') {
     try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
   }
@@ -1023,7 +1027,7 @@ function keepRefusedReport(name, source, cut, written, uid, checked) {
   let kept = null;
   try {
     const stat = fs.lstatSync(source, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.size === 0 || !ownsReportSource(stat, written, uid)) return;
+    if (!stat?.isFile() || stat.size === 0 || !ownsReportSource(stat, written, uid)) return false;
     kept = source;
     const { read, mode } = checked ?? readReportSource(source, written, uid);
     if (read.kind === 'ok' && read.bytes.length > 0) {
@@ -1031,11 +1035,12 @@ function keepRefusedReport(name, source, cut, written, uid, checked) {
       kept = cut;
     }
   } catch (_) { /* keep the source if publication fails */ }
-  if (kept !== null) {
-    try {
-      process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}\n`);
-    } catch (_) { /* a path notice does not decide the answer */ }
-  }
+  if (kept === null) return false;
+  const note = !written && kept === source ? ' (temporary copy; a new run deletes it)' : '';
+  try {
+    process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}${note}\n`);
+  } catch (_) { /* a path notice does not decide the answer */ }
+  return true;
 }
 
 /**
@@ -1655,8 +1660,8 @@ function publishCleanReport(target, final, bytes, mode, exclusive = false) {
   try {
     fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
     fs.chmodSync(temp, mode);
-    // Node rename can replace a destination. Use an atomic no-replace link for a cut.
-    if (exclusive) fs.linkSync(temp, final);
+    // Use an exclusive copy for cuts. Node cleans up an unfinished copy on error.
+    if (exclusive) fs.copyFileSync(temp, final, fs.constants.COPYFILE_EXCL);
     else fs.renameSync(temp, final);
   } finally {
     try { fs.unlinkSync(temp); } catch (_) { /* a rename can consume the temp name */ }
