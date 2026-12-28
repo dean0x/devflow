@@ -36,8 +36,8 @@ type Merge = typeof MERGES[number] | 'direct'
 
 const refFor = (provider: TrackerProvider): string => provider === 'github' ? `#${NUMBER}` : `${PROJECT}-${NUMBER}`
 
-/** `built` is the link as fetched, `partial` applies implement's rule, a word replaces the link's own. */
-type Link = 'built' | 'partial' | 'Closes' | 'Refs'
+/** `built` is the link as fetched, for finished work. `partial` applies implement's rule to it. */
+type Link = 'built' | 'partial'
 
 function checkRelease(provider: TrackerProvider, merge: Merge, linked: Link): void {
   const ref = refFor(provider)
@@ -52,10 +52,11 @@ function checkRelease(provider: TrackerProvider, merge: Merge, linked: Link): vo
   const link = issueLink(provider, ref)
   const partialVerb = IMPLEMENT.match(/marks a partial PR, replace only the closing word with `([^`]+)`/)?.[1]
   if (partialVerb === undefined) throw new Error('implement does not state the partial link rule')
-  const word = linked === 'built' ? undefined : linked === 'partial' ? partialVerb : linked
-  const line = word === undefined ? link : link.replace(/^\S+/, word)
+  const line = linked === 'partial' ? link.replace(/^\S+/, partialVerb) : link
   // Step 3a alone says which word finishes an issue. A title-only squash drops the line.
-  const shipped = merge !== 'title only' && new RegExp(rule.keyword, 'i').test(line.split(' ')[0])
+  const finishes = new RegExp(rule.keyword, 'i').test(line.split(' ')[0])
+  expect(finishes, line).toBe(linked === 'built')
+  const shipped = finishes && merge !== 'title only'
   // A merge commit keeps the topic commits, but the trace map reads only first parents.
   const traced = merge === 'direct' || merge === 'commit messages' || merge === 'PR description'
   const arm = ARMS.get(provider)
@@ -109,13 +110,13 @@ it.each(['jira', 'linear', 'github'] as const)('%s carries a finished issue from
   checkRelease(provider, 'direct', 'built')
 })
 
-it.each(['jira', 'linear', 'github'] as const)('%s traces a partial issue', provider => {
+it.each(['jira', 'linear', 'github'] as const)('%s traces a partial issue but does not ship it', provider => {
   checkRelease(provider, 'direct', 'partial')
 })
 
 for (const provider of ['jira', 'linear'] as const) {
-  for (const linked of ['Refs', 'Closes'] as const) {
-    it.each(MERGES)(`${provider} keeps a ${linked} link according to the %s message`, merge => {
+  for (const linked of ['built', 'partial'] as const) {
+    it.each(MERGES)(`${provider} keeps the ${linked} link according to the %s message`, merge => {
       checkRelease(provider, merge, linked)
     })
   }

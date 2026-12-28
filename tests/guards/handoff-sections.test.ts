@@ -6,7 +6,7 @@
  * unit is one `## Phase {N} Implementation Summary` section, capped at 8,192 UTF-8 bytes. The writer
  * condenses its own section before writing and appends it with a redirect, so no later write
  * rewrites an earlier section and the orchestrator never has to read the file back and rewrite it.
- * The next Code agent reads only the section of the phase immediately before yours. The
+ * The next Code agent reads only the section of the phase immediately before its own. The
  * `## Evidence Exceptions` section is the orchestrator's: written first, before any Code spawn,
  * byte-identical afterwards and outside any cap.
  *
@@ -65,7 +65,7 @@ const ORCHESTRATOR_RULES: readonly Rule[] = [
   { label: 'the Code agent is the writer', holds: t => /[Ee]ach Code agent[^.]*appends its own `## Phase \{N\} Implementation Summary`/.test(t) },
   { label: 'the 8,192-byte cap', holds: t => t.includes('at most 8,192 bytes') },
   { label: 'append-only', holds: t => /never rewrit(?:es|ing) an earlier section/.test(t) },
-  { label: 'the reader takes only the preceding phase', holds: t => /only the section of the phase immediately before yours/.test(t) },
+  { label: 'the reader takes only the preceding phase', holds: t => /only the section of the phase immediately before its own/.test(t) },
 ]
 
 /** Named collector: the rules a body does not state. */
@@ -77,7 +77,7 @@ export function collectRuleDefects(label: string, text: string, rules: readonly 
 export function collectProtocolDefects(paragraph: string): string[] {
   const out: string[] = []
   if (!paragraph.startsWith('**Handoff Protocol**')) out.push('the paragraph does not begin with **Handoff Protocol**')
-  if (!paragraph.includes('Keep `## Evidence Exceptions` byte-identical')) out.push('a phase-summary write may drop the Evidence Exceptions section')
+  if (!paragraph.includes('keeping any `## Evidence Exceptions` section byte-identical')) out.push('a phase-summary write may drop the Evidence Exceptions section')
   if (!paragraph.includes('once the PR exists')) out.push('cleanup is not tied to the PR existing')
   if (/using the Write tool/.test(paragraph) || /write its phase summary/.test(paragraph)) out.push('the orchestrator is still told to write the phase summary')
   if (!paragraph.includes('Only Code writes sections')) out.push('does not say the orchestrator writes no phase section')
@@ -127,7 +127,7 @@ describe('the Code agent writes its own capped section and reads only the one be
       ['code', code, 'The code wins over it.', CODE_RULES, 'the code wins over the handoff section'],
       ['implement', paragraph, 'at most 8,192 bytes', ORCHESTRATOR_RULES, 'the 8,192-byte cap'],
       ['implement', paragraph, 'never rewriting an earlier section', ORCHESTRATOR_RULES, 'append-only'],
-      ['implement', paragraph, 'immediately before yours', ORCHESTRATOR_RULES, 'the reader takes only the preceding phase'],
+      ['implement', paragraph, 'immediately before its own', ORCHESTRATOR_RULES, 'the reader takes only the preceding phase'],
     ]
     for (const [label, text, literal, rules, rule] of seeds) {
       const broken = text.replaceAll(literal, 'x')
@@ -182,7 +182,7 @@ describe('no rule rewrites an earlier section or the Evidence Exceptions section
       'the orchestrator is still told to write the phase summary',
       'does not say the orchestrator writes no phase section',
     ])
-    expect(collectProtocolDefects(paragraph.replace('Keep `## Evidence Exceptions` byte-identical', 'keeping notes'))).toEqual([
+    expect(collectProtocolDefects(paragraph.replace('keeping any `## Evidence Exceptions` section byte-identical', 'keeping notes'))).toEqual([
       'a phase-summary write may drop the Evidence Exceptions section',
     ])
     expect(collectProtocolDefects(paragraph.replace('once the PR exists', 'when done'))).toEqual(['cleanup is not tied to the PR existing'])

@@ -115,8 +115,8 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
   // but each row is still held to its OWN provider's grammar below, so the two
   // shapes that part them, one each way, stay pinned.
   { label: 'a plain uppercase key', value: 'Refs PROJ-12', accepts: ['jira', 'linear'] },
-  { label: 'a closing key', value: 'Closes PROJ-12', accepts: ['jira', 'linear'] },
-  { label: 'a closing key with a second line', value: 'Closes PROJ-12\nmore', accepts: [] },
+  { label: 'a closing key', value: `${TRACKER_FINISH_WORD} PROJ-12`, accepts: ['jira', 'linear'] },
+  { label: 'a closing key with a second line', value: `${TRACKER_FINISH_WORD} PROJ-12\nmore`, accepts: [] },
   { label: 'a three-letter key', value: 'Refs ENG-12', accepts: ['jira', 'linear'] },
   { label: 'an underscored key (jira only)', value: 'Refs A_B-1', accepts: ['jira'] },
   { label: 'a single-character key (linear only)', value: 'Refs A-1', accepts: ['linear'] },
@@ -142,11 +142,11 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
     value: `Refs A${'B'.repeat(10)}-${'1'.repeat(57)}`, accepts: [] },
 ]
 
-describe('Jira and Linear Handoff Values carry the finished-issue link', () => {
+describe('Jira and Linear Handoff Values carry a closing link', () => {
   it.each([
     ['jira', '{KEY}-{n}'],
     ['linear', '{REF}-{n}'],
-  ] as const)('%s fetch and prepare return the finished-issue word for the issue key', (provider, key) => {
+  ] as const)('%s fetch and prepare return a closing link for the issue key', (provider, key) => {
     for (const op of ['fetch-issue', 'prepare-task-issue']) {
       const text = fs.readFileSync(path.join(REFS_DIR, 'tracker', provider, `${op}.md`), 'utf8')
       expect(text.split('\n').some(line => line.includes(`\`${TRACKER_FINISH_WORD} ${key}\``)), op).toBe(true)
@@ -308,13 +308,13 @@ describe('ensure-pr-ready — the paste gate, one row per tracker grammar', () =
 
       const arm = arms.get(provider)
       expect(arm, `no paste arm for ${provider}`).toBeDefined()
-      // The arm is the grammar with the closing and partial words spliced in after `^`.
+      // The arm is the grammar with the rendered verb spliced in after `^`.
       expect(
         arm,
         `${provider}: the paste gate admits a shape its own mechanics do not state. The gate is a ` +
         `SINK check, not a second authority — widen the provider's grammar or narrow the gate, ` +
         `never let the two drift.\n  gate:      ${arm}\n  mechanics: ${grammars[0]}`,
-      ).toBe(grammars[0].replace('^', '^(Closes|Refs) '))
+      ).toBe(grammars[0].replace('^', `^(${TRACKER_FINISH_WORD}|Refs) `))
     }
   })
 
