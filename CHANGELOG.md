@@ -9,8 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `/devflow:plan`, `/devflow:debug` and `/devflow:implement` now accept Jira and Linear issue keys with or without `#`.
-- Devflow now recognizes `linear-server` by default. If two servers offer the same capability, run `devflow tracker --servers <one name>` to select one.
+- On Jira and Linear, `/devflow:plan` and `/devflow:debug` accept bare keys in a list of references. Start a request with `#KEY-n` to add a description after the reference. A bare number still goes to Track for refusal. `/devflow:implement` accepts a single Jira or Linear key with or without `#`.
+- Finished Jira and Linear issues now appear in the release when the merge keeps the closing link. `/devflow:implement` puts the same link in one commit and the pull request. Partial work does not mark an issue as shipped.
+- If you connect Linear to GitHub, a pull request merge can move the issue to the team's merge status. It is **Done** by default. Each team can change it.
+- Devflow now recognizes `linear-server` by default. With two connected Linear servers that qualify, Devflow makes no tracker call until you choose one. Run `devflow tracker --servers <one name>`.
 - `devflow tracker --status` now shows attempts left without a reset. Use `devflow tracker --set <provider>` to get new attempts.
 
 ---

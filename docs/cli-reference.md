@@ -355,6 +355,14 @@ Background inference is capped at **5** attempts per provider, counted in `~/.de
 
 If no attempts remain, run `devflow tracker --set <provider>` as shown in the status note. This command also sets the machine default. You can use the current machine default to reset all counters without a provider change.
 
+### Release trace on Jira and Linear
+
+`/devflow:implement` puts the same issue link in the pull request and one commit. A closing link marks a finished issue as shipped. `Refs` traces partial work without marking the issue as shipped.
+
+On GitHub, under [Allow squash merging](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-squashing-for-pull-requests), choose **Pull request title and description** or **Pull request title and commit details**. The **Pull request title** choice loses the issue link unless the title has the link. For merge commits, keep the link in the merge commit message. The release can find the issue in the branch commits, but the per-commit trace reads only first parents.
+
+If you [connect Linear to GitHub](https://linear.app/docs/github), the closing link lets a merge move the issue to the team's merge status. The default is **Done**. The team can change it.
+
 ### Known Unknowns — Linear
 
 Two facts behind Linear traceability are **inherited rather than measured**, and devflow states them instead of presenting a guess as a measurement.

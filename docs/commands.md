@@ -34,11 +34,13 @@ Under `required`, the command calls Track to create or enrich a linked issue. Un
 /devflow:plan                        # From conversation context
 ```
 
-On Jira and Linear, a key can start with `#`. The input must contain only keys to select issue mode. `UTF-8 support for names` is a description.
+On Jira and Linear, start with `#ACME-142` to select an issue and add a description after it. Omit `#` if the input contains only references. Separate references with spaces or commas. Track rejects a number without a project key, with or without `#`. `UTF-8 support for names` is a description.
 
 ## /implement
 
 Executes a single task through the complete development lifecycle. Accepts plan documents, tracker issues, or task descriptions.
+
+For Jira and Linear, `/devflow:implement` copies the PR issue link into the first implementation commit. It skips the copy if the branch already has that exact line. A partial PR links the issue but does not mark it as shipped. See [release trace on Jira and Linear](cli-reference.md#release-trace-on-jira-and-linear).
 
 1. **Task setup** — Track supplies issue facts. Git sets up the feature branch. The command copies the test plan or writes one TP line per acceptance criterion to `.devflow/docs/evidence-{branch-slug}.md`. Under `required`, a missing ticket link or test plan needs a self-attested exception. Without one, the run stops before code changes
 2. **Implementation** — Write code on the feature branch
