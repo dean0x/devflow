@@ -11,11 +11,11 @@ $ARGUMENTS
 
 `COMMAND_INPUT`: the text above.
 
-**Issue-reference grammar.** Scan `COMMAND_INPUT` for candidate issue references: a `#`-prefixed token or a bare digit run. Collect them in source order as `ISSUE_REFS`, and forward the list to the Track agent verbatim. Do not render, normalise, pad, strip or drop a token. Under `github`, a token that matches `^#?[1-9][0-9]{0,8}$` is a reference, and the Track agent renders it as `#{n}`.
+**Issue-reference grammar.** For `TRACKER=github`, scan `COMMAND_INPUT` for `#`-prefixed tokens or bare digit runs.
+For `TRACKER=jira` or `TRACKER=linear`, take `^#?[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$` keys only if every token matches. Else use prose.
+Send `ISSUE_REFS` verbatim to Track in source order. Track validates each token and reports the result in Output.
 
-There is no producer-side grammar check: the operation that runs decides each token, and its Output block gives the result.
-
-Note: under `github`, only the Track agent decides if a bare digit run is a reference. This command holds no provider knowledge.
+Note: under `github`, only the Track agent decides if a bare digit run is a reference. Track renders matches of `^#?[1-9][0-9]{0,8}$` as `#{n}`.
 
 **Agent references.** Print the config directory once, before the first reference Read: run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash. `{ref_dir}` is `<that directory>/skills/devflow:agent-references/references/commands`. Read each reference with the Read tool. When `{ref_dir}` is not in view (for example after a compaction), print the directory again with the same line. A failed or empty reference Read, except the Gate level and knowledge reads, stops the run: `implement: reference file <name> unreadable; run devflow init.`
 
