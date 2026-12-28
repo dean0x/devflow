@@ -1,6 +1,6 @@
 /**
  * A scratch repository with a local bare remote, for running the shell commands that a
- * release prompt states. Git reads no configuration of the machine (`sandboxEnv`).
+ * release prompt states. Git reads no configuration of the machine (`scopedEnv`).
  */
 
 import { spawnSync } from 'child_process'
@@ -8,7 +8,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
 
-import { sandboxEnv } from '../helpers.js'
+import { scopedEnv } from '../evidence-policy/scripted-shim.js'
+import { GIT_NO_BACKGROUND_ENV } from '../setup/home-isolation.js'
 
 export interface CommandResult {
   readonly status: number | null
@@ -32,10 +33,11 @@ export function scratchRelease(): ScratchRelease {
   const repo = path.join(root, 'repo')
   const remote = path.join(root, 'remote.git')
   mkdirSync(repo)
-  const env = sandboxEnv(root)
 
   const run = (command: string, cwd: string): CommandResult => {
-    const result = spawnSync(command, { shell: true, cwd, env, encoding: 'utf-8', timeout: 30_000 })
+    const result = spawnSync(command, {
+      shell: true, cwd, env: scopedEnv(root, GIT_NO_BACKGROUND_ENV), encoding: 'utf-8', timeout: 30_000,
+    })
     return { status: result.status, stdout: result.stdout }
   }
   const ok = (command: string): string => {
