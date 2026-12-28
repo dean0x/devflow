@@ -99,7 +99,7 @@ A **bare number** ⇒ `TRACEABILITY: DEGRADED (ambiguous issue reference)` — u
 @end
 
 @define finished_issue_word():
-Refs
+Closes
 @end
 
 @define finished_issue_link(ref):
