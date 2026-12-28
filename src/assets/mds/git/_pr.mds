@@ -275,17 +275,24 @@ Run the script only when `PR_NUMBER` is digits only (any other value is `TRACEAB
 3. Fetch CI status (same logic as `check-ci-status`)
    Those steps are in `references/pr/check-ci-status.md` — load it and apply them to this `PR_NUMBER`, every arm unchanged. `PASSING` and `NO_CI` count only when the PR head before this step equals the head of step 4; else `INDETERMINATE`.
 4. Read the test-plan evidence at the current head, for a `PR_NUMBER` of digits only, from `WORKTREE_PATH` (else cwd): `node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {PR_NUMBER} --approval; echo "exit=$?"`. The evidence is *known* only on `exit=0` with stdout exactly one `EVIDENCE pr:{PR_NUMBER} …` line; otherwise it is *unknown*. From it read `total`, `VERIFIED-CI`, `ATTESTED-LOCAL` (report the two apart), `exceptions` and `approval`; *verified* = `VERIFIED-CI` + `ATTESTED-LOCAL`, never inferred from an absent field. The script re-derives every state at the head and decides `approval` by the trust rule; it prints nothing it read from the PR.
+4a. Only when step 2 gave null or empty: in one GraphQL answer read the PR's head, author and `latestOpinionatedReviews(first: 100)`. The first true line is the result:
+   - `reviews unknown: {why}` — failed or partial answer, unknown state, second page, or moved head
+   - `changes requested` — a change request by a person who can push
+   - `approved` — an approval of this head by a person who can push, not the PR author (any letter case) and not deleted
+   - `approval is of an older commit` — such an approval, of another commit only
+   - `no approving review` — anything else
 5. Classify (first matching rule wins):
    - `NOT_READY (unresolved threads: {n})` — unresolved_threads > 0
-   - `NOT_READY (changes requested)` — reviewDecision == `CHANGES_REQUESTED`
+   - `NOT_READY (changes requested)` — reviewDecision == `CHANGES_REQUESTED`, or step 4a reads `changes requested`
    - `NOT_READY (CI failing: {checks})` — ci_status == `FAILING`
    - `NOT_READY (CI pending)` — ci_status == `PENDING` (expected after a push; non-alarming)
-   - `NOT_READY (no approving review)` — reviewDecision == `REVIEW_REQUIRED` or null
+   - `NOT_READY (no approving review)` — reviewDecision == `REVIEW_REQUIRED`, or step 4a reads `no approving review`
+   - `NOT_READY ({step 4a result})` — any other step 4a result but `approved`
    - `NOT_READY (test-plan evidence unavailable)` — the evidence is unknown
    - `NOT_READY (no non-author approval)` — only when `REQUIRE_NON_AUTHOR_APPROVAL` is `true` and the evidence's `approval` is not `yes`
    - `NOT_READY (no test-plan evidence)` — `total` == 0 and `exceptions` has no `test-plan`
    - `NOT_READY (test plan: {v}/{t} verified)` — *verified* < `total`, whatever `exceptions` holds
-   - `READY` — only when all hold: unresolved_threads == 0 and not approximate; reviewDecision == `APPROVED`; ci_status == `PASSING` or `NO_CI`; the evidence is known; `approval` is `yes` or `REQUIRE_NON_AUTHOR_APPROVAL` is `false`; *verified* == `total` ≥ 1, or `total` == 0 and `exceptions` has `test-plan`
+   - `READY` — only when all hold: unresolved_threads == 0 and not approximate; reviewDecision == `APPROVED`, or step 4a reads `approved`; ci_status == `PASSING` or `NO_CI`; the evidence is known; `approval` is `yes` or `REQUIRE_NON_AUTHOR_APPROVAL` is `false`; *verified* == `total` ≥ 1, or `total` == 0 and `exceptions` has `test-plan`
    - `NOT_READY (status unknown)` — anything else (an `INDETERMINATE` CI status, an approximate thread count, an unrecognised value)
 
 Never take action on the PR — report READY or NOT_READY, always with the specific reason.

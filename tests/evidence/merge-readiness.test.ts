@@ -52,7 +52,7 @@
  * that renames a field is caught only when this list is re-probed.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll, beforeAll } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
@@ -60,7 +60,9 @@ import { createRequire } from 'module'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { extractOpSectionFromCorpus, gitOperationReferenceCorpus, prHostRel, requireDistFile, resolveVariantOffSource } from '../helpers.js'
-import { CI_WAIT_SCRIPT, PR_EVIDENCE_SCRIPT, VERIFY_EVIDENCE_SCRIPT } from './seam.js'
+import { cleanShimRoots, runScript, SHIM_HEAD, warmGhShim, type ShimLatestReview, type ShimScenario } from './pr-shim.js'
+import { green } from './readiness-scenario.js'
+import { CI_WAIT_SCRIPT, PR_EVIDENCE_SCRIPT, SUBPROCESS_TIMEOUT_MS, VERIFY_EVIDENCE_SCRIPT } from './seam.js'
 
 /** Transcribed from pr-evidence.cjs's JSDoc — only the EVIDENCE line grammar. */
 interface EvidenceGrammar {
@@ -97,6 +99,7 @@ interface ScriptFacts {
   readonly failing: string
   readonly evidence: { total: number; verifiedCi: number; attestedLocal: number; testPlanException: boolean; approval: string } | null
   readonly require: string
+  readonly reviews: string | null
 }
 interface ReadinessApi {
   readinessVerdict(facts: ScriptFacts): { status: 'READY' | 'NOT_READY'; reason: string | null }
@@ -856,7 +859,15 @@ interface Facts {
   readonly ci: Ci
   readonly evidence: Evidence | null
   readonly require: 'true' | 'false' | 'unrecognised'
+  /** What step 4a reads. Consulted only when `decision` is null. */
+  readonly reviews: (typeof REVIEW_RESULTS)[number]
 }
+
+const REVIEW_RESULTS = ['approved', 'changes requested', 'no approving review', 'approval is of an older commit', 'reviews unknown: head changed'] as const
+
+/** GitHub gave no decision and step 4a read `result`. */
+const reviewsRead = (f: Facts, result: Facts['reviews']): boolean => f.decision === null && f.reviews === result
+const approved = (f: Facts): boolean => f.decision === 'APPROVED' || reviewsRead(f, 'approved')
 
 interface Conjunct {
   readonly token: string
@@ -866,7 +877,7 @@ interface Conjunct {
 /** READY's conjuncts, each with the text its prose clause must carry. */
 const READY_CONJUNCTS: readonly Conjunct[] = [
   { token: 'unresolved_threads == 0 and not approximate', holds: f => f.unresolved === 0 && !f.approximate },
-  { token: 'reviewDecision == `APPROVED`', holds: f => f.decision === 'APPROVED' },
+  { token: 'reviewDecision == `APPROVED`, or step 4a reads `approved`', holds: approved },
   { token: 'ci_status == `PASSING` or `NO_CI`', holds: f => f.ci === 'PASSING' || f.ci === 'NO_CI' },
   { token: 'the evidence is known', holds: f => f.evidence !== null },
   { token: '`approval` is `yes` or `REQUIRE_NON_AUTHOR_APPROVAL` is `false`', holds: f => f.evidence?.approval === 'yes' || f.require === 'false' },
@@ -886,10 +897,11 @@ const noException = (f: Facts): boolean => f.evidence !== null && !f.evidence.te
 /** The ladder the reference states, as a model — first match wins. */
 const LADDER: readonly Arm[] = [
   { label: 'NOT_READY (unresolved threads: {n})', tokens: ['unresolved_threads > 0'], when: f => f.unresolved > 0 },
-  { label: 'NOT_READY (changes requested)', tokens: ['reviewDecision == `CHANGES_REQUESTED`'], when: f => f.decision === 'CHANGES_REQUESTED' },
+  { label: 'NOT_READY (changes requested)', tokens: ['reviewDecision == `CHANGES_REQUESTED`', 'step 4a reads `changes requested`'], when: f => f.decision === 'CHANGES_REQUESTED' || reviewsRead(f, 'changes requested') },
   { label: 'NOT_READY (CI failing: {checks})', tokens: ['ci_status == `FAILING`'], when: f => f.ci === 'FAILING' },
   { label: 'NOT_READY (CI pending)', tokens: ['ci_status == `PENDING`'], when: f => f.ci === 'PENDING' },
-  { label: 'NOT_READY (no approving review)', tokens: ['reviewDecision == `REVIEW_REQUIRED` or null'], when: f => f.decision === 'REVIEW_REQUIRED' || f.decision === null },
+  { label: 'NOT_READY (no approving review)', tokens: ['reviewDecision == `REVIEW_REQUIRED`', 'step 4a reads `no approving review`'], when: f => f.decision === 'REVIEW_REQUIRED' || reviewsRead(f, 'no approving review') },
+  { label: 'NOT_READY ({step 4a result})', tokens: ['any other step 4a result but `approved`'], when: f => f.decision === null && f.reviews !== 'approved' },
   { label: 'NOT_READY (test-plan evidence unavailable)', tokens: ['the evidence is unknown'], when: f => f.evidence === null },
   {
     label: 'NOT_READY (no non-author approval)',
@@ -952,7 +964,9 @@ function factDomain(): Facts[] {
     for (const decision of ['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', null, 'UNRECOGNISED'] as const) {
       for (const ci of ['PASSING', 'FAILING', 'PENDING', 'NO_CI', 'NO_PR', 'INDETERMINATE'] as const) {
         for (const evidence of evidences) {
-          for (const require of ['true', 'false', 'unrecognised'] as const) out.push({ unresolved, approximate, decision, ci, evidence, require })
+          for (const require of ['true', 'false', 'unrecognised'] as const) {
+            for (const reviews of REVIEW_RESULTS) out.push({ unresolved, approximate, decision, ci, evidence, require, reviews })
+          }
         }
       }
     }
@@ -1034,7 +1048,7 @@ describe('AC-14: check-merge-readiness reads the evidence at head and is READY o
       'NOT_READY (no non-author approval): its condition does not carry "only when `REQUIRE_NON_AUTHOR_APPROVAL` is `true`"',
     ])
     const prose = proseArms(ref)
-    const swapped = [prose[9], ...prose.slice(0, 9), ...prose.slice(10)]
+    const swapped = [prose[10], ...prose.slice(0, 10), ...prose.slice(11)]
     expect(collectLadderDefects(swapped, LADDER, factDomain())[0]).toMatch(/^the prose arms are \[READY \|/)
   })
 
@@ -1070,7 +1084,7 @@ describe('AC-14: check-merge-readiness reads the evidence at head and is READY o
     expect(steps.get(5) ?? '', 'Classify is step 5').toMatch(/^5\. Classify/)
   })
 
-  it('the op names no trust document and reads no review itself; git.md declares the input and reports the two verified states apart', () => {
+  it('the op names no trust document and its evidence step reads no review; git.md declares the input and reports the two verified states apart', () => {
     const ref = requirePrRef(MR)
     expect(ref).not.toContain('trust-rule.md')
     expect(ref).not.toMatch(/--json [a-zA-Z,]*reviews/)
@@ -1101,12 +1115,14 @@ function scriptArm(f: Facts, verdict: (s: ScriptFacts) => { status: string; reas
       testPlanException: f.evidence.testPlanException, approval: f.evidence.approval,
     },
     require: f.require,
+    reviews: f.reviews,
   })
   if (v.reason === null) return v.status
   const reason = v.reason
     .replace(/^unresolved threads: >?[0-9]+$/, 'unresolved threads: {n}')
     .replace(/^CI failing: .+$/, 'CI failing: {checks}')
     .replace(/^test plan: [0-9]+\/[0-9]+ verified$/, 'test plan: {v}/{t} verified')
+    .replace(/^(?:approval is of an older commit|reviews unknown: .+)$/, '{step 4a result}')
   return `${v.status} (${reason})`
 }
 
@@ -1147,5 +1163,161 @@ describe('#455: verify-evidence.cjs readiness applies the ladder the model state
   it('the script\'s CI classification is ci-wait\'s own: the module the parity test above checks', () => {
     expect(readFileSync(VERIFY_EVIDENCE_SCRIPT, 'utf-8')).toContain('CW.classifyChecks(checks)')
     expect(typeof CW.classifyChecks).toBe('function')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// An empty reviewDecision: the branch requires no review, so the reviews decide
+// ---------------------------------------------------------------------------
+
+/** Each test runs the script and its gh fake a few times. */
+const SPAWN_BUDGET = { timeout: 120_000 } as const
+const OLD_HEAD = 'e'.repeat(40)
+const PR_AUTHOR = 'alice'
+
+/** One review: an approval of the current head by a person who can push, unless `over` says otherwise. */
+function review(over: Partial<ShimLatestReview> = {}): ShimLatestReview {
+  return { state: 'APPROVED', authorCanPushToRepository: true, commit: { oid: SHIM_HEAD }, author: { login: 'bob' }, ...over }
+}
+
+const changeRequest = (over: Partial<ShimLatestReview> = {}): ShimLatestReview =>
+  review({ state: 'CHANGES_REQUESTED', author: { login: 'carol' }, ...over })
+
+/** One readiness run of the built script: its status line and every gh call. */
+function readinessRun(over: ShimScenario, require: 'true' | 'false' = 'false'): { status: string; reviewReads: string[] } {
+  const [r] = runScript({
+    scenario: green({ reviewDecision: null, author: PR_AUTHOR, ...over }),
+    args: ['readiness', '--pr', '7', '--require-non-author-approval', require],
+  })
+  expect(r.code, r.stderr).toBe(0)
+  expect(r.writes).toEqual([])
+  const line = r.stdout.split('\n').find(l => l.startsWith('**Status**: ')) ?? ''
+  const reviewReads = r.calls.map(c => c.args.join(' ')).filter(a => a.includes('latestOpinionatedReviews'))
+  return { status: line.slice('**Status**: '.length), reviewReads }
+}
+
+const statusOf = (over: ShimScenario, require: 'true' | 'false' = 'false'): string => readinessRun(over, require).status
+
+/** A review answer as GraphQL gives it, with `pull` merged over a complete one. */
+function reviewsReply(pull: Record<string, unknown> = {}, top: Record<string, unknown> = {}): string {
+  const complete = { headRefOid: SHIM_HEAD, author: { login: PR_AUTHOR }, latestOpinionatedReviews: { pageInfo: { hasNextPage: false }, nodes: [review()] } }
+  return JSON.stringify({ data: { repository: { pullRequest: { ...complete, ...pull } } }, ...top })
+}
+
+const reviewsOf = (nodes: unknown, pageInfo: unknown = { hasNextPage: false }): string =>
+  reviewsReply({ latestOpinionatedReviews: { pageInfo, nodes } })
+
+const without = (node: ShimLatestReview, key: keyof ShimLatestReview): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(node).filter(([k]) => k !== key))
+
+describe('readiness judges the reviews only when reviewDecision is null or empty', () => {
+  beforeAll(warmGhShim, SUBPROCESS_TIMEOUT_MS)
+  afterAll(cleanShimRoots)
+
+  it('APPROVED, CHANGES_REQUESTED and REVIEW_REQUIRED keep their meaning and read no review', SPAWN_BUDGET, () => {
+    const cases = [
+      ['APPROVED', [changeRequest()], 'READY'],
+      ['CHANGES_REQUESTED', [review()], 'NOT_READY (changes requested)'],
+      ['REVIEW_REQUIRED', [review()], 'NOT_READY (no approving review)'],
+    ] as const
+    for (const [reviewDecision, latestReviews, want] of cases) {
+      const r = readinessRun({ reviewDecision, latestReviews })
+      expect(r.status, reviewDecision).toBe(want)
+      expect(r.reviewReads, reviewDecision).toEqual([])
+    }
+  })
+
+  it('reads the reviews, the head and the author in one GraphQL answer of at most 100 reviews', SPAWN_BUDGET, () => {
+    const r = readinessRun({ latestReviews: [review()] })
+    expect(r.reviewReads).toHaveLength(1)
+    for (const part of ['headRefOid', 'author { login }', 'latestOpinionatedReviews(first: 100)', 'hasNextPage', 'state', 'commit { oid }', 'authorCanPushToRepository']) {
+      expect(r.reviewReads[0]).toContain(part)
+    }
+  })
+
+  it('an approval of the current head by another person who can push is READY, for null and for an empty string', SPAWN_BUDGET, () => {
+    for (const reviewDecision of [null, '']) {
+      expect(statusOf({ reviewDecision, latestReviews: [review()] }), JSON.stringify(reviewDecision)).toBe('READY')
+    }
+  })
+
+  it('a change request by a person who can push wins over each approval', SPAWN_BUDGET, () => {
+    expect(statusOf({ latestReviews: [review(), changeRequest()] })).toBe('NOT_READY (changes requested)')
+    expect(statusOf({ latestReviews: [changeRequest({ commit: { oid: OLD_HEAD } }), review()] })).toBe('NOT_READY (changes requested)')
+  })
+
+  it('a change request by a person who cannot push does not block', SPAWN_BUDGET, () => {
+    expect(statusOf({ latestReviews: [review(), changeRequest({ authorCanPushToRepository: false })] })).toBe('READY')
+  })
+
+  it('an approval by a person who cannot push does not count', SPAWN_BUDGET, () => {
+    expect(statusOf({ latestReviews: [review({ authorCanPushToRepository: false })] })).toBe('NOT_READY (no approving review)')
+  })
+
+  it('an approval by the PR author does not count, whatever the case of the login', SPAWN_BUDGET, () => {
+    for (const login of [PR_AUTHOR, 'ALICE']) {
+      expect(statusOf({ latestReviews: [review({ author: { login } })] }), login).toBe('NOT_READY (no approving review)')
+    }
+  })
+
+  it('an approval by a deleted account does not count', SPAWN_BUDGET, () => {
+    expect(statusOf({ latestReviews: [review({ author: null })] })).toBe('NOT_READY (no approving review)')
+  })
+
+  it('an approval of an older commit does not count, and the reason says so', SPAWN_BUDGET, () => {
+    for (const commit of [{ oid: OLD_HEAD }, null]) {
+      expect(statusOf({ latestReviews: [review({ commit })] }), JSON.stringify(commit)).toBe('NOT_READY (approval is of an older commit)')
+    }
+    expect(statusOf({ latestReviews: [review({ commit: { oid: OLD_HEAD } }), review({ author: { login: 'dan' } })] })).toBe('READY')
+  })
+
+  it('no review at all, and a dismissed one, read no approving review', SPAWN_BUDGET, () => {
+    expect(statusOf({ latestReviews: [] })).toBe('NOT_READY (no approving review)')
+    expect(statusOf({ latestReviews: [review({ state: 'DISMISSED' })] })).toBe('NOT_READY (no approving review)')
+  })
+
+  it('a failed call is not ready, with the reason', SPAWN_BUDGET, () => {
+    expect(statusOf({ reviewsReply: null })).toBe('NOT_READY (reviews unknown: gh unavailable)')
+  })
+
+  it('a partial answer, an unknown state or a missing field is not ready, although an approval is there', SPAWN_BUDGET, () => {
+    const incomplete: ReadonlyArray<readonly [string, string]> = [
+      ['not JSON', 'oops'],
+      ['errors beside the data', reviewsReply({}, { errors: [{ message: 'timeout' }] })],
+      ['no pull request', JSON.stringify({ data: { repository: { pullRequest: null } } })],
+      ['no head', reviewsReply({ headRefOid: undefined })],
+      ['no PR author', reviewsReply({ author: null })],
+      ['no reviews', reviewsReply({ latestOpinionatedReviews: null })],
+      ['nodes that are no list', reviewsOf(null)],
+      ['no page info', reviewsOf([review()], null)],
+      ['an unknown state', reviewsOf([review(), review({ state: 'ENDORSED' })])],
+      ['no state', reviewsOf([review(), without(review(), 'state')])],
+      ['no push right', reviewsOf([review(), without(review(), 'authorCanPushToRepository')])],
+      ['no commit', reviewsOf([review(), without(review(), 'commit')])],
+      ['no author', reviewsOf([review(), without(review(), 'author')])],
+      ['an author with no login', reviewsOf([review(), { ...review(), author: {} }])],
+      ['a commit with no oid', reviewsOf([review(), { ...review(), commit: {} }])],
+      ['a node that is no object', reviewsOf([review(), 'node'])],
+    ]
+    for (const [label, reply] of incomplete) {
+      expect(statusOf({ reviewsReply: reply }), label).toBe('NOT_READY (reviews unknown: incomplete answer)')
+    }
+    expect(statusOf({ reviewsReply: reviewsReply() }), 'the complete answer of the same builder').toBe('READY')
+  })
+
+  it('more than one page of reviews is not ready', SPAWN_BUDGET, () => {
+    expect(statusOf({ reviewsReply: reviewsOf([review()], { hasNextPage: true }) })).toBe('NOT_READY (reviews unknown: more than 100 reviews)')
+  })
+
+  it('a head that changed between the two reads is not ready', SPAWN_BUDGET, () => {
+    const moved = reviewsReply({ headRefOid: OLD_HEAD, latestOpinionatedReviews: { pageInfo: { hasNextPage: false }, nodes: [review({ commit: { oid: OLD_HEAD } })] } })
+    expect(statusOf({ reviewsReply: moved })).toBe('NOT_READY (reviews unknown: head changed)')
+  })
+
+  it('the non-author approval requirement still holds over a counting approval', SPAWN_BUDGET, () => {
+    const latestReviews = [review()]
+    expect(statusOf({ latestReviews }, 'true')).toBe('NOT_READY (no non-author approval)')
+    const trusted = [{ author: { login: 'devflow-bot' }, authorAssociation: 'OWNER', state: 'APPROVED' }]
+    expect(statusOf({ latestReviews, reviews: trusted }, 'true')).toBe('READY')
   })
 })
