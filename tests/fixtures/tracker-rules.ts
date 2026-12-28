@@ -64,7 +64,7 @@ export function issueCandidates(prompt: string, provider: TrackerProvider, input
   const key = new RegExp(shape ?? '(?!)')
   const tokens = input.trim().split(keys?.includes('commas') ? /[\s,]+/ : /\s+/).filter(Boolean)
   const legacy = (token: string): boolean => token.startsWith('#') || /^[0-9]+$/.test(token)
-  const scanApplies = provider === 'github' || !scan?.includes('For `TRACKER=github`,')
-  const referenceOnly = tokens.every(token => (scanApplies && legacy(token)) || key.test(token))
-  return tokens.filter(token => (scanApplies && legacy(token)) || (provider !== 'github' && referenceOnly && key.test(token)))
+  const wholeInput = keys?.includes('only if all tokens fit one of the three forms') ?? false
+  const referenceOnly = !wholeInput || tokens.every(token => legacy(token) || key.test(token))
+  return tokens.filter(token => legacy(token) || (provider !== 'github' && referenceOnly && key.test(token)))
 }
