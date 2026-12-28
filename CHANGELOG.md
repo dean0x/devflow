@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - SOX: there is no fixed number of years for the company. The 7 years bind the auditor. To destroy records is a crime when there is intent to impede an investigation.
   - ISO 27001: secure development is A.8.25 to A.8.29, not A.14.2. Configuration is A.8.9. Test data is A.8.33.
   - GDPR: audit trails are Art. 32 and Art. 5(2). The sources list now cites NIST SSDF PW.1 and OWASP ASVS V13 and V15, and says which numbers come from secondary sources.
+- **HIPAA and the Devflow relay** — the CLI reference now says that Anthropic's HIPAA configuration does not apply to a session with a custom base URL, and the relay sets one.
 
 ---
 
