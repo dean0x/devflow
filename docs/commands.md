@@ -27,10 +27,14 @@ Under `required`, the command calls Track to create or enrich a linked issue. Un
 
 ```
 /devflow:plan add JWT auth           # From description
-/devflow:plan #42                    # From a tracker issue
-/devflow:plan #12 #15 #18           # Multi-issue
+/devflow:plan #42                    # GitHub issue
+/devflow:plan #12 #15 #18            # Multiple GitHub issues
+/devflow:plan ACME-142               # Jira or Linear issue
+/devflow:plan ACME-142 ACME-143      # Multiple Jira or Linear issues
 /devflow:plan                        # From conversation context
 ```
+
+On Jira and Linear, a key can start with `#`. The input must contain only keys to select issue mode. `UTF-8 support for names` is a description.
 
 ## /implement
 
@@ -59,7 +63,8 @@ The final report lists checks that Code did not run and assumptions it made unde
 
 ```
 /devflow:implement .devflow/docs/design/42-jwt-auth.2026-04-07_1430.md  # From plan document
-/devflow:implement #42               # From a tracker issue
+/devflow:implement #42               # GitHub issue
+/devflow:implement #ACME-142         # Jira or Linear issue (the # is optional)
 /devflow:implement add JWT auth      # From description
 /devflow:implement                   # From conversation context
 ```
@@ -165,7 +170,8 @@ Investigates bugs using competing hypotheses:
 
 ```
 /devflow:debug "login fails after session timeout"
-/devflow:debug #42                   # Investigate from a tracker issue
+/devflow:debug #42                   # GitHub issue
+/devflow:debug ACME-142              # Jira or Linear issue (the # is optional)
 ```
 
 ## /self-review

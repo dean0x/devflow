@@ -56,9 +56,9 @@ Use the notes here for the Phase 2 hypotheses; give none to the Explore investig
 **Requires:** DECISIONS_CONTEXT
 <!-- curation:end -->
 
-If `COMMAND_INPUT` opens with a candidate issue reference, fetch the issue:
-
 {{issue_ref_grammar()}}
+
+If `COMMAND_INPUT` opens with a candidate, fetch that issue:
 
 ```
 Agent(subagent_type="Track"):

@@ -2058,13 +2058,8 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
   }> = [
     {
       name: 'issue_ref_grammar',
-      // The second arm of the two-armed GitHub foreign-shape rule (AC-2.9). The
-      // first arm (a well-shaped ref renders `#{n}`) is worthless on its own:
-      // a one-armed grammar silently drops everything it does not recognise.
-      // The phrase pins where adjudication actually happens — in the fetching
-      // operation's Output block — so a host cannot re-assert a producer-side
-      // rejection no operation performs.
-      requiredPhrase: 'no producer-side grammar check',
+      // Commands select candidates. Track validates them.
+      requiredPhrase: 'Track validates each token and reports the result in Output.',
       // The Note opens on its condition ("under `github`,"). A trailing
       // parenthesis could attach to "decides" instead, so the condition leads.
       notePhrase: 'Note: under `github`, only the Track agent decides if a bare digit run is a reference',

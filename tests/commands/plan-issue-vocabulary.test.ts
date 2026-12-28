@@ -20,6 +20,49 @@ const DOCS_FRAMEWORK = loadFile('src/assets/skills/docs-framework/SKILL.md')
 // Deployed text — the assertion is about what ships, not about the source.
 const PLAN_MD = requireDistFile('plan.md')
 const RESOLVE_MD = requireDistFile('resolve.md')
+const DEBUG_MD = requireDistFile('debug.md')
+
+for (const [host, prompt] of [['plan', PLAN_MD], ['debug', DEBUG_MD]] as const) {
+  describe(`${host} issue candidates`, () => {
+    it('resolves the tracker before it classifies the input', () => {
+      const grammar = prompt.indexOf('**Issue-reference grammar.**')
+      expect(grammar).toBeGreaterThan(0)
+      const settings = prompt.indexOf('**Resolve the settings line**')
+      expect(settings).toBeGreaterThan(0)
+      expect(settings).toBeLessThan(grammar)
+    })
+
+    it.each([
+      ['jira', 'ACME-142', true],
+      ['linear', '#ACME-142', true],
+      ['linear', 'ACME-142 #ACME-143', true],
+      ['jira', '#ACME-142 add support', false],
+      ['github', '142', true],
+      ['github', '#142', true],
+      ['github', '#142 #143', true],
+      ['github', 'UTF-8', false],
+      ['jira', 'UTF-8 support for names', false],
+      ['linear', 'SHA-256 support for digests', false],
+      ['jira', 'ISO-8601 support for dates', false],
+    ] as const)('%s classifies %s as issue input: %s', (provider, input, issueMode) => {
+      const line = provider === 'github'
+        ? prompt.split('\n').find(text => text.startsWith('Note: under `github`,'))
+        : prompt.split('\n').find(text => text.startsWith('For `TRACKER=jira` or `TRACKER=linear`,'))
+      const pattern = line?.match(/`(\^[^`]+\$)`/)?.[1]
+      expect(pattern, 'the deployed rule must state an anchored token shape').toBeDefined()
+      const tokens = input.split(/\s+/)
+      const matches = new RegExp(pattern ?? '(?!)')
+      if (provider !== 'github') expect(line).toContain('only if every token matches')
+      expect(tokens.every(token => matches.test(token))).toBe(issueMode)
+    })
+  })
+}
+
+it('suggests the tracker form of the issue, without a second #', () => {
+  const nextStep = PLAN_MD.split('\n').find(line => line.startsWith('- Suggested next step:'))
+  expect(nextStep).toContain('`#{ISSUE_NUMBER}` on GitHub')
+  expect(nextStep).toContain('`{ISSUE_NUMBER}` on Jira or Linear')
+})
 
 // ── Named collectors ─────────────────────────────────────────────────────────
 

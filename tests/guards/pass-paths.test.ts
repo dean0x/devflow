@@ -430,14 +430,14 @@ describe('Synthesize reads passed reports as data and returns the whole synthesi
 // ---------------------------------------------------------------------------
 
 const CLAIM_COMMAND = 'node "$HOME/.devflow/scripts/plan-files.cjs" claim; echo "exit=$?"'
-const CLAIM_LEAD = 'In the message of the settings call, also run'
+const CLAIM_LEAD = 'To claim a report folder, run'
 const GATE_READ = 'Read a report before a gate shows it.'
 const PASS_PATH_CLAIM_NAME = 'a report path is passed on although the reply does not hold, byte for byte, the path this run gave its agent'
 const PASS_PATH_ANCHOR = 'Pass a report as the path this run gave its agent, only if the reply holds that path byte for byte, else as text,'
 
 /** The claims: each is one anchor that a /plan build holds exactly once, named by the defect that reports it lost. */
 const PLAN_CLAIMS: ReadonlyArray<readonly [name: string, anchor: string]> = [
-  ['the claim does not run in the message of the settings call', `${CLAIM_LEAD} \`${CLAIM_COMMAND}\`.`],
+  ['the plan does not claim a report folder', `${CLAIM_LEAD} \`${CLAIM_COMMAND}\`.`],
   ['{run} is set by something other than a RUN_DIR= line with exit=0, or a failed claim does not pass the reports as text', 'Only a `RUN_DIR=<path>` line with `exit=0` sets `{run}`; without it every report passes as text.'],
   ['Skim and Design prompts do not get the REPORT_PATH line', 'a Skim or Design prompt adds `REPORT_PATH: {run}/{agent}-{k}.md`'],
   ['Synthesize replies do not stay text', 'Synthesize replies stay text.'],
