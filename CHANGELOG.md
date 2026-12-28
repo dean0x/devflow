@@ -17,13 +17,16 @@ If you have safe-delete, the next `devflow init` updates it and asks you nothing
 
 If you do not have safe-delete, init offers it as before. It needs a trash command: `trash` on macOS, `trash-put` on Linux.
 
+If a report of a review, a bug analysis or a research run is cut off, Devflow now keeps its text and gives you the path. Before, the text could be lost.
+
 `devflow proxy --status` now names the log that has your requests. If `devflow proxy --enable` cannot start the proxy, `proxy.log` now has the reason.
 
 After you update Devflow, run `devflow init`, then start a new Claude Code session.
 
 ### Fixed
 
-- **Review and bug analysis keep reports with incorrect finding labels.** The summary marks them and names missing focuses. Refused report text stays in the run folder as a `.md.cut` file when possible.
+- **Devflow keeps a review report when only its finding labels are wrong.** Before, `/devflow:code-review` and `/devflow:bug-analysis` refused a report with a wrong order or count of its finding labels, and its findings were not in the summary. Now the report is saved, its findings are in the summary, and the summary marks it with `(format fault)`.
+- **Devflow keeps the text of a report that is cut off.** When `/devflow:code-review`, `/devflow:bug-analysis` or `/devflow:research` gets a report that is not complete, it saves the text that it can read in the folder of that run, as `{name}.md.cut`. The reply gives you the path, and the summary says that findings can be missing. Devflow does not use this text as a report, so run the command again to get a complete one. `/devflow:resolve` also names these files. If Devflow cannot save the file, it leaves the text where it is, and tells you if a new run deletes it.
 - **Safe-delete now works in Claude Code when your login shell is not zsh or bash** ([#975](https://github.com/dean0x/devflow/issues/975)). Claude Code runs its commands in zsh or bash. With fish, or with PowerShell on macOS and Linux, Devflow set up only that shell, and `rm` in a Claude Code session deleted files for good. With another login shell, Devflow set up nothing. Now `devflow init` and `devflow safe-delete --enable` also set up the file that Claude Code reads: `~/.zshrc` or `~/.bashrc`. If you installed safe-delete before, the next `devflow init` adds this part.
 - **Safe-delete now works with a startup file that stops early** ([#975](https://github.com/dean0x/devflow/issues/975)). On Debian and Ubuntu, the usual `~/.bashrc` stops at its first lines in a Claude Code session, so the `rm` function at its end had no effect there. The function is now at the start of `~/.bashrc` and `~/.zshrc`. The next `devflow init` moves it. It thus also applies to `rm` lines in that file, and to other shells that read the file.
 - **Safe-delete does not stop at a file that it cannot change** ([#975](https://github.com/dean0x/devflow/issues/975)). Init and `safe-delete --enable` name the file, keep its text and continue. An alias for `rm` in the file no longer breaks the function. A link in place of a startup file stays a link.
