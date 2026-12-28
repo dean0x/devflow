@@ -109,7 +109,7 @@ Validate branch, commit if needed, push, create PR if needed.
 Return: branch, base_branch, base_ref, branch-slug, PR#"
 ```
 
-Batch pre-flight spawns in one message. **If BLOCKED:** report and skip that worktree.
+Batch these in one message. **If BLOCKED:** report and skip that worktree.
 
 **Extract from response:** `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number` per worktree. Stop with cause and fix when the Base line reads (rejected) or unless `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$` and is neither `.` nor `..`; name the Git agent's fix, never your own, and for the slug the allowed characters, never its value. In multi-worktree mode this blocks only that worktree.
 
@@ -139,7 +139,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 
 `PR_DESCRIPTION` is `{REVIEW_DIR}/pr-description.txt` on `exit=0`, else `(none)`.
 
-4. Take `{N}` from a numeric branch name or its last part's `{N}-` prefix. Else Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link (`Closes #N`). Use no number from a plain reference. Only for digits-only `{N}`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. For the newest non-DRAFT match with one unfenced Overview, run `git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo "exit=$?"`. Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`. With no match, use `(none)`. Never paste Overview text.
+4. Take `{N}` from a numeric branch name or its last part's `{N}-` prefix. Else Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link (`Closes #N`). Only with `TRACKER=jira` or `linear` for this worktree, `{N}` can also be a key such as `ACME-142`: the last branch part is the key, or starts with it before `-` or `_`; else the link is `Closes ACME-142`. Keep its letter case. Use no number or key from a plain reference or `Refs`. Only for digits-only `{N}`, or a key that wholly matches `^[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. For the newest non-DRAFT match with one unfenced Overview, run `git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo "exit=$?"`. Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`. With no match, use `(none)`. Never paste Overview text.
 
 #### Step 0e-i: Load Prior Resolution and Count Cycles
 
@@ -149,7 +149,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 For each worktree, also with `--full`:
 1. After Step 0d item 1 passes, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews resolved; echo "exit=$?"`.
 2. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. For COUNT=0 require DIR `none`; else require an absolute path below `{worktree}/.devflow/docs/reviews/`, with no quotes, controls, or empty, `.` or `..` parts. Else stop with the reason.
-3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`. Skip item 4 in that case.
+3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`. Then skip item 4.
 4. Otherwise: set CYCLE_NUMBER = count + 1. Read `{PRIOR_DIR}/resolution-summary.md` as PRIOR_RESOLUTIONS minus each section from a heading line (fenced or not) with the word `Private` (any case) not followed by a letter or digit, to the next unfenced heading with as many `#` as its start or fewer, else at end of file. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). Write the cut text with the Write tool to `{REVIEW_DIR}/prior-resolutions.txt`; never copy, `cat`, redirect or filter the source file into it. `prior_resolutions_path` is that path; if the cut or the Write fails it is `(none)`.
 
 <!-- compliance:on -->
@@ -183,14 +183,14 @@ wc -l < "{REVIEW_DIR}/paths.txt"
 
 The `exit=` line is the diff's. A non-zero diff exit stops. Read `paths.txt` once when the count is about 40 or fewer, and in ranges of about 40 lines (Read with offset and limit) when it is more.
 
-Set `DIFF_CLASS` by these rules, in order; the first that decides wins:
+Set `DIFF_CLASS` by these rules. The first that decides wins:
 
-1. **Instruction and config paths are `code`.** Any changed path that is `CLAUDE.md`, `AGENTS.md`, under `.claude/` or `src/assets/`, a `*.mds` file, under a plugin's `agents/`, `skills/` or `commands/` directory, `.devflow/project.json`, `.devflow/conventions.md`, or a manifest or build file (`package.json`, `go.mod`, `Cargo.toml`, `pyproject.toml`, `requirements*.txt`, `CMakeLists.txt`). This rule runs first, so a diff made only of such files is `code` and never `docs-only`.
+1. **Instruction and config paths are `code`.** Any changed path that is `CLAUDE.md`, `AGENTS.md`, under `.claude/` or `src/assets/`, a `*.mds` file, under a plugin's `agents/`, `skills/` or `commands/` directory, `.devflow/project.json`, `.devflow/conventions.md`, or a manifest or build file (`package.json`, `go.mod`, `Cargo.toml`, `pyproject.toml`, `requirements*.txt`, `CMakeLists.txt`). So a diff of only such files is `code`, never `docs-only`.
 2. **`docs-only`.** Every changed path matches `*.md`, `*.mdx`, `*.rst`, `*.txt`, `docs/**` or `CHANGELOG*`.
 3. **`tests-only`.** Every changed path matches `tests/**`, `**/__tests__/**`, `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py` or `*_test.py`.
 4. **`lockfile-only`.** Every changed path is `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`, `Cargo.lock`, `go.sum`, `poetry.lock`, `uv.lock`, `Gemfile.lock` or `composer.lock`.
-5. **Mixed non-code.** Every changed path matches the docs, tests or lockfile patterns, but no single rule above holds (docs with tests, tests with a lockfile): `DIFF_CLASS` names each class involved.
-6. **Fail-safe is `code`.** A changed path that matches no class pattern makes the diff `code`, and so does an empty path list. A manifest change is `code` and never `lockfile-only`.
+5. **Mixed non-code.** Every changed path matches a docs, tests or lockfile pattern, but no rule above holds (such as docs with tests): `DIFF_CLASS` names every class.
+6. **Fail-safe is `code`.** A changed path that matches no class pattern makes the diff `code`, and so does an empty path list. A manifest change is `code`, never `lockfile-only`.
 
 Each reduced class runs only its focus set, every member reading `diff.patch`:
 
@@ -205,7 +205,7 @@ A mixed non-code diff runs the union of the sets of the classes it holds. Langua
 **Produces:** REVIEW_FOCUS_LIST (code class)
 **Requires:** DIFF_CLASS, CHANGED_PATHS, COMPLIANCE_ACTIVE
 
-When `DIFF_CLASS` is `code`, use `paths.txt` to choose conditional reviews:
+When `DIFF_CLASS` is `code`, choose conditional reviews by `paths.txt`:
 
 | Condition | Adds Review |
 |-----------|-------------|
@@ -224,7 +224,7 @@ When `DIFF_CLASS` is `code`, use `paths.txt` to choose conditional reviews:
 
 If `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (data models, auth flows, logging/observability, payments, IaC, retention): on a `code` diff, add `compliance`.
 
-**Language focus stamp.** The eight language focuses — `typescript`, `react`, `accessibility`, `ui-design`, `go`, `java`, `python`, `rust` — ship with optional plugins, and the installer stamps the ones installed on this machine onto this line, rewriting it on every install and on `uninstall --plugin`:
+**Language focus stamp.** The eight language focuses — `typescript`, `react`, `accessibility`, `ui-design`, `go`, `java`, `python`, `rust` — ship with optional plugins. Each install and `uninstall --plugin` stamps the installed ones onto this line:
 
 Installed language focuses: (none)
 
@@ -255,7 +255,7 @@ Write `diff.patch` once per worktree, by redirect:
 git -C "{WORKTREE_PATH}" diff --no-color --no-ext-diff --no-textconv {DIFF_RANGE} > "{REVIEW_DIR}/diff.patch"
 ```
 
-It holds the whole diff of `DIFF_RANGE`. A non-zero exit of any patch write stops. On a `code` diff, add one patch for each language focus in REVIEW_FOCUS_LIST, by the same command with quoted pathspecs from this table:
+A non-zero exit of any patch write stops. On a `code` diff, add one patch per language focus in REVIEW_FOCUS_LIST, with quoted pathspecs from this table:
 
 ```bash
 git -C "{WORKTREE_PATH}" diff --no-color --no-ext-diff --no-textconv {DIFF_RANGE} -- '<pathspec>' ... > "{REVIEW_DIR}/diff-{focus}.patch"
@@ -271,7 +271,7 @@ git -C "{WORKTREE_PATH}" diff --no-color --no-ext-diff --no-textconv {DIFF_RANGE
 | python | `'*.py'` |
 | rust | `'*.rs'` |
 
-All other focuses read `diff.patch`. A language focus sees only its own extensions and reaches anything else through `DIFF_RANGE`. Set `DIFF_FILES` to the files written. They live in `REVIEW_DIR`, under the gitignored `.devflow/` tree, with `paths.txt`: never committed, posted or passed to the Git agent.
+All other focuses read `diff.patch`. A language focus sees only its own extensions and reaches the rest through `DIFF_RANGE`. Set `DIFF_FILES` to these files. They stay with `paths.txt` in the gitignored `.devflow/` tree: never committed, posted or passed to the Git agent.
 
 <!-- curation:on -->
 ### Phase 1b: Load Decisions Index
@@ -350,8 +350,8 @@ Return the whole report as your final message."
 
 #### Save focus reports
 
-Run Phases 1–4 for each worktree in sequence, with a new folder, run names, IDs and status lines.
-Use these steps for the Review spawns:
+Run Phases 1–4 per worktree in sequence, with a new folder, run names, IDs and status lines.
+For the Review spawns:
 
 {{save.report_wait()}}
 
@@ -436,7 +436,7 @@ Wait for the Git reply as in **Wait**.
 
 | Case | Handling |
 |------|----------|
-| `--full` in multi-worktree mode | Applies to all worktrees (global modifier). It sets the diff range, never the gate level |
+| `--full` in multi-worktree mode | Applies to all worktrees. It sets the diff range, never the gate level |
 <!-- compliance:on -->
 | Review comment already posted | Git agent skips it (D7) |
 <!-- compliance:end -->
@@ -448,7 +448,7 @@ Wait for the Git reply as in **Wait**.
 ## Principles
 
 1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
-2. **Parallel spawns** - Use one message for each spawn group.
+2. **Parallel spawns** - One message per spawn group.
 3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
 4. **Honest reporting** - Never show the raw Synthesize reply.
-5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.
+5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read. Batch eligible 1b Git calls with 1.3 writes.
