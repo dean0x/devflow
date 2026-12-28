@@ -66,7 +66,7 @@ import {
 import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
-import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
+import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, appendProxyLog, logProxyDiagnostic } from '../../core/proxy-log.js';
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
@@ -141,6 +141,8 @@ const PROXY_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit'] as const;
 const RELAY_VERSION_TIMEOUT_MS = 1500;
 /** Deadline for the detach launcher to report readiness. */
 const RELAY_DETACH_DEADLINE_MS = 12_000;
+/** Limit of the launcher output that goes to proxy.log (the same as in ensure-proxy). */
+const RELAY_DETACH_OUTPUT_MAX = 2048;
 const execFileAsync = promisify(execFile);
 /**
  * Maximum number of relay port probes during the CLI spawn wait (5s at 100ms each).
@@ -561,6 +563,7 @@ export interface SpawnAndWaitDeps {
   tcpConnectable: (port: number, timeoutMs: number) => Promise<boolean>;
 }
 
+/** `reason` is the text for proxy.log. The failure message names that file, or gives the reason if the write fails. */
 type RelayStartFailure = { ok: false; reason: string };
 type DetachedRelayResult = { ok: true; reportedPid?: number } | RelayStartFailure;
 
@@ -604,7 +607,7 @@ export async function spawnRelayAndWaitForPort(
     if (detached.reportedPid !== undefined) await deps.writePid(pidPath, detached.reportedPid);
     return await deps.tcpConnectable(port, RELAY_SPAWN_PER_PROBE_TIMEOUT_MS)
       ? { ok: true }
-      : { ok: false, reason: 'relay-not-started' };
+      : { ok: false, reason: `launcher exit 0, but port ${port} does not answer` };
   }
 
   const logHandle = await deps.openLog(logPath);
@@ -649,7 +652,7 @@ export async function spawnRelayAndWaitForPort(
   }
 
   if (!portUp) {
-    return { ok: false, reason: 'relay-not-started' };
+    return { ok: false, reason: spawnError?.message ?? `port ${port} does not answer` };
   }
   return { ok: true, spawnedPid: pid };
 }
@@ -671,7 +674,12 @@ async function tryDetachedRelayStart(
   // The launcher owns the readiness wait and the relay owns its logs.
   return new Promise((resolve) => {
     const proc = cpSpawn(process.execPath, [binPath, 'serve', '--detach', '--port', String(port)], {
-      cwd, env, stdio: ['ignore', 'pipe', 'ignore'],
+      cwd, env, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    // Read all of it, so that a full pipe does not stop the launcher.
+    proc.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < RELAY_DETACH_OUTPUT_MAX) stderr = (stderr + chunk.toString()).slice(0, RELAY_DETACH_OUTPUT_MAX);
     });
     let stdout: string | undefined = '';
     proc.stdout.on('data', (chunk: Buffer) => {
@@ -679,21 +687,25 @@ async function tryDetachedRelayStart(
         stdout = stdout.length + chunk.length <= 32 ? stdout + chunk.toString() : undefined;
       }
     });
-    const failed: RelayStartFailure = { ok: false, reason: 'relay-not-started' };
+    const failed = (what: string): RelayStartFailure => {
+      const output = stderr.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+      return { ok: false, reason: output === '' ? what : `${what}: ${output}` };
+    };
     const timer = setTimeout(() => {
       try { proc.kill('SIGKILL'); } catch { /* best effort */ }
       proc.stdout.destroy();
+      proc.stderr.destroy();
       proc.unref();
-      resolve(failed);
+      resolve(failed(`launcher did not finish in ${RELAY_DETACH_DEADLINE_MS / 1000} s`));
     }, RELAY_DETACH_DEADLINE_MS);
     const finish = (result: DetachedRelayResult): void => {
       clearTimeout(timer);
       resolve(result);
     };
-    proc.once('error', () => finish(failed));
-    proc.once('close', (code) => {
+    proc.once('error', error => finish(failed(error.message)));
+    proc.once('close', (code, signal) => {
       if (code !== 0) {
-        finish(failed);
+        finish(failed(`launcher exit ${code ?? signal}`));
         return;
       }
       const pid = stdout !== undefined && /^[0-9]+\n?$/.test(stdout) ? Number(stdout) : 0;
@@ -706,7 +718,11 @@ async function tryDetachedRelayStart(
 export async function startColdSwapRelay(devflowDir: string, target: Target): Promise<StartResult> {
   const env = { ...scrubChildEnv(), SUBSWITCH_CONFIG: target.configPath };
   const started = await tryDetachedRelayStart(target.binPath, target.port, env, devflowDir);
-  if (started === undefined || !started.ok) return { ok: false };
+  if (started === undefined) return { ok: false };
+  if (!started.ok) {
+    await logProxyDiagnostic(devflowDir, `[relay upgrade] relay start failed: ${started.reason}`);
+    return { ok: false };
+  }
   return started.reportedPid === undefined ? { ok: true } : { ok: true, pid: started.reportedPid };
 }
 
@@ -1979,12 +1995,14 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     pidPath,
     adopted,
     spawnDeps,
-  ).catch((): RelayStartFailure => ({ ok: false, reason: 'relay-not-started' }));
+  ).catch((error: unknown): RelayStartFailure => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
   if (!spawnResult.ok) {
+    const { reason } = spawnResult;
+    const logged = await appendProxyLog(devflowDir, `[proxy enable] relay start failed: ${reason}`);
     spawnDeps.stopSpawnedRelay();
     const rollback = await rollbackProxyState();
     s.stop(color.red('Relay failed to start'));
-    reportEnableFailure(withRollbackFailure(`Proxy failed to start — check ${logPath}`, rollback));
+    reportEnableFailure(withRollbackFailure(`Proxy failed to start${logged ? ` — check ${logPath}` : `: ${reason}`}`, rollback));
     return;
   }
   const { spawnedPid } = spawnResult;
