@@ -40,7 +40,7 @@ On Jira and Linear, start with `#ACME-142` to select an issue and add a descript
 
 Executes a single task through the complete development lifecycle. Accepts plan documents, tracker issues, or task descriptions.
 
-For Jira and Linear, `/devflow:implement` links the issue with `Refs` in the pull request and in one commit. It adds no commit line if the branch already has that exact line. The release traces the commit to the issue. Devflow does not mark the issue as shipped by itself. To put it in the shipped list, write `Closes KEY-n` in the pull request text and keep it in the merge message. See [release trace on Jira and Linear](cli-reference.md#release-trace-on-jira-and-linear).
+For Jira and Linear, `/devflow:implement` copies the PR issue link into the first implementation commit. It skips the copy if the branch already has that exact line. A partial PR links the issue but does not mark it as shipped. See [release trace on Jira and Linear](cli-reference.md#release-trace-on-jira-and-linear).
 
 1. **Task setup** — Track supplies issue facts. Git sets up the feature branch. The command copies the test plan or writes one TP line per acceptance criterion to `.devflow/docs/evidence-{branch-slug}.md`. Under `required`, a missing ticket link or test plan needs a self-attested exception. Without one, the run stops before code changes
 2. **Implementation** — Write code on the feature branch
