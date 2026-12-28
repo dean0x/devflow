@@ -122,13 +122,13 @@ Assign to each verified finding:
 
 ## Consolidation Rules
 
-1. **Group similar bugs**: If 3+ instances of the same pattern appear (e.g., "missing null check" in multiple functions), consolidate into 1 finding listing all locations
+1. **Group similar bugs**: If 3+ instances of the same pattern appear, consolidate into 1 finding listing all locations
 2. **No style flags**: Do not report formatting, naming, or organization choices
 3. **Diff-first**: Only report bugs in changed code, unless CRITICAL severity (security breach, data loss)
 
 ## Output
 
-Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
+Number all findings and Suggestions from 1 in body order. Check the order before you reply. Use one title line per finding. Put only extra locations below a group title.
 Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.
 
 ```markdown

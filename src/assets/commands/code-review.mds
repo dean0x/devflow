@@ -391,7 +391,7 @@ REPORTS:
 
 **Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Its name is `review-summary`.
 
-**Passed** means every focus report and the summary have a `saved` line.
+**Passed** means every focus report and the summary have a `saved` or `saved (format fault)` line.
 
 <!-- compliance:on -->
 **Step 3b — Git agent (post-review-summary)** per worktree. Only if Passed:

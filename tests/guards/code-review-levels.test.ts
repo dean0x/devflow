@@ -642,7 +642,7 @@ function collectVerdictDefects(body: string, syn: string): string[] {
   if (!steps.includes('node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R')) {
     out.push('the review process does not call review-verdict.cjs with all four inputs')
   }
-  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('only for `security: saved`. Otherwise set `R` to `no`.')) {
+  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('only for `security: saved` or `security: saved (format fault)`. Otherwise set `R` to `no`.')) {
     out.push('the verdict inputs do not use Blocking counts and report presence')
   }
   if (!steps.includes('exits with 0 and stdout has one valid `VERDICT=` line, copy its value unchanged to `## Merge Recommendation:`')) {
@@ -1012,7 +1012,7 @@ describe('the summary names the level and the focuses (AC-11)', () => {
   })
 
   it('rejects a security flag set to yes without a saved security report', () => {
-    const fault = seed(SYN, 'Set `R` to `yes` only for `security: saved`. Otherwise set `R` to `no`.', 'Always set `R` to `yes`.')
+    const fault = seed(SYN, 'Set `R` to `yes` only for `security: saved` or `security: saved (format fault)`. Otherwise set `R` to `no`.', 'Always set `R` to `yes`.')
     expect(collectVerdictDefects(SYN_BODY, fault)).toContain('the verdict inputs do not use Blocking counts and report presence')
   })
 

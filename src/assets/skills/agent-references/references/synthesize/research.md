@@ -2,7 +2,7 @@
 
 **Mode inputs:**
 - **RESEARCH_BASE_DIR**: Directory for this run.
-- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type.
+- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type. `not saved` can have a `Kept:` path. Never open it.
 
 Synthesize outputs from multiple Research agents with trust-aware merging.
 

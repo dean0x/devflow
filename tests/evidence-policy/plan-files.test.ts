@@ -1194,7 +1194,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     const expectRefusal = (r: ReturnType<typeof run>, name: string, reason: string): void => {
       expect(r.status).toBe(0);
       expect(r.stdout).toBe(`${name}: not saved (${reason})\n`);
-      expect(r.stderr.trimEnd().split('\n')).toHaveLength(1);
+      expect(r.stderr.trimEnd().split('\n').filter(line => !line.startsWith('plan-files: KEPT '))).toHaveLength(1);
       expect(r.stderr.startsWith(`plan-files: ${name}: `)).toBe(true);
     };
     const frame = (text: string): string => text.replace(/^(?=[^\n])/gm, '  ');
@@ -1366,7 +1366,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       fs.writeFileSync(file, text);
       const result = promote(file);
       expectRefusal(result, name, 'check failed');
-      expect(result.stderr).toBe(`plan-files: ${name}: ${reason}\n`);
+      expect(result.stderr).toBe(`plan-files: ${name}: ${reason}\nplan-files: KEPT ${name}: ${JSON.stringify(file)}\n`);
       expect(fs.readFileSync(file, 'utf8')).toBe(text);
     });
 
@@ -1429,9 +1429,18 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     it.each([
       ['missing anchor', '**[I2] text** — Confidence: 75%'],
       ['repeated anchor', '**[I1] text** — Confidence: 75%\n**[I1] text** — Confidence: 75%'],
-      ['out-of-order anchors', '**[I2] text** — Confidence: 75%\n**[I1] text** — Confidence: 75%'],
+      ['out-of-order anchors', [1, 3, 2, 4].map(n => `**[I${n}] Queue check** — Confidence: 75%`).join('\n')],
       ['fenced Confidence line', '**[I1] text** — Confidence: 75%\n```\nConfidence: 20%\n```'],
       ['fenced anchor', '```\n**[I1] text** — Confidence: 75%\n```'],
+    ])('keeps the exact report with %s', (_condition, body) => {
+      const file = stageAt(claimRun());
+      const text = `${reviewStart}\n${body}\n${reviewEnd}\n`;
+      fs.writeFileSync(file, frame(text));
+      expectAnswer(promote(file), 'security: saved (format fault)', 'plan-files: NOTE security: check finding labels and the Confidence count\n');
+      expect(fs.readFileSync(file.slice(0, -5), 'utf8')).toBe(text);
+    });
+
+    it.each([
       ['open fence', '```\nNo findings.', 'no end line'],
       ['mismatched fences', '```\nNo findings.\n~~~', 'no end line'],
       ['info text on a closing fence', '```\nNo findings.\n```not a closer', 'no end line'],
@@ -1938,8 +1947,8 @@ describe('plan-files.cjs collect', () => {
       saveLines('security: saved', 'performance: not saved (check failed)', 'testing: no copy'),
     );
     expect(fs.readdirSync(dir)).toEqual(['security.md']);
-    expect(fs.readdirSync(copies)).toEqual([]);
-    expect(stderr).toEqual([expect.stringMatching(/^plan-files: performance: [^\n]+\n$/)]);
+    expect(fs.readdirSync(copies)).toEqual(['p.md']);
+    expect(stderr).toEqual([expect.stringMatching(/^plan-files: performance: [^\n]+\n$/), `plan-files: KEPT performance: ${JSON.stringify(path.join(copies, 'p.md'))}\n`]);
   });
 
   it('gives each possible answer in argument order', () => {
@@ -1963,6 +1972,9 @@ describe('plan-files.cjs collect', () => {
       saveLines(...answers.map(([name, , answer]) => `${name}: ${answer}`)),
     );
     expect(fs.readdirSync(dir)).toEqual(['testing.md']);
+    expect(fs.readFileSync(path.join(copies, 'end.md'), 'utf8')).toBe('# Performance Review Report\nNo end line.\n');
+    expect(stderr).toContain(`plan-files: KEPT performance: ${JSON.stringify(path.join(copies, 'end.md'))}\n`);
+    expect(stderr.join('')).not.toContain('KEPT testing:');
   });
 
   it.each(['temp', 'rename'])('reports write failed if %s publication fails', operation => {
@@ -1971,8 +1983,8 @@ describe('plan-files.cjs collect', () => {
     else vi.spyOn(cjsFs, 'renameSync').mockImplementationOnce(() => { throw new Error('rename'); });
     expect(collect(['security=s'])).toEqual(saveLines('security: not saved (write failed)'));
     expect(fs.readdirSync(dir)).toEqual([]);
-    expect(fs.readdirSync(copies)).toEqual([]);
-    expect(stderr).toEqual([expect.stringMatching(/^plan-files: security: [^\n]+\n$/)]);
+    expect(fs.readdirSync(copies)).toEqual(['s.md']);
+    expect(stderr).toEqual([expect.stringMatching(/^plan-files: security: [^\n]+\n$/), `plan-files: KEPT security: ${JSON.stringify(path.join(copies, 's.md'))}\n`]);
   });
 
   it.each(['security.md', 'security.md.part'])('never approves a fallback over a target that appears at %s', leaf => {

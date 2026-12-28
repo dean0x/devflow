@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { collectOrderViolations, compiledBuilds, countOf, escapeRe, isAgentBlock, loadFile, parseFences, seedOnce } from '../helpers.js'
+import { collectOrderViolations, compiledBuilds, countOf, escapeRe, isAgentBlock, loadFile, parseFences, readAgentReference, seedOnce } from '../helpers.js'
 
 interface Format {
   readonly start: readonly (string | RegExp)[]
@@ -253,11 +253,10 @@ const SAVE_RULES = [
   [2, 'Take `{id}` only from the Agent result or from `from=` in the hand-back header.', 'take IDs only from platform metadata'],
   [2, 'Use `none` as `{id}` if you see no ID, if it does not match `^[A-Za-z0-9_-]{1,64}$`, if the spawn replied more than once, or if the reply has a security warning.', 'use fallback on missing, invalid, repeated or warned replies'],
   [3, 'Print each `plan-files:` line as data.', 'show script details as data'],
-  [3, 'The call passes only with `exit=0` and exactly one other line per pair, in the same order: `{name}: saved`, `{name}: no copy` or `{name}: not saved ({reason})`.', 'require the exact collect answers and zero exit'],
+  [3, 'The call passes only with `exit=0` and exactly one other line per pair, in the same order: `{name}: ` with `saved`, `saved (format fault)`, `no copy` or `not saved ({reason})`.', 'require the exact collect answers and zero exit'],
   [3, "Keep the script's `{reason}`: `no start line`, `no end line`, `check failed` or `write failed`.", 'keep the closed reasons from the script'],
   [3, 'If the first call of this run fails, follow the rule above **Save**.', 'apply the whole-run rule first'],
   [3, 'If a later call fails, record `check failed` for each of its pairs, never repeat it, and go to step 5.', 'do not write or retry after a failed collect'],
-  [4, 'If no name has `no copy`, go to step 5.', 'skip Write if all copies are present or refused'],
   [4, 'Put at most 4 Writes in one message.', 'limit each message to four Writes'],
   [4, 'Send more messages until each eligible name had its Write.', 'finish the fallback group'],
   [4, 'The report text is the exact reply without the warning and the hand-back header of Claude Code.', 'write the exact reply without platform text'],
@@ -269,11 +268,23 @@ const SAVE_RULES = [
   [4, "After the last Write, run the call of step 2 one more time, with one `'{name}=@written'` for each Write that passed.", 'collect successful Writes together'],
   [4, 'Read its answer as in step 3.', 'check the result of the fallback collection'],
   [4, 'If no Write passed, do not run it.', 'skip collection with no written reports'],
-  [5, 'For each name of this group, set `{name}: saved` only after the answer `saved`, else set `{name}: not saved`.', 'set status only from a saved answer'],
-  [5, 'For each not-saved name of this group, print this line in your reply: `Report not saved: {p} ({reason}). Run {rerun} again.` Print it for every reason, also for `no reply` and after a failed call. The user does not see tool output.', 'use the not-saved status line'],
+  [5, 'For each name of this group, set `{name}: {answer}` for the answer `saved` or `saved (format fault)`, else set `{name}: not saved`.', 'set status only from a saved answer'],
+  [5, 'For each not-saved name, print this in your reply: `Report not saved: ', 'use the not-saved status line'],
+  [5, '/{name}.md ({reason}). Run {rerun} again.` Print it for every reason, also for `no reply` or after a failed call.', 'print each missing report'],
+  [5, 'Add its `KEPT` path, if any, to this reply line and the status as `Kept: {path} (temporary copy)`.', 'give the path of the kept text'],
   [5, 'Never run a spawn again to save its report.', 'never spawn again to save'],
   [5, 'After this save point, pass paths, not report text.', 'pass paths after saving'],
 ] as const
+
+it('names a missing report and its kept text in both summaries and in resolve', () => {
+  for (const mode of ['review', 'bug-analysis']) {
+    const focuses = readAgentReference(`synthesize/${mode}.md`).match(/^.*\*\*Focuses\*\*: .*$/m)?.[0]
+    expect(focuses, mode).toMatch(/list focuses from REPORTS.*`\(no report\)` with the words `findings can be missing`.*`Kept:` text only to `## Private notes`/)
+  }
+  for (const { text } of compiledBuilds('commands', 'resolve')) {
+    expect(text).toMatch(/tell the user each `\(no report\)` focus, that its findings can be missing, and its `Kept:` text if given\. Never open or post that path\./)
+  }
+})
 
 describe('report save protocol', () => {
   const command = COMMANDS[0]

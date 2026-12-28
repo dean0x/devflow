@@ -281,7 +281,7 @@ const COLLECT_NAMES = new Set(Object.values(REPORT_NAMES).flat());
 /** Stands for a typed name that is not safe to print. */
 const INVALID_NAME = '(invalid name)';
 const REFUSED_NAME_ANSWER = 'not saved (check failed)';
-const COLLECT_ANSWER_RE = /^(?:saved|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
+const COLLECT_ANSWER_RE = /^(?:saved(?: \(format fault\))?|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
 const MAX_COPY_ENTRIES = 1000;
 const COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_STORE_BYTES = 16 * 1024 * 1024;
@@ -956,7 +956,16 @@ function collectReports(exec, cwd, args, context) {
     } catch (_) {
       answer = collectRefusal(name, 'check failed', 'the report could not be checked');
     }
-    if (copy !== null && answer !== 'no copy') {
+    if (answer.startsWith('not saved')) {
+      const kept = value === '@written' ? path.join(dir, name + STAGING_EXT) : copy;
+      try {
+        const stat = kept === null ? null : fs.lstatSync(kept, { throwIfNoEntry: false });
+        if (stat?.isFile() && stat.size > 0 && stat.nlink === 1 && (uid === undefined || stat.uid === uid)
+          && (value === '@written' || (stat.mode & 0o777) === 0o600)) {
+          process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}\n`);
+        }
+      } catch (_) { /* a path notice does not decide the answer */ }
+    } else if (copy !== null && answer !== 'no copy') {
       try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
     }
     lines.push(name + ': ' + answer);
@@ -1382,10 +1391,11 @@ function splitReport(bytes, endLine) {
   return /** @type {const} */ ({ ok: true, body: clean.subarray(0, cleanEnd), end, framed });
 }
 
-/** @param {Buffer} bytes @param {ReportFormat} format */
-function isCompleteReport(bytes, format) {
+/** @param {Buffer} bytes @param {ReportFormat} format @returns {'valid' | 'invalid' | 'format fault'} */
+function reportState(bytes, format) {
   const opening = reportOpening(bytes, format);
-  if (!opening.valid) return false;
+  if (!opening.valid) return 'invalid';
+  let ordered = true;
   let fence = '';
   let body = false;
   let anchors = 0;
@@ -1394,13 +1404,16 @@ function isCompleteReport(bytes, format) {
     const { line, next } = reportRow(bytes, pos);
     pos = next;
     if (format.anchored && REPORT_CONFIDENCE_RE.test(line)) confidence++;
-    if (line === format.end) return pos === bytes.length && body && fence === '' && anchors === confidence;
+    if (line === format.end) {
+      if (pos !== bytes.length || !body || fence !== '') return 'invalid';
+      return ordered && anchors === confidence ? 'valid' : 'format fault';
+    }
     if (line.trim() !== '') body = true;
     const anchor = format.anchored && fence === '' ? REPORT_ANCHOR_RE.exec(line) : null;
-    if (anchor !== null && anchor[1] !== String(++anchors)) return false;
+    if (anchor !== null && anchor[1] !== String(++anchors)) ordered = false;
     fence = reportFenceAfter(fence, line);
   }
-  return false;
+  return 'invalid';
 }
 
 /**
@@ -1568,7 +1581,8 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   if (!opening.valid) return collectRefusal(name, 'no start line', 'the report start line or trust tier is invalid');
   const split = splitReport(bytes, format.end);
   if (!split.ok && split.missingEnd) return collectRefusal(name, 'no end line', 'the report end line is absent or inside a fence');
-  if (!split.ok || !isCompleteReport(split.body, format)) {
+  const state = split.ok ? reportState(split.body, format) : 'invalid';
+  if (!split.ok || state === 'invalid') {
     return collectRefusal(name, 'check failed', 'the report format is invalid');
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
@@ -1584,6 +1598,10 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   }
   for (const note of [title.note, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
+  }
+  if (state === 'format fault') {
+    process.stderr.write(`plan-files: NOTE ${name}: check finding labels and the Confidence count\n`);
+    return 'saved (format fault)';
   }
   return 'saved';
 }
