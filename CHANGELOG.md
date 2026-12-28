@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.36.1] - 2026-12-28
+
+Safe-delete now also protects your Claude Code sessions when your login shell is not zsh or bash, and when your `~/.bashrc` stops early, as on Debian and Ubuntu. Before, `rm` in such a session deleted files for good.
+
+If you have safe-delete, the next `devflow init` updates it and asks you nothing about it. It puts the `rm` function at the start of the file that Claude Code reads, `~/.zshrc` or `~/.bashrc`. If an older function is in that file, init moves it. The other text in the file stays the same. To see the result, run `devflow safe-delete --status`.
+
+If you do not have safe-delete, init offers it as before. It needs a trash command: `trash` on macOS, `trash-put` on Linux.
+
+`devflow proxy --status` now names the log that has your requests. If `devflow proxy --enable` cannot start the proxy, `proxy.log` now has the reason.
+
 After you update Devflow, run `devflow init`, then start a new Claude Code session.
 
 ### Fixed
@@ -3108,7 +3120,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.36.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.36.1...HEAD
+[3.36.1]: https://github.com/dean0x/devflow/compare/v3.36.0...v3.36.1
 [3.36.0]: https://github.com/dean0x/devflow/compare/v3.35.0...v3.36.0
 [3.35.0]: https://github.com/dean0x/devflow/compare/v3.34.1...v3.35.0
 [3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
