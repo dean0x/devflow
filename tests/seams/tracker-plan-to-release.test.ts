@@ -1,6 +1,6 @@
 // This test proves that the written rules fit together. It does not prove that a model follows them.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -104,19 +104,45 @@ function checkRelease(provider: TrackerProvider, merge: Merge, linked: Link): vo
   }
 }
 
-it.each(['jira', 'linear', 'github'] as const)('%s carries a finished issue from plan to traced history', provider => {
+/** Each built tracker reference of one provider, by file name. */
+function providerRefs(provider: TrackerProvider): ReadonlyArray<readonly [string, string]> {
+  const dir = join(compiledSkillRefsDir(), 'tracker', provider)
+  return readdirSync(dir).sort().map(file => [file, readFileSync(join(dir, file), 'utf8')] as const)
+}
+
+const GH_KEY_RULE = 'If the key is exactly `GH`, use `Refs GH-{n}`: GitHub reads `GH-{n}` as its own issue.'
+
+it.each(['jira', 'linear'] as const)('%s states the GH key rule on each line that renders a finished link', provider => {
+  const finished = new RegExp(`\`${TRACKER_FINISH_WORD} \\{(?:KEY|REF)\\}-\\{n\\}\``)
+  const sites = providerRefs(provider).flatMap(([file, text]) =>
+    text.split('\n').filter(line => finished.test(line)).map(line => [file, line] as const))
+  expect(sites.map(([file]) => file)).toEqual(['fetch-issue.md', 'prepare-task-issue.md'])
+  expect(sites.filter(([, line]) => !line.includes(GH_KEY_RULE)).map(([file]) => file)).toEqual([])
+})
+
+it('the github references do not state the GH key rule', () => {
+  const refs = providerRefs('github')
+  expect(refs.length).toBeGreaterThan(0)
+  expect(refs.filter(([, text]) => text.includes('GH-{n}')).map(([file]) => file)).toEqual([])
+  expect(ensurePrReadyReference()).not.toContain(GH_KEY_RULE)
+})
+
+/** The history tests start many git processes (slow under full-suite load). */
+const SPAWN_BUDGET = { timeout: 20_000 } as const
+
+it.each(['jira', 'linear', 'github'] as const)('%s carries a finished issue from plan to traced history', SPAWN_BUDGET, provider => {
   const word = provider === 'github' ? 'Closes' : TRACKER_FINISH_WORD
   expect(issueLink(provider, refFor(provider))).toBe(`${word} ${refFor(provider)}`)
   checkRelease(provider, 'direct', 'built')
 })
 
-it.each(['jira', 'linear', 'github'] as const)('%s traces a partial issue but does not ship it', provider => {
+it.each(['jira', 'linear', 'github'] as const)('%s traces a partial issue but does not ship it', SPAWN_BUDGET, provider => {
   checkRelease(provider, 'direct', 'partial')
 })
 
 for (const provider of ['jira', 'linear'] as const) {
   for (const linked of ['built', 'partial'] as const) {
-    it.each(MERGES)(`${provider} keeps the ${linked} link according to the %s message`, merge => {
+    it.each(MERGES)(`${provider} keeps the ${linked} link according to the %s message`, SPAWN_BUDGET, merge => {
       checkRelease(provider, merge, linked)
     })
   }

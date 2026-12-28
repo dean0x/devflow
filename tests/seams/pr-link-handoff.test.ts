@@ -308,13 +308,13 @@ describe('ensure-pr-ready — the paste gate, one row per tracker grammar', () =
 
       const arm = arms.get(provider)
       expect(arm, `no paste arm for ${provider}`).toBeDefined()
-      // The arm is the grammar with the rendered verb spliced in after `^`.
+      // The arm is the grammar with the rendered verbs spliced in after `^`; the closing one refuses a `GH` key.
       expect(
         arm,
         `${provider}: the paste gate admits a shape its own mechanics do not state. The gate is a ` +
         `SINK check, not a second authority — widen the provider's grammar or narrow the gate, ` +
         `never let the two drift.\n  gate:      ${arm}\n  mechanics: ${grammars[0]}`,
-      ).toBe(grammars[0].replace('^', `^(${TRACKER_FINISH_WORD}|Refs) `))
+      ).toBe(grammars[0].replace('^', `^(${TRACKER_FINISH_WORD} (?!GH-)|Refs )`))
     }
   })
 
@@ -1057,7 +1057,7 @@ describe('the first implementation commit can keep the PR link', () => {
 
   /** The whole-line pattern the Code agent states for `COMMIT_LINK`. */
   function commitLinkPattern(agent: string): RegExp {
-    const source = agent.match(/the whole `COMMIT_LINK` line must match `(\^[^`]+\$)`, else omit it/)?.[1]
+    const source = agent.match(/the whole line must match `(\^[^`]+\$)`, `BASE_REF`/)?.[1]
     if (source === undefined) throw new Error('the Code agent states no whole-line pattern for COMMIT_LINK')
     return new RegExp(source)
   }
@@ -1087,10 +1087,29 @@ describe('the first implementation commit can keep the PR link', () => {
     expect(refused.filter(line => pattern.test(line))).toEqual([])
   })
 
+  it('no jira, linear or Code agent pattern closes a `GH` key, and each still links it with Refs', () => {
+    const arms = collectPasteArms(PR_READY)
+    const patterns: ReadonlyArray<readonly [string, RegExp]> = [
+      ...['jira', 'linear'].map(provider => [provider, new RegExp(arms.get(provider) ?? '(?!)')] as const),
+      ['code', commitLinkPattern(fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8'))],
+    ]
+    for (const [name, pattern] of patterns) {
+      expect(['Closes GH-1', 'Closes GH-142'].filter(line => pattern.test(line)), name).toEqual([])
+      const accepted = ['Refs GH-1', 'Refs GH-142', 'Closes GHX-1', 'Closes AGH-1']
+      expect(accepted.filter(line => !pattern.test(line)), name).toEqual([])
+    }
+  })
+
+  /** The checks before the Code agent writes the link: what it reports and what stays silent. */
+  const COMMIT_LINK_CHECKS = '`BASE_REF` be 40 or 64 hex and `{BASE_REF}..HEAD` messages read in full; ' +
+    'else omit it and list `commit link omitted: {reason}` under `### Not tested or assumed`. ' +
+    'If one has the exact line, omit it silently.'
+
   it('states the pattern itself, skips an exact prior line and writes the link as data', () => {
     const code = fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8')
     const rule = code.split('\n').find(line => line.includes('**Commit link.**'))
-    expect(rule ?? '').toContain('the whole `COMMIT_LINK` line must match')
+    expect(rule ?? '').toContain('If given, the whole line must match')
+    expect(rule).toContain(COMMIT_LINK_CHECKS)
     expect(rule).not.toContain('LINK_GATE')
     expect(rule).toContain('`{BASE_REF}..HEAD`')
     expect(rule).toContain('has the exact line')
