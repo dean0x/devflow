@@ -1,9 +1,9 @@
 @define issue_ref_grammar():
-**Issue-reference grammar.** Scan `COMMAND_INPUT` for candidate issue references: a `#`-prefixed token or a bare digit run. Collect them in source order as `ISSUE_REFS`, and forward the list to the Track agent verbatim. Do not render, normalise, pad, strip or drop a token. Under `github`, a token that matches `^#?[1-9][0-9]{0,8}$` is a reference, and the Track agent renders it as `#{n}`.
+**Issue-reference grammar.** Scan `COMMAND_INPUT` for `#`-prefixed tokens or bare digit runs. Send `ISSUE_REFS` verbatim to Track in source order.
 
-There is no producer-side grammar check: the operation that runs decides each token, and its Output block gives the result.
+There is no producer-side grammar check. Track decides each token and reports the result in Output.
 
-Note: under `github`, only the Track agent decides if a bare digit run is a reference. This command holds no provider knowledge.
+Note: under `github`, only the Track agent decides if a bare digit run is a reference. Track renders matches of `^#?[1-9][0-9]{0,8}$` as `#{n}`.
 @end
 
 @define issue_capture_note():

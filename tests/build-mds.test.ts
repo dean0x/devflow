@@ -2068,7 +2068,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       // The Note opens on its condition ("under `github`,"). A trailing
       // parenthesis could attach to "decides" instead, so the condition leads.
       notePhrase: 'Note: under `github`, only the Track agent decides if a bare digit run is a reference',
-      minBytes: 600,
+      minBytes: 350,
       holdsNote: body => body.includes('\nNote:'),
       noteForm: 'a "Note:" paragraph of its own',
     },
