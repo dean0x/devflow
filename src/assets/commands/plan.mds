@@ -89,7 +89,7 @@ If the Track agent returns only a `TRACEABILITY: DEGRADED ({reason})` line and n
 
 For multi-issue: after individual discovery, present one scope.
 
-If the user says "skip" or "just proceed" — skip remaining questions, present the Confirm scope summary as you infer it, in one message for confirmation, then proceed.
+If the user says "skip" or "just proceed", skip the other questions. Present the inferred scope in one message. Proceed after confirmation.
 
 **MANDATORY**: Do not spawn any agents until Gate 0 is confirmed, except the Step 0 issue fetch.
 
