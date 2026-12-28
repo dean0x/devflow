@@ -72,9 +72,9 @@ async function exists(p: string): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 describe('the default list', () => {
-  it('is the five names the maintainer chose, in order, one flat list for every provider and without github', () => {
+  it('includes linear-server in the ordered default list and excludes github', () => {
     expect([...TRACKER_MCP_SERVERS_DEFAULT]).toEqual([
-      'atlassian', 'jira', 'claude_ai_Atlassian', 'linear', 'claude_ai_Linear',
+      'atlassian', 'jira', 'claude_ai_Atlassian', 'linear', 'linear-server', 'claude_ai_Linear',
     ]);
     expect(TRACKER_MCP_SERVERS_DEFAULT).not.toContain('github');
   });
@@ -83,7 +83,7 @@ describe('the default list', () => {
     expect(Object.isFrozen(TRACKER_MCP_SERVERS_DEFAULT)).toBe(true);
     expect(validateTrackerServers(TRACKER_MCP_SERVERS_DEFAULT)).toEqual({ ok: true, value: [...TRACKER_MCP_SERVERS_DEFAULT] });
     expect(DEFAULT_TOOLS).toEqual([
-      'mcp__atlassian', 'mcp__jira', 'mcp__claude_ai_Atlassian', 'mcp__linear', 'mcp__claude_ai_Linear',
+      'mcp__atlassian', 'mcp__jira', 'mcp__claude_ai_Atlassian', 'mcp__linear', 'mcp__linear-server', 'mcp__claude_ai_Linear',
     ]);
   });
 });
@@ -698,7 +698,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
 
   it('--status names the default list as the default on a machine that never set one', async () => {
     expect(init('github').status).toBe(0);
-    expect(cli(['tracker', '--status']).out).toMatch(/Servers:\s+atlassian, jira, claude_ai_Atlassian, linear, claude_ai_Linear\s+\(default\)/);
+    expect(cli(['tracker', '--status']).out).toMatch(/Servers:\s+atlassian, jira, claude_ai_Atlassian, linear, linear-server, claude_ai_Linear\s+\(default\)/);
   }, SPAWN_TIMEOUT_MS * 2);
 
   it('a hand-edited malformed servers value heals to the default with a warning, and --servers repairs it', async () => {

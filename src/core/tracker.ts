@@ -174,6 +174,7 @@ export const TRACKER_MCP_SERVERS_DEFAULT: readonly string[] = Object.freeze([
   'jira',
   'claude_ai_Atlassian',
   'linear',
+  'linear-server',
   'claude_ai_Linear',
 ]);
 

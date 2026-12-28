@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Devflow now recognizes `linear-server` by default. If two servers offer the same capability, run `devflow tracker --servers <one name>` to select one.
+
 ---
 
 ## [3.36.1] - 2026-12-28
