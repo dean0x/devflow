@@ -8,7 +8,7 @@
 
 Any agent can write code. Devflow gets you code you can put your name on, and the longer you build with it, the better it knows your project.
 
-- **Built for the audit.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. Turn on the ones you answer to, and a compliance reviewer steps in when a change touches regulated code.
+- **Built for the audit.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. Turn on the ones you answer to, and a compliance reviewer joins every code review.
 - **Proof on the pull request.** With compliance on, test results land there, tied to the exact commit. Set your evidence bar once, and no feature branch can lower it.
 - **One teammate learns it, everyone has it.** What Devflow learns about your code goes into git, so the next plan starts from it, on every machine.
 - **It learns from its mistakes.** Turn on the archive, and a correction you repeat becomes a lesson that later sessions start with.
@@ -109,7 +109,7 @@ npx devflow-kit agents
 
 Turn it on once with `npx devflow-kit compliance --enable`, and your factory works to the rules of your industry.
 
-- **Six frameworks.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. A compliance reviewer steps in when a change touches regulated code.
+- **Six frameworks.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. A compliance reviewer joins every code review, at the cost of one more agent for each review.
 - **Evidence on the pull request.** Test results, findings and fixes, tied to the exact commit. In your private repositories, your auditor reads what your team reads.
 - **A real definition of ready.** A linked issue, a checked test plan and an approval from someone other than the author.
 - **No branch can lower your evidence bar.** Commit your policy, and the one on your default branch decides.
