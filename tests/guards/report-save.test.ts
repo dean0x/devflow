@@ -283,7 +283,7 @@ it.each(['review', 'bug-analysis'])('names missing focuses and keeps their paths
 
 const RESEARCH_OUTPUT_RULES = [
   ['Under Limitations, name each `not saved` type: findings can be missing.', 'Name each `not saved` type under Limitations.'],
-  ['Copy any `Kept:` text only to `## Private notes`, with its type.', 'Copy any `Kept:` text to Limitations.'],
+  ['Copy any `Kept:` text only to `## Private notes`, with its type, as the last section before the end line.', 'Copy any `Kept:` text to Limitations.'],
 ] as const
 
 it.each(RESEARCH_OUTPUT_RULES)('keeps the research output rule: %s', (rule, replacement) => {
@@ -298,7 +298,7 @@ const RESOLVE_REPORT_RULES = [
     'With `*.md.cut` or `*.md.part` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.',
     'With `*.md.cut` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.'],
   ['### Phase 1: Parse Issues', '### Phase 2:',
-    'Even with no issues, name every `*.md.cut` or `*.md.part` path and every `(no report)` focus with any `Kept:` text. Say findings can be missing. Never open or post these paths.',
+    'Even with no issues, name each `*.md.cut` or `*.md.part` path and each `(no report)` focus with any `Kept:` text. If any, say findings can be missing. Never open or post these paths.',
     'Even with no issues, give the user each `*.md.cut` path and `(no report)` focus with any `Kept:` text: findings can be missing. Never open or post these paths.'],
   ['**Check ledger completeness first.**', '### Phase 3:',
     'On empty output, `already running`, `Triage failure:`, or a failed ledger check, retry Triage once with the same inputs.',

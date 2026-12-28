@@ -2055,13 +2055,18 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['testing=none'])).toEqual(saveLines('testing: no copy'));
   });
 
-  it.each(['none', 'no-such-copy'])('keeps a standing stage without approval or a copy (%s)', value => {
+  it.each(['none', 'no-such-copy', 's'])('names a standing stage and leaves it for a later call (%s)', value => {
     const text = report('Security');
-    fs.writeFileSync(path.join(dir, 'security.md.part'), text);
+    const stage = path.join(dir, 'security.md.part');
+    fs.writeFileSync(stage, text);
+    copy('s', 'Missing heading\n');
     expect(collect([`security=${value}`])).toEqual(saveLines('security: not saved (check failed)'));
-    expect(fs.readdirSync(dir)).toEqual(['security.md.cut']);
-    expect(fs.readFileSync(cutPath(), 'utf8')).toBe(text);
-    expect(stderr).toContain(keptLine('security', cutPath()));
+    expect(fs.readFileSync(stage, 'utf8')).toBe(text);
+    expect(stderr).toContain(keptLine('security', stage));
+    expect(fs.existsSync(cutPath())).toBe(value === 's');
+    if (value === 's') expect(stderr).toContain(keptLine('security', cutPath()));
+    expect(collect(['security=@written'])).toEqual(saveLines('security: saved'));
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8')).toBe(text);
   });
 
   it.each(['before collection', 'during publication'])('never replaces a cut file that appears %s', when => {
@@ -2152,6 +2157,7 @@ describe('plan-files.cjs collect', () => {
       fs.writeFileSync(stage, wrappers[index % wrappers.length](report(name)));
       fs.chmodSync(stage, 0o640);
     });
+    expect(collect(pairs('none'))).toEqual(saveLines(...focuses.map(name => `${name}: not saved (check failed)`)));
     if (savedBefore > 0) expect(collect([pairs('@written')[0]])).toEqual(saveLines('security: saved'));
     expect(collect(pairs('@written').slice(savedBefore))).toEqual(
       saveLines(...focuses.slice(savedBefore).map(name => `${name}: saved`)),

@@ -83,8 +83,8 @@
 // still saves the other reports. A call permits up to 42 pairs.
 // Each final name must be absent. A source copy requires an absent staging name. An @written
 // pair requires a regular, single-link staging file. A refusal keeps readable source bytes
-// as {name}.md.cut, or leaves the source in place if it cannot save that file. With no copy,
-// a refused pair can keep its standing stage even without @written. KEPT warns if the next
+// as {name}.md.cut, or leaves the source in place if it cannot save that file. Without
+// @written, a refusal leaves a standing stage in place and names it. KEPT warns if the next
 // run can delete the named source copy.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
@@ -993,9 +993,8 @@ function collectOne(dir, family, name, written, copy, uid, mark) {
     answer = collectRefusal(name, 'check failed', 'the report could not be checked');
   }
   if (answer.startsWith('not saved')) {
-    const cut = path.join(dir, name + CUT_EXT);
-    const kept = source !== null && keepRefusedReport(name, source, cut, written, uid, checked);
-    if (!kept && !written) keepRefusedReport(name, stage, cut, true, uid, undefined);
+    if (source !== null) keepRefusedReport(name, source, path.join(dir, name + CUT_EXT), written, uid, checked);
+    if (!written && hasReportText(stage, true, uid)) printKept(name, stage);
   } else if (copy !== null && answer !== 'no copy') {
     try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
   }
@@ -1005,6 +1004,21 @@ function collectOne(dir, family, name, written, copy, uid, mark) {
 /** @param {fs.Stats} stat @param {boolean} written @param {number | undefined} uid */
 function ownsReportSource(stat, written, uid) {
   return written ? stat.nlink === 1 && (uid === undefined || stat.uid === uid) : uid !== undefined && isPrivateCopy(stat, uid);
+}
+
+/** @param {string} source @param {boolean} written @param {number | undefined} uid */
+function hasReportText(source, written, uid) {
+  try {
+    const stat = fs.lstatSync(source);
+    return stat.isFile() && stat.size > 0 && ownsReportSource(stat, written, uid);
+  } catch (_) {
+    return false;
+  }
+}
+
+/** @param {string} name @param {string} kept @param {string} [note] */
+function printKept(name, kept, note = '') {
+  process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}${note}\n`);
 }
 
 /** @param {string} source @param {boolean} written @param {number | undefined} uid */
@@ -1024,23 +1038,16 @@ function readReportSource(source, written, uid) {
  * @param {boolean} written @param {number | undefined} uid @param {ReturnType<typeof readReportSource> | undefined} checked
  */
 function keepRefusedReport(name, source, cut, written, uid, checked) {
-  let kept = null;
+  if (!hasReportText(source, written, uid)) return;
+  let kept = source;
   try {
-    const stat = fs.lstatSync(source, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.size === 0 || !ownsReportSource(stat, written, uid)) return false;
-    kept = source;
     const { read, mode } = checked ?? readReportSource(source, written, uid);
     if (read.kind === 'ok' && read.bytes.length > 0) {
       publishCleanReport(source, cut, read.bytes, mode, true);
       kept = cut;
     }
   } catch (_) { /* keep the source if publication fails */ }
-  if (kept === null) return false;
-  const note = !written && kept === source ? ' (temporary copy; a new run deletes it)' : '';
-  try {
-    process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}${note}\n`);
-  } catch (_) { /* a path notice does not decide the answer */ }
-  return true;
+  printKept(name, kept, !written && kept === source ? ' (temporary copy; a new run deletes it)' : '');
 }
 
 /**
