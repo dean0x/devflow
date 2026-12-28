@@ -25,9 +25,10 @@
  * seeded arm deleted.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 
-import { commandReferenceSections, countOf, gitOperationReferenceCorpus, readAgentReference, requireDistFile, resolveCurationOffSource, seedOnce } from '../helpers.js'
+import { commandReferenceSections, compiledBuilds, countOf, gitOperationReferenceCorpus, readAgentReference, requireDistFile, resolveCurationOffSource, seedOnce } from '../helpers.js'
+import { scratchRelease, statedCommand, type ScratchRelease } from './scratch-release-repo.js'
 
 const release = (): string => requireDistFile('release.md')
 /** The Git operations' text: each operation's one reference (GitHub), joined (D-OP-ONE-REF). */
@@ -601,5 +602,117 @@ describe('A Validate report without PASS halts the release', () => {
     expect(collectValidateHaltDefects(seedOnce(text, VALIDATE_HALT, VALIDATE_HALT_FAILS_ONLY)))
       .toEqual(['Error Handling lacks the Validate no-PASS halt, once', 'Error Handling halts only on a failed Validate'])
     expect(collectValidateHaltDefects(seedOnce(text, '## Error Handling', '## Failure Handling'))).toEqual(['no Error Handling section'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The release commit is pushed before the tag, and a Resume repeats no step
+// ---------------------------------------------------------------------------
+
+/** One rule of the release flow: the line that states it (by its start) and what that line must say. */
+interface FlowRule {
+  readonly rule: string
+  readonly line: string
+  readonly says: readonly string[]
+}
+
+const FLOW_RULES: readonly FlowRule[] = [
+  { rule: 'resume', line: '- **Resume**', says: ['start at the first step not done'] },
+  { rule: 'workflow named by the config', line: 'Map RELEASE_SIGNALS', says: ['Publish names the workflow that makes the GitHub release'] },
+  { rule: 'clean tree', line: '- Clean working directory', says: ["`git status --porcelain -- ':(top,exclude).release/'` prints nothing"] },
+  { rule: 'tag check', line: '- Tag does not already exist', says: ['(not on Resume)'] },
+  { rule: 'confirm', line: '"Ready to release v{VERSION}', says: ['push the branch', 'pull request'] },
+  { rule: 'checkpoints', line: 'Sequential execution', says: ['Mark each step done in `.release/.progress.json`'] },
+  { rule: 'release commit', line: '3. **Release commit**', says: ['with `.release/`', '`git switch -c chore/release-v{VERSION}`', '`RELEASE_SHA`', '`.release/.progress.json`'] },
+  { rule: 'push', line: '3b. **Push the branch**', says: ['`git merge-base --is-ancestor {RELEASE_SHA} HEAD`', '`git push -u origin HEAD`', 'never force', 'stop before the tag', 'no tag, no release'] },
+  { rule: 'pull request', line: '   By pull request:', says: ['`OPERATION: ensure-pr-ready`', '`COMMIT_UNCOMMITTED: false`', 'BLOCKED or no PR ⇒ stop', 'run /devflow:release again', '**stop**'] },
+  { rule: 'resume after the merge', line: '**Resume after a pull request** (a saved PR number):', says: ['`gh pr view {n} --json state,mergeCommit,baseRefName`', '`OPEN` or `CLOSED` is not a merge: stop and say so', '`MERGED`', '`git pull --ff-only`', '`RELEASE_SHA` to `mergeCommit.oid`', 'step 4'] },
+  { rule: 'create-release inputs', line: '4. **Tag and GitHub Release**', says: ['`RELEASE_SHA`', '`CHANGELOG_CONTENT`', '`RELEASE_WORKFLOW`'] },
+]
+
+/** Named collector: each release rule a build does not state on its own line. */
+export function collectFlowDefects(text: string): string[] {
+  const lines = text.split('\n')
+  return FLOW_RULES.flatMap(({ rule, line, says }) => {
+    const found = lines.find(l => l.startsWith(line))
+    if (found === undefined) return [`${rule}: no line`]
+    return says.filter(s => !found.includes(s)).map(s => `${rule}: the line omits ${s}`)
+  })
+}
+
+const FOUR_BUILDS = compiledBuilds('commands', 'release')
+
+describe('the release commit is pushed before the tag, and a Resume repeats no step', () => {
+  it('reads all four builds', () => {
+    expect(FOUR_BUILDS.map(b => b.key).sort()).toEqual(['both-off', 'compliance-off', 'curation-off', 'on'])
+  })
+
+  it.each(FOUR_BUILDS)('$label states every rule', ({ text }) => {
+    expect(collectFlowDefects(text)).toEqual([])
+  })
+
+  it.each(FOUR_BUILDS)('$label pushes between the release commit and the tag', ({ text }) => {
+    const at = ['3. **Release commit**', '3b. **Push the branch**', '4. **Tag and GitHub Release**']
+      .map(start => text.indexOf(`\n${start}`))
+    expect(at.every(i => i > -1)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('known-bad probes: a lost push line and a push that may be forced are reported', () => {
+    const text = release()
+    const push = text.split('\n').find(l => l.startsWith('3b. **Push the branch**'))!
+    expect(collectFlowDefects(seedOnce(text, push, ''))).toEqual(['push: no line'])
+    expect(collectFlowDefects(seedOnce(text, 'never force', 'force if needed'))).toEqual(['push: the line omits never force'])
+  })
+})
+
+describe('the commands the release prompt states, run in a scratch repository', () => {
+  let scratch: ScratchRelease | undefined
+  afterEach(() => { scratch?.remove(); scratch = undefined })
+
+  const start = (): ScratchRelease => {
+    scratch = scratchRelease()
+    return scratch
+  }
+
+  it('the clean-tree check ignores the paths below .release/ and nothing else', () => {
+    const repo = start()
+    const check = statedCommand(release(), 'git status --porcelain')
+    repo.write('.release/RELEASE-FLOW.md', 'flow\n')
+    repo.write('.release/.gitignore', '.progress.json\n')
+    expect(repo.ok(check), 'an untracked .release/ is ignored').toBe('')
+    repo.ok('git add .release/')
+    repo.ok('git commit -q -m flow')
+    repo.write('.release/RELEASE-FLOW.md', 'changed\n')
+    expect(repo.ok(check), 'a changed file below .release/ is ignored').toBe('')
+    repo.write('.releaserc', '{}\n')
+    repo.write('sub/.release/file', 'x\n')
+    repo.write('version.txt', '1.0.1\n')
+    const dirty = repo.ok(check)
+    for (const file of ['.releaserc', 'sub/', 'version.txt']) expect(dirty).toContain(file)
+    expect(repo.ok(`cd sub && ${check}`), 'the same from a subdirectory').toBe(dirty)
+  })
+
+  it('a refused push fails, forces nothing and leaves the remote as it was', () => {
+    const repo = start()
+    const push = statedCommand(release(), 'git push -u origin')
+    expect(push).not.toMatch(/--force|-f\b|\+/)
+    const before = repo.ok('git ls-remote origin refs/heads/main')
+    repo.write('version.txt', '1.0.1\n')
+    repo.ok('git commit -q -am release')
+    repo.refusePushes()
+    expect(repo.sh(push).status).not.toBe(0)
+    expect(repo.ok('git ls-remote origin refs/heads/main')).toBe(before)
+  })
+
+  it('a rewritten release commit fails the ancestor check, so no tag points off the branch', () => {
+    const repo = start()
+    const check = statedCommand(release(), 'git merge-base --is-ancestor')
+    repo.write('version.txt', '1.0.1\n')
+    repo.ok('git commit -q -am release')
+    const sha = repo.ok('git rev-parse HEAD')
+    expect(repo.sh(check.replace('{RELEASE_SHA}', sha)).status).toBe(0)
+    repo.ok('git commit -q --amend -m rewritten')
+    expect(repo.sh(check.replace('{RELEASE_SHA}', sha)).status).toBe(1)
   })
 })

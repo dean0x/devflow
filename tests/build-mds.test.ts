@@ -2453,6 +2453,7 @@ describe('gh issue scope guard — no gh issue calls outside Git spawn fences (A
     'code-review.md',  // code-review.mds:76-78
     'bug-analysis.md', // bug-analysis.mds:43-45
     'resolve.md',      // resolve.mds:63
+    'release.md',      // Resume after a release pull request reads whether it merged
   ]);
 
   it('no dist command contains gh issue invocations or descriptive mentions outside a Git spawn fence', async () => {

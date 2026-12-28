@@ -22,13 +22,14 @@
  * create-release reference checks that section before it adds the notes.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { ROOT, extractOpSectionFromCorpus, gitOperationReferenceCorpus, requireDistFile, resolveAgentSource, walkFiles } from '../helpers.js'
+import { scratchRelease, statedCommand, type ScratchRelease } from '../evidence/scratch-release-repo.js'
 
 const REFS_DIR = compiledSkillRefsDir()
 const PROVIDERS = ['github', 'jira', 'linear'] as const
@@ -773,5 +774,111 @@ describe('code-host release notes', () => {
     expect(ref).toContain('first ≤50')
     expect(ref).toContain('…and {n} more issues')
     expect(ref).not.toContain('D4 degrade if enrichment fails')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// create-release: an existing tag and an existing release are never changed
+// ---------------------------------------------------------------------------
+
+const CREATE_RELEASE_BUILDS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
+  { label: 'compliance on', text: requireRef('pr/create-release.md') },
+  { label: 'compliance off', text: readFileSync(path.join(ROOT, 'dist/compliance-off/skills/git/references/pr/create-release.md'), 'utf-8') },
+]
+
+const stepLine = (ref: string, number: string): string => ref.split('\n').find(line => line.startsWith(`${number}. `)) ?? ''
+
+describe.each(CREATE_RELEASE_BUILDS)('create-release, $label: an existing tag and release', ({ text }) => {
+  it('takes RELEASE_SHA and RELEASE_WORKFLOW', () => {
+    const input = text.split('\n').find(line => line.startsWith('**Input:**'))
+    expect(input).toContain('`RELEASE_SHA`')
+    expect(input).toContain('`RELEASE_WORKFLOW` (optional)')
+  })
+
+  it('step 1a compares an existing tag with RELEASE_SHA and never moves it', () => {
+    const gate = stepLine(text, '1a')
+    for (const says of [
+      'full commit SHA',
+      '`git rev-parse -q --verify "refs/tags/{tag}^{commit}"`',
+      '`git ls-remote origin "refs/tags/{tag}" "refs/tags/{tag}^{}"`',
+      'stop, name both commits',
+      'never move or delete a tag',
+      'skip step 3',
+      '`git fetch origin tag "{tag}"`',
+      'step 3 tags `RELEASE_SHA`, even if HEAD moved',
+    ]) expect(gate).toContain(says)
+  })
+
+  it('step 6 edits no existing release, and only waits where a workflow makes it', () => {
+    const step = stepLine(text, '6')
+    for (const says of [
+      '`gh release view "{tag}" --json url -q .url`',
+      'edit nothing',
+      'never create',
+      'at most 20 times',
+      '`sleep 30`',
+      'release did not appear',
+    ]) expect(step).toContain(says)
+    expect(step.indexOf('gh release view'), 'the view comes before the create').toBeLessThan(step.indexOf('gh release create'))
+  })
+})
+
+describe('create-release: the tag commands, run in a scratch repository', () => {
+  let scratch: ScratchRelease | undefined
+  afterEach(() => { scratch?.remove(); scratch = undefined })
+
+  const gate = stepLine(requireRef('pr/create-release.md'), '1a')
+  const command = (prefix: string): string => statedCommand(gate, prefix).split('{tag}').join('v1.0.1')
+
+  /** A repository whose HEAD is the release commit, one commit after `main`'s first. */
+  const start = (): { repo: ScratchRelease; releaseSha: string; otherSha: string } => {
+    scratch = scratchRelease()
+    const otherSha = scratch.ok('git rev-parse HEAD')
+    scratch.write('version.txt', '1.0.1\n')
+    scratch.ok('git commit -q -am release')
+    scratch.ok('git push -q origin main')
+    return { repo: scratch, releaseSha: scratch.ok('git rev-parse HEAD'), otherSha }
+  }
+
+  /** The commit of the tag on origin: the `^{}` line, else the only line. */
+  const originCommit = (repo: ScratchRelease): string | undefined => {
+    const rows = repo.ok(command('git ls-remote origin')).split('\n').filter(Boolean)
+    return (rows.find(row => row.endsWith('^{}')) ?? rows[0])?.split('\t')[0]
+  }
+
+  it('no tag: no local commit and no remote row', () => {
+    const { repo } = start()
+    expect(repo.sh(command('git rev-parse -q --verify')).status).not.toBe(0)
+    expect(originCommit(repo)).toBeUndefined()
+  })
+
+  it.each([
+    ['annotated', 'git tag -a v1.0.1 -m notes'],
+    ['lightweight', 'git tag v1.0.1'],
+  ])('%s tag: reads as its commit, here and on origin, and HEAD may move on', (_kind, tag) => {
+    const { repo, releaseSha } = start()
+    repo.ok(tag)
+    repo.ok('git push -q origin v1.0.1')
+    repo.ok('git commit -q --allow-empty -m later')
+    expect(repo.ok(command('git rev-parse -q --verify'))).toBe(releaseSha)
+    expect(originCommit(repo)).toBe(releaseSha)
+  })
+
+  it('a tag on another commit reads as that commit', () => {
+    const { repo, releaseSha, otherSha } = start()
+    repo.ok(`git tag -a v1.0.1 -m notes ${otherSha}`)
+    repo.ok('git push -q origin v1.0.1')
+    expect(repo.ok(command('git rev-parse -q --verify'))).toBe(otherSha)
+    expect(originCommit(repo)).not.toBe(releaseSha)
+  })
+
+  it('a tag on origin only is read there, and the fetch brings it here', () => {
+    const { repo, releaseSha } = start()
+    repo.ok('git tag -a v1.0.1 -m notes')
+    repo.ok('git push -q origin v1.0.1')
+    repo.ok('git tag -d v1.0.1')
+    expect(originCommit(repo)).toBe(releaseSha)
+    repo.ok(command('git fetch origin tag'))
+    expect(repo.ok(command('git rev-parse -q --verify'))).toBe(releaseSha)
   })
 })

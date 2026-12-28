@@ -266,9 +266,9 @@ COMMIT_LIST: {commit list, or (unavailable)}
 Create a tagged GitHub release.
 
 <!-- compliance:on -->
-**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `SHIPPED_SECTION` (optional), `SHIPPED_GRAMMAR` (optional), `TRACEABILITY_EXCEPTIONS` (optional)
+**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `SHIPPED_SECTION` (optional), `SHIPPED_GRAMMAR` (optional), `TRACEABILITY_EXCEPTIONS` (optional), `RELEASE_SHA`, `RELEASE_WORKFLOW` (optional)
 <!-- compliance:off -->
-**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional)
+**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `RELEASE_SHA`, `RELEASE_WORKFLOW` (optional)
 <!-- compliance:end -->
 
 **D4:** Warn and continue only for tag convention refusal or notes enrichment failure.

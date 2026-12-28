@@ -50,7 +50,7 @@ it, so the merged step list is one list in one file:
 @end
 
 @define create_release_steps():
-1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls.
+1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls. Stop unless `RELEASE_SHA` is a full commit SHA. Before step 3, read the tag's commit here, `git rev-parse -q --verify "refs/tags/{tag}^{commit}"`, and on origin, `git ls-remote origin "refs/tags/{tag}" "refs/tags/{tag}^{}"` (the `^{}` line, else the only line); if `ls-remote` fails, stop. If a tag commit is not `RELEASE_SHA`, stop, name both commits, and never move or delete a tag. Tag here: skip step 3. Tag on origin only: `git fetch origin tag "{tag}"`, then skip step 3. No tag: step 3 tags `RELEASE_SHA`, even if HEAD moved.
 1b. Conventions: if `.devflow/conventions.md` exists, read the `## Version Names` and `## Version PR Titles` sections. Use the detected tag format when creating the annotated tag in step 3 and when composing the release title in step 5 (defaults when file is absent: tag `v{VERSION}`, title `v{VERSION}`).
 2. Verify clean working directory — fail loudly if dirty
 3. Create annotated tag with changelog content (using the tag format from step 1b) — fail loudly on error
@@ -63,7 +63,7 @@ it, so the merged step list is one list in one file:
    - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it
 <!-- compliance:end -->
    - Cap the composed body at 60000 characters. If over, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`. If still over, cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`.
-6. Write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
+6. If `gh release view "{tag}" --json url -q .url` succeeds, edit nothing: say that the release exists and give its URL. Else, if `RELEASE_WORKFLOW` is given and not `(none)`, never create: run that view at most 20 times, `sleep 30` before each; report the URL, or `release did not appear` with the workflow name. Else write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
 @end
 
 @define shipped_issues_step_0():
