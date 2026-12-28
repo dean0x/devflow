@@ -145,7 +145,7 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
   {
     name: 'a Track result with no usable issue can give facts to Git setup',
     source: 'commands/implement.mds',
-    text: 'Keep no issue values and pass no issue facts to setup-task.',
+    text: 'Keep and pass no issue facts.',
     builds: 'implement',
   },
   {
@@ -175,13 +175,13 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
   {
     name: 'issue-fix does not bar re-litigating the Triage dispositions',
     source: 'agents/code.mds',
-    text: 'Fix only the listed issues. Triage marked them FIX_NOW. Do not re-litigate dispositions.',
+    text: 'Fix only listed FIX_NOW issues. Do not recheck dispositions.',
     builds: 'code',
   },
   {
     name: 'issue-fix does not put same-file issues in one commit, so two Code agents could edit one file at once',
     source: 'agents/code.mds',
-    text: 'Same-file issues → one commit (never two Code agents editing the same file concurrently)',
+    text: 'Commit same-file issues together. No concurrent edits to one file.',
     builds: 'code',
   },
   {

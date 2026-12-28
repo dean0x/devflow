@@ -65,7 +65,7 @@ const LISTED_LINES: readonly ListedLine[] = [
   { file: 'release.md', anchor: /reports DEGRADED while gathering, back-linking or associating/, onOnly: true },
 ]
 const SHARED_PARTIAL_LINES: readonly RegExp[] = [
-  /^\*\*Issue-reference grammar\./,
+  /^Send `ISSUE_REFS` verbatim/,
   /^Note: under `github`, only .* decides if a bare digit run is a reference/,
   /^\*\*Capture from .* Output block, as written:/,
   /^\*\*Which operation emits which value:\*\*/,

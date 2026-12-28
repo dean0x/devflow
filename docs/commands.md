@@ -27,14 +27,20 @@ Under `required`, the command calls Track to create or enrich a linked issue. Un
 
 ```
 /devflow:plan add JWT auth           # From description
-/devflow:plan #42                    # From a tracker issue
-/devflow:plan #12 #15 #18           # Multi-issue
+/devflow:plan #42                    # GitHub issue
+/devflow:plan #12 #15 #18            # Multiple GitHub issues
+/devflow:plan ACME-142               # Jira or Linear issue
+/devflow:plan ACME-142 ACME-143      # Multiple Jira or Linear issues
 /devflow:plan                        # From conversation context
 ```
+
+On Jira and Linear, start with `#ACME-142` to select an issue and add a description after it. Omit `#` if the input contains only references. Separate references with spaces or commas. Track rejects a number without a project key, with or without `#`. `UTF-8 support for names` is a description.
 
 ## /implement
 
 Executes a single task through the complete development lifecycle. Accepts plan documents, tracker issues, or task descriptions.
+
+For Jira and Linear, `/devflow:implement` copies the PR issue link into the first implementation commit. It skips the copy if the branch already has that exact line. A partial PR links the issue but does not mark it as shipped. See [release trace on Jira and Linear](cli-reference.md#release-trace-on-jira-and-linear).
 
 1. **Task setup** — Track supplies issue facts. Git sets up the feature branch. The command copies the test plan or writes one TP line per acceptance criterion to `.devflow/docs/evidence-{branch-slug}.md`. Under `required`, a missing ticket link or test plan needs a self-attested exception. Without one, the run stops before code changes
 2. **Implementation** — Write code on the feature branch
@@ -59,7 +65,8 @@ The final report lists checks that Code did not run and assumptions it made unde
 
 ```
 /devflow:implement .devflow/docs/design/42-jwt-auth.2026-04-07_1430.md  # From plan document
-/devflow:implement #42               # From a tracker issue
+/devflow:implement #42               # GitHub issue
+/devflow:implement #ACME-142         # Jira or Linear issue (the # is optional)
 /devflow:implement add JWT auth      # From description
 /devflow:implement                   # From conversation context
 ```
@@ -165,7 +172,8 @@ Investigates bugs using competing hypotheses:
 
 ```
 /devflow:debug "login fails after session timeout"
-/devflow:debug #42                   # Investigate from a tracker issue
+/devflow:debug #42                   # GitHub issue
+/devflow:debug ACME-142              # Jira or Linear issue (the # is optional)
 ```
 
 ## /self-review

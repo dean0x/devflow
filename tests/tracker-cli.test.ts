@@ -6,7 +6,7 @@
  *   - readTrackerProvenance / formatTrackerProvenance / formatTrackerStatus (the
  *     --status surface), over the per-provider conventions file
  *     (D-TRACKER-PER-PROVIDER-CONVENTIONS)
- *   - the D-F re-arm and the `Effective:` line, driven as a subprocess against a
+ *   - the read-only counter note and the `Effective:` line, driven as a subprocess against a
  *     seeded temp HOME
  *   - `--set` writing only the manifest, the counters and the sentinel
  *     (D-TRACKER-CONVERGE-SET), driven as a subprocess
@@ -239,7 +239,7 @@ describe('formatTrackerStatus', () => {
 
 // ── Subprocess helpers ─────────────────────────────────────────────────────────
 
-function manifestBody(provider: string): string {
+function manifestBody(provider: string, servers?: readonly string[]): string {
   return JSON.stringify({
     version: '2.0.0',
     scope: 'user',
@@ -254,7 +254,7 @@ function manifestBody(provider: string): string {
       hud: false,
       rules: false,
       proxy: false,
-      tracker: { provider },
+      tracker: { provider, servers },
     },
   }, null, 2);
 }
@@ -293,35 +293,32 @@ describe('devflow tracker --status', () => {
     await fs.rm(tmpHome, { recursive: true, force: true });
   });
 
-  it('re-arms every provider\'s counter while leaving the selection alone (D-F)', async () => {
-    await fs.writeFile(path.join(devflowDir, 'manifest.json'), manifestBody('jira'), 'utf-8');
+  it('leaves every file unchanged and shows how to reset an exhausted counter', async () => {
+    const conventions = trackerConventionsPath(devflowDir, 'jira');
+    await fs.mkdir(path.dirname(conventions));
+    await fs.writeFile(conventions, '---\nprovider: jira\n---\n');
+    await fs.writeFile(path.join(devflowDir, 'manifest.json'), manifestBody('jira', ['corp-jira']));
+    await fs.writeFile(path.join(devflowDir, '.tracker.enabled'), 'jira\n');
     for (const provider of TRACKER_PROVIDER_IDS) {
-      await fs.writeFile(trackerAttemptsPath(devflowDir, provider), '5\n', 'utf-8');
+      await fs.writeFile(trackerAttemptsPath(devflowDir, provider), '5\n');
     }
-    // The counter must exist before the run, or its absence afterwards
-    // is the state the temp dir started in and proves nothing.
-    await expect(fs.readFile(trackerAttemptsPath(devflowDir, 'jira'), 'utf-8')).resolves.toBe('5\n');
+    const snapshot = async () => {
+      const entries = await fs.readdir(devflowDir, { recursive: true, withFileTypes: true });
+      return Object.fromEntries(await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
+        const file = path.join(entry.parentPath, entry.name);
+        return [path.relative(devflowDir, file), await fs.readFile(file)] as const;
+      })));
+    };
+    const before = await snapshot();
 
     const result = runCli(cli, tmpHome, ['--status']);
 
     expect(result.status, `tracker --status failed:\n${result.stderr}`).toBe(0);
+    expect(await snapshot()).toEqual(before);
     const out = result.stdout + result.stderr;
-    expect(out).toContain('jira');
-    // The write is disclosed in the report the user asked for: a --status that
-    // re-arms silently is a machine-state change with no receipt.
-    expect(out).toMatch(/Inference:\s+re-armed \(5 attempts available\)/);
-    // Outside a repository no layer selects anything: no Effective line, and the
-    // conventions reported are the machine provider's.
+    expect(out).toMatch(/Inference:\s+jira: 0 of 5 attempts left.*devflow tracker --set jira/);
     expect(out).not.toContain('Effective:');
-    expect(out).toContain(trackerConventionsPath(devflowDir, 'jira'));
-
-    for (const provider of TRACKER_PROVIDER_IDS) {
-      await expect(fs.access(trackerAttemptsPath(devflowDir, provider))).rejects.toThrow();
-    }
-    const manifest = JSON.parse(
-      await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'),
-    ) as { features: { tracker: { provider: string } } };
-    expect(manifest.features.tracker.provider).toBe('jira');
+    expect(out).toContain(conventions);
   }, CLI_SPAWN_TIMEOUT_MS);
 
   it('on github with no repository layer, names no conventions file — none exists to learn', async () => {
@@ -338,7 +335,7 @@ describe('devflow tracker --status', () => {
     expect(out, 'a github conventions file is never written, so it is never named').not.toContain(
       trackerConventionsPath(devflowDir, 'github'),
     );
-    expect(out).toMatch(/Inference:\s+re-armed \(5 attempts available\)/);
+    expect(out).toMatch(/Inference:\s+none \(GitHub needs no setup\)/);
   }, CLI_SPAWN_TIMEOUT_MS);
 
   it('names the repository\'s own provider on an Effective line, and its conventions (TP-37)', async () => {
@@ -352,6 +349,7 @@ describe('devflow tracker --status', () => {
         '{"version":1,"tracker":{"provider":"linear"}}\n',
         'utf-8',
       );
+      await fs.writeFile(trackerAttemptsPath(devflowDir, 'linear'), '2\n');
 
       const result = runCli(cli, tmpHome, ['--status'], repo);
 
@@ -359,6 +357,8 @@ describe('devflow tracker --status', () => {
       const out = result.stdout + result.stderr;
       expect(out).toMatch(/Provider:\s+github \(default\)/);
       expect(out).toMatch(/Effective:\s+linear \(project\)/);
+      expect(out).toMatch(/Inference:\s+linear: 3 of 5 attempts left/);
+      expect(out).not.toContain('devflow tracker --set linear');
       expect(out, 'the conventions a session here learns are linear\'s').toContain(
         trackerConventionsPath(devflowDir, 'linear'),
       );
@@ -458,6 +458,22 @@ describe('devflow tracker --set writes the manifest, the counters and the sentin
     await expect(fs.access(path.join(tmpHome, '.claude')), '--set wrote under ~/.claude').rejects.toThrow();
   }, CLI_SPAWN_TIMEOUT_MS);
 
+  it('--set with the current provider resets its attempts and keeps the configuration', async () => {
+    const manifest = path.join(devflowDir, 'manifest.json');
+    const attempts = trackerAttemptsPath(devflowDir, 'linear');
+    await fs.writeFile(manifest, manifestBody('linear', ['corp-linear', 'second-linear']));
+    expect(runCli(cli, tmpHome, ['--set', 'linear']).status).toBe(0);
+    const before: Record<string, unknown> = JSON.parse(await fs.readFile(manifest, 'utf-8'));
+    await fs.writeFile(attempts, '5\n');
+
+    const result = runCli(cli, tmpHome, ['--set', 'linear']);
+
+    expect(result.status, result.stderr).toBe(0);
+    await expect(fs.access(attempts)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(JSON.parse(await fs.readFile(manifest, 'utf-8'))).toEqual({ ...before, updatedAt: expect.any(String) });
+    expect(before.features).toMatchObject({ tracker: { provider: 'linear', servers: ['corp-linear', 'second-linear'] } });
+  }, CLI_SPAWN_TIMEOUT_MS);
+
   it('a rejected ID exits non-zero and leaves every artifact untouched', async () => {
     await fs.writeFile(path.join(devflowDir, 'manifest.json'), manifestBody('linear'), 'utf-8');
     const sentinel = path.join(devflowDir, '.tracker.enabled');
@@ -477,37 +493,11 @@ describe('devflow tracker --set writes the manifest, the counters and the sentin
 // ── Call sites ─────────────────────────────────────────────────────────────────
 
 describe('devflow tracker call sites', () => {
-  it('re-arms once from the --status branch and once through the --set adapter [DR-22, D-F]', async () => {
+  it('binds the counter reset only through the --set adapter', async () => {
     const source = await fs.readFile(TRACKER_CLI_SOURCE, 'utf-8');
-
-    // The --set branch reaches every file-lifecycle owner through the injectable
-    // TrackerSetIO adapter, which is what makes its step ORDER assertable. So
-    // the two bindings live in two different places, and each is counted where
-    // it is: a total of two says nothing about WHERE the two calls are.
-    const adapterStart = source.indexOf('export function buildTrackerSetIO()');
-    const statusStart = source.indexOf('if (options.status) {');
-    expect(adapterStart, 'the --set adapter must be findable').toBeGreaterThan(0);
-    expect(statusStart, 'the --status branch guard must be findable').toBeGreaterThan(0);
-
-    const adapter = source.slice(adapterStart, source.indexOf('export interface TrackerSetOutcome'));
-    const statusBranch = source.slice(statusStart, source.indexOf('// ── Set ─', statusStart));
-    expect((adapter.match(/rearmTrackerInference[,(]/g) ?? []).length).toBe(1);
-    expect((statusBranch.match(/rearmTrackerInference\(/g) ?? []).length).toBe(1);
+    expect(source).toContain('rearmInference: rearmTrackerInference,');
+    expect(source).not.toContain('rearmTrackerInference(');
     expect(source).not.toMatch(/\.tracker\.[a-z]*\.?attempts/);
-  });
-
-  it('discloses the re-arm in the --status help text and in the note it prints [D-F]', async () => {
-    const source = await fs.readFile(TRACKER_CLI_SOURCE, 'utf-8');
-
-    // The declaration spans lines, so match the description Commander prints
-    // rather than the line it happens to sit on.
-    const statusOption = /\.option\(\s*'--status',\s*'([^']*)'/.exec(source);
-    expect(statusOption, 'the --status option declaration must be findable').not.toBeNull();
-    expect(statusOption?.[1] ?? '').toMatch(/re-arm/i);
-
-    const formatStart = source.indexOf('export function formatTrackerStatus(');
-    expect(formatStart, 'the --status note renderer must be findable').toBeGreaterThan(0);
-    expect(source.slice(formatStart)).toContain('Inference:');
   });
 
   it('converges the sentinel through applyTrackerSentinel, bound exactly once [DR-10]', async () => {

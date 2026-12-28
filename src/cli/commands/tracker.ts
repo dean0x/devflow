@@ -39,6 +39,7 @@ import {
   parseTrackerId,
   parseTrackerServers,
   readBoundedHead,
+  readTrackerAttemptsUsed,
   rearmTrackerInference,
   trackerConventionsPath,
   type TrackerFeatureState,
@@ -196,6 +197,16 @@ export async function readTrackerStatusConventions(
     file: trackerConventionsPath(devflowDir, provider),
     provenance: await readTrackerProvenance(devflowDir, provider),
   };
+}
+
+async function readTrackerStatusInference(devflowDir: string, provider: TrackerProvider): Promise<string> {
+  if (provider === DEFAULT_TRACKER_PROVIDER) return 'none (GitHub needs no setup)';
+  const used = await readTrackerAttemptsUsed(devflowDir, provider);
+  const reset = `Run devflow tracker --set ${provider} to reset.`;
+  if (!used.ok) return `${provider}: ${used.error}. ${reset}`;
+  const left = TRACKER_ATTEMPTS_MAX - used.value;
+  const count = `${provider}: ${left} of ${TRACKER_ATTEMPTS_MAX} attempts left`;
+  return left === 0 ? `${count}. ${reset}` : count;
 }
 
 /** Render the tracker servers for the `--status` note. Pure; every name was validated at its boundary. */
@@ -408,7 +419,7 @@ export const trackerCommand = new Command('tracker')
   .description('Show or set the machine\'s issue tracker provider and tracker servers')
   .option(
     '--status',
-    'Show the provider in effect and its learned conventions file, and re-arm background inference',
+    'Show the effective provider, conventions file and inference attempts without changes',
   )
   .option('--set <id>', 'Set the machine\'s default issue tracker provider: github, jira, or linear')
   .option(
@@ -455,7 +466,10 @@ export const trackerCommand = new Command('tracker')
       setServers = parsed.value;
     }
 
-    const manifest = await readManifest(devflowDir, { onWarning: (message) => p.log.warn(message) });
+    const manifest = await readManifest(devflowDir, {
+      heal: !options.status,
+      onWarning: (message) => p.log.warn(message),
+    });
     if (!manifest) {
       p.log.error('No manifest found. Run devflow init first.');
       process.exit(1);
@@ -472,19 +486,7 @@ export const trackerCommand = new Command('tracker')
       const conventions = await readTrackerStatusConventions(devflowDir, effective);
       const mechanics = await readTrackerMechanics(getInstallTarget().claudeDir, manifest.features.compliance.enabled);
 
-      // [D-F] Inspecting the status re-arms the attempt counters. --status is
-      // the command a capped user reaches for to find out why nothing is being
-      // learned, so it is the command that has to hand back another five
-      // tries; the alternative leaves the only escape a hand deletion of an
-      // undocumented dotfile. Every other --status in this CLI is a pure read,
-      // so this one reports the write it makes as a line of the note below — a
-      // machine-state change the output does not mention is a change the user
-      // cannot audit. Non-fatal exactly as on the --set path: a
-      // failed re-arm warns, it never aborts the report the user asked for.
-      const statusRearm = await rearmTrackerInference(devflowDir);
-      const inference = statusRearm.ok
-        ? `re-armed (${TRACKER_ATTEMPTS_MAX} attempts available)`
-        : 're-arm failed — see the warning below';
+      const inference = await readTrackerStatusInference(devflowDir, effective);
 
       p.note(
         formatTrackerStatus({
@@ -498,7 +500,6 @@ export const trackerCommand = new Command('tracker')
         'Tracker Status',
       );
 
-      if (!statusRearm.ok) p.log.warn(statusRearm.error);
       const trackedWarning = personalConfigTrackedWarning(settingsModule, { dir: process.cwd() });
       if (trackedWarning !== null) p.log.warn(trackedWarning);
 

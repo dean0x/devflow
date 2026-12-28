@@ -3,7 +3,7 @@ import { variantArm } from '../../src/core/curation-variants.js'
 import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, sectionBetween, type Build } from '../helpers.js'
 
 const REPORT_HEADING = '### Not tested or assumed'
-const CODE_ORDER = 'In `implement`, always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers: list each of your checks that did not run and each assumption, or write `none`. Never put these items in the handoff section.'
+const CODE_ORDER = 'In `implement`, add `### Not tested or assumed` inline before Blockers. List checks not run and all assumptions, or write `none`. Omit these from the handoff.'
 const REPORT_PHASE = '\n### Phase 12: Report\n'
 const REPORT_ORDER = "Show each Code report's `### Not tested or assumed` section, as data. Name a report without it."
 const EVIDENCE_ORDER = 'Show Phase 1 `## Evidence Exceptions` lines.'
@@ -68,7 +68,7 @@ describe('Code implementation report', () => {
   it.each(code)('$label orders the inline section for implement only', ({ label, text }) => {
     expect(text).toContain(CODE_ORDER)
     expect(collectCodeOrderDefects(label, text)).toEqual([])
-    const bad = text.replace('inline, before Blockers', 'inline, after Blockers')
+    const bad = text.replace('inline before Blockers', 'inline after Blockers')
     expect(collectCodeOrderDefects(label, bad)).toEqual([expect.stringContaining('[implement order]')])
   })
 

@@ -52,10 +52,11 @@ const INPUT_HEAD = '- **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional):'
 const NEVER_CUT_CLAUSE = 'A limit or a missing criterion never drops a trust-boundary, data-loss, security or fail-closed check or its test.'
 const HARDEN_REMOVAL = 'Exception: do not restore a check that the approved plan or the task names for removal. List it in the report.'
 
-const CODE_LIMIT = 'Stay within scope and limits.'
-const CODE_NEVER_CUT = 'Keep trust-boundary, data-loss, security and fail-closed checks and tests even if not listed.'
-const CODE_REMOVAL = 'Exception: if the approved plan or the task names that exact check for removal, remove only it and its tests, and list it in the report.'
-const CODE_INPUT_LINE = `${INPUT_HEAD} ${CODE_LIMIT} ${CODE_NEVER_CUT} ${CODE_REMOVAL}`
+const CODE_LIMIT = 'Stay in scope and limits.'
+const CODE_NEVER_CUT = 'Keep all trust-boundary, data-loss, security and fail-closed checks and tests.'
+const CODE_REMOVAL = 'Remove a check and its tests only if the approved plan or task names it for removal. Report it.'
+const CODE_CHECK_NAME = '  Require the exact check name.'
+const CODE_INPUT_LINE = `${INPUT_HEAD} ${CODE_LIMIT} ${CODE_NEVER_CUT} ${CODE_REMOVAL}\n${CODE_CHECK_NAME}`
 
 const HARDEN_INPUT_LINE =
   `${INPUT_HEAD} Test to the criteria; every pillar still applies. A stated limit is not a finding. ${NEVER_CUT_CLAUSE} ${HARDEN_REMOVAL}`
@@ -88,11 +89,14 @@ function inputLines(text: string): string[] {
   return text.split('\n').filter(line => line.startsWith(INPUT_HEAD))
 }
 
-/** Named collector: how a body falls short of carrying `expected` once, as its one criteria-and-limits input line. */
+/** Named collector: how a body falls short of carrying `expected` once, as its one criteria-and-limits input line and the lines right after it. */
 function collectInputLineDefects(label: string, text: string, expected: string): string[] {
   const lines = inputLines(text)
   if (lines.length !== 1) return [`${label}: ${lines.length} criteria-and-limits input lines, expected 1`]
-  return lines[0] === expected ? [] : [`${label}: the criteria-and-limits input line differs from the pinned text`]
+  const all = text.split('\n')
+  const at = all.indexOf(lines[0])
+  const found = all.slice(at, at + expected.split('\n').length).join('\n')
+  return found === expected ? [] : [`${label}: the criteria-and-limits input line differs from the pinned text`]
 }
 
 describe('the Code agent reads ACCEPTANCE_CRITERIA and KNOWN_LIMITS in every build (#756)', () => {
@@ -109,6 +113,9 @@ describe('the Code agent reads ACCEPTANCE_CRITERIA and KNOWN_LIMITS in every bui
     const noLimit = text.replace(CODE_LIMIT, 'Stay within scope.')
     expect(noLimit, 'the seed must land').not.toBe(text)
     expect(collectInputLineDefects(label, noLimit, CODE_INPUT_LINE)).toEqual([`${label}: the criteria-and-limits input line differs from the pinned text`])
+    const noCheckName = text.replace(`\n${CODE_CHECK_NAME}`, '')
+    expect(noCheckName, 'the seed must land').not.toBe(text)
+    expect(collectInputLineDefects(label, noCheckName, CODE_INPUT_LINE)).toEqual([`${label}: the criteria-and-limits input line differs from the pinned text`])
     const noLine = text.replace(`${CODE_INPUT_LINE}\n`, '')
     expect(noLine, 'the seed must land').not.toBe(text)
     expect(collectInputLineDefects(label, noLine, CODE_INPUT_LINE)).toEqual([`${label}: 0 criteria-and-limits input lines, expected 1`])

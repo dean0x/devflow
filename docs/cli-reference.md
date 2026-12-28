@@ -300,7 +300,7 @@ Select which issue tracker devflow's traceability speaks to. `github` is the def
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit tracker --status` | Show the provider, this repo's effective one and conventions; re-arms inference |
+| `npx devflow-kit tracker --status` | Show the effective provider, conventions and attempts left. Change nothing. |
 | `npx devflow-kit tracker --set jira` | Set the machine's default provider |
 | `npx devflow-kit tracker --set github` | Back to the default (there is no --no-tracker) |
 | `npx devflow-kit tracker --servers atlassian,linear` | Tracker servers that Track and Setup can use |
@@ -317,7 +317,7 @@ The machine default is stored in `~/.devflow/manifest.json` under `features.trac
 
 `devflow tracker --status` prints the machine provider; an `Effective:` line when the current directory's repository selects one — `Effective:   jira (project)`; whether the effective provider's conventions file has been learned, and its path — `none` on GitHub, which learns no conventions; and a `Mechanics:` line — `installed (N file(s))`, `MISSING — run devflow init`, or `unreadable (<errno>)`. The three are different facts with different remedies: nothing installed is fixed by an install, a permissions problem is not.
 
-**Tracker servers.** The installer adds one `mcp__<name>` entry per tracker server to the `tools:` line of Track and Setup. The default list is `atlassian`, `jira`, `claude_ai_Atlassian`, `linear`, `claude_ai_Linear` (a claude.ai connector is `claude_ai_<Name>`); `github` is left out. `--servers` stores the list in `features.tracker.servers` and re-stamps the installed agents at once; `default` removes the key. Names match `^[A-Za-z0-9_-]{1,64}$`, may not contain `__`, and are capped at 32. A server under a name not on the list is unreachable and reports `TRACEABILITY: DEGRADED (no tracker tool for {capability})`. `--status` prints a `Servers:` line, and `devflow init --reset` returns the list to the default.
+**Tracker servers.** The installer adds one `mcp__<name>` entry per tracker server to the `tools:` line of Track and Setup. The default list is `atlassian`, `jira`, `claude_ai_Atlassian`, `linear`, `linear-server`, `claude_ai_Linear` (a claude.ai connector is `claude_ai_<Name>`); `github` is left out. `--servers` stores the list in `features.tracker.servers` and re-stamps the installed agents at once; `default` removes the key. Names match `^[A-Za-z0-9_-]{1,64}$`, may not contain `__`, and are capped at 32. A server under a name not on the list is unreachable and reports `TRACEABILITY: DEGRADED (no tracker tool for {capability})`. If two listed servers offer the same capability, devflow calls neither. Run `devflow tracker --servers <one name>` to select one. `--status` prints a `Servers:` line. `devflow init --reset` restores the default list.
 
 ### When the wizard asks
 
@@ -344,16 +344,24 @@ Upgrading moves an existing `~/.devflow/tracker.md` to `~/.devflow/tracker/{prov
 
 ### The inference attempt cap
 
-Background inference is capped at **5** attempts per provider, counted in `~/.devflow/.tracker.{provider}.attempts`, so a permanently unreachable tracker cannot respawn a background agent at every session start forever — and one broken provider cannot use up another's attempts. Every `devflow init` run and `devflow tracker --set` and `--status` reset every provider's counter and give inference another five tries:
+Background inference is capped at **5** attempts per provider, counted in `~/.devflow/.tracker.{provider}.attempts`, so a permanently unreachable tracker cannot respawn a background agent at every session start forever — and one broken provider cannot use up another's attempts. `devflow init` and `devflow tracker --set <provider>` reset all counters. `devflow tracker --status` shows attempts left for the effective provider without a reset:
 
 | Command | Re-arms? |
 |---|---|
 | `devflow init` (any run, any path) | Yes |
 | `devflow tracker --set <id>` | Yes |
-| `devflow tracker --status` | Yes — asking why nothing is being learned is what hands back another five tries |
+| `devflow tracker --status` | No |
 | `devflow tracker --servers <names>` | No |
 
-Deleting a `~/.devflow/.tracker.{provider}.attempts` file by hand has the same effect for that provider.
+If no attempts remain, run `devflow tracker --set <provider>` as shown in the status note. This command also sets the machine default. You can use the current machine default to reset all counters without a provider change.
+
+### Release trace on Jira and Linear
+
+`/devflow:implement` puts the same issue link in the pull request and one commit. A closing link marks a finished issue as shipped. `Refs` traces partial work without marking the issue as shipped. For the key `GH`, finished work also gets `Refs`, because GitHub reads `GH-142` as its own issue 142. The release does not mark that issue as shipped.
+
+On GitHub, under [Allow squash merging](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-squashing-for-pull-requests), choose **Pull request title and description** or **Pull request title and commit details**. The **Pull request title** choice loses the issue link unless the title has the link. With [merge commits](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-merging-for-pull-requests), the release always finds the issue in the branch commits. Choose **Pull request title and description** there too. With another choice, the release lists the merge commit as untraced.
+
+If you [connect Linear to GitHub](https://linear.app/docs/github), the closing link lets a merge move the issue to the team's merge status. The default is **Done**. The team can change it.
 
 ### Known Unknowns — Linear
 

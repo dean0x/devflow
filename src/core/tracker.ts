@@ -18,9 +18,9 @@
  * D-TRACKER-OWNER [DR-22][DR-10]: the attempt counters and the machine provider
  *   sentinel have exactly ONE owner each — `rearmTrackerInference` and
  *   `applyTrackerSentinel` — and every command that touches one goes through it.
- *   The sentinel is converged by `devflow init` and `devflow tracker --set`; the
- *   counters are re-armed by those two and by `devflow tracker --status`, which
- *   is the command a capped user reaches for (D-F). The conventions files are the
+ *   `devflow init` and `devflow tracker --set` set the sentinel and reset the
+ *   counters. `devflow tracker --status` reads the effective provider's
+ *   counter. The conventions files are the
  *   Setup agent's to write and the user's to edit: no command moves, renames or
  *   deletes one, and the single legacy file is moved once, by the migration that
  *   calls `migrateLegacyTrackerConventions`. Never inline an `fs.rm` at a call
@@ -174,6 +174,7 @@ export const TRACKER_MCP_SERVERS_DEFAULT: readonly string[] = Object.freeze([
   'jira',
   'claude_ai_Atlassian',
   'linear',
+  'linear-server',
   'claude_ai_Linear',
 ]);
 
@@ -282,8 +283,8 @@ export const TRACKER_ATTEMPTS_NAMES: readonly string[] =
  * Spelled twice for the reason the basenames above are: the hook is the
  * enforcer and cannot import from here, so `TRACKER_ATTEMPTS_MAX=5` is also a
  * literal in src/assets/scripts/hooks/session-start-context. This constant is the
- * number `devflow tracker --status` quotes back when it re-arms the counter, and
- * tests/core/tracker.test.ts pins the two spellings together so the report cannot
+ * limit that `devflow tracker --status` reports. The core tracker test checks
+ * both values so the report cannot
  * promise more tries than the hook grants.
  */
 export const TRACKER_ATTEMPTS_MAX = 5;
@@ -577,13 +578,32 @@ export async function readBoundedHead(filePath: string, limit: number): Promise<
 // Exported functions — file lifecycle
 // ---------------------------------------------------------------------------
 
+/** Read the first line with the same 16-byte bound and decimal format as SessionStart. */
+export async function readTrackerAttemptsUsed(devflowDir: string, provider: TrackerProvider): Promise<TrackerResult<number>> {
+  const registered = TRACKER_PROVIDERS.find(entry => entry.id === provider);
+  if (registered === undefined) return { ok: false, error: 'Unknown tracker provider' };
+  const file = trackerAttemptsPath(devflowDir, registered.id);
+  const head = await readBoundedHead(file, 16);
+  if (head === undefined) {
+    try {
+      if (!(await fs.stat(file)).isFile()) return { ok: true, value: 0 };
+    } catch (err) {
+      if (errnoCode(err) === 'ENOENT') return { ok: true, value: 0 };
+    }
+    return { ok: false, error: 'Cannot read the attempt counter' };
+  }
+
+  const count = head.split('\n', 1)[0] ?? '';
+  if (!/^(?:0|[1-9][0-9]*)$/.test(count)) return { ok: true, value: 0 };
+  return { ok: true, value: Math.min(Number(count), TRACKER_ATTEMPTS_MAX) };
+}
+
 /**
  * Re-arm background convention inference by removing every provider's attempt
  * counter.
  *
- * The documented re-arm path (OD-14 / D-F): `devflow init` AND
- * `devflow tracker --set/--status` re-arm. The upgrade that only renames the
- * agent keeps the counters until the next init. Reset all providers together:
+ * `devflow init` and `devflow tracker --set` reset the counters. The upgrade
+ * that only renames the agent keeps them until the next init. Reset all providers together:
  * a repository can select a provider that differs from the machine default.
  *
  * Idempotent when a counter is absent; never throws. `fs.rm` with
