@@ -10,10 +10,6 @@ output-dir: dist/commands
 
 # Release Command
 
-## Usage
-
-`/devflow:release [v1.2.3 | patch | minor | major] [--dry-run]`
-
 ## Input
 
 What follows `/devflow:release` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
@@ -33,9 +29,9 @@ Parse from `COMMAND_INPUT`:
 
 **Produces:** RELEASE_CONFIG, CONFIG_STATE (`learned` | `fresh`)
 
-**Continuation detection**: Check `.release/.progress.json`. If exists, an interrupted release is in progress. Offer user:
+**Continuation detection**: If `.release/.progress.json` exists, a release was interrupted. Offer user:
 - **Resume**: continue from last checkpoint (skip phases already completed)
-- **Restart**: clean start (delete `.release/.progress.json` and begin from Phase 1)
+- **Restart**: delete it and begin from Phase 1
 
 Read `.release/RELEASE-FLOW.md`:
 - If exists → parse as structured config, set CONFIG_STATE = learned, skip to Phase 4
@@ -106,11 +102,11 @@ Skip credential files (`.env*`, `*credentials*`, `*secret*`, `*.key`). Max 20 fi
 
 Map RELEASE_SIGNALS to `.release/RELEASE-FLOW.md` with sections: Packages, Pre-release Checks, Changelog, Build & Test, Publish, Post-release.
 
-**Conventions naming:** `.devflow/conventions.md` (the naming authority, written by the Git `learn-conventions` operation) names versions, tags and version PR titles; compliance defaults apply when it is absent. A main+integration branching model ships by a version PR.
+**Conventions naming:** `.devflow/conventions.md` (written by the Git `learn-conventions` operation) names versions, tags and version PR titles; compliance defaults apply when it is absent. A main+integration branching model ships by a version PR.
 
 Use AskUserQuestion for any gaps that cannot be inferred.
 
-Lazy-init `.release/` directory. Create `.release/.gitignore` with `.progress.json` and `.lock/`.
+Create `.release/.gitignore` with `.progress.json` and `.lock/`.
 
 ### Phase 4: Pre-release Checks
 
@@ -136,7 +132,7 @@ Spawn `Agent(subagent_type="Validate")` for build + test.
 **Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-commit-list` operation: `OPERATION: gather-commit-list` on prompt line 1. Keep `COMMIT_LIST` as RELEASE_EVIDENCE.
 <!-- compliance:end -->
 
-Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint, with RELEASE_EVIDENCE when it was gathered — a dry run leaves nothing to resume.
+Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint, with RELEASE_EVIDENCE when it was gathered.
 
 <!-- compliance:on -->
 `--dry-run`: report what would happen and, when evidence was gathered, the Phase 5 traceability arms, the untraced list and the exempt counts — never asking — then **halt after this phase**.
@@ -212,7 +208,7 @@ Sequential execution with progress checkpoints:
 4b. **Back-link shipped issues** (only when `EVIDENCE_POLICY` is `required`) — spawn `Agent(subagent_type="Track")` with `OPERATION: backlink-shipped-issues` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track dedupes comments by marker and applies its bounds and D4 throttle.
 4c. **Associate shipped issues with the release** (only when `EVIDENCE_POLICY` is `required` and `SHIPPED_ISSUES` is non-empty) — spawn `Agent(subagent_type="Track")` with `OPERATION: associate-release` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track adds issues to the release tracker marker without replacement. Apply D4; never block the release.
 <!-- compliance:off -->
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Tag and title use `.devflow/conventions.md` or defaults; only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE as an input for the release notes.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Tag and title use `.devflow/conventions.md` or defaults; only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE.
 <!-- compliance:end -->
 5. **Publish** — CI-driven (report) or manual (provide instructions)
 6. **Post-release steps** — version bump to next dev
@@ -229,11 +225,11 @@ Delete `.release/.progress.json` on success.
 
 **Requires:** RELEASE_RESULT
 
-Suggest improvements as diffs to RELEASE-FLOW.md. Never auto-apply. Fire-and-forget.
+Suggest improvements as diffs to RELEASE-FLOW.md. Never auto-apply.
 
 ## Worktree Support
 
-If the orchestrator receives a `WORKTREE_PATH` context, pass it through to all spawned agents.
+Pass a given `WORKTREE_PATH` to every spawned agent.
 
 ## Output
 
@@ -245,7 +241,6 @@ On completion:
 - GitHub Release created with release notes
 <!-- compliance:end -->
 - Version files bumped, changelog updated (if configured)
-- `.release/RELEASE-FLOW.md` created (first run only)
 
 ## Principles
 

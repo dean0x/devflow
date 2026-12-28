@@ -446,7 +446,7 @@ describe('posting absence: the compliance-off commands keep their plain writes (
     expect(collectPlainSpawnDefects([noScope])).toEqual([`${plan.path}: the ensure-traceable-issue spawn drops INITIAL_REQUEST:`])
     const release = offCommands.find(file => file.path.endsWith('/release.md'))!
     expect(collectPlainSpawnDefects([release])).toEqual([])
-    const noList: ScanFile = { ...release, text: release.text.replace('also pass `COMMIT_LIST` from RELEASE_EVIDENCE as an input', 'also pass nothing') }
+    const noList: ScanFile = { ...release, text: release.text.replace('also pass `COMMIT_LIST` from RELEASE_EVIDENCE', 'also pass nothing') }
     expect(collectPlainSpawnDefects([noList])).toEqual([`${release.path}: the create-release spawn drops COMMIT_LIST`])
   })
 
