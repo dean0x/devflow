@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`standard` and `lean` repair no low finding** — `/devflow:resolve` puts it on the list, or drops it when it has no real effect. Before, it repaired a low finding that had a real effect and that the review was less than 80% sure of. An older finding stays on the list. A security finding is still repaired or given to you.
 - **`full` drops what is not a fault** — a wish, a style point, a name or duplicate code gets no repair and no ticket. `resolution-summary.md` lists it under `No Effect` with the reason. A real fault in a file that your branch changes is still repaired at each severity and age. A security or compliance finding is never dropped this way.
 - **The final report counts the open findings** — it gives the number of findings that are not repaired and the file that lists them.
+- **The session archive is updated** — it is now `@dean0x/archive` 0.2.4 (from 0.2.3). The archive drops the content of files such as `.env` also when a tool of a connected server reads them, and it stores no line a second time when it reads a changed session again.
 
 ### Fixed
 - **A cut or missing security report stops the run** — `/devflow:resolve` repairs nothing in that worktree and says to run `/devflow:code-review --full`. Before, it went on without the security findings.
