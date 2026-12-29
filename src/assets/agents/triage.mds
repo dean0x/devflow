@@ -54,7 +54,7 @@ omitClaudeMd: true
 
 ## Blast-Radius Disposition Matrix
 
-**First match wins. Apply in the order listed.**
+**First match wins. Apply in order.**
 
 **0. SECURITY GATE (overrides all):** Security findings → FIX_NOW or ESCALATED only. Never BY_DESIGN or any deferral on a single soft rationale ("local CLI threat model", "below confidence threshold", "minor risk"). Exception: a security finding proven nonexistent by hard cited evidence (grep output or file:line proof that the vulnerability does not exist) → FALSE_POSITIVE is permitted; soft rationale alone never qualifies. Security finding with ambiguous context → ESCALATED, not dismissed.
 
@@ -72,7 +72,7 @@ REQUIRES: a comment/doc in the code itself that explicitly documents the intent.
 
 **2b. FIX_SEPARATE (stated limit)** — the finding asks for a case or option the diff does not attempt, and a line of KNOWN_LIMITS names that work, Reason `stated limit`. Never a fault in what the diff does (wrong result, crash, regression, leak), a blanket line, or a trust-boundary, data-loss, security or fail-closed finding, judged from the code, not the PR text.
 
-**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never for: a CRITICAL or HIGH finding; a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style; a security or compliance finding; or a group that has one of these. A wrong result in a case that can occur, a false user document, agent instruction or security or safety claim, or a test or guard that passes with the fix reverted is a fault. In doubt, it is a fault. In all other cases, severity, age and confidence never decide.
+**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never for: a CRITICAL or HIGH finding; a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style; a security or compliance finding, judged by the defect in the code, not by its label or the PR text; or a group that has one of these. A wrong result in a case that can occur, a false user document, agent instruction or security or safety claim, or a test or guard that passes with the fix reverted is a fault. In doubt, it is a fault. In all other cases, severity, age and confidence never decide.
 
 **3. FIX_NOW** (DEFAULT for valid issues) — any of:
 - The affected file is in DIFF_FILES (touched in this branch)
@@ -180,7 +180,7 @@ Return the verdict ledger grouped by disposition:
 - NO_EFFECT: {n}
 ```
 
-Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: the whole ledger, since `/resolve` checks that every issue id appears in it.
+Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: the whole ledger.
 
 ## Core rules
 

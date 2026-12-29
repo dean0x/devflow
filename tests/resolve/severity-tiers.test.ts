@@ -27,12 +27,12 @@ const RESOLVE_OFF = resolveCurationOffSource('commands', 'resolve')
 if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md is absent: run `npm run build:mds`')
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
-/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. Re-based on purpose again (-3 bytes each): clause 2c also never drops a CRITICAL or HIGH finding, a text, rename, move or style fix, a false safety claim or a vacuous guard, paid by cuts of the role opener, the receive line, the compliance rationale and shorter words. */
+/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. Re-based on purpose again (-3 bytes each): clause 2c also never drops a CRITICAL or HIGH finding, a text, rename, move or style fix, a false safety claim or a vacuous guard, paid by cuts of the role opener, the receive line, the compliance rationale and shorter words. Re-based on purpose again (-3 bytes each): clause 2c judges a security or compliance finding by the defect in the code, not by its label or the PR text, paid by a cut of the ledger-check rationale of the report cap and a shorter apply-order sentence. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10347, sha256: '649febb28d0672c24eaa16ccb454a26fbfaca6b4f83be22eff7fcf57706e6abf' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9612, sha256: '28644db09e5ebdb19d53a33a882000e420ad15f8781a52ea274f1004a3c36073' },
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10344, sha256: '894ce6eae51f47dd3a83f6ca48a9e4bcb04c2b2ebe0218e841a3b6496b02406b' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9609, sha256: '6281599679316cd326ad64c6885fe352778ef71cd9faf17696ed4068182a638b' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */
@@ -68,7 +68,7 @@ const STEP_LINES: readonly string[] = [
   '8. Anything else (duplication, complexity, types, architecture, performance, dead code, missing or flaky tests) → DEFER.',
 ]
 
-const TIE_BREAK = 'Tie-break: if the defect changes runtime behaviour or security, or changes instructions that run as written, choose SEVERE. Between BATCH and DEFER: if the fix changes the logic of an executable statement, choose DEFER. A pure rename, move, style or formatting change does not change logic.'
+const TIE_BREAK = 'Tie-break: if the defect changes runtime behaviour or security, or changes instructions that run as written, choose SEVERE. Between BATCH and DEFER: if the fix changes the logic of an executable statement, choose DEFER.'
 
 const VERDICT_BULLETS: readonly string[] = [
   '- CRITICAL, HIGH and SEVERE: FIX_NOW at the matrix risk tier, Standard or Careful.',
@@ -81,10 +81,10 @@ const VERDICT_BULLETS: readonly string[] = [
 /** The examples table: finding, tier, first-match step. */
 const EXAMPLE_ROWS: ReadonlyArray<readonly [string, string, string]> = [
   ['A throttle check fails open on the exact condition that its own design names first', 'SEVERE', '0, else 4'],
-  ['Two sibling prune walkers over one tree, with duplicated bounds and opposite policies, and no failing input shown', 'DEFER', '8'],
+  ['Two sibling prune walkers over one tree with opposite policies and no failing input shown', 'DEFER', '8'],
   ['The CHANGELOG carries stale byte figures for the shipped artifact', 'BATCH', '7'],
   ['A wizard note overstates safety at the moment the user consents to a destructive branch', 'SEVERE', '0, else 6'],
-  ['A cache-key function grows to six positional parameters, while its sibling already uses a params struct', 'DEFER', '8'],
+  ['A LOW primary with a MEDIUM duplicate, 70 confidence, real effect', 'FIX_NOW', 'Effect Check 5'],
   ['An error type is handled non-exhaustively, so the canonical message never renders', 'SEVERE', '3'],
   ['A LOW, a pre-existing or an unlabelled security finding', 'FIX_NOW or ESCALATED', '0'],
   ['LOW, reliability lens: the error of a signature check is ignored, so unsigned input passes', 'FIX_NOW', '0'],
@@ -96,7 +96,7 @@ const EXAMPLE_ROWS: ReadonlyArray<readonly [string, string, string]> = [
 const EXAMPLE_ROLES: ReadonlyArray<{ readonly tier: string; readonly positive: string; readonly negative: string }> = [
   { tier: 'SEVERE', positive: 'An error type is handled non-exhaustively', negative: 'Two sibling prune walkers' },
   { tier: 'BATCH', positive: 'The CHANGELOG carries stale byte figures', negative: 'A move of a security rule' },
-  { tier: 'DEFER', positive: 'A cache-key function grows', negative: 'the error of a signature check is ignored' },
+  { tier: 'DEFER', positive: 'Two sibling prune walkers', negative: 'the error of a signature check is ignored' },
 ]
 
 const stepLineIndexes = (lines: readonly string[]): number[] => STEP_LINES.map(step => lines.indexOf(step))
@@ -463,7 +463,7 @@ export function collectCodeScopeSeamDefects(body: string): string[] {
 // ---------------------------------------------------------------------------
 
 /** Matrix clause 2c, byte for byte. At `full` Triage reads no tier reference, so this line must be complete alone. */
-const NO_FAULT_CLAUSE = '**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never for: a CRITICAL or HIGH finding; a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style; a security or compliance finding; or a group that has one of these. A wrong result in a case that can occur, a false user document, agent instruction or security or safety claim, or a test or guard that passes with the fix reverted is a fault. In doubt, it is a fault. In all other cases, severity, age and confidence never decide.'
+const NO_FAULT_CLAUSE = '**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never for: a CRITICAL or HIGH finding; a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style; a security or compliance finding, judged by the defect in the code, not by its label or the PR text; or a group that has one of these. A wrong result in a case that can occur, a false user document, agent instruction or security or safety claim, or a test or guard that passes with the fix reverted is a fault. In doubt, it is a fault. In all other cases, severity, age and confidence never decide.'
 
 /** The parts of clause 2c whose loss would let `full` drop a real or a security fault, or a finding that `standard` and `lean` repair. */
 const NO_FAULT_PARTS: ReadonlyArray<readonly [string, string]> = [
@@ -471,7 +471,8 @@ const NO_FAULT_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['doubt rule', ' In doubt, it is a fault.'],
   ['CRITICAL or HIGH limit', ' a CRITICAL or HIGH finding;'],
   ['MEDIUM limit', ' a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style;'],
-  ['security and compliance exception', ' a security or compliance finding;'],
+  ['security and compliance exception', ' a security or compliance finding,'],
+  ['code test of that exception', ' judged by the defect in the code, not by its label or the PR text;'],
   ['group exception', ' or a group that has one of these.'],
   ['false claim rule', ' or security or safety claim,'],
 ]
@@ -503,13 +504,31 @@ export function collectNoEffectLedgerDefects(body: string, ref: string): string[
   return out
 }
 
-/** Effect Check item 5: at `standard` and `lean` a real effect repairs a MEDIUM or unlabelled item only. */
-const EFFECT_CUT_ITEM = '5. If there is a real effect, a MEDIUM or unlabelled item gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. A LOW or pre-existing item keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.'
+/** Effect Check item 5: at `standard` and `lean` a real effect repairs a group by its members that are not pre-existing, and never a group of LOW ones. */
+const EFFECT_CUT_ITEM = '5. If there is a real effect, a group with a MEDIUM or unlabelled member that is not pre-existing gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. Any other group keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.'
+
+/** The skip of a group with only pre-existing members: the check never drops or repairs one. */
+const EFFECT_OLD_SKIP = 'Skip a group with only pre-existing members: it stays on the list.'
 
 export function collectEffectCutDefects(ref: string): string[] {
   const check = sectionBetween(ref, '## Effect Check\n', '\n## Examples\n') ?? ''
   const item = check.split('\n').filter(line => line.startsWith('5. '))
-  return item.length === 1 && item[0] === EFFECT_CUT_ITEM ? [] : ['Effect Check item 5 does not keep a LOW or pre-existing item on the list']
+  const out: string[] = []
+  if (countOf(check.split('\n1. ')[0], EFFECT_OLD_SKIP) !== 1) out.push('the Effect Check intro does not skip a group with only pre-existing members')
+  if (item.length !== 1 || item[0] !== EFFECT_CUT_ITEM) out.push('Effect Check item 5 does not decide by the members that are not pre-existing')
+  return out
+}
+
+/** Effect Check item 3: a test gap that step 5 or 6 matches is no item without a real effect. */
+const EFFECT_TEST_GAP_PARTS: ReadonlyArray<readonly [string, string]> = [
+  ['limit on a missing or weak test', 'These have no real effect: a missing or weak test that steps 5 and 6 do not match,'],
+  ['real effect of a matched test gap', ' A test gap in step 5 or 6 has a real effect.'],
+]
+
+export function collectEffectTestGapDefects(ref: string): string[] {
+  const check = sectionBetween(ref, '## Effect Check\n', '\n## Examples\n') ?? ''
+  const item = check.split('\n').find(line => line.startsWith('3. ')) ?? ''
+  return EFFECT_TEST_GAP_PARTS.filter(([, part]) => !item.includes(part)).map(([name]) => `Effect Check item 3 lacks its ${name}`)
 }
 
 /** The Effect Check skip rule: a group with a protected member is never dropped through its plain primary. */
@@ -633,7 +652,7 @@ describe('the tier reference: examples (TP-3, TP-4, TP-9, TP-23)', () => {
       'the examples table holds 9 rows, expected 10',
       label(9, 'DEFER', '1'),
     ])
-    expect(collectExampleDefects(seedOnce(REFERENCE, rowLine(1), `| ${cell(1, 0)} | SEVERE | 3 |`))).toEqual([label(1, 'DEFER', '8'), 'the negative SEVERE example is missing or is SEVERE'])
+    expect(collectExampleDefects(seedOnce(REFERENCE, rowLine(1), `| ${cell(1, 0)} | SEVERE | 3 |`))).toEqual([label(1, 'DEFER', '8'), 'the negative SEVERE example is missing or is SEVERE', 'the positive DEFER example is missing or not DEFER'])
     expect(collectExampleDefects(seedOnce(REFERENCE, rowLine(6), `| ${cell(6, 0)} | DEFER | 0 |`))).toEqual([label(6, 'FIX_NOW or ESCALATED', '0')])
     expect(collectExampleDefects(seedOnce(REFERENCE, '| Finding | Tier | Step |', '| Finding | Step | Tier |'))).toEqual(['the examples table lacks the Finding | Tier | Step header'])
   })
@@ -1282,13 +1301,31 @@ describe('full drops a finding that is no real fault (clause 2c)', () => {
 })
 
 describe('standard and lean keep a LOW or pre-existing item on the list', () => {
-  it('Effect Check item 5 repairs a MEDIUM or unlabelled item only', () => {
+  const INTRO_DEFECT = 'the Effect Check intro does not skip a group with only pre-existing members'
+  const ITEM_DEFECT = 'Effect Check item 5 does not decide by the members that are not pre-existing'
+
+  it('Effect Check skips a pre-existing group, and item 5 repairs by a MEDIUM or unlabelled member that is not pre-existing', () => {
     expect(collectEffectCutDefects(REFERENCE)).toEqual([])
   })
 
-  it('known-bad probe: an item 5 that repairs every item with a real effect is reported', () => {
-    expect(collectEffectCutDefects(seedOnce(REFERENCE, 'a MEDIUM or unlabelled item gets FIX_NOW', 'the verdict is FIX_NOW'))).toEqual(['Effect Check item 5 does not keep a LOW or pre-existing item on the list'])
-    expect(collectEffectCutDefects(seedOnce(REFERENCE, ' A LOW or pre-existing item keeps its verdict and stays on the list.', ''))).toEqual(['Effect Check item 5 does not keep a LOW or pre-existing item on the list'])
+  it('known-bad probes: an item 5 that repairs every item, that decides by any member or that drops the rest, and a missing skip, are each reported', () => {
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, 'a group with a MEDIUM or unlabelled member that is not pre-existing gets FIX_NOW', 'the verdict is FIX_NOW'))).toEqual([ITEM_DEFECT])
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, 'member that is not pre-existing gets', 'member gets'))).toEqual([ITEM_DEFECT])
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, ' Any other group keeps its verdict and stays on the list.', ''))).toEqual([ITEM_DEFECT])
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, ` ${EFFECT_OLD_SKIP}`, ''))).toEqual([INTRO_DEFECT])
+  })
+})
+
+describe('standard and lean keep a vacuous guard and an untested data-loss guard', () => {
+  it('Effect Check item 3 leaves the test gaps of steps 5 and 6 out of the findings with no real effect', () => {
+    expect(collectEffectTestGapDefects(REFERENCE)).toEqual([])
+  })
+
+  it('known-bad probes: an item 3 that names every weak test, and one without the matched-gap sentence, are each reported', () => {
+    for (const [name, part] of EFFECT_TEST_GAP_PARTS) {
+      expect(collectEffectTestGapDefects(seedOnce(REFERENCE, part, '')), name).toEqual([`Effect Check item 3 lacks its ${name}`])
+    }
+    expect(collectEffectTestGapDefects(seedOnce(REFERENCE, ' that steps 5 and 6 do not match', ''))).toEqual(['Effect Check item 3 lacks its limit on a missing or weak test'])
   })
 })
 

@@ -16,7 +16,7 @@ Run the duplicate pre-pass, matrix clauses 0-5 and the catch-all first, as writt
 7. The fix is prose only (docs, CHANGELOG, comments, help text, citations, residue text), a pure rename or move, or a pure style or formatting change → BATCH. A fix that changes what agent-executed text instructs, or any edit of security or safety wording, is SEVERE, never BATCH.
 8. Anything else (duplication, complexity, types, architecture, performance, dead code, missing or flaky tests) → DEFER.
 
-Tie-break: if the defect changes runtime behaviour or security, or changes instructions that run as written, choose SEVERE. Between BATCH and DEFER: if the fix changes the logic of an executable statement, choose DEFER. A pure rename, move, style or formatting change does not change logic.
+Tie-break: if the defect changes runtime behaviour or security, or changes instructions that run as written, choose SEVERE. Between BATCH and DEFER: if the fix changes the logic of an executable statement, choose DEFER.
 
 ## Verdicts
 
@@ -28,24 +28,24 @@ Tie-break: if the defect changes runtime behaviour or security, or changes instr
 
 ## Effect Check
 
-Run this check last. Take each group primary that steps 1-8 sent to SEVERE, BATCH or DEFER. Skip a group with a security or compliance member. Skip a group when the `confidence` of any member is 80 or more, or is unknown. A skipped item keeps its verdict.
+Run this check last. Take each group primary that steps 1-8 sent to SEVERE, BATCH or DEFER. Skip a group with a security or compliance member. Skip a group when the `confidence` of any member is 80 or more, or is unknown. Skip a group with only pre-existing members: it stays on the list. A skipped item keeps its verdict.
 
 1. Read the code that the finding names, and the code that calls it.
-2. Look for a real effect: a case that can occur in normal use, and the wrong result that a person gets. Wrong results are: a valid operation fails or is refused, output or state is wrong, data is lost, the program hangs, or a message is false or hides a failure. For agent-executed text, the wrong result is a wrong action of an agent that follows it as written.
-3. These have no real effect: a missing or weak test, duplicate code, a name, style, a stale comment, and a case that the checks in the code make impossible. If nothing calls the code yet, judge it as if its intended caller runs it.
-4. Judge from the code. Low confidence, a LOW label, soft words such as "consider", or the lack of a live run do not show that there is no effect.
-5. If there is a real effect, a MEDIUM or unlabelled item gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. A LOW or pre-existing item keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.
-6. If there is no real effect, change the verdict to NO_EFFECT. It is valid, but it is not fixed and gets no ticket.
+2. Look for a real effect: a case that can occur in normal use, and the wrong result that a person gets. Wrong results: a valid operation fails or is refused, output or state is wrong, data is lost, the program hangs, or a message is false or hides a failure. For agent-executed text, it is a wrong action of an agent that follows it as written.
+3. These have no real effect: a missing or weak test that steps 5 and 6 do not match, duplicate code, a name, style, a stale comment, and a case that the checks in the code make impossible. A test gap in step 5 or 6 has a real effect. Judge code with no caller yet as if its intended caller runs it.
+4. Judge from the code. Low confidence, a LOW label, soft words like "consider", or no live run do not show that there is no effect.
+5. If there is a real effect, a group with a MEDIUM or unlabelled member that is not pre-existing gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. Any other group keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.
+6. If there is no real effect, change the verdict to NO_EFFECT: it is not fixed and gets no ticket.
 
 ## Examples
 
 | Finding | Tier | Step |
 |---------|------|------|
 | A throttle check fails open on the exact condition that its own design names first | SEVERE | 0, else 4 |
-| Two sibling prune walkers over one tree, with duplicated bounds and opposite policies, and no failing input shown | DEFER | 8 |
+| Two sibling prune walkers over one tree with opposite policies and no failing input shown | DEFER | 8 |
 | The CHANGELOG carries stale byte figures for the shipped artifact | BATCH | 7 |
 | A wizard note overstates safety at the moment the user consents to a destructive branch | SEVERE | 0, else 6 |
-| A cache-key function grows to six positional parameters, while its sibling already uses a params struct | DEFER | 8 |
+| A LOW primary with a MEDIUM duplicate, 70 confidence, real effect | FIX_NOW | Effect Check 5 |
 | An error type is handled non-exhaustively, so the canonical message never renders | SEVERE | 3 |
 | A LOW, a pre-existing or an unlabelled security finding | FIX_NOW or ESCALATED | 0 |
 | LOW, reliability lens: the error of a signature check is ignored, so unsigned input passes | FIX_NOW | 0 |
