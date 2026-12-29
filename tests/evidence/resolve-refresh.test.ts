@@ -217,7 +217,12 @@ function collectReadinessDefects(md: string): string[] {
 }
 
 /** The Phase 9c rule that keeps a run with open faults from reading READY. */
-const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
+const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if the Security stop ended this worktree, a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
+
+/** The rules for a worktree that the Security stop ended: Phase 9c still runs for it, and Phase 10 shows it as stopped. */
+const STOPPED_RUN_RULE = 'The Security stop does not skip this phase for a worktree with a known PR.'
+const STOPPED_REPORT_RULE = 'A worktree that the Security stop ended gets no template. Show only its branch, `STOPPED: security report cut or missing`, `/devflow:code-review --full` and any Merge Readiness. Name it in totals.'
+const STOPPED_NO_EVIDENCE = 'Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)` or the Security stop ended this worktree'
 
 /** Named collector: how Phase 9c of one /resolve build can report READY with open faults. */
 function collectOpenFaultsDefects(md: string): string[] {
@@ -226,6 +231,17 @@ function collectOpenFaultsDefects(md: string): string[] {
   if (!phase.split('\n').includes(OPEN_FAULTS_RULE)) out.push('Phase 9c does not state when to pass --open-faults')
   if (parseFences(phase).some(f => f.includes('--open-faults'))) out.push('the readiness call passes the switch on every run')
   if (phase.includes('skipped (no fixes)')) out.push('Phase 9c passes the switch for a run with no fixes')
+  return out
+}
+
+/** Named collector: how one /resolve build loses a worktree that the Security stop ended. */
+function collectStoppedWorktreeDefects(md: string, localEvidence: boolean): string[] {
+  const phase = stepText(md, PHASE9C, '### Phase 10: Report')
+  const report = stepText(md, '### Phase 10: Report', '## Architecture')
+  const out: string[] = []
+  if (!phase.split('\n').includes(STOPPED_RUN_RULE)) out.push('Phase 9c does not run for a stopped worktree')
+  if (localEvidence && !phase.includes(STOPPED_NO_EVIDENCE)) out.push('Phase 9c gives no evidence rule for a stopped worktree')
+  if (!report.split('\n').includes(STOPPED_REPORT_RULE)) out.push('the report does not show a stopped worktree as stopped')
   return out
 }
 
@@ -332,7 +348,7 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
   it.each(compiledBuilds('commands', 'resolve'))('$label 9c passes --open-faults for a Blocked or Escalated finding, a FAILED gate, a failed push or a fork it cannot push to', ({ text }) => {
     expect(collectOpenFaultsDefects(text)).toEqual([])
     const missing = ['Phase 9c does not state when to pass --open-faults']
-    for (const part of ['Blocked or ', 'or Escalated', '`Final gate:` starts `FAILED`', 'or `PUSH_RESULT` starts `DEGRADED`', ' or is `skipped (cannot push to fork)`', ' do not count']) {
+    for (const part of ['the Security stop ended this worktree, ', 'Blocked or ', 'or Escalated', '`Final gate:` starts `FAILED`', 'or `PUSH_RESULT` starts `DEGRADED`', ' or is `skipped (cannot push to fork)`', ' do not count']) {
       const weakened = seedOnce(text, OPEN_FAULTS_RULE, seedOnce(OPEN_FAULTS_RULE, part, ''))
       expect(collectOpenFaultsDefects(weakened), part).toEqual(missing)
     }
@@ -340,6 +356,17 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
     expect(collectOpenFaultsDefects(always)).toEqual(['the readiness call passes the switch on every run'])
     const noFixes = seedOnce(text, OPEN_FAULTS_RULE, `${OPEN_FAULTS_RULE} Add it also for \`skipped (no fixes)\`.`)
     expect(collectOpenFaultsDefects(noFixes)).toEqual([...missing, 'Phase 9c passes the switch for a run with no fixes'])
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label runs 9c for a stopped worktree and reports it as stopped', ({ key, text }) => {
+    const localEvidence = key === 'compliance-off' || key === 'both-off'
+    expect(collectStoppedWorktreeDefects(text, localEvidence)).toEqual([])
+    expect(collectStoppedWorktreeDefects(seedOnce(text, STOPPED_RUN_RULE, ''), localEvidence)).toEqual(['Phase 9c does not run for a stopped worktree'])
+    expect(collectStoppedWorktreeDefects(seedOnce(text, STOPPED_REPORT_RULE, ''), localEvidence)).toEqual(['the report does not show a stopped worktree as stopped'])
+    if (localEvidence) {
+      const lost = seedOnce(text, STOPPED_NO_EVIDENCE, STOPPED_NO_EVIDENCE.replace(' or the Security stop ended this worktree', ''))
+      expect(collectStoppedWorktreeDefects(lost, localEvidence)).toEqual(['Phase 9c gives no evidence rule for a stopped worktree'])
+    }
   })
 
   it('the report, edge cases and Traceability-aware principle name the refresh', () => {

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The checks run in the correct worktree** — with several worktrees, they could run in another one.
 - **A failed repair is undone** — before, its partial edits could stay in your files.
 - **Blocked and escalated findings come back in the next review** while the fault is in the code. Before, the review could leave them out.
-- **A run with open faults is never `READY`** — a blocked or escalated finding, a failed check or a push that did not reach the pull request gives `NOT_READY (open faults)`.
+- **A run with open faults is never `READY`** — a blocked or escalated finding, a failed check, a push that did not reach the pull request or a stop for a cut or missing security report gives `NOT_READY (open faults)`.
 - **Two faults on the same lines stay two findings** — before, one could be lost as a duplicate of the other.
 - **A compliance finding is not dropped with a duplicate** — before, `standard` and `lean` could drop it when it shared one repair with another finding.
 

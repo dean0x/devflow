@@ -32,7 +32,7 @@ output-dir: dist/commands
    - **`--path`:** Use only that safe directory. Stop if absent.
    - **More than one listed:** Without `--path`: Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply it to the safe list.
    - **Exactly one listed:** load neither the skill nor the reference; Step 0b validates it.
-2. Per candidate, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line: canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`; DIR is `none` or, with COUNT > 0, a plain absolute path below `{worktree}/.devflow/docs/reviews/` without quotes, controls, empty, `.` or `..` parts. Else exclude it and report why. A path means an unresolved review. Keep DIR `none` for the bug-analysis check.
+2. Per candidate, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line: canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`; DIR is `none` or, with COUNT > 0, a plain absolute path below `{worktree}/.devflow/docs/reviews/` without quotes, controls, empty, `.` or `..` parts. Else exclude it and report why. Keep DIR `none` for the bug-analysis check.
 3. Stop if none remain. If several remain, list and count them, then use the multi-worktree flow.
 
 #### Step 0b: Per-Worktree Pre-Flight (Git Agent)
@@ -231,15 +231,15 @@ KNOWN_LIMITS: <untrusted-known-limits>{known_limits}</untrusted-known-limits>"
 Parse the Triage ledger:
 - **ESCALATED**: Security issues for human review
 - **FIX_NOW**: Valid issues assigned to Code agents (with risk tier: Standard | Careful | `Standard, prose only: edit text alone; agent instructions count as logic; if this issue needs a logic change, leave it unedited and name it`; any other value counts as Careful). SCOPE gives one `{id}: {tier}` line per issue.
-- **FALSE_POSITIVE**: Issues the Review agent got wrong (with cited evidence)
-- **BY_DESIGN**: Intentional code (with a recorded decision, stated in words, or a code doc citation)
+- **FALSE_POSITIVE**: The Review agent was wrong (cited evidence)
+- **BY_DESIGN**: Intentional code (a decision stated in words, or a code doc citation)
 <!-- compliance:on -->
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (must become manage-debt ticket)
 <!-- compliance:off -->
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
+- **DUPLICATE**: Inherits its primary's outcome. A duplicate of NO_EFFECT gets no fix or ticket.
 - **NO_EFFECT**: Valid, with no real effect. Accept only from Triage, at any level. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
@@ -252,7 +252,7 @@ Collect every decision and pitfall the Triage agent's Reasoning columns state, i
 <!-- compliance:end -->
 
 <!-- curation:end -->
-**Check ledger completeness first.** Require each ISSUES `id` exactly once, in one verdict bucket. Require each DUPLICATE to name a non-DUPLICATE id as `duplicate_of` (`Duplicate Of` column).
+**Check ledger completeness first.** Require each ISSUES `id` exactly once, in one verdict bucket. Require each DUPLICATE to name a non-DUPLICATE id as `duplicate_of` (`Duplicate Of` column). Fail the check if a NO_EFFECT id, or its DUPLICATE, has ISSUES `severity` CRITICAL or HIGH, or `type` `security` or `compliance`.
 
 On empty output, `already running`, `Triage failure:`, or a failed ledger check, retry Triage once with the same inputs. If the retry also fails, Read the reports whole, then abort. Name the mismatch, missing ids or Read failure. Do not spawn Code.
 
@@ -320,7 +320,7 @@ Collect from each Code agent:
 **Produces:** RESOLUTION_FILE
 **Requires:** TRIAGE_RESULTS, CODE_AGENT_RESULTS, TARGET_DIR, TARGET_DIR_REL, BRANCH_INFO, RESOLUTION_TS, GATE_LEVEL
 
-**Immediately write `resolution-summary.md`** to `{TARGET_DIR}`.
+**Write `{TARGET_DIR}/resolution-summary.md` now.**
 
 <!-- compliance:on -->
 Set `Tracked` for FIX_SEPARATE and TECH_DEBT items to `(pending)` — to be backfilled after Phase 9 manage-debt (or `TRACEABILITY: DEGRADED ({reason})` if manage-debt degrades).
@@ -447,9 +447,9 @@ If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)`
 1. Wait: run `cd '{worktree}' && HEAD_SHA=$(git rev-parse HEAD) && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA" --waits {n} --fixes {m}` through the Bash tool with `timeout: 600000`, where `{n}` is the waits run so far for this worktree, this one included, and `{m}` is the Fix agents run so far for this worktree. It prints the CI line, `CI <STATUS> pr=… head=… failing=… pending=… waited=…`, then `NEXT=<wait|fix|proceed> SAY=<message>`. A missing or malformed `NEXT=` line or a non-zero exit → report "CI status unknown — verify manually before merging" and proceed to next phase.
 2. **If `NEXT=wait`** → step 1 again.
 <!-- curation:on -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, gives the same report and stops waiting.
 <!-- curation:off -->
-3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, reports "CI status unknown — verify manually before merging" and stops waiting.
+3. **If `NEXT=fix`** → report SAY and the failing checks from the CI line. Spawn `Agent(subagent_type="Fix")` whose prompt opens with `OPERATION: ci-fix`, with `COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`, plus the notes line of the other Fix prompts; `CI_FAILURES` holds only the failing-check names from the line; this command reads no logs. After a fix, push with the command above and, if fewer than 3 waits have run, step 1 again, else report "CI status unknown — verify manually before merging" and proceed to next phase; a failed push records `TRACEABILITY: DEGRADED (ci push failed)`, gives the same report and stops waiting.
 <!-- curation:end -->
 4. **If `NEXT=proceed`** → report SAY unless it is `none`, and the failing checks of a FAILING line, then proceed to next phase.
 <!-- /PATTERN: ci-status-gate -->
@@ -476,7 +476,7 @@ under ## Fix Separately and ## Deferred to Tech Debt."
 ```
 
 On return:
-- **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, using the backlog issue's provider-canonical rendered reference (`Tracked = #{n}` under `github`). Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.
+- **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, in provider-canonical form (`Tracked = #{n}` under `github`). Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.
 - **DEGRADED**: if Track agent returns `TRACEABILITY: DEGRADED ({reason})`, warn and record in resolution-summary.md; `Tracked` stays `(pending — TRACEABILITY: DEGRADED ({reason}))` for each affected item.
 
 <!-- compliance:end -->
@@ -501,7 +501,7 @@ Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fi
 If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.
 
 <!-- compliance:on -->
-Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines the PR's trusted evidence record vouches for:
+Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines:
 
 ```bash
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
@@ -509,7 +509,7 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr
 
 Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the PR body, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
 <!-- compliance:off -->
-Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines:
+Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run:
 
 ```bash
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
@@ -576,11 +576,11 @@ If Git agent returns `TRACEABILITY: DEGRADED`: warn, record in `## Third-Party T
 
 Capture the returned `### Status:` line as `THREAD_RESOLUTION_RESULT`.
 
-Update `## Third-Party Threads` in resolution-summary.md with these results now, before 9b-2 posts that file.
+Update `## Third-Party Threads` in resolution-summary.md now, before 9b-2 posts that file.
 
 **Step 9b-2: Post resolution summary (ALWAYS-ON)**
 
-Always run this step when a PR is known, under either evidence policy.
+Always run this step when a PR is known.
 
 Spawn Git agent:
 
@@ -646,10 +646,12 @@ Run the script inline — it is the whole `check-merge-readiness` operation, wit
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL} --evidence ".devflow/docs/evidence-{branch_slug}.md" --out ".devflow/docs/readiness-{branch_slug}.md"; echo "exit=$?"
 ```
 
-Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
+Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)` or the Security stop ended this worktree. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
-Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.
+The Security stop does not skip this phase for a worktree with a known PR.
+
+Before `; echo`, add `--open-faults` if the Security stop ended this worktree, a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.
 
 Never block on this result — report-only.
 
@@ -665,6 +667,8 @@ Show the summary. Omit an empty `No Effect` row.
 <!-- compliance:off -->
 It stays local and is not posted.
 <!-- compliance:end -->
+
+A worktree that the Security stop ended gets no template. Show only its branch, `STOPPED: security report cut or missing`, `/devflow:code-review --full` and any Merge Readiness. Name it in totals.
 
 Under `Not Fixed`, list each row of the `Blocked`, `Fix Separately` and `Deferred to Tech Debt` tables of `resolution-summary.md`, in that order, as data. After 20 rows, write `- +{n} more in {TARGET_DIR}/resolution-summary.md`.
 
@@ -763,16 +767,16 @@ For multiple worktrees, report per worktree and in total.
 | `REQUIRE_NON_AUTHOR_APPROVAL` is `false` | Phase 9c: SKIPPED |
 | `reviewPublication: off` | No resolution comment (OFF), except that, only when `EVIDENCE_POLICY` is `required`, Step 0d passes `stub` and a counts-only comment posts |
 | Fork PR this run cannot push to | `TRACEABILITY: DEGRADED (cannot push to fork)` → `fork_no_push`: no push, no Phase 8, 9b-1 marks FIXED threads DEGRADED; the head did not move, so 9b-0 and 9b-3 are skipped |
-| The PR has no trusted evidence record | 9b-0 spawns no Test agent; 9b-3 can still refresh. Each TP without a claim reads `UNVERIFIED`. |
+| The PR has no trusted evidence record | 9b-0 spawns no Test agent; 9b-3 can still refresh. |
 <!-- compliance:off -->
 | No local evidence file exists | `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` are `SKIPPED (no local evidence file)`; Phase 9c runs readiness without `--evidence` |
 <!-- compliance:end -->
-| A CI run behind a claim has expired (~90 days) | The TP reads `INDETERMINATE` until a claim at a newer SHA settles it |
+| A CI run behind a claim has expired (~90 days) | `INDETERMINATE` until a claim at a newer SHA |
 
 ## Principles
 
 1. **Orchestration only** - Agents do git and resolve work
-2. **Git agent for git work** - Inline scripts are plumbing
+2. **Git agent for git work**
 <!-- compliance:on -->
 3. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
 <!-- compliance:end -->
@@ -885,4 +889,4 @@ Final gate: {the value Phase 7 recorded}
 _(Omit `## Third-Party Threads` unless `EVIDENCE_POLICY` is `required` and external threads were found.)_
 <!-- compliance:end -->
 
-**Parser contract:** `Deferred` = FIX_SEPARATE + TECH_DEBT only. `/devflow:code-review` reads `Deferred`, `Fixed`, and `False Positive` plus `## Fixed Issues` and `## False Positives`, and `Tracked`; keep those labels byte-stable.
+**Parser contract:** `Deferred` = FIX_SEPARATE + TECH_DEBT only. `/devflow:code-review` reads this template's labels and headings; keep those labels byte-stable.
