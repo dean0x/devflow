@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
-- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced. Merge the remote branch, then run the command again. If you rebased, it asks you to confirm the release commit.
+- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced. The advice fits the reason that git gives: merge the remote branch, ship by pull request, or repair another cause. If you rebased, the command asks you to confirm the release commit.
+- **A pre-release version stops at once** — `/devflow:release 1.5.0-beta.1` changes nothing and says that pre-releases are not supported. Before, it stopped only at the tag.
+- **A learned clean-tree check does not stop a release** — the command uses its own check, which ignores the files in `.release/`.
 - **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
 - **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits about 8 minutes for it and creates none. The command names each part of its notes that the release does not hold.
 - **A release that does not appear is not reported as done** — the command keeps its progress and says to run it again when the workflow ends.

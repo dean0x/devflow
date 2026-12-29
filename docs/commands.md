@@ -221,12 +221,12 @@ Multi-type research with parallel investigators and trust-aware synthesis:
 
 Adaptive project release with learned configuration:
 
-1. **Pre-flight** — Set the version, check for a clean tree (files below `.release/` do not count) and a new tag, then run your checks, the build and the tests. The last release tag comes from `release-trace.cjs last-tag`, which ignores tags that are not `vX.Y.Z` versions
+1. **Pre-flight** — Set the version (`X.Y.Z` only: a pre-release such as `1.5.0-beta.1` stops the command before any change), check for a clean tree (files below `.release/` do not count) and a new tag, then run your checks, the build and the tests. The last release tag comes from `release-trace.cjs last-tag`, which ignores tags that are not `vX.Y.Z` versions
 2. **Traceability** — Under `required` or with `--dry-run`, Track collects the release evidence and per-commit trace map if compliance is on. With compliance off, Git supplies only the commit list from local history. With compliance on and policy `required`, missing or unknown trace coverage needs a self-attested exception. Without one, the release stops.
 3. **Execute** — Bump the version and update the changelog. Commit the version files, the changelog and the release config, push the branch, then tag that commit and create the GitHub release. Under `required`, the notes include the commit list and any exceptions. With compliance on and policy `required`, Track adds back-links to shipped issues and adds them to the release marker. The marker is a GitHub milestone, Jira fixVersion or Linear label. Track keeps its existing entries.
 4. **Report** — Summary of release outcome
 
-Only you can start `/devflow:release`: Claude does not start it by itself. It asks you before it commits, and the question names the push. It never forces a push. If the push is refused, it stops before the tag. Merge the remote branch into yours (do not rebase), then run the command again.
+Only you can start `/devflow:release`: Claude does not start it by itself. It asks you before it commits, and the question names the push. It never forces a push. If the push is refused, it stops before the tag and shows the reason that git gives. If the remote branch has new commits, merge it into yours (do not rebase), then run the command again. If the branch takes changes only by pull request, the command offers to ship this release by pull request. For any other reason, repair the cause first.
 
 If your release ships by a pull request, it commits on a `chore/release-vX.Y.Z` branch, pushes it, opens the pull request and stops. Merge the pull request, then run `/devflow:release` again. It tags the merge commit. Under `required`, it first collects the evidence again at that commit. An open or closed pull request stops it.
 

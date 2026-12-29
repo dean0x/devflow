@@ -24,6 +24,8 @@ export interface ScratchRelease {
   write(file: string, text: string): void
   /** Make the remote refuse every push. */
   refusePushes(): void
+  /** `main` refuses each push with the message of a branch that takes only pull requests. */
+  protectMain(): void
   remove(): void
 }
 
@@ -67,6 +69,11 @@ export function scratchRelease(): ScratchRelease {
     refusePushes() {
       const hook = path.join(remote, 'hooks', 'pre-receive')
       writeFileSync(hook, '#!/bin/sh\nexit 1\n')
+      chmodSync(hook, 0o755)
+    },
+    protectMain() {
+      const hook = path.join(remote, 'hooks', 'update')
+      writeFileSync(hook, '#!/bin/sh\n[ "$1" = refs/heads/main ] || exit 0\necho "error: GH006: Protected branch update failed for $1." >&2\necho "error: Changes must be made through a pull request." >&2\nexit 1\n')
       chmodSync(hook, 0o755)
     },
     remove: () => rmSync(root, { recursive: true, force: true }),

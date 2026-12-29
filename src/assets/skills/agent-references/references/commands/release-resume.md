@@ -1,6 +1,6 @@
 # Release Resume
 
-`/devflow:release` reads this file when `.release/.progress.json`, the checkpoint, exists.
+`/devflow:release` reads this file when `.release/.progress.json`, the checkpoint, exists. After a refused push it follows only **Refused push**.
 
 ## Find and offer
 
@@ -16,6 +16,7 @@ On Resume, check each value of the checkpoint before a command uses it:
 - `VERSION` is there and matches `^[0-9]+\.[0-9]+\.[0-9]+$`. If not, stop and offer only **Restart**.
 - `RELEASE_SHA`, when saved, matches `^([0-9a-f]{40}|[0-9a-f]{64})$`.
 - The PR number, when saved, holds digits only.
+- `PR_BASE`, when saved, matches `^[A-Za-z0-9._][A-Za-z0-9._/-]*$`.
 
 If a value fails its check, stop and name it.
 
@@ -44,6 +45,20 @@ When a PR number is saved and step 4 is not done, run `gh pr view {n} --json sta
 2. `git switch {baseRefName}`, then `git pull --ff-only`.
 3. Save `mergeCommit.oid` as `RELEASE_SHA`, when it has the `RELEASE_SHA` form above. Else stop.
 4. Follow **Evidence** below, then go to step 4.
+
+## Refused push
+
+Step 3b sends you here when `git push` fails, also with no checkpoint to resume. Show the message of git. Use the first case that fits it:
+- It says `fetch first` or `non-fast-forward`: the remote branch has commits that this branch does not have. Tell the user to merge the remote branch (do not rebase), then run `/devflow:release` again. **Stop**.
+- It says that the branch is protected, or that a change needs a pull request or a merge request, and the current branch is not `chore/release-v{VERSION}`: a merge does not help. Ask, with AskUserQuestion: "{branch} takes changes only by pull request. Ship v{VERSION} by pull request?" On no, stop. On yes, save the name of the current branch as `PR_BASE` and follow **Change to a pull request**.
+- Any other message: tell the user to repair the cause that git names, then run `/devflow:release` again. Do not advise a merge. **Stop**.
+
+## Change to a pull request
+
+A saved `PR_BASE` means that this release ships by pull request, also when RELEASE-FLOW.md does not say so. While no PR number is saved, do these steps in place of step 3b:
+1. `git switch -c chore/release-v{VERSION}`. If that branch exists, `git switch` to it.
+2. `git branch -f {PR_BASE} '{PR_BASE}@{u}'`. The release commit stays on the release branch, and the base branch can take the merge later. If this fails, say so and go on.
+3. Do step 3b on the release branch, by pull request, with `BASE_BRANCH: {PR_BASE}`.
 
 ## Ancestor check
 

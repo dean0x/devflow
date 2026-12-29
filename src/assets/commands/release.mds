@@ -20,9 +20,9 @@ $ARGUMENTS
 </command-input>
 
 Parse from `COMMAND_INPUT`:
-- `VERSION`: explicit version string if present (strip leading `v`)
+- `VERSION`: explicit version string if present (strip leading `v`). A VERSION from any source must match `^[0-9]+\.[0-9]+\.[0-9]+$`; else stop, change nothing, say that pre-releases are not supported
 - `BUMP_TYPE`: `patch | minor | major` if bump type provided
-- `DRY_RUN`: true if `--dry-run` present, false otherwise
+- `DRY_RUN`: true if `--dry-run` present
 
 ## Phases
 
@@ -86,9 +86,9 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 **Produces:** RELEASE_SIGNALS
 **Requires:** CONFIG_STATE = fresh
 
-**Tier 1** — Read these if they exist: `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Dockerfile`, `.github/workflows/*.yml`, `CHANGELOG.md`
+**Tier 1** — Read if present: `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Dockerfile`, `.github/workflows/*.yml`, `CHANGELOG.md`
 
-**Tier 2** — Broaden: monorepo indicators (`lerna.json`, `pnpm-workspace.yaml`, `turbo.json`), release tool configs (`.releaserc`, `.changeset/`, `release-please-config.json`)
+**Tier 2** — Monorepo indicators (`lerna.json`, `pnpm-workspace.yaml`, `turbo.json`), release tool configs (`.releaserc`, `.changeset/`, `release-please-config.json`)
 
 **Tier 3** — Git history: `git tag -l` for tag format, `git log --oneline -20` for conventions
 
@@ -103,7 +103,7 @@ Map RELEASE_SIGNALS to `.release/RELEASE-FLOW.md` with sections: Packages, Pre-r
 
 **Conventions naming:** `.devflow/conventions.md` names versions, tags and version PR titles; compliance defaults apply when it is absent. A main+integration branching model ships by a version PR.
 
-Use AskUserQuestion for any gaps that cannot be inferred.
+Use AskUserQuestion for gaps.
 
 Create `.release/.gitignore` with `.lock/`.
 
@@ -113,22 +113,24 @@ Create `.release/.gitignore` with `.lock/`.
 **Requires:** RELEASE_CONFIG, EVIDENCE_POLICY
 
 **Version determination** (in order):
-1. Explicit version from args → use directly
+1. Explicit version from args → use it
 2. Bump type from args → compute from current version
 3. `semver-auto` strategy → analyze commits since the last release tag: the tag that `node "$HOME/.devflow/scripts/release-trace.cjs" last-tag`, run from the repository root, prints as `LAST_TAG <tag>` (`LAST_TAG none` ⇒ the initial commit) — never `git describe`
 4. None → use AskUserQuestion
 
+Check the `VERSION` form (Input).
+
 Pre-release checks:
 - Clean working directory: `git status --porcelain -- ':(top,exclude).release/'` prints nothing
 - Tag does not already exist (not on Resume)
-- Custom checks from RELEASE_CONFIG
+- Custom checks from RELEASE_CONFIG, except a clean-tree check
 
 Spawn `Agent(subagent_type="Validate")` for build + test.
 
 <!-- compliance:on -->
 **Gather release evidence** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence` on prompt line 1. Keep `COMMIT_LIST`, `SHIPPED_ISSUES`, `SHIPPED_SECTION`, `SHIPPED_GRAMMAR`, `### TRACE_MAP` and `### Status:` as RELEASE_EVIDENCE. Track applies D4 and its bounds (≤100 commits, ≤50 issues, 500 traced commits).
 <!-- compliance:off -->
-**Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-commit-list` operation: `OPERATION: gather-commit-list` on prompt line 1. Keep `COMMIT_LIST` as RELEASE_EVIDENCE.
+**Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list` on prompt line 1. Keep `COMMIT_LIST` as RELEASE_EVIDENCE.
 <!-- compliance:end -->
 
 Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint with `VERSION`, and RELEASE_EVIDENCE when it was gathered. Before each write of it, `git check-ignore -q .release/.progress.json` must pass; else run `printf '\n.progress.json\n' >> .release/.gitignore`, check again; still failing ⇒ stop.
@@ -181,7 +183,7 @@ Exempt (not attested): release <n> · revert <n> · bot <n> — <sha12>, …
 No ask, but the trace lists an exempt commit ⇒ `TRACEABILITY_EXCEPTIONS` is the heading and the `Exempt` line alone, added to `.release/.progress.json` the same way: an exemption is self-asserted, so it is printed, never hidden.
 
 <!-- compliance:end -->
-Build ordered execution plan from RELEASE_CONFIG. For monorepo: respect dependency ordering, present package selection to user.
+Build an ordered plan from RELEASE_CONFIG. Monorepo: respect dependency order, let the user select packages.
 
 Confirm with user via AskUserQuestion before executing; on yes, mark Phase 5 done:
 "Ready to release v{VERSION}. Plan: {steps summary}, push the branch{, open a pull request}. Proceed?"
@@ -202,17 +204,17 @@ Sequential execution. Mark each step done in `.release/.progress.json`:
 **Load Companion Skills** (D-RELEASE-GIT-LOAD-LATE) — Load via Skill tool: `devflow:git`. If a skill fails to load, continue without it.
 
 3. **Release commit** — `chore(release): v{VERSION}`. When RELEASE_CONFIG ships by pull request, first `git switch -c chore/release-v{VERSION}`. Run `git add -- {version files} {changelog} .release/RELEASE-FLOW.md .release/.gitignore`, skip missing paths; nothing else from `.release/`. Save its SHA as `RELEASE_SHA` in `.release/.progress.json`.
-3b. **Push the branch** — `git merge-base --is-ancestor {RELEASE_SHA} HEAD`, and then `git push -u origin HEAD`; never force. A failure ⇒ stop before the tag and say so: no tag, no release. After a refused push, say: merge the remote branch (do not rebase), then run /devflow:release again.
+3b. **Push the branch** — `git merge-base --is-ancestor {RELEASE_SHA} HEAD`, and then `git push -u origin HEAD`; never force. A failure ⇒ stop before the tag and say so: no tag, no release. After a refused push, follow **Refused push** in `release-resume.md` (path: Phase 1).
 <!-- compliance:on -->
    By pull request: spawn `Agent(subagent_type="Git")` with `OPERATION: ensure-pr-ready` on prompt line 1, `PR_TEST_PLAN_BLOCK: (none)`, `COMMIT_UNCOMMITTED: false`, `APPLY_CONVENTIONS` and any configured `BASE_BRANCH`. BLOCKED or no PR ⇒ stop and say so. Else save the PR number `{n}`, say `Merge PR #{n}, then run /devflow:release again.` and **stop**.
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Pass only when `EVIDENCE_POLICY` is `required`: `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Pass only when `EVIDENCE_POLICY` is `required`: `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
    Show the user each part it lists as not in the release.
    `release did not appear` ⇒ step 4 is not done: keep the checkpoint, run no 4b or 4c, name the workflow, say to run /devflow:release again when it ends, **stop**.
 4b. **Back-link shipped issues** (only when `EVIDENCE_POLICY` is `required`) — spawn `Agent(subagent_type="Track")` with `OPERATION: backlink-shipped-issues` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track dedupes comments by marker and applies its bounds and D4 throttle.
 4c. **Associate shipped issues with the release** (only when `EVIDENCE_POLICY` is `required` and `SHIPPED_ISSUES` is non-empty) — spawn `Agent(subagent_type="Track")` with `OPERATION: associate-release` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track adds issues to the release tracker marker without replacement. Apply D4; never block the release.
 <!-- compliance:off -->
    By pull request: spawn `Agent(subagent_type="Git")` with `OPERATION: ensure-pr-ready` on prompt line 1, `COMMIT_UNCOMMITTED: false`, `APPLY_CONVENTIONS` and any configured `BASE_BRANCH`. BLOCKED or no PR ⇒ stop and say so. Else save the PR number `{n}`, say `Merge PR #{n}, then run /devflow:release again.` and **stop**.
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE.
    Show the user each part it lists as not in the release.
    `release did not appear` ⇒ step 4 is not done: keep the checkpoint, name the workflow, say to run /devflow:release again when it ends, **stop**.
 <!-- compliance:end -->
@@ -249,11 +251,11 @@ On completion:
 ## Error Handling
 
 - Validate agent reports no PASS: halt, report failures, do not proceed
-- User declines release plan: halt gracefully
+- User declines release plan: halt
 <!-- compliance:on -->
 - Track agent reports DEGRADED while gathering, back-linking or associating: warn and continue — never halt the release
 <!-- compliance:off -->
 - Git agent reports DEGRADED or INDETERMINATE for the commit list: warn and continue
 <!-- compliance:end -->
 - Git agent fails (tag/release): halt, report error, suggest manual steps
-- Version file not found: halt, report which file is missing, ask user to update RELEASE-FLOW.md
+- Version file not found: halt, name it, ask user to update RELEASE-FLOW.md
