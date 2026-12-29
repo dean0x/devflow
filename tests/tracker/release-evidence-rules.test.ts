@@ -29,7 +29,7 @@ import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { ROOT, extractOpSectionFromCorpus, gitOperationReferenceCorpus, requireDistFile, resolveAgentSource, seedOnce, walkFiles } from '../helpers.js'
-import { scratchRelease, statedCommand, type ScratchRelease } from '../evidence/scratch-release-repo.js'
+import { scratchRelease, statedCommand, type CommandResult, type ScratchRelease } from '../evidence/scratch-release-repo.js'
 
 import { collectClosingKeywordStep, extractCandidates, parseClosingKeywordRule } from '../fixtures/tracker-rules.js'
 
@@ -786,11 +786,11 @@ describe.each(CREATE_RELEASE_BUILDS)('create-release, $label: an existing tag an
       '`gh release view "{tag}" --json url -q .url`',
       'edit nothing',
       'never create',
-      'at most 20 times',
-      '`sleep 30`',
+      'one Bash call with `timeout: 600000`',
       'release did not appear',
     ]) expect(step).toContain(says)
     expect(step.indexOf('gh release view'), 'the view comes before the create').toBeLessThan(step.indexOf('gh release create'))
+    expect(step, 'no shell timeout command').not.toMatch(/`timeout [0-9]|\btimeout [0-9]+[sm]?\b/)
   })
 })
 
@@ -858,5 +858,60 @@ describe('create-release: the tag commands, run in a scratch repository', () => 
     expect(repo.sh(command('git ls-remote origin'))).toEqual({ status: 0, stdout: '' })
     repo.ok('git remote set-url origin ./absent.git')
     expect(repo.sh(command('git ls-remote origin')).status).not.toBe(0)
+  })
+})
+
+describe.each(CREATE_RELEASE_BUILDS)('create-release, $label: the stated commands, run with a stub gh and a stub sleep', ({ text }) => {
+  let scratch: ScratchRelease | undefined
+  afterEach(() => { scratch?.remove(); scratch = undefined })
+
+  const URL = 'https://github.com/o/r/releases/tag/v1.0.1'
+
+  /** A scratch repository with a stub `gh` and a stub `sleep` in front of PATH. Each call leaves one line. */
+  const start = (): { repo: ScratchRelease; run: (command: string) => CommandResult; lines: (file: string) => string[] } => {
+    const repo = scratchRelease()
+    scratch = repo
+    repo.write('stubs/gh', [
+      '#!/bin/sh',
+      'echo "$*" >> stubs/views',
+      '[ -f stubs/body ] && case "$*" in *body*) cat stubs/body; exit 0 ;; esac',
+      'if [ -f stubs/found-at ] && [ "$(grep -c . stubs/views)" -ge "$(cat stubs/found-at)" ]; then',
+      `  echo ${URL}; exit 0`,
+      'fi',
+      'echo "release not found" >&2; exit 1',
+      '',
+    ].join('\n'))
+    repo.write('stubs/sleep', '#!/bin/sh\necho "$1" >> stubs/sleeps\n')
+    repo.ok('chmod 755 stubs/gh stubs/sleep')
+    return {
+      repo,
+      run: command => repo.sh(`PATH="$PWD/stubs:$PATH"; export PATH; ${command}`),
+      lines: file => repo.ok(`cat stubs/${file} 2>/dev/null || true`).split('\n').filter(Boolean),
+    }
+  }
+
+  const wait = (): string => statedCommand(stepLine(text, '6'), 'for ').split('{tag}').join('v1.0.1')
+
+  it.each([
+    { when: 'at once', foundAt: 1 },
+    { when: 'on a later try', foundAt: 3 },
+  ])('a release found $when: prints its URL and stops waiting', ({ foundAt }) => {
+    const { repo, run, lines } = start()
+    repo.write('stubs/found-at', `${foundAt}\n`)
+    expect(run(wait()).stdout.trim()).toBe(URL)
+    expect(lines('views')).toHaveLength(foundAt)
+    expect(lines('sleeps')).toHaveLength(foundAt - 1)
+    expect(lines('views')[0]).toBe('release view v1.0.1 --json url -q .url')
+  })
+
+  it('a release never found: a fixed number of tries, no URL, and the sleeps stay below the tool limit', () => {
+    const { run, lines } = start()
+    expect(run(wait()).stdout).toBe('')
+    const views = lines('views')
+    const sleeps = lines('sleeps').map(Number)
+    expect(views).toHaveLength(17)
+    expect(sleeps, 'it looks first and does not sleep after the last look').toHaveLength(views.length - 1)
+    // Room for the looks themselves: the sleeps leave at least 60 s of the 600 s of one Bash call.
+    expect(sleeps.reduce((sum, seconds) => sum + seconds, 0) * 1_000).toBeLessThanOrEqual(600_000 - 60_000)
   })
 })
