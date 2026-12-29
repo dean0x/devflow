@@ -28,7 +28,7 @@ import { createRequire } from 'node:module'
 import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
-import { ROOT, extractOpSectionFromCorpus, gitOperationReferenceCorpus, requireDistFile, resolveAgentSource, walkFiles } from '../helpers.js'
+import { ROOT, extractOpSectionFromCorpus, gitOperationReferenceCorpus, requireDistFile, resolveAgentSource, seedOnce, walkFiles } from '../helpers.js'
 import { scratchRelease, statedCommand, type ScratchRelease } from '../evidence/scratch-release-repo.js'
 
 import { collectClosingKeywordStep, extractCandidates, parseClosingKeywordRule } from '../fixtures/tracker-rules.js'
@@ -746,6 +746,24 @@ const CREATE_RELEASE_BUILDS: ReadonlyArray<{ readonly label: string; readonly te
 
 const stepLine = (ref: string, number: string): string => ref.split('\n').find(line => line.startsWith(`${number}. `)) ?? ''
 
+/** What step 1a says about a tag that exists, and about an origin that does not answer. */
+const TAG_GATE_RULES: readonly string[] = [
+  'full commit SHA',
+  '`git rev-parse -q --verify "refs/tags/{tag}^{commit}"`',
+  '`git ls-remote origin "refs/tags/{tag}" "refs/tags/{tag}^{}"`',
+  'if `ls-remote` fails, stop',
+  'stop, name both commits',
+  'never move or delete a tag',
+  'skip step 3',
+  '`git fetch origin tag "{tag}"`',
+  'step 3 tags `RELEASE_SHA`, even if HEAD moved',
+]
+
+/** Named collector: the tag rules that a step 1a line does not state. */
+export function collectTagGateDefects(gate: string): string[] {
+  return TAG_GATE_RULES.filter(rule => !gate.includes(rule))
+}
+
 describe.each(CREATE_RELEASE_BUILDS)('create-release, $label: an existing tag and release', ({ text }) => {
   it('takes RELEASE_SHA and RELEASE_WORKFLOW', () => {
     const input = text.split('\n').find(line => line.startsWith('**Input:**'))
@@ -754,17 +772,12 @@ describe.each(CREATE_RELEASE_BUILDS)('create-release, $label: an existing tag an
   })
 
   it('step 1a compares an existing tag with RELEASE_SHA and never moves it', () => {
-    const gate = stepLine(text, '1a')
-    for (const says of [
-      'full commit SHA',
-      '`git rev-parse -q --verify "refs/tags/{tag}^{commit}"`',
-      '`git ls-remote origin "refs/tags/{tag}" "refs/tags/{tag}^{}"`',
-      'stop, name both commits',
-      'never move or delete a tag',
-      'skip step 3',
-      '`git fetch origin tag "{tag}"`',
-      'step 3 tags `RELEASE_SHA`, even if HEAD moved',
-    ]) expect(gate).toContain(says)
+    expect(collectTagGateDefects(stepLine(text, '1a'))).toEqual([])
+  })
+
+  it('known-bad probe: a step 1a that goes on when ls-remote fails is reported', () => {
+    const gate = seedOnce(stepLine(text, '1a'), 'if `ls-remote` fails, stop', 'go on')
+    expect(collectTagGateDefects(gate)).toEqual(['if `ls-remote` fails, stop'])
   })
 
   it('step 6 edits no existing release, and only waits where a workflow makes it', () => {
@@ -838,5 +851,12 @@ describe('create-release: the tag commands, run in a scratch repository', () => 
     expect(originCommit(repo)).toBe(releaseSha)
     repo.ok(command('git fetch origin tag'))
     expect(repo.ok(command('git rev-parse -q --verify'))).toBe(releaseSha)
+  })
+
+  it('an origin that does not answer fails the read, unlike an origin with no tag', () => {
+    const { repo } = start()
+    expect(repo.sh(command('git ls-remote origin'))).toEqual({ status: 0, stdout: '' })
+    repo.ok('git remote set-url origin ./absent.git')
+    expect(repo.sh(command('git ls-remote origin')).status).not.toBe(0)
   })
 })
