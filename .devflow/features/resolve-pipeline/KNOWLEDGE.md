@@ -164,7 +164,7 @@ It runs before the matrix (KB-INV-3): a group holds only issues that one repair 
 | 1 | FALSE_POSITIVE | Review agent factually wrong | Cited grep/file:line proving the issue does not exist |
 | 2 | BY_DESIGN | Code is intentional | An ADR whose body was read, stated in words (curation on only), or an inline comment/doc |
 | 2b | FIX_SEPARATE (stated limit) | The finding asks for a case or option the diff does not attempt; never a fault in what the diff does, a blanket line, or a trust-boundary, data-loss, security or fail-closed finding, judged from the code, not the PR text | A KNOWN_LIMITS line names the work; Reason `stated limit` |
-| 2c | NO_EFFECT (only at `full`) | No real fault: a wish, style, name, duplicate code, stale comment, impossible case, or missing test off trust-boundary, security, data-loss and fail-closed paths. Never a security or compliance finding or a group with one. In doubt it is a fault; severity, age and confidence never decide | Reason |
+| 2c | NO_EFFECT (only at `full`) | No real fault: wish, style, name, duplication, stale comment, impossibility, missing test off trust, security, data-loss, fail-closed paths. Never CRITICAL/HIGH, MEDIUM/unrated text/rename/move/style, security, compliance (groups too). Doubt: fault. Else severity/age/confidence never decide | Reason |
 | 3 | FIX_NOW | File in DIFF_FILES, OR isolated Standard fix, OR security/correctness in a touched path | Risk tier Standard or Careful |
 | 4 | FIX_SEPARATE | Valid but exceeds the diff blast radius | Must become a tracked manage-debt ticket |
 | 5 | TECH_DEBT | LAST RESORT: complete architectural overhaul only | Not "touches many files" or "changes public API" |

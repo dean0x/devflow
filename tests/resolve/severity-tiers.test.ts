@@ -27,12 +27,12 @@ const RESOLVE_OFF = resolveCurationOffSource('commands', 'resolve')
 if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md is absent: run `npm run build:mds`')
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
-/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. */
+/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. Re-based on purpose again (-3 bytes each): clause 2c also never drops a CRITICAL or HIGH finding, a text, rename, move or style fix, a false safety claim or a vacuous guard, paid by cuts of the role opener, the receive line, the compliance rationale and shorter words. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10350, sha256: '89c37563ff313610d95d1bfcbc70fd5b5280d775834405b8348eb2cce4e32bc8' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9615, sha256: 'fc89731280ed27e5f135824024b452e4772ed2560e7173671c76bb1486d879d4' },
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10347, sha256: '649febb28d0672c24eaa16ccb454a26fbfaca6b4f83be22eff7fcf57706e6abf' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9612, sha256: '28644db09e5ebdb19d53a33a882000e420ad15f8781a52ea274f1004a3c36073' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */
@@ -463,14 +463,17 @@ export function collectCodeScopeSeamDefects(body: string): string[] {
 // ---------------------------------------------------------------------------
 
 /** Matrix clause 2c, byte for byte. At `full` Triage reads no tier reference, so this line must be complete alone. */
-const NO_FAULT_CLAUSE = '**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never a security or compliance finding, or a group that has one. A wrong result in a case that can occur, a false user document or agent instruction, or a test that passes with the fix reverted is a fault. In doubt, it is a fault. Severity, age and confidence never decide.'
+const NO_FAULT_CLAUSE = '**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never for: a CRITICAL or HIGH finding; a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style; a security or compliance finding; or a group that has one of these. A wrong result in a case that can occur, a false user document, agent instruction or security or safety claim, or a test or guard that passes with the fix reverted is a fault. In doubt, it is a fault. In all other cases, severity, age and confidence never decide.'
 
-/** The parts of clause 2c whose loss would let a real or a security fault be dropped. */
+/** The parts of clause 2c whose loss would let `full` drop a real or a security fault, or a finding that `standard` and `lean` repair. */
 const NO_FAULT_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['full limit', ' (only at `full`)'],
   ['doubt rule', ' In doubt, it is a fault.'],
-  ['security and compliance exception', ' Never a security or compliance finding'],
-  ['group exception', ', or a group that has one.'],
+  ['CRITICAL or HIGH limit', ' a CRITICAL or HIGH finding;'],
+  ['MEDIUM limit', ' a MEDIUM or unlabelled finding whose fix is only text, a rename, a move or style;'],
+  ['security and compliance exception', ' a security or compliance finding;'],
+  ['group exception', ' or a group that has one of these.'],
+  ['false claim rule', ' or security or safety claim,'],
 ]
 
 /** How a Triage build falls short of clause 2c: one line, between clause 2b and clause 3, with each part, byte for byte. */
@@ -1258,7 +1261,7 @@ describe('full drops a finding that is no real fault (clause 2c)', () => {
     expect(ALL_TRIAGE_BUILDS.length).toBeGreaterThanOrEqual(4)
   })
 
-  it.each(ALL_TRIAGE_BUILDS)('$label: holds clause 2c after 2b, with its full limit, doubt rule and security exception', ({ text }) => {
+  it.each(ALL_TRIAGE_BUILDS)('$label: holds clause 2c after 2b, with its full, severity and security limits and its doubt rule', ({ text }) => {
     expect(collectNoFaultClauseDefects(text)).toEqual([])
   })
 
