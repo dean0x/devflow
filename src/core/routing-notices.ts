@@ -18,13 +18,15 @@ function isSavedGeminiChoice({ model, provider }: ModelLineEntry): boolean {
   return provider === 'gemini' || model?.startsWith('gemini:') === true;
 }
 
-/** A saved agent, a saved mode or a block that says off shows that the user had the Cursor route. */
+/** A saved agent, a saved mode, a sign-in fallback or a block that says off shows that the user had the Cursor route. */
 async function hasSavedCursorData(devflowDir: string): Promise<boolean> {
   if (await hasSavedAgent(devflowDir, isSavedCursorChoice)) return true;
   const { readOverride } = await import('./proxy-providers-override.js');
   const override = readOverride(devflowDir);
   if (override.kind === 'valid' && override.map.cursor !== undefined) return true;
-  const { providerBlockSaysOff } = await import('./proxy-state.js');
+  const { inspectRoutingBase, providerBlockSaysOff, readRoutingBase } = await import('./proxy-state.js');
+  const routing = inspectRoutingBase(readRoutingBase(devflowDir));
+  if (routing.ok && Object.keys(routing.value.authFallbacks).some(model => isSavedCursorChoice({ model }))) return true;
   return providerBlockSaysOff(devflowDir, 'cursor');
 }
 

@@ -115,6 +115,8 @@ describe('Cursor removed notice', () => {
     ['a saved bare composer with no provider', 'agent-models.json', { version: 1, agents: { code: { model: 'composer' } } }],
     ['a saved off for cursor', 'proxy-providers.json', { version: 1, providers: { cursor: 'off' } }],
     ['a saved on for cursor', 'proxy-providers.json', { version: 1, providers: { cursor: 'on' } }],
+    ['a sign-in fallback for a cursor: name', 'proxy-routing.json', { authFallbacks: { 'cursor:composer': { claudeModel: 'sonnet' } } }],
+    ['a sign-in fallback for composer', 'proxy-routing.json', { authFallbacks: { composer: { claudeModel: 'sonnet' } } }],
     ['a routing block that turns cursor off', 'proxy-routing.json', { providers: { cursor: { enabled: false } } }],
   ])('prints once for %s and keeps the saved file', async (_name, file, content) => {
     save(file, content);
@@ -130,6 +132,8 @@ describe('Cursor removed notice', () => {
     ['nothing saved', undefined, undefined],
     ['a Grok agent', 'agent-models.json', { version: 1, agents: { code: { model: 'grok', provider: 'grok' } } }],
     ['another saved mode', 'proxy-providers.json', { version: 1, providers: { grok: 'off' } }],
+    ['a sign-in fallback of another provider', 'proxy-routing.json', { authFallbacks: { 'kimi:k3.1-pro': { claudeModel: 'sonnet' } } }],
+    ['a routing config that is not valid', 'proxy-routing.json', { authFallbacks: 'cursor:composer' }],
     ['a cursor block that is on', 'proxy-routing.json', { providers: { cursor: {} } }],
   ] as const)('stays silent and unclaimed with %s', async (_name, file, content) => {
     if (file !== undefined) save(file, content);
