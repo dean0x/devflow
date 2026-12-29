@@ -143,7 +143,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(output).toContain('Gemini: routing off, mode never (policy), provisioned no, authorized no');
     expect(readFileSync(join(home, '.devflow', 'proxy-providers.json'), 'utf8')).toBe(modes);
     expect(JSON.parse(readFileSync(join(home, '.devflow', 'proxy-routing.json'), 'utf8')).providers).toHaveProperty('gemini', {});
-    expect(output).toContain('Cursor: routing off, mode never (policy), provisioned no, authorized no');
+    expect(output).not.toContain('Cursor');
     expect(output).toContain('Codex: routing off, mode auto (default), provisioned not required, authorized no');
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
