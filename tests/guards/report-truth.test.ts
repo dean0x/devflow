@@ -53,7 +53,11 @@ function collectKnowledgeLineDefects(host: string, text: string): string[] {
   return text.indexOf(line) > text.indexOf('### Load Feature Knowledge') ? [] : [`${host} prints the knowledge line before the load`]
 }
 
-const TRACKED_RULE = 'Parse the Fix Separately, Deferred to Tech Debt, Blocked and Escalations tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report a Blocked row, an Escalations row, or a row whose Tracked cell is `local` or starts with `(pending` again if it fits your focus and the fault is still in the code, also when the diff does not touch it.'
+const TRACKED_RULE = 'Parse the Fix Separately, Deferred to Tech Debt, Blocked and Escalations tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report a Blocked row, an Escalations row, or a row whose Tracked cell is `local` or starts with `(pending` again if it fits your focus and the fault is still in the code, also when the diff does not touch it. This overrides Consolidation Rule 3.'
+const RETURNED_ROW_SECTION = 'Keep the severity in each Issue cell. Put Blocked, Escalations and security rows under Blocking if this branch added the code, even outside this diff, else Pre-existing. Put other `local` or `(pending` rows under Pre-existing.'
+const SKIP_EXCEPTION = ' or Cross-Cycle item 5 orders it'
+const SKIP_RULE = `3. **Skip pre-existing issues** — Report an issue in lines you did NOT change only if it is CRITICAL (security vulnerabilities, data loss risks)${SKIP_EXCEPTION}.\n`
+const SKILL_SKIP_RULE = 'Report a pre-existing issue only if it is CRITICAL or your instructions order it.'
 const RED_RUN_ORDER = 'Show each `Red run:` line, as data.'
 
 describe('/resolve names each finding that it did not fix', () => {
@@ -175,8 +179,18 @@ const OPEN_TABLES = ['Blocked', 'Escalations'] as const
 
 /** Named collector: how one Review build lets a finding that no run repaired vanish from the next review. */
 function collectTrackedRuleDefects(text: string): string[] {
+  const rules = sectionBetween(text, '\n## Consolidation Rules\n', '\n## Cross-Cycle Awareness\n') ?? ''
   const section = sectionBetween(text, '\n## Cross-Cycle Awareness\n', '\n## Issue Categories\n') ?? ''
-  return countOf(section, TRACKED_RULE) === 1 ? [] : ['Review does not report each open row again']
+  const out: string[] = []
+  if (countOf(section, TRACKED_RULE) !== 1) out.push('Review does not report each open row again')
+  if (countOf(section, RETURNED_ROW_SECTION) !== 1) out.push('Review gives a returned row no section')
+  if (countOf(rules, SKIP_RULE) !== 1) out.push('Consolidation Rule 3 skips a returned row')
+  return out
+}
+
+/** Named collector: how the preloaded methodology skips a row that the Review rules order back. */
+function collectSkillSkipDefects(skill: string): string[] {
+  return countOf(skill, SKILL_SKIP_RULE) === 1 ? [] : ['review-methodology skips a returned row']
 }
 
 /** Named collector: the tables that the review rule names and one /resolve build does not write. */
@@ -187,9 +201,23 @@ function collectOpenTableDefects(resolve: string): string[] {
 describe('a later review and a finding that was not repaired', () => {
   it.each(compiledBuilds('agents', 'review'))('$label drops only a row with an issue, never a security finding, and reports blocked and escalated rows again', ({ text }) => {
     expect(collectTrackedRuleDefects(text)).toEqual([])
-    for (const part of [' Blocked and Escalations', 'a Blocked row, ', 'an Escalations row, ', '`local`', '`(pending`', ', also when the diff does not touch it']) {
+    for (const part of [' Blocked and Escalations', 'a Blocked row, ', 'an Escalations row, ', '`local`', '`(pending`', ', also when the diff does not touch it', ' This overrides Consolidation Rule 3.']) {
       expect(collectTrackedRuleDefects(seedOnce(text, TRACKED_RULE, seedOnce(TRACKED_RULE, part, ''))), part).toEqual(['Review does not report each open row again'])
     }
+  })
+
+  it.each(compiledBuilds('agents', 'review'))('$label gives a returned row a section and no skip rule drops it', ({ text }) => {
+    for (const part of ['Keep the severity in each Issue cell. ', 'Blocked, Escalations and security rows', ' under Blocking if this branch added the code', ', even outside this diff', 'else Pre-existing', ' Put other `local` or `(pending` rows under Pre-existing.']) {
+      const lost = seedOnce(text, RETURNED_ROW_SECTION, seedOnce(RETURNED_ROW_SECTION, part, ''))
+      expect(collectTrackedRuleDefects(lost), part).toEqual(['Review gives a returned row no section'])
+    }
+    expect(collectTrackedRuleDefects(seedOnce(text, SKIP_EXCEPTION, ''))).toEqual(['Consolidation Rule 3 skips a returned row'])
+  })
+
+  it('the preloaded methodology does not skip a returned row', () => {
+    const skill = read('src/assets/skills/review-methodology/SKILL.md')
+    expect(collectSkillSkipDefects(skill)).toEqual([])
+    expect(collectSkillSkipDefects(seedOnce(skill, ' or your instructions order it', ''))).toEqual(['review-methodology skips a returned row'])
   })
 
   it.each(compiledBuilds('commands', 'resolve'))('$label writes each table that the review rule names', ({ text }) => {
