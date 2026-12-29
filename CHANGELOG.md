@@ -13,14 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The compliance reviewer runs in every code review** — while compliance is on, each `/devflow:code-review` starts it, also for docs, tests and lockfiles, at every gate level. Before, it started only when a change looked like regulated code. The cost is one more Review agent for each review. Run `devflow init`.
 - **The review comment names the reviewed commit** — the full commit ID is under the heading. The resolution comment does not change.
 - **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
-- **The release commit includes `.release/`** — the clean-tree check ignores the files in that folder.
-- **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit.
+- **The release commit includes the release config** — it holds the version files, the changelog, `.release/RELEASE-FLOW.md` and `.release/.gitignore`, and never the progress file. The clean-tree check ignores the files in `.release/`.
+- **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit. Under the `required` evidence policy, it collects the evidence again at that commit.
 
 ### Fixed
 - **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
-- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced.
+- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced. Merge the remote branch, then run the command again. If you rebased, it asks you to confirm the release commit.
 - **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
-- **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits for it and creates none.
+- **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits about 8 minutes for it and creates none. The command names each part of its notes that the release does not hold.
+- **A release that does not appear is not reported as done** — the command keeps its progress and says to run it again when the workflow ends.
+- **An interrupted release resumes from its saved state** — it uses the saved version, does not repeat finished phases, and can run the release commit step again. It checks the saved values before it uses them, and ignores a progress file that Git tracks.
 - **Control numbers and texts of the compliance frameworks** — several were wrong or unclear. Run `devflow init` to get the new texts.
   - HIPAA: the 6 years apply to required HIPAA documentation, not to all records. State law sets the period for medical records. PHI in logs is §164.502(b). Encryption is §164.312(a)(2)(iv) and (e)(2)(ii).
   - SOC 2: removal of access is CC6.2 and CC6.3, not CC6.5. Incident response is CC7.4. Change gates include CC8.1. Retention is C1.2.
