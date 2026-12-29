@@ -28,12 +28,12 @@ Tie-break: if the defect changes runtime behaviour or security, or changes instr
 
 ## Effect Check
 
-Run this check last. Take each group primary that steps 1-8 sent to SEVERE, BATCH or DEFER. Skip a security or compliance finding. Skip a group when the `confidence` of any member is 80 or more, or is unknown. Each skipped item keeps its verdict.
+Run this check last. Take each group primary that steps 1-8 sent to SEVERE, BATCH or DEFER. Skip a group with a security or compliance member. Skip a group when the `confidence` of any member is 80 or more, or is unknown. A skipped item keeps its verdict.
 
 1. Read the code that the finding names, and the code that calls it.
-2. Look for a real effect: a case that can occur in normal use, and the wrong result that a person gets. Wrong results are: a valid operation fails or is refused, output or state is wrong, data is lost, the program hangs, or a message is false or hides a failure. For agent-executed text, the wrong result is a wrong action of an agent that follows the text as written.
+2. Look for a real effect: a case that can occur in normal use, and the wrong result that a person gets. Wrong results are: a valid operation fails or is refused, output or state is wrong, data is lost, the program hangs, or a message is false or hides a failure. For agent-executed text, the wrong result is a wrong action of an agent that follows it as written.
 3. These have no real effect: a missing or weak test, duplicate code, a name, style, a stale comment, and a case that the checks in the code make impossible. If nothing calls the code yet, judge it as if its intended caller runs it.
-4. Judge from the code. Low confidence, a LOW label, soft words such as "consider", or the absence of a live run do not show that there is no effect.
+4. Judge from the code. Low confidence, a LOW label, soft words such as "consider", or the lack of a live run do not show that there is no effect.
 5. If there is a real effect, a MEDIUM or unlabelled item gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. A LOW or pre-existing item keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.
 6. If there is no real effect, change the verdict to NO_EFFECT. It is valid, but it is not fixed and gets no ticket.
 
