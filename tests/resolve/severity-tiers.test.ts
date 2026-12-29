@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'crypto'
-import { compiledBuilds, loadFile, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, loadFile, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
 import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 
 // -------------------------------------------------------------------------
@@ -1094,5 +1094,78 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
     expect(collectResolveBlockedDefects(seedOnce(body, PHASE_7_PRODUCES, '**Produces:** VERIFICATION_STATUS')), 'not produced').toEqual(['Phase 7 does not produce VERIFICATION_BLOCKER'])
     expect(collectResolveBlockedDefects(seedOnce(body, ', GATE_LEVEL, VERIFICATION_BLOCKER', ', GATE_LEVEL')), 'not required').toEqual(['the Phase 10 Requires line does not list VERIFICATION_BLOCKER'])
     expect(collectResolveBlockedDefects(seedOnce(body, `\n${BLOCKER_LINE}`, '')), 'not shown').toEqual([`the Phase 10 report does not show ${BLOCKER_LINE} right after its Final gate line`])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Security and compliance rows and the GitHub backlog
+//
+// A postponed security or compliance finding must not reach a backlog issue that the public can
+// read. /resolve marks such a row, hands manage-debt the publication value, records a left-out row
+// as `local` and says so in the final report. The filter itself is pinned on the GitHub reference
+// in tests/provider-literals.test.ts. With compliance off no issue is made, so those builds carry
+// none of this text.
+// ---------------------------------------------------------------------------
+
+const MARK_SENTENCE = 'In both deferred tables, if the ID of the finding or of a duplicate starts `security:` or `compliance:`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.'
+const DEBT_REQUIRES = '**Requires:** TRIAGE_RESULTS, TARGET_DIR, REVIEW_PUBLICATION\n'
+const DEBT_PUBLICATION_KEY = '\nREVIEW_PUBLICATION: {REVIEW_PUBLICATION}\n'
+const LOCAL_RECORD = 'Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.'
+const LOCAL_REPORT = '- Not in the backlog (if any): {n} `local` rows in {TARGET_DIR}/resolution-summary.md'
+const LOCAL_TEMPLATE_ROWS = [
+  '| {description} | {file}:{line} | {why out of scope} | {ISSUE_REF} or local |',
+  '| {description} | {file}:{line} | {architectural concern} | {ISSUE_REF} or local |',
+] as const
+
+/** Text that only the builds with compliance on carry. */
+const COMPLIANCE_ON_ONLY = [MARK_SENTENCE, 'compliance]', DEBT_PUBLICATION_KEY, 'Left out', LOCAL_REPORT, ...LOCAL_TEMPLATE_ROWS] as const
+
+/** Named collector: what a compliance-on /resolve lacks to keep a security or compliance row local. */
+function collectLocalBacklogDefects(body: string): string[] {
+  const out: string[] = []
+  const phase5 = sectionBetween(body, '### Phase 5: Write resolution-summary.md\n', '### Phase 6:') ?? ''
+  if (countOf(phase5, MARK_SENTENCE) !== 1 || phase5.indexOf(MARK_SENTENCE) < phase5.indexOf(SEVERITY_SENTENCE)) out.push('Phase 5 does not mark the security and compliance rows after the severity sentence')
+
+  const phase9 = sectionBetween(body, '### Phase 9: Manage Debt', '### Phase 9b:') ?? ''
+  if (!phase9.includes(DEBT_REQUIRES)) out.push('Phase 9 does not require REVIEW_PUBLICATION')
+  const spawn = parseFences(phase9).find(fence => isAgentBlock(fence, 'Track') && fence.includes('"OPERATION: manage-debt')) ?? ''
+  if (!spawn.includes(DEBT_PUBLICATION_KEY)) out.push('the manage-debt spawn does not pass REVIEW_PUBLICATION')
+  if (countOf(phase9, LOCAL_RECORD) !== 1) out.push('Phase 9 does not record a left-out row as local')
+
+  const report = sectionBetween(body, '### Phase 10: Report', '## Architecture') ?? ''
+  if (countOf(report, LOCAL_REPORT) !== 1) out.push('the report does not say how many rows stay local, and where')
+
+  for (const row of LOCAL_TEMPLATE_ROWS) {
+    if (countOf(body, row) !== 1) out.push(`the summary template lacks the row: ${row}`)
+  }
+  return out
+}
+
+describe('/resolve keeps a postponed security or compliance finding out of a public backlog', () => {
+  const offBuilds = RESOLVE_ALL_BUILDS.filter(build => build.label === 'compliance off' || build.label === 'both off')
+
+  it.each(RESOLVE_BUILDS)('$label: the mark, the publication value, the local record and the report line', ({ body }) => {
+    expect(collectLocalBacklogDefects(body)).toEqual([])
+  })
+
+  it.each(RESOLVE_BUILDS)('$label: known-bad probes: a lost prefix, duplicate, spawn value, record, report line or template row is each reported', ({ body }) => {
+    const mark = 'Phase 5 does not mark the security and compliance rows after the severity sentence'
+    for (const [from, to] of [['`security:` or ', ''], [' or `compliance:`', ''], [' or of a duplicate', ''], [', or `[compliance]` with no severity', '']] as const) {
+      expect(collectLocalBacklogDefects(seedOnce(body, from, to)), from).toEqual([mark])
+    }
+    expect(collectLocalBacklogDefects(seedOnce(body, `TIMESTAMP: {last part of TARGET_DIR}${DEBT_PUBLICATION_KEY}`, 'TIMESTAMP: {last part of TARGET_DIR}\n'))).toEqual(['the manage-debt spawn does not pass REVIEW_PUBLICATION'])
+    expect(collectLocalBacklogDefects(seedOnce(body, DEBT_REQUIRES, '**Requires:** TRIAGE_RESULTS, TARGET_DIR\n'))).toEqual(['Phase 9 does not require REVIEW_PUBLICATION'])
+    expect(collectLocalBacklogDefects(seedOnce(body, 'unless the result reads `Left out: 0`', 'when the result reads `Left out`'))).toEqual(['Phase 9 does not record a left-out row as local'])
+    expect(collectLocalBacklogDefects(seedOnce(body, `${LOCAL_REPORT}\n`, ''))).toEqual(['the report does not say how many rows stay local, and where'])
+    expect(collectLocalBacklogDefects(seedOnce(body, LOCAL_TEMPLATE_ROWS[0], '| {description} | {file}:{line} | {why out of scope} | {ISSUE_REF} |'))).toEqual([`the summary template lacks the row: ${LOCAL_TEMPLATE_ROWS[0]}`])
+  })
+
+  it('the two compliance-off builds are read', () => {
+    expect(offBuilds.map(build => build.label)).toEqual(['compliance off', 'both off'])
+  })
+
+  it.each(offBuilds)('$label carries no mark, publication value or local count', ({ body }) => {
+    expect(COMPLIANCE_ON_ONLY.filter(text => body.includes(text))).toEqual([])
+    expect(COMPLIANCE_ON_ONLY.filter(text => `${body}\n${MARK_SENTENCE}`.includes(text)), 'a seeded mark is reported').toEqual([MARK_SENTENCE, 'compliance]'])
   })
 })

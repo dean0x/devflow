@@ -1862,7 +1862,30 @@ describe('publication_gate adoption in compiled host commands (Phase C)', () => 
     expect(collectPublicationNoteProblems('resolve', ''), 'an empty host must be reported').toEqual(reported);
   });
 
-  it('every REVIEW_PUBLICATION: line in every compiled command is inside a Git-agent spawn block (spawn-scoped guard)', async () => {
+  /**
+   * Named collector: the fences that pass REVIEW_PUBLICATION to anything but a Git spawn or the Track
+   * manage-debt spawn, the two places that decide what reaches the code host.
+   */
+  function collectStrayPublicationFences(basename: string, content: string): string[] {
+    return (content.match(/```[^\n]*\n[\s\S]*?```/g) ?? [])
+      .filter(block => /^REVIEW_PUBLICATION:/m.test(block))
+      .filter(block => {
+        const isGit = /Agent\(subagent_type="Git"/.test(block) || /agentType:\s*"Git"/.test(block);
+        const isDebt = /Agent\(subagent_type="Track"\)/.test(block) && block.includes('"OPERATION: manage-debt\n');
+        return !isGit && !isDebt;
+      })
+      .map(block => `${basename}.md: ${block.split('\n')[1]}`);
+  }
+
+  it('known-bad probe: REVIEW_PUBLICATION in a Code spawn or another Track spawn is reported', () => {
+    const fence = (agent: string, op: string): string =>
+      `\`\`\`\nAgent(subagent_type="${agent}"):\n"OPERATION: ${op}\nREVIEW_PUBLICATION: {REVIEW_PUBLICATION}"\n\`\`\``;
+    expect(collectStrayPublicationFences('x', fence('Code', 'manage-debt'))).toHaveLength(1);
+    expect(collectStrayPublicationFences('x', fence('Track', 'fetch-issue'))).toHaveLength(1);
+    expect(collectStrayPublicationFences('x', fence('Track', 'manage-debt'))).toEqual([]);
+  });
+
+  it('every REVIEW_PUBLICATION: line in every compiled command is inside a Git spawn or the Track manage-debt spawn (spawn-scoped guard)', async () => {
     let scanned = 0;
     for (const basename of COMMAND_HOSTS) {
       const outputPath = path.join(BUILT_COMMANDS, `${basename}.md`);
@@ -1874,24 +1897,11 @@ describe('publication_gate adoption in compiled host commands (Phase C)', () => 
       }
       scanned++;
 
-      const fencePattern = /```[^\n]*\n([\s\S]*?)```/g;
-      let match;
-      const violations: string[] = [];
-
-      while ((match = fencePattern.exec(content)) !== null) {
-        const block = match[0];
-        if (!/^REVIEW_PUBLICATION:/m.test(block)) continue;
-        const hasGit =
-          /Agent\(subagent_type="Git"/.test(block) ||
-          /agentType:\s*"Git"/.test(block);
-        if (!hasGit) {
-          violations.push(`${basename}.md: fence at offset ${match.index}`);
-        }
-      }
+      const violations = collectStrayPublicationFences(basename, content);
 
       expect(
         violations,
-        `REVIEW_PUBLICATION: line found in non-Git spawn block(s): ${violations.join(', ')}`,
+        `REVIEW_PUBLICATION: line found in a spawn block that publishes nothing: ${violations.join(', ')}`,
       ).toHaveLength(0);
     }
     expect(scanned, 'scanned zero dist commands — guard is vacuous').toBeGreaterThan(0);

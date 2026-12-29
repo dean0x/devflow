@@ -167,6 +167,8 @@ function parseInputIdentifiers(section: string): { required: string[]; optional:
 
   const inputLineMatch = section.match(/^\*\*Input:\*\*(.*?)$/m)
   if (!inputLineMatch) return { required, optional }
+  // An input that only the GitHub mechanics take stands on its own line, outside the shared contract.
+  const githubInput = section.match(/^\*\*GitHub input:\*\*(.*?)$/m)?.[1] ?? ''
 
   // Build the full input text: content on the **Input:** line itself, plus any
   // following bullet lines (multi-line format used by setup-task and similar ops).
@@ -181,6 +183,7 @@ function parseInputIdentifiers(section: string): { required: string[]; optional:
   if (bulletBlockMatch?.[1]) {
     inputText += bulletBlockMatch[1]
   }
+  inputText += `\n${githubInput}`
 
   // Extract all backtick-delimited UPPERCASE identifiers from the combined text.
   const identPattern = /`([A-Z_][A-Z0-9_]*)`/g
@@ -650,6 +653,14 @@ describe('forward: every KEY: passed is declared in **Input:**', () => {
       greenViolations,
       'a key declared in **Input:** must not be flagged (GREEN)',
     ).toHaveLength(0)
+  })
+
+  it('a key on the `**GitHub input:**` line is declared, and only with that line', () => {
+    const shared = '## Operation: synthetic\n\n**Input:** `DECLARED_KEY`\n'
+    const github = `${shared}\n**GitHub input:** \`GITHUB_KEY\` (optional)\n`
+    expect(forwardViolationsFor(github, new Set(['DECLARED_KEY', 'GITHUB_KEY']))).toEqual([])
+    expect(forwardViolationsFor(shared, new Set(['GITHUB_KEY']))).toEqual(['GITHUB_KEY'])
+    expect(parseInputIdentifiers(github)).toEqual({ required: ['DECLARED_KEY'], optional: ['GITHUB_KEY'] })
   })
 })
 
