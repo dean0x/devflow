@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
-  reapplyAgentMappingLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
+  reapplyAgentMappingLocked, resetCursorRouteFilesLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
@@ -34,6 +34,7 @@ const alwaysOn: ReadonlySet<RoutingProviderId> = new Set(['codex']);
 const noAdds: readonly OptInProviderId[] = [];
 export interface ProviderRefreshOptions {
   readonly ifStale?: boolean;
+  /** The relay update. It runs only after the agent files name no removed route. */
   readonly beforeRefresh?: (handle: ProxyUpdateLock) => Promise<unknown>;
   /** Validated install root for the frontmatter writer, not the routing runtime. */
   readonly claudeDir?: string;
@@ -82,13 +83,30 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
   const locked = await withProxyUpdateLock(devflowDir, opts.lockWait ?? { wait: 'none' }, async handle => {
-    await opts.beforeRefresh?.(handle);
+    const reset = await resetRemovedRoute(handle, opts, deps);
+    if (reset) await opts.beforeRefresh?.(handle);
     return refreshLocked(handle, opts, deps);
   });
   if (locked.ok) return locked.value;
   if (locked.error === 'busy') return 'busy';
   await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] Update lock: ${locked.error}.`);
   return 'failed';
+}
+
+/**
+ * D-CURSOR-ROUTE-GONE: Reset under the lock of the relay update and before it. The refresh after the update can
+ * stop early, and the new relay reads the old names as Grok.
+ */
+async function resetRemovedRoute(handle: ProxyUpdateLock, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps): Promise<boolean> {
+  const { claudeDir } = opts;
+  const reset = claudeDir === undefined || !isAbsolute(claudeDir)
+    ? { ok: false as const, error: 'The install folder is unknown.' }
+    : await resetCursorRouteFilesLocked(handle, { installDir: join(claudeDir, 'agents', 'devflow'), agentSourceDirs: deps.agentSourceDirs });
+  if (!reset.ok && opts.beforeRefresh !== undefined) {
+    await (deps.log ?? logProxyDiagnostic)(handle.devflowDir,
+      `[provider refresh] Cannot reset the agent files that name the removed Cursor route. The relay stays. ${reset.error}`);
+  }
+  return reset.ok;
 }
 
 function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps) {

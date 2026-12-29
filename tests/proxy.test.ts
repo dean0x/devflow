@@ -225,6 +225,32 @@ describe('refresh with a cold swap', () => {
     expect(handover).toHaveBeenCalledOnce();
   });
 
+  it.each(['cold swap', 'upgrade'] as const)('resets an agent file that names the removed Cursor route before the %s', async kind => {
+    const { wait, swap, handover } = spies();
+    const agent = path.join(home, '.claude', 'agents', 'devflow', 'code.md');
+    await fsAsync.mkdir(path.dirname(agent), { recursive: true });
+    await fsAsync.writeFile(agent, '---\nname: Code\nmodel: cursor:grok-4.5\n---\n');
+    const [chosen, other] = kind === 'cold swap' ? [swap, handover] : [handover, swap];
+    if (kind === 'upgrade') wait.mockResolvedValue(undefined);
+    const atSwap: string[] = [];
+    chosen.mockImplementation(async () => { atSwap.push(await fsAsync.readFile(agent, 'utf8')); return 'failed'; });
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(atSwap).toEqual(['---\nname: Code\nmodel: sonnet\neffort: high\n---\n']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('gives the claim back and keeps the relay when an agent file cannot be reset', async () => {
+    const { swap, release, handover } = spies();
+    const folder = path.join(home, '.claude', 'agents', 'devflow');
+    await fsAsync.mkdir(folder, { recursive: true });
+    await fsAsync.writeFile(path.join(folder, 'no-default.md'), '---\nname: Fixture\nmodel: grok\n---\n');
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(swap).not.toHaveBeenCalled();
+    expect(handover).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledExactlyOnceWith(dir, claim, expect.anything());
+    expect(await fsAsync.readFile(path.join(dir, 'logs', 'proxy.log'), 'utf8')).toContain('no-default.md has no shipped default.');
+  });
+
   it('gives the claim back when the refresh cannot take the update lock', async () => {
     const { swap, release } = spies();
     vi.spyOn(updateLock, 'proxySwapWaitOptions').mockReturnValue({ wait: 'extended', waitMs: 100, onBusy: () => undefined });

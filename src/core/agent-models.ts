@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { asksForCursorRoute, checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { asksForCursorRoute, checkModelLinePair, namesCursorRoute, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
@@ -54,7 +54,7 @@ import { agentSourceDirs, type AgentSourceDirs } from './assets.js';
 import { getAllAgentNames } from './plugins.js';
 import { mdEntryName, mdFileName } from './orphan-sweep.js';
 import { isContainedIn } from './paths.js';
-import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from '../targets/claude-code/linked-folder.js';
+import { newLinkReport, refusedFolderStatement, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from '../targets/claude-code/linked-folder.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase per-module pattern)
@@ -1094,6 +1094,8 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   /** Use the same locked inputs for routing keys and agent effects. */
   mapping?: AgentMappingFile;
   shippedDefaults?: Readonly<Record<string, ShippedAgentDefault>>;
+  /** Rewrite only the installed files whose model line matches. A match that has no model to write is a failure. */
+  onlyInstalled?: (installed: ModelLineEntry) => boolean;
 }
 
 export interface ReapplyResult {
@@ -1211,7 +1213,9 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
   // A full reapply also includes configured agents that are not in the registry.
-  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])];
+  // A pass that selects by the installed line reads each installed file.
+  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping)),
+    ...(opts.onlyInstalled === undefined ? [] : await readInstalledAgentNames(opts.installDir))])];
   const allNamesList = opts.includeAgent === undefined ? names : names.filter(opts.includeAgent);
 
   type AgentOutcome = { localWarnings: string[] } & (
@@ -1271,6 +1275,14 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         return fail(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
       }
 
+      if (opts.onlyInstalled !== undefined) {
+        const model = readFrontmatterModel(currentContent);
+        const provider = readFrontmatterProvider(currentContent);
+        if (!model.ok || !provider.ok || !opts.onlyInstalled({ model: model.value, provider: provider.value })) {
+          return { bucket: 'unchanged', localWarnings };
+        }
+      }
+
       const entry = mapping.agents[agentName] ?? {};
       const pair = providerOfEntry(catalog, entry, relayVersion);
       if (pair.kind === 'mismatch') localWarn(pairWarning(agentName, entry));
@@ -1286,7 +1298,9 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         installedProvider.ok && installedProvider.value === undefined;
       const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep');
       const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource, catalog, relayVersion);
-      if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
+      if (effective.model === undefined && !keepModel) {
+        return opts.onlyInstalled === undefined ? { bucket: 'unchanged', localWarnings } : fail(`${agentName}.md has no shipped default.`);
+      }
 
       const model = keepModel ? undefined : effective.model;
       const provider = keepModel ? undefined : effective.provider;
@@ -1381,6 +1395,23 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
     agentSourceDirs: opts.agentSourceDirs,
     onWarning: opts.onWarning,
   });
+}
+
+/**
+ * D-CURSOR-ROUTE-GONE: Give each installed file that names the removed route its shipped default, before a
+ * relay that reads those names as Grok starts. The saved choices do not change. An error means that such a
+ * file can still be there, so the caller must not start that relay.
+ */
+export async function resetCursorRouteFilesLocked(
+  handle: ProxyUpdateLock, opts: Pick<ReapplyOptions, 'installDir' | 'agentSourceDirs'>,
+): Promise<Result<readonly string[]>> {
+  const { updated, failed, invalidMapping, refusedFolders } = await reapplyAgentMappingLocked(handle, {
+    ...opts, devflowDir: handle.devflowDir, proxyEnabled: false,
+    // The shipped default needs no saved choice, so a damaged mapping file cannot stop the reset.
+    mapping: { version: 1, agents: {} }, onlyInstalled: namesCursorRoute,
+  });
+  const failures = [...failed, ...invalidMapping.map(name => `Cannot rewrite ${name}.md.`), ...refusedFolders.map(refusedFolderStatement)];
+  return failures.length === 0 ? Ok(updated) : Err(failures.join(' '));
 }
 
 // ---------------------------------------------------------------------------

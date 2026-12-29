@@ -16,7 +16,7 @@ import { readProviderState } from '../src/core/provider-state-file.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync, promises as fs, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -203,6 +203,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
       /** The rows that the check gives for Antigravity, Devin and GLM. The default is no row. */
       optIn?: 'not_found' | 'found';
+      /** The model line of the installed agent file, with prior routing. */
+      installedModel?: string;
       /** proxy.log is a folder, so nothing can write to it. */
       unwritableLog?: true;
     } = {},
@@ -296,7 +298,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         features: { ambient: false, memory: false, curation: false, learning: false, proxy: true },
       }));
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
-      await fs.writeFile(agentPath, pinnedAgent);
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', options.installedModel ?? 'gemini-3-pro'));
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
@@ -529,6 +531,32 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(atNotice).toHaveReturnedWith(false);
     await parseProxy('--disable');
     expect(existsSync(path.join(result.machineDir, '.proxy-notice-seen', 'codex-pictures-v1'))).toBe(true);
+  });
+
+  it('resets an agent file that names the removed Cursor route before the relay start', async () => {
+    const mappingBytes = '{"version":1,"agents":{"explore":{"model":"cursor:grok-4.5"}}}';
+    const atNotice: string[] = [];
+    vi.spyOn(p.log, 'warn').mockImplementation(message => {
+      if (home === undefined || !message.startsWith('External model routing no longer offers Cursor')) return;
+      expect(existsSync(path.join(home, 'serve.json'))).toBe(false);
+      atNotice.push(readFileSync(path.join(home, 'client-config', 'agents', 'devflow', 'explore.md'), 'utf8'));
+    });
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success',
+      { prior: 'managed', installedModel: 'cursor:grok-4.5', mappingBytes });
+    const shipped = pinnedAgent.replace('gemini-3-pro', 'sonnet');
+    expect(atNotice).toEqual([shipped]);
+    expect(result.call).toBeDefined();
+    expect(result.agent).toBe(shipped);
+    expect(result.mappingBytes).toBe(mappingBytes);
+  });
+
+  it('does not start the relay if a file that names the removed Cursor route cannot be reset', async () => {
+    vi.spyOn(linkedFolder, 'writeFileReplacingLink').mockRejectedValueOnce(new Error('agent write failed'));
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { prior: 'managed', installedModel: 'grok' });
+    expect(result.call).toBeUndefined();
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('agent write failed'));
+    await expectRoutingOff(result);
   });
 
   it('provisions signed-in Kimi but not Gemini or Cursor on enable (TP-51)', async () => {

@@ -250,6 +250,14 @@ export function isSavedCursorChoice(entry: ModelLineEntry): boolean {
   return asksForCursorRoute(entry.model, entry.provider) || isOldBareName(entry);
 }
 
+/**
+ * Says that an installed model line names the removed route. The relay sees only the model name and reads
+ * a bare `grok` as Grok, so only the provider line `grok` makes that name a choice of Grok.
+ */
+export function namesCursorRoute(installed: ModelLineEntry): boolean {
+  return isSavedCursorChoice(installed) || (installed.model === 'grok' && installed.provider !== 'grok');
+}
+
 type ModelLinePair = { kind: 'claude' | 'legacy' | 'mismatch' }
   | { kind: 'agreed' | 'bare'; provider: RoutingProviderId };
 
