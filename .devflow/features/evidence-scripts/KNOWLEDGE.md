@@ -6,7 +6,7 @@ description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evi
 tags: [domain-knowledge]
 directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
 created: 2026-11-19
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # Evidence scripts (test-plan claim and verify)
@@ -36,6 +36,7 @@ updated: 2026-12-26
 - **KB-INV-14** `seed` commits through a private sibling file opened with exclusive create. A new file is linked into place, so a file that appeared after admission is never replaced. An existing file is renamed over and keeps its mode. A sibling that already exists stays and the run exits 3.
 - **KB-AP-8** Do not add a script that `verify-evidence.cjs` loads without adding it to `SCRIPTS_COPIED` in `tests/evidence/pr-shim.ts`. The PR-side tests then fail with "Cannot find module".
 - **KB-AP-9** Do not re-seed without `--exceptions` and expect the old exceptions to stay. `seed` writes the exceptions section only from its flag, so a run without the flag drops it.
+- **KB-INV-15** `readiness --open-faults` is the first arm of the readiness ladder: a readable PR reads `NOT_READY (open faults)`, whatever else holds. Without the switch each result is unchanged, and an unreadable PR stays DEGRADED.
 
 ## Overview
 
@@ -78,6 +79,10 @@ If your test run uses a name that the rule does not match, put the word `test` i
 `verify` gathers facts lazily, in ladder order, and stops at the first arm that can decide (`gatherFacts`). A fact that is absent reads as unresolved, never as a pass. When a ci claim has no runs at its own SHA and the diff does not touch the TP, `classifyTp` asks for the head's runs and re-classifies (`verifyingSha`). The head's answer replaces the first only when the head's runs resolved.
 
 In refresh mode, `verify` reads claims from a trusted record in a PR comment. It never carries the recorded state forward. `classify` derives the state again from current facts, so a record written while CI was pending reads VERIFIED-CI later.
+
+## The readiness switch
+
+The caller passes `--open-faults` when its own run left a fault open (KB-INV-15). `readinessVerdict` tests it before every other arm, and `open faults` is in the closed `NOT_READY_REASON_RE`, so stdout and the `--out` file both carry it. It takes no value: a value or a repeat is a usage error with no gh call and no output. An unreadable PR view or thread count returns DEGRADED before the ladder runs. `tests/evidence/merge-readiness-script.test.ts` pins this.
 
 ## Claim: appending claim lines
 
