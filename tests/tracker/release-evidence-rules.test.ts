@@ -691,7 +691,7 @@ describe('code-host release notes', () => {
     const release = readFileSync(path.join(ROOT, 'dist/commands/release.md'), 'utf8')
     const step = (op: string) => release.split('\n').find(line => line.includes(
       op === 'create-release'
-        ? 'Agent(subagent_type="Git")` with `create-release` operation'
+        ? 'Agent(subagent_type="Git")` with `OPERATION: create-release`'
         : `Agent(subagent_type="Track")\` with \`OPERATION: ${op}\``,
     ))
     for (const op of ['gather-release-evidence', 'create-release']) {

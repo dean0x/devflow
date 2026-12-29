@@ -375,7 +375,7 @@ const PLAIN_SPAWNS: readonly PlainSpawn[] = [
     inputs: ['TASK_DESCRIPTION:', 'INITIAL_REQUEST:', 'WORKTREE_PATH:'],
     absent: ['REQUIREMENTS:', 'PLAN_ARTIFACT_PATH:'],
   },
-  { host: 'release', op: 'create-release', inputs: ['COMMIT_LIST'], anchor: 'with `create-release` operation', lines: 1 },
+  { host: 'release', op: 'create-release', inputs: ['COMMIT_LIST'], anchor: 'with `OPERATION: create-release`', lines: 1 },
 ]
 
 /** The lines a spawn's inputs sit in: the `OPERATION:` line and the 13 after it. */
