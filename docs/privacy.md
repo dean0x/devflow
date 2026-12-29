@@ -68,7 +68,7 @@ These parts use the network by default:
 
 These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive, working memory and curation.
 
-With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. See [PR-comment publication](commands.md#pr-comment-publication).
+With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 
 ## Uninstall
 

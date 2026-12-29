@@ -9,7 +9,14 @@ A repository can commit `.devflow/project.json` to settle team-wide choices. Eve
 ```
 
 - `evidence` is the [evidence policy](evidence.md); `compliance` names the regulatory frameworks the repository answers to, and its presence raises the evidence floor to `required`.
-- `tracker` selects the repository's issue tracker. Your personal `.devflow/config.json` may only narrow it, to `github` or to the same provider.
+- `tracker` selects the repository's issue tracker. Your personal `.devflow/config.json` may only narrow it, to `github` or to the same provider. For Linear, set `site` to `https://linear.app` and `key` to the team key:
+
+  ```json
+  {"tracker":{"provider":"linear","site":"https://linear.app","key":"ACME"}}
+  ```
+
+  Devflow checks the form of this `site` and never opens it. Add no path: `https://linear.app/acme` is refused. Without a `site`, each machine needs one in `~/.devflow/tracker/linear.md`, else devflow makes no Linear call.
+
 - `reviewPublication` is a ceiling only: it can lower your personal value, never raise it. With no personal value you get at most `auto` — a team `off` still lowers it — so a branch that commits `full` cannot switch off the visibility gate for whoever reviews it.
 - `features` can switch memory, curation or knowledge off for this repository, never back on. Your personal `config.json` can do the same for you. The key is `features.curation`. Devflow 3.8 reads the old key `features.learning` too, and the repository turns the feature off when either key is `false`. A 3.7 install reads only `features.learning`. In a team with mixed versions, keep the old key in the committed file, or set both keys, until every member runs 3.8.
 

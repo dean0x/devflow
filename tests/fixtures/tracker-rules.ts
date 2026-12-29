@@ -68,3 +68,21 @@ export function issueCandidates(prompt: string, provider: TrackerProvider, input
   const referenceOnly = !wholeInput || tokens.every(token => legacy(token) || key.test(token))
   return tokens.filter(token => legacy(token) || (provider !== 'github' && referenceOnly && key.test(token)))
 }
+
+/**
+ * Apply the notice rule that the built prompt states: the line it prints for keys that Track does not
+ * get, or null. The conditions, the key test and the line all come from the prompt.
+ */
+export function trackerNotice(prompt: string, settingsLine: string, input: string): string | null {
+  const rule = prompt.split('\n').find(line => line.startsWith('For `TRACKER=github`'))
+  if (rule === undefined || !rule.includes('add no key')) return null
+  const [lead, ...rest] = rule.split(', ')
+  const fields = settingsLine.split(' ')
+  const [tracker, field, clear] = [...lead.matchAll(/`([^`]+)`/g)].map(match => match[1])
+  if (!lead.endsWith(`with \`${field}\` not \`${clear}\``) || !fields.includes(tracker) || fields.includes(`${field}=${clear}`)) return null
+  const keys = issueCandidates(prompt, 'jira', input).filter(token => !/^#|^[0-9]+$/.test(token))
+  const wholeInputToTrack = prompt.includes('set `ISSUE_INPUT` to the whole `COMMAND_INPUT` only for a single whitespace-delimited token')
+  const trackGetsKey = rest.join(', ').includes('Track does not get') && wholeInputToTrack && !/\s/.test(input.trim())
+  const line = rule.match(/`([^`]*\{keys\} [^`]*)`$/)?.[1]
+  return line === undefined || keys.length === 0 || trackGetsKey ? null : line.replace('{keys}', keys.join(', '))
+}

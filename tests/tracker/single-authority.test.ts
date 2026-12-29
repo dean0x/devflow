@@ -199,7 +199,7 @@ export const SHARED_LITERAL_REGISTRY: readonly SharedLiteral[] = [
   {
     owner: 'publication-gate.md',
     sentence:
-      'Applies to **`post-review-summary` and `post-resolution-summary` only.** No other op probes repo visibility.',
+      'Applies to **`post-review-summary` and `post-resolution-summary` only.** The GitHub debt backlog also probes.',
     justification:
       'The D10 scope rule. A provider reference restating it would let that provider decide ' +
       'which of its ops may probe visibility, which is exactly the scope property [DR-20] pins.',
@@ -245,7 +245,7 @@ export const SHARED_LITERAL_REGISTRY: readonly SharedLiteral[] = [
   {
     owner: 'decision-markers.md',
     sentence:
-      '| D10 | Publication gate — probe repo visibility before posting summary comments; fail-closed to STUB on public repo or any error (`post-review-summary` and `post-resolution-summary` only) |',
+      '| D10 | Publication gate — probe repo visibility before posting summary comments; fail-closed to STUB on public repo or any error (`post-review-summary` and `post-resolution-summary`; the GitHub debt backlog probes too) |',
     justification:
       'The D10 label definition, distinct from the gate mechanics it labels. Two definitions of one ' +
       'marker is the divergence the single-authority split exists to repair, reproduced on a new label.',

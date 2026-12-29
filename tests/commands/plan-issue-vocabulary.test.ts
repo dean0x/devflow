@@ -1,6 +1,8 @@
+import { createRequire } from 'module'
 import { describe, it, expect } from 'vitest'
+import { SETTINGS_SCRIPT } from '../evidence-policy/scripted-shim.js'
 import { compiledBuilds, loadFile, requireDistFile } from '../helpers.js'
-import { issueCandidates } from '../fixtures/tracker-rules.js'
+import { issueCandidates, trackerNotice } from '../fixtures/tracker-rules.js'
 
 // -------------------------------------------------------------------------
 // Issue-reference vocabulary across the command layer (GAP-27 / GAP-47).
@@ -59,6 +61,76 @@ for (const [host, prompt] of [['plan', PLAN_MD], ['debug', DEBUG_MD]] as const) 
     })
   })
 }
+
+// ── The notice for a key that the fallback settings turn into text ───────────
+
+const { SETTINGS_FAIL_CLOSED_LINE } = createRequire(import.meta.url)(SETTINGS_SCRIPT) as {
+  readonly SETTINGS_FAIL_CLOSED_LINE: string
+}
+
+const settingsLine = (tracker: string, warn: string): string =>
+  SETTINGS_FAIL_CLOSED_LINE.replace('TRACKER=github', `TRACKER=${tracker}`).replace('TRACKER_WARN=invalid', `TRACKER_WARN=${warn}`)
+
+const notice = (keys: string): string =>
+  `Tracker settings unusable: ${keys} used as text, not an issue. Fix errors in .devflow/project.json and config.json, then run devflow init.`
+
+/** [settings line, input, the printed line or null]. */
+type NoticeCase = readonly [settings: string, input: string, printed: string | null]
+
+const NOTICE_CASES: readonly NoticeCase[] = [
+  [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142 acme-143', notice('ACME-142, acme-143')],
+  [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142, #42', notice('ACME-142')],
+  [SETTINGS_FAIL_CLOSED_LINE, '#42', null],
+  [SETTINGS_FAIL_CLOSED_LINE, 'add a retry', null],
+  [SETTINGS_FAIL_CLOSED_LINE, 'UTF-8 support for names', null],
+  [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142`id` ACME-143', null],
+  [settingsLine('github', 'none'), 'ACME-142 ACME-143', null],
+  [settingsLine('github', 'mismatch'), 'ACME-142 ACME-143', notice('ACME-142, ACME-143')],
+  ...['jira', 'linear'].flatMap(tracker => ['none', 'mismatch', 'invalid'].map((warn): NoticeCase =>
+    [settingsLine(tracker, warn), 'ACME-142 ACME-143', null])),
+]
+
+/** Track gets the single-token input of /implement and reports the settings itself, so a second line would repeat it. */
+const SINGLE_KEY: Readonly<Record<'plan' | 'debug' | 'implement', NoticeCase>> = {
+  plan: [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142', notice('ACME-142')],
+  debug: [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142', notice('ACME-142')],
+  implement: [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142', null],
+}
+
+/** Named collector: each case where the line that the prompt prints is not the expected one. */
+function collectNoticeDefects(prompt: string, cases: readonly NoticeCase[]): string[] {
+  return cases.flatMap(([settings, input, printed]) => {
+    const actual = trackerNotice(prompt, settings, input)
+    return actual === printed ? [] : [`${settings.split(' SITE=')[0]} | ${input} → ${actual}`]
+  })
+}
+
+for (const host of ['plan', 'debug', 'implement'] as const) {
+  it.each(compiledBuilds('commands', host))('$label names each key that unusable settings turn into text, once', ({ text }) => {
+    expect(collectNoticeDefects(text, [...NOTICE_CASES, SINGLE_KEY[host]])).toEqual([])
+    expect(issueCandidates(text, 'github', 'ACME-142'), 'the key is still no candidate').toEqual([])
+  })
+}
+
+it('known-bad probe: a notice rule that is absent, too wide or repeats the Track report is reported', () => {
+  const implement = requireDistFile('implement.md')
+  const seed = (text: string, from: string, to: string): string => {
+    expect(text.split(from), `the seed must find "${from}" once`).toHaveLength(2)
+    return text.replace(from, to)
+  }
+  const fallback = 'TRACKER=github TRACKER_SOURCE=default'
+  expect(collectNoticeDefects(seed(PLAN_MD, 'For `TRACKER=github` with', 'With'), [SINGLE_KEY.plan])).toEqual([
+    `${fallback} TRACKER_WARN=invalid | ACME-142 → null`,
+  ])
+  const wrongState = collectNoticeDefects(seed(PLAN_MD, '`TRACKER_WARN` not `none`', '`TRACKER_WARN` not `mismatch`'), NOTICE_CASES)
+  expect(wrongState).toEqual([
+    `${fallback} TRACKER_WARN=none | ACME-142 ACME-143 → ${notice('ACME-142, ACME-143')}`,
+    `${fallback} TRACKER_WARN=mismatch | ACME-142 ACME-143 → null`,
+  ])
+  expect(collectNoticeDefects(seed(implement, ' that Track does not get', ''), [SINGLE_KEY.implement])).toEqual([
+    `${fallback} TRACKER_WARN=invalid | ACME-142 → ${notice('ACME-142')}`,
+  ])
+})
 
 it('passes the issue-mode candidate to the final Track spawn, not a task description', () => {
   expect(PLAN_MD).toContain('ISSUE_INPUT: {issue-mode candidate')

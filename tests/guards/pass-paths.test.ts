@@ -569,7 +569,7 @@ const FETCH_GATE = 'Then, only when `pr_number` is digits only, fetch the PR bod
 const FETCH_COMMAND =
   `F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body' > "$F.tmp" 2>/dev/null && mv -- "$F.tmp" "$F.txt"; r=$?; rm -- "$F.tmp" 2>/dev/null; echo "exit=$r"`
 const BODY_RULE = '`PR_DESCRIPTION` is `{REVIEW_DIR}/pr-description.txt` on `exit=0`, else `(none)`.'
-const FIRST_CYCLE = 'If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`.'
+const FIRST_CYCLE = 'If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`, and skip item 4.'
 const WRITE_CLAUSE = 'Write the cut text with the Write tool to `{REVIEW_DIR}/prior-resolutions.txt`;'
 const NO_SHELL_CLAUSE = 'never copy, `cat`, redirect or filter the source file into it.'
 const CUT_FAIL_CLAUSE = '`prior_resolutions_path` is that path; if the cut or the Write fails it is `(none)`.'

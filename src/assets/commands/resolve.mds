@@ -154,7 +154,7 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:` and Phase 9b-2 passes it.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`; 9b-2 passes it.
 <!-- compliance:off -->
 **Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`.
 <!-- compliance:end -->
@@ -192,7 +192,7 @@ Use null severity for an unlabelled legacy finding and null category for Suggest
 
 Run this phase only when `EVIDENCE_POLICY` is `required`; otherwise skip it and leave `THREAD_MAP` empty.
 
-Spawn Git agent to fetch unresolved external (non-devflow-authored) review threads:
+Spawn Git to fetch unresolved non-devflow review threads:
 
 ```
 Agent(subagent_type="Git"):
@@ -202,7 +202,7 @@ WORKTREE_PATH: {worktree_path}  (omit if cwd)
 Return THREAD_MAP for use in Phase 9b."
 ```
 
-Parse `THREAD_MAP` from Git agent output. If Git agent returns `TRACEABILITY: DEGRADED`: record the reason, set `THREAD_MAP = empty`, continue.
+Parse `THREAD_MAP`. If Git returns `TRACEABILITY: DEGRADED`: record the reason, set `THREAD_MAP = empty`, continue.
 
 <!-- compliance:end -->
 ### Phase 2: Global Triage
@@ -336,6 +336,8 @@ Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.
 
 <!-- compliance:on -->
 Use the template from the Output Artifact section below. Put text not for public posting in a final `## Private notes` section.
+
+In both deferred tables, if the ID of the finding or of a duplicate starts `security` or `compliance`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.
 <!-- compliance:off -->
 Use the template from the Output Artifact section below.
 <!-- compliance:end -->
@@ -458,11 +460,11 @@ If a CI push gives no `exit=0`, record `TRACEABILITY: DEGRADED (ci push failed)`
 ### Phase 9: Manage Debt (Sequential)
 
 **Produces:** DEBT_RESULT
-**Requires:** TRIAGE_RESULTS, TARGET_DIR
+**Requires:** TRIAGE_RESULTS, TARGET_DIR, REVIEW_PUBLICATION
 
 Run one worktree at a time. Use only `## Fix Separately` and `## Deferred to Tech Debt` as debt inputs.
 
-If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary uses the primary's ticket:
+If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent. **DUPLICATE issues never create their own debt tickets**; each uses its deferred primary's:
 
 ```
 Agent(subagent_type="Track"):
@@ -470,12 +472,13 @@ Agent(subagent_type="Track"):
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 REVIEW_DIR: {TARGET_DIR}
 TIMESTAMP: {last part of TARGET_DIR}
+REVIEW_PUBLICATION: {REVIEW_PUBLICATION}
 Note: Deferred issues (FIX_SEPARATE and TECH_DEBT) from triage are in resolution-summary.md
 under ## Fix Separately and ## Deferred to Tech Debt."
 ```
 
-After manage-debt completes:
-- **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, using the backlog issue's provider-canonical rendered reference. Under `github` an `{ISSUE_REF}` is `#`-prefixed, so the field renders `Tracked = #{n}`.
+On return:
+- **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, using the backlog issue's provider-canonical rendered reference (`Tracked = #{n}` under `github`). Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.
 - **DEGRADED**: if Track agent returns `TRACEABILITY: DEGRADED ({reason})`, warn and record in resolution-summary.md; `Tracked` stays `(pending — TRACEABILITY: DEGRADED ({reason}))` for each affected item.
 
 <!-- compliance:end -->
@@ -483,7 +486,7 @@ After manage-debt completes:
 ### Phase 9b: Thread Resolution + Resolution Comment
 
 **Produces:** STALE_REVERIFICATION, THREAD_RESOLUTION_RESULT, PR_COMMENT, EVIDENCE_REFRESH
-**Requires:** THREAD_MAP (from Phase 1b), EVIDENCE_POLICY, VERIFICATION_STATUS, CODE_AGENT_RESULTS, TRIAGE_RESULTS, BRANCH_INFO, TARGET_DIR_REL, RESOLUTION_TS, REVIEW_PUBLICATION
+**Requires:** THREAD_MAP, EVIDENCE_POLICY, VERIFICATION_STATUS, CODE_AGENT_RESULTS, TRIAGE_RESULTS, BRANCH_INFO, TARGET_DIR_REL, RESOLUTION_TS, REVIEW_PUBLICATION
 <!-- compliance:off -->
 ### Phase 9b: Local Test-Plan Evidence
 
@@ -500,7 +503,7 @@ Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fi
 If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.
 
 <!-- compliance:on -->
-Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines that the PR's trusted evidence record vouches for:
+Run this step only when a push of this run succeeded — Phase 7's or the push of Phase 8's gate — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. From the worktree root, run the evidence script; it writes the stale TP lines the PR's trusted evidence record vouches for:
 
 ```bash
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
@@ -542,7 +545,7 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 <!-- compliance:end -->
 
 <!-- compliance:on -->
-Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolution-summary.md now, before 9b-2 posts it, and set `STALE_REVERIFICATION` to that line; `{m}` is the `CLAIM appended` line's `PASS` count (else 0).
+Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolution-summary.md, before 9b-2 posts it, and set `STALE_REVERIFICATION` to that line; `{m}` is the `CLAIM appended` line's `PASS` count (else 0).
 <!-- compliance:off -->
 Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolution-summary.md now, and set `STALE_REVERIFICATION` to that line; `{m}` is the `CLAIM appended` line's `PASS` count (else 0).
 <!-- compliance:end -->
@@ -553,7 +556,7 @@ Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word). Else, keep
 
 Run this step only when `EVIDENCE_POLICY` is `required` and THREAD_MAP is non-empty; otherwise skip it and record `THREAD_RESOLUTION_RESULT` as `SKIPPED ({reason})`.
 
-Prepare THREAD_MAP with verdicts from triage/code agent results:
+Add triage and Code verdicts to THREAD_MAP:
 - Match each `ext-{N}` by `file:line` to FIXED, FALSE_POSITIVE, BY_DESIGN, ESCALATED or NO_EFFECT.
 - For DUPLICATE, use the primary's verdict and verification status.
 - Unmatched threads and NO_EFFECT matches: ESCALATED (human review).
@@ -575,7 +578,7 @@ If Git agent returns `TRACEABILITY: DEGRADED`: warn, record in `## Third-Party T
 
 Capture the returned `### Status:` line as `THREAD_RESOLUTION_RESULT`.
 
-Update `## Third-Party Threads` in resolution-summary.md with these thread results now — 9b-2 posts that file, so an update after it never reaches the PR comment.
+Update `## Third-Party Threads` in resolution-summary.md with these results now, before 9b-2 posts that file.
 
 **Step 9b-2: Post resolution summary (ALWAYS-ON)**
 
@@ -594,7 +597,7 @@ WORKTREE_PATH: {worktree_path}  (omit if cwd)
 Posts the consolidated resolution-summary comment (marker-deduped by the operation on RESOLUTION_TS)."
 ```
 
-Capture the Git agent's `**Publication**:` and `**Status**:` lines as `PR_COMMENT`. If it returns `TRACEABILITY: DEGRADED ({reason})` instead, `PR_COMMENT`'s status is `DEGRADED ({reason})`: warn, continue.
+Capture Git's `**Publication**:` and `**Status**:` lines as `PR_COMMENT`. If it returns `TRACEABILITY: DEGRADED ({reason})` instead, `PR_COMMENT` is `DEGRADED ({reason})`: warn, continue.
 
 <!-- compliance:end -->
 <!-- compliance:on -->
@@ -610,7 +613,7 @@ Run this step only when Step 9b-0 ran — the head moved — and its `EVIDENCE` 
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish --pr {pr_number} --evidence "{TARGET_DIR_REL}/evidence.md" --publication {9b-2's publication mode}; echo "exit=$?"
 ```
 
-Drop the `--evidence` pair when Step 9b-0 appended no claim. Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$` and `{pr_number}` is digits only; treat any other value as a failed run. The publication value is the mode 9b-2 reported on its `**Publication**:` line — `FULL…` → `full`, `STUB…` → `stub`, `OFF…` → `off` — else `{REVIEW_PUBLICATION}` as resolved in Step 0d. Capture its stdout as `EVIDENCE_REFRESH`; empty stdout, or an exit other than 0 or 2, is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
+Drop the `--evidence` pair when Step 9b-0 appended no claim. Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$` and `{pr_number}` is digits only; treat any other value as a failed run. The publication value is the mode on 9b-2's `**Publication**:` line — `FULL…` → `full`, `STUB…` → `stub`, `OFF…` → `off` — else Step 0d's `{REVIEW_PUBLICATION}`. Capture its stdout as `EVIDENCE_REFRESH`; empty stdout, or an exit other than 0 or 2, is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
 <!-- compliance:off -->
 Run this step only when Step 9b-0 ran — the head moved — and its `EVIDENCE` line did not read `total:0` with `exceptions:none` (nothing to record); otherwise record `EVIDENCE_REFRESH` as `SKIPPED ({reason})`. Run the script inline, with no Git agent spawn; it writes nothing to GitHub:
 
@@ -635,7 +638,7 @@ Run the script inline — it is the whole `check-merge-readiness` operation, wit
 cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval true; echo "exit=$?"
 ```
 
-Pass `--require-non-author-approval true`: `REQUIRE_NON_AUTHOR_APPROVAL` is `true` here, or this phase would not run. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`.
+Pass `--require-non-author-approval true`: `REQUIRE_NON_AUTHOR_APPROVAL` is `true` here. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`.
 <!-- compliance:off -->
 Run this phase on every cycle, for each worktree with a known PR, whatever `REQUIRE_NON_AUTHOR_APPROVAL` is: the readiness file is the local merge check.
 
@@ -718,6 +721,7 @@ Final gate: {the value Phase 7 recorded}
 
 ### Artifacts
 - Resolution report: {TARGET_DIR}/resolution-summary.md
+- Not in the backlog (if any): {n} `local` rows in {TARGET_DIR}/resolution-summary.md
 <!-- compliance:off -->
 ### Local Evidence
 - Push: {PUSH_RESULT, plus any knowledge result}
@@ -756,11 +760,11 @@ For multiple worktrees, report per worktree and in total.
 | No issues parsed | Report "No issues to resolve" |
 <!-- compliance:on -->
 | gh/GitHub absent | manage-debt degrades (`TRACEABILITY: DEGRADED ({reason})`); Tracked stays `(pending — TRACEABILITY: DEGRADED ({reason}))` — recorded, not dropped |
-| `EVIDENCE_POLICY` is `standard` | Phases 1b and 9b-step-1 are skipped; post-resolution-summary (Phase 9b step 2) still runs if a PR is known |
+| `EVIDENCE_POLICY` is `standard` | Skip Phases 1b and 9b-step-1; 9b-2 still runs if a PR is known |
 | `REQUIRE_NON_AUTHOR_APPROVAL` is `false` | Phase 9c: SKIPPED |
-| `reviewPublication: off` | Git agent skips posting the resolution comment (OFF) — except that, only when `EVIDENCE_POLICY` is `required`, Step 0d passes `stub` and a counts-only STUB comment posts |
+| `reviewPublication: off` | No resolution comment (OFF), except that, only when `EVIDENCE_POLICY` is `required`, Step 0d passes `stub` and a counts-only comment posts |
 | Fork PR this run cannot push to | `TRACEABILITY: DEGRADED (cannot push to fork)` → `fork_no_push`: no push, no Phase 8, 9b-1 marks FIXED threads DEGRADED; the head did not move, so 9b-0 and 9b-3 are skipped |
-| The PR has no trusted evidence record | 9b-0 spawns no Test agent; 9b-3 can still refresh. Each TP without a claim now reads `UNVERIFIED`. |
+| The PR has no trusted evidence record | 9b-0 spawns no Test agent; 9b-3 can still refresh. Each TP without a claim reads `UNVERIFIED`. |
 <!-- compliance:off -->
 | No local evidence file exists | `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` are `SKIPPED (no local evidence file)`; Phase 9c runs readiness without `--evidence` |
 <!-- compliance:end -->
@@ -771,7 +775,7 @@ For multiple worktrees, report per worktree and in total.
 1. **Orchestration only** - Command spawns agents, doesn't do git/resolve work itself
 2. **Git agent for git work** - All git operations go through Git agent; inline scripts are plumbing
 <!-- compliance:on -->
-3. **Traceability-aware** - Policy-gated ops skip cleanly; the resolution comment (Phase 9b-2) is always-on; test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
+3. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
 <!-- compliance:off -->
 3. **Local evidence** - Nothing is posted: Steps 9b-0, 9b-3 (≤1 Test agent) run only when the run moved the head; 9c always writes merge readiness to a local file.
 <!-- compliance:end -->
@@ -838,7 +842,7 @@ Final gate: {the value Phase 7 recorded}
 | Issue | File:Line | Reason | Tracked |
 |-------|-----------|--------|---------|
 <!-- compliance:on -->
-| {description} | {file}:{line} | {why out of scope} | {ISSUE_REF} |
+| {description} | {file}:{line} | {why out of scope} | {ISSUE_REF} or local |
 <!-- compliance:off -->
 | {description} | {file}:{line} | {why out of scope} | local |
 <!-- compliance:end -->
@@ -847,7 +851,7 @@ Final gate: {the value Phase 7 recorded}
 | Issue | File:Line | Risk Factor | Tracked |
 |-------|-----------|-------------|---------|
 <!-- compliance:on -->
-| {description} | {file}:{line} | {architectural concern} | {ISSUE_REF} |
+| {description} | {file}:{line} | {architectural concern} | {ISSUE_REF} or local |
 <!-- compliance:off -->
 | {description} | {file}:{line} | {architectural concern} | local |
 <!-- compliance:end -->
