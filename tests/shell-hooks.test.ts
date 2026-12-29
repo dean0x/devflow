@@ -7701,10 +7701,11 @@ describe('ensure-root-gitignore × ensureDevflowGitignore: a repository that ign
   });
 
   const runHookWriter = (root: string, extra: NodeJS.ProcessEnv = {}): void => {
-    const r = spawnSync('bash', ['-c', 'set -e; source "$0" "$1"', ENSURE_ROOT_IGNORED, root], {
+    // A status other than 0 throws. The driver joins stderr to stdout, so any warning shows here.
+    const output = execFileSync('bash', [path.join(sandbox, 'source-hook.sh'), ENSURE_ROOT_IGNORED, root], {
       cwd: root, env: { ...env, ...extra }, encoding: 'utf8',
     });
-    expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(output).toBe('');
   };
   const WRITERS: ReadonlyArray<readonly [string, (root: string) => Promise<void>]> = [
     ['the hook', async root => runHookWriter(root)],
@@ -7727,6 +7728,7 @@ describe('ensure-root-gitignore × ensureDevflowGitignore: a repository that ign
     repo = path.join(sandbox, 'repo');
     fs.mkdirSync(repo);
     write(sandbox, '.gitconfig', '[user]\n\tname = t\n\temail = t@example.invalid\n');
+    write(sandbox, 'source-hook.sh', 'set -e\nexec 2>&1\nsource "$1" "$2"\n');
     env = sandboxEnv(sandbox, {
       GIT_CONFIG_GLOBAL: path.join(sandbox, '.gitconfig'),
       XDG_CONFIG_HOME: path.join(sandbox, '.config'),
