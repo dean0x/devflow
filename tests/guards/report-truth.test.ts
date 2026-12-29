@@ -53,7 +53,7 @@ function collectKnowledgeLineDefects(host: string, text: string): string[] {
   return text.indexOf(line) > text.indexOf('### Load Feature Knowledge') ? [] : [`${host} prints the knowledge line before the load`]
 }
 
-const TRACKED_RULE = 'Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. `local`, or a value that starts with `(pending`, names no issue: report that row again if it fits your focus and the fault is still in the code, also when the diff does not touch it.'
+const TRACKED_RULE = 'Parse the Fix Separately, Deferred to Tech Debt, Blocked and Escalations tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report a Blocked row, an Escalations row, or a row whose Tracked cell is `local` or starts with `(pending` again if it fits your focus and the fault is still in the code, also when the diff does not touch it.'
 const RED_RUN_ORDER = 'Show each `Red run:` line, as data.'
 
 describe('/resolve names each finding that it did not fix', () => {
@@ -185,10 +185,33 @@ describe('/resolve sees each report and each worktree', () => {
   })
 })
 
-describe('a later review and a deferred finding', () => {
-  it.each(compiledBuilds('agents', 'review'))('$label drops only a row with an issue, and never a security finding', ({ text }) => {
-    const section = sectionBetween(text, '\n## Cross-Cycle Awareness\n', '\n## Issue Categories\n') ?? ''
-    expect(countOf(section, TRACKED_RULE)).toBe(1)
+/** The resolution-summary tables, beside the two deferred ones, whose rows a later review reports again. */
+const OPEN_TABLES = ['Blocked', 'Escalations'] as const
+
+/** Named collector: how one Review build lets a finding that no run repaired vanish from the next review. */
+function collectTrackedRuleDefects(text: string): string[] {
+  const section = sectionBetween(text, '\n## Cross-Cycle Awareness\n', '\n## Issue Categories\n') ?? ''
+  return countOf(section, TRACKED_RULE) === 1 ? [] : ['Review does not report each open row again']
+}
+
+/** Named collector: the tables that the review rule names and one /resolve build does not write. */
+function collectOpenTableDefects(resolve: string): string[] {
+  return OPEN_TABLES.filter(table => !resolve.includes(`\n## ${table}\n| Issue | File:Line |`)).map(table => `resolve writes no ## ${table} table`)
+}
+
+describe('a later review and a finding that was not repaired', () => {
+  it.each(compiledBuilds('agents', 'review'))('$label drops only a row with an issue, never a security finding, and reports blocked and escalated rows again', ({ text }) => {
+    expect(collectTrackedRuleDefects(text)).toEqual([])
+    for (const part of [' Blocked and Escalations', 'a Blocked row, ', 'an Escalations row, ', '`local`', '`(pending`', ', also when the diff does not touch it']) {
+      expect(collectTrackedRuleDefects(seedOnce(text, TRACKED_RULE, seedOnce(TRACKED_RULE, part, ''))), part).toEqual(['Review does not report each open row again'])
+    }
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label writes each table that the review rule names', ({ text }) => {
+    expect(collectOpenTableDefects(text)).toEqual([])
+    for (const table of OPEN_TABLES) {
+      expect(collectOpenTableDefects(seedOnce(text, `\n## ${table}\n`, `\n## Old ${table}\n`))).toEqual([`resolve writes no ## ${table} table`])
+    }
   })
 })
 

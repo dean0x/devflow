@@ -822,19 +822,19 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 11465,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 11_465",
+      "ceiling": 11442,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 11_442",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code. Old value: 10990. New value: 11474. Reason: Review checks each location with a script and corrects a false one once. Old value: 11474. New value: 11465. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text."
+      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code. Old value: 10990. New value: 11474. Reason: Review checks each location with a script and corrects a false one once. Old value: 11474. New value: 11465. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text. Old value: 11465. New value: 11442. Reason: Review reports blocked and escalated rows again, paid by cuts of repeated text in the steps."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10996,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_996",
+      "ceiling": 10973,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_973",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,021 to 10,475. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10475. New value: 10521. Reason: Review checks prior No Effect findings against current code. Old value: 10521. New value: 11005. Reason: Review checks each location with a script and corrects a false one once. Old value: 11005. New value: 10996. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text."
+      "description": "Measured ceiling: 10,021 to 10,475. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10475. New value: 10521. Reason: Review checks prior No Effect findings against current code. Old value: 10521. New value: 11005. Reason: Review checks each location with a script and corrects a false one once. Old value: 11005. New value: 10996. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text. Old value: 10996. New value: 10973. Reason: Review reports blocked and escalated rows again, paid by cuts of repeated text in the steps."
     },
     {
       "id": "skill-review-methodology-max",

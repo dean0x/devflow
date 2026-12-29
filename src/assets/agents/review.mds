@@ -92,8 +92,8 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
 
 1. **Load focus skill**: Before any analysis, invoke the Skill tool: `Skill(skill="devflow:{FOCUS}")`. If the Skill call fails, review without it.
 2. **Identify changed lines** - Read the diff from `DIFF_FILE` when passed, else run `git diff {DIFF_RANGE}`
-3. **Apply 3-category classification** - Sort issues by where they occur
-4. **Apply focus-specific analysis** - Use the rules of the loaded skill
+3. **Apply 3-category classification**
+4. **Apply focus-specific analysis**
 5. **Assign severity** - CRITICAL, HIGH, MEDIUM, LOW based on impact
 6. **Assess confidence** - Assign 0-100% confidence to each finding
 7. **Filter by confidence** - Report findings ≥80% in Blocking, Should-Fix and Pre-existing; 60-79% go to Suggestions; drop findings below 60%
@@ -138,7 +138,7 @@ If `PRIOR_RESOLUTIONS` is provided (not `(none)`):
 2. Parse the Fixed Issues table — do not re-raise issues already fixed unless the fix was reverted.
 3. Parse the By Design table — do not re-raise intentional code unless the diff touched it.
 4. Parse the No Effect table — do not re-raise unless the code changed or you can name a case with a wrong result.
-5. Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. `local`, or a value that starts with `(pending`, names no issue: report that row again if it fits your focus and the fault is still in the code, also when the diff does not touch it.
+5. Parse the Fix Separately, Deferred to Tech Debt, Blocked and Escalations tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. Report a Blocked row, an Escalations row, or a row whose Tracked cell is `local` or starts with `(pending` again if it fits your focus and the fault is still in the code, also when the diff does not touch it.
 6. Always verify against current code — do NOT blindly trust PRIOR_RESOLUTIONS.
 7. If PRIOR_RESOLUTIONS cannot be parsed, go on without cross-cycle awareness and note it.
 
