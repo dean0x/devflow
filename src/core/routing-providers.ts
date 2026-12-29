@@ -45,50 +45,30 @@ export const CLAUDE_PROVIDER_LABEL = 'Claude';
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
-export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi' | 'cursor'>;
+export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi'>;
 export type LimitWindowKind = 'five_hour' | 'week' | 'month';
-export type LimitPool = 'gemini' | 'claude_gpt' | 'main' | 'code' | 'other' | 'included' | 'spend';
+export type LimitPool = 'gemini' | 'claude_gpt' | 'main' | 'code' | 'other';
 
 export const MAX_LIMIT_ROWS = 8;
 export const MAX_LIMIT_WINDOWS = 8;
 
-interface LimitPoolSpec {
-  readonly id: LimitPool;
-  readonly kind?: LimitWindowKind;
-  readonly unit?: 'percent' | 'usd';
-  readonly canLimit: boolean;
-}
-
 interface LimitProviderSpec {
   readonly kinds: readonly LimitWindowKind[];
   /** List the primary pool first, then the other pools in tie-break order. */
-  readonly pools: readonly LimitPoolSpec[];
+  readonly pools: readonly LimitPool[];
 }
 
 /** Closed sets for each provider. List window kinds from shortest to longest. */
 export const LIMIT_PROVIDER_SPECS: Readonly<Record<LimitProviderId, LimitProviderSpec>> = {
-  gemini: { kinds: ['five_hour', 'week'], pools: [
-    { id: 'gemini', canLimit: true },
-    { id: 'claude_gpt', canLimit: true },
-    { id: 'other', canLimit: true },
-  ] },
-  kimi: { kinds: ['five_hour', 'week', 'month'], pools: [
-    { id: 'main', canLimit: true },
-    { id: 'code', canLimit: true },
-    { id: 'other', canLimit: true },
-  ] },
-  /** D-LIMIT-CURSOR-SPEND: Only live spend can set limited. A full included pool does not prove spend is capped. */
-  cursor: { kinds: ['week', 'month'], pools: [
-    { id: 'included', unit: 'percent', canLimit: false },
-    { id: 'spend', kind: 'month', unit: 'usd', canLimit: true },
-  ] },
+  gemini: { kinds: ['five_hour', 'week'], pools: ['gemini', 'claude_gpt', 'other'] },
+  kimi: { kinds: ['five_hour', 'week', 'month'], pools: ['main', 'code', 'other'] },
 };
 
 /** Read, cache, and show quota rows in table order. */
 export const LIMIT_PROVIDER_ORDER: readonly string[] = Object.keys(LIMIT_PROVIDER_SPECS);
 
-export function limitPoolIndex(spec: LimitProviderSpec, pool: unknown, kind: LimitWindowKind): number {
-  return spec.pools.findIndex(entry => entry.id === pool && (entry.kind === undefined || entry.kind === kind));
+export function limitPoolIndex(spec: LimitProviderSpec, pool: unknown): number {
+  return spec.pools.findIndex(entry => entry === pool);
 }
 
 export function isRoutingProviderId(id: string): id is RoutingProviderId {

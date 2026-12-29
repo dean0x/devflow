@@ -814,13 +814,6 @@ describe('limitQuota component', () => {
     id: 'kimi', observedAt: now,
     windows: [{ kind: 'month', pool: 'main', usedPercent: 50, resetsAt, limited: false }],
   } as const;
-  const cursor = {
-    id: 'cursor', observedAt: now,
-    windows: [
-      { kind: 'month', pool: 'spend', usedPercent: 50, resetsAt: resetsAt + 86400, limited: false },
-      { kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false },
-    ],
-  } as const;
 
   beforeEach(() => vi.spyOn(Date, 'now').mockReturnValue(now));
   afterEach(() => vi.restoreAllMocks());
@@ -830,44 +823,17 @@ describe('limitQuota component', () => {
     expect(result?.raw).toBe('Gemini 5h ██░░░░░░ 25% (1h)\nKimi 1mo ████░░░░ 50% (1h)');
   });
 
-  it('shows the Cursor week and month on a line after Kimi', async () => {
-    const result = await limitQuota(makeCtx({ terminalWidth: 100, providerLimits: [cursor, kimi, gemini] }));
-    expect(result?.raw.split('\n')).toEqual([
-      'Gemini 5h ██░░░░░░ 25% (1h)',
-      'Kimi 1mo ████░░░░ 50% (1h)',
-      'Cursor 7d ██░░░░░░ 25% (1h) · 1mo ████░░░░ 50% (1d 1h)',
-    ]);
-  });
-
-  it('skips unsupported Cursor windows and leaves the supported window unchanged', async () => {
-    const week = cursor.windows[1];
-    const clean = makeCtx({ providerLimits: [{ ...cursor, windows: [week] }] });
-    const mixed = makeCtx({ providerLimits: [{ ...cursor, windows: [
+  it('skips unsupported windows and leaves the supported window unchanged', async () => {
+    const week = { kind: 'week', pool: 'main', usedPercent: 25, resetsAt, limited: false } as const;
+    const clean = makeCtx({ providerLimits: [{ ...kimi, windows: [week] }] });
+    const mixed = makeCtx({ providerLimits: [{ ...kimi, windows: [
       week,
-      { ...week, kind: 'five_hour', usedPercent: 100, limited: true },
-      { ...cursor.windows[0], pool: 'main', usedPercent: 100, limited: true },
+      { ...week, pool: 'gemini', usedPercent: 100, limited: true },
     ] }] });
     const baseline = await limitQuota(clean);
 
-    expect(baseline?.raw).toBe('Cursor 7d ██░░░░░░ 25% (1h)');
+    expect(baseline?.raw).toBe('Kimi 7d ██░░░░░░ 25% (1h)');
     expect(await limitQuota(mixed)).toEqual(baseline);
-  });
-
-  it('chooses the Cursor included pool when the month percents tie', async () => {
-    const spend = cursor.windows[0];
-    const included = { ...spend, pool: 'included', resetsAt } as const;
-    const result = await limitQuota(makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] }));
-    expect(result?.raw).toBe('Cursor 1mo ████░░░░ 50% (1h)');
-  });
-
-  it('drops the Cursor limited marker when only the full included pool is live', async () => {
-    const spend = { ...cursor.windows[0], resetsAt: now / 1000 + 10, limited: true };
-    const included = { ...cursor.windows[0], pool: 'included', usedPercent: 100, limited: true } as const;
-    const ctx = makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] });
-
-    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d 1h) limited');
-    vi.spyOn(Date, 'now').mockReturnValue(now + 10_000);
-    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d)');
   });
 
   it('skips a percent outside the bar range without hiding the live window', async () => {
