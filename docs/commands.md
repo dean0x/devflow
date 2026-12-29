@@ -36,7 +36,7 @@ Under `required`, the command calls Track to create or enrich a linked issue. Un
 
 On Jira and Linear, start with `#ACME-142` to select an issue and add a description after it. Omit `#` if the input contains only references. Separate references with spaces or commas. Track rejects a number without a project key, with or without `#`. `UTF-8 support for names` is a description.
 
-If devflow cannot use the tracker settings and falls back to GitHub, a key without `#` is a description. The command then prints one line with the key and the repair. If Track gets the key, as from `/devflow:implement ACME-142`, Track reports the settings instead.
+If devflow cannot use the tracker settings and falls back to GitHub, a key without `#` is a description. If the input contains only references, the command then prints one line with the key and the repair. If Track gets the key, as from `/devflow:implement ACME-142`, Track reports the settings instead.
 
 ## /implement
 

@@ -78,7 +78,8 @@ export function trackerNotice(prompt: string, settingsLine: string, input: strin
   if (rule === undefined || !rule.includes('add no key')) return null
   const [lead, ...rest] = rule.split(', ')
   const fields = settingsLine.split(' ')
-  if (![...lead.matchAll(/`([^`]+)`/g)].every(match => fields.includes(match[1]))) return null
+  const [tracker, field, clear] = [...lead.matchAll(/`([^`]+)`/g)].map(match => match[1])
+  if (!lead.endsWith(`with \`${field}\` not \`${clear}\``) || !fields.includes(tracker) || fields.includes(`${field}=${clear}`)) return null
   const keys = issueCandidates(prompt, 'jira', input).filter(token => !/^#|^[0-9]+$/.test(token))
   const wholeInputToTrack = prompt.includes('set `ISSUE_INPUT` to the whole `COMMAND_INPUT` only for a single whitespace-delimited token')
   const trackGetsKey = rest.join(', ').includes('Track does not get') && wholeInputToTrack && !/\s/.test(input.trim())

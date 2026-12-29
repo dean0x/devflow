@@ -92,7 +92,7 @@ function parsePlanLookup(text: string): PlanLookup {
   const item = text.match(/^4\. [^\n]*`PLAN_OVERVIEW: [^\n]*$/m)?.[0] ?? ''
   const command = item.match(/locate once: `(command grep [^`]+)`/)?.[1]
   if (command === undefined) throw new Error('code-review does not state the plan locate command')
-  const arm = item.match(/Only with `TRACKER=(\w+)` or `(\w+)` for this worktree, `\{N\}` can also be a key such as `ACME-142`: the last branch part is the key, or starts with it before `(.)` or `(.)`; else the link is `Closes ACME-142`\. Keep its letter case\./)
+  const arm = item.match(/Only with `TRACKER=(\w+)` or `(\w+)` for this worktree, `\{N\}` can also be a key such as `ACME-142`: the last branch part is the key, or starts with it before `(.)` or `(.)`; else \(also for `acme-142`\) the link is `Closes ACME-142`\. Keep its letter case\./)
   const shape = item.match(/Only for digits-only `\{N\}`, or a key that wholly matches `(\^[^`]+\$)`, locate once:/)?.[1]
   if (arm === null || shape === undefined) return { command, key: null }
   return { command, key: { trackers: [arm[1], arm[2]], ends: [arm[3], arm[4]], shape: new RegExp(shape) } }
@@ -177,6 +177,7 @@ describe.each(compiledBuilds('commands', 'code-review'))('$label finds the plan 
       expect(issueForLookup(rule, { tracker: 'jira', branch: NO_ISSUE_BRANCH, description }), description).toBeNull()
     }
     expect(text).toContain('Use no number or key from a plain reference or `Refs`.')
+    expect(text).toContain('one unambiguous unfenced same-repo closing link')
   })
 
   const UNSAFE = ["ACME-142'; touch x; '", 'ACME-142$(id)', 'ACME-.*', 'ACME-0', 'acme-142', 'ACME-142 more']

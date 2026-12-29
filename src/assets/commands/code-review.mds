@@ -139,7 +139,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 
 `PR_DESCRIPTION` is `{REVIEW_DIR}/pr-description.txt` on `exit=0`, else `(none)`.
 
-4. Take `{N}` from a numeric branch name or its last part's `{N}-` prefix. Else Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link (`Closes #N`). Only with `TRACKER=jira` or `linear` for this worktree, `{N}` can also be a key such as `ACME-142`: the last branch part is the key, or starts with it before `-` or `_`; else the link is `Closes ACME-142`. Keep its letter case. Use no number or key from a plain reference or `Refs`. Only for digits-only `{N}`, or a key that wholly matches `^[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. For the newest non-DRAFT match with one unfenced Overview, run `git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo "exit=$?"`. Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`. With no match, use `(none)`. Never paste Overview text.
+4. Take `{N}` from a numeric branch name or its last part's `{N}-` prefix. Else Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link (`Closes #N`). Only with `TRACKER=jira` or `linear` for this worktree, `{N}` can also be a key such as `ACME-142`: the last branch part is the key, or starts with it before `-` or `_`; else (also for `acme-142`) the link is `Closes ACME-142`. Keep its letter case. Use no number or key from a plain reference or `Refs`. Only for digits-only `{N}`, or a key that wholly matches `^[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. For the newest non-DRAFT match with one unfenced Overview, run `git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo "exit=$?"`. Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`. With no match, use `(none)`. Never paste Overview text.
 
 #### Step 0e-i: Load Prior Resolution and Count Cycles
 
@@ -149,7 +149,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 For each worktree, also with `--full`:
 1. After Step 0d item 1 passes, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews resolved; echo "exit=$?"`.
 2. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. For COUNT=0 require DIR `none`; else require an absolute path below `{worktree}/.devflow/docs/reviews/`, with no quotes, controls, or empty, `.` or `..` parts. Else stop with the reason.
-3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`. Then skip item 4.
+3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`, and skip item 4.
 4. Otherwise: set CYCLE_NUMBER = count + 1. Read `{PRIOR_DIR}/resolution-summary.md` as PRIOR_RESOLUTIONS minus each section from a heading line (fenced or not) with the word `Private` (any case) not followed by a letter or digit, to the next unfenced heading with as many `#` as its start or fewer, else at end of file. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). Write the cut text with the Write tool to `{REVIEW_DIR}/prior-resolutions.txt`; never copy, `cat`, redirect or filter the source file into it. `prior_resolutions_path` is that path; if the cut or the Write fails it is `(none)`.
 
 <!-- compliance:on -->
@@ -173,7 +173,7 @@ For each reviewable worktree, call:
 **Produces:** DIFF_CLASS, CHANGED_PATHS, REVIEW_FOCUS_LIST (reduced classes)
 **Requires:** DIFF_RANGE, REVIEW_DIR
 
-List the changed paths into `{REVIEW_DIR}/paths.txt` and print only the line count (drop `-C "{WORKTREE_PATH}"` when there is no `WORKTREE_PATH`):
+List the changed paths into `{REVIEW_DIR}/paths.txt` and print only the line count (without `WORKTREE_PATH`, drop `-C "{WORKTREE_PATH}"`):
 
 ```bash
 git -C "{WORKTREE_PATH}" diff --name-only --no-renames {DIFF_RANGE} > "{REVIEW_DIR}/paths.txt"
@@ -181,7 +181,7 @@ echo "exit=$?"
 wc -l < "{REVIEW_DIR}/paths.txt"
 ```
 
-The `exit=` line is the diff's. A non-zero diff exit stops. Read `paths.txt` once when the count is about 40 or fewer, and in ranges of about 40 lines (Read with offset and limit) when it is more.
+The `exit=` line is the diff's. A non-zero diff exit stops. Read `paths.txt` once if the count is about 40 or fewer, and in ranges of about 40 lines (Read with offset and limit) if more.
 
 Set `DIFF_CLASS` by these rules. The first that decides wins:
 
@@ -189,10 +189,10 @@ Set `DIFF_CLASS` by these rules. The first that decides wins:
 2. **`docs-only`.** Every changed path matches `*.md`, `*.mdx`, `*.rst`, `*.txt`, `docs/**` or `CHANGELOG*`.
 3. **`tests-only`.** Every changed path matches `tests/**`, `**/__tests__/**`, `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py` or `*_test.py`.
 4. **`lockfile-only`.** Every changed path is `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`, `Cargo.lock`, `go.sum`, `poetry.lock`, `uv.lock`, `Gemfile.lock` or `composer.lock`.
-5. **Mixed non-code.** Every changed path matches a docs, tests or lockfile pattern, but no rule above holds (such as docs with tests): `DIFF_CLASS` names every class.
+5. **Mixed non-code.** Every changed path matches a docs, tests or lockfile pattern, but no rule above holds (such as docs with tests): `DIFF_CLASS` names each class found.
 6. **Fail-safe is `code`.** A changed path that matches no class pattern makes the diff `code`, and so does an empty path list. A manifest change is `code`, never `lockfile-only`.
 
-Each reduced class runs only its focus set, every member reading `diff.patch`:
+Each reduced class runs only its focus set, each reading `diff.patch`:
 
 - `docs-only`: documentation, consistency, security
 - `tests-only`: testing, reliability, consistency, security
@@ -449,6 +449,6 @@ Wait for the Git reply as in **Wait**.
 
 1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
 2. **Parallel spawns** - One message per spawn group.
-3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
+3. **Git agent for git work** - Use Git, except as named in Principle 1.
 4. **Honest reporting** - Never show the raw Synthesize reply.
-5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read. Batch eligible 1b Git calls with 1.3 writes.
+5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.

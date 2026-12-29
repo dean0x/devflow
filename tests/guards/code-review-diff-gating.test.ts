@@ -126,8 +126,8 @@ export function collectClassifyDefects(body: string): string[] {
   const lines = fencedLines(s)
   if (!lines.includes(LIST_COMMAND)) out.push('the listing command is not the name-only, no-renames redirect into paths.txt')
   if (!lines.includes(COUNT_COMMAND)) out.push('the step does not print the line count with wc -l')
-  if (!/in ranges of about 40 lines/.test(s) || !/once when the count is about 40 or fewer/.test(s)) out.push('the ranged-read rule (about 40 lines) is missing')
-  if (!/drop `-C "\{WORKTREE_PATH\}"` when there is no `WORKTREE_PATH`/.test(s)) out.push('the no-WORKTREE_PATH form of the listing is not stated')
+  if (!/in ranges of about 40 lines/.test(s) || !/once if the count is about 40 or fewer/.test(s)) out.push('the ranged-read rule (about 40 lines) is missing')
+  if (!/without `WORKTREE_PATH`, drop `-C "\{WORKTREE_PATH\}"`/.test(s)) out.push('the no-WORKTREE_PATH form of the listing is not stated')
   for (const cls of ['code', 'docs-only', 'tests-only', 'lockfile-only']) {
     if (!s.includes(`\`${cls}\``)) out.push(`class ${cls} is not named at the step`)
   }
@@ -161,7 +161,7 @@ export function collectClassifyDefects(body: string): string[] {
   }
   if (!/union of the sets of the classes it holds/.test(s)) out.push('the mixed-diff union rule is missing')
   if (!/language and conditional triggers inside a reduced class are suppressed/i.test(s)) out.push('the suppression of triggers inside a reduced class is not stated')
-  if (!/every member reading `diff\.patch`/.test(s)) out.push('reduced-class members are not told to read diff.patch')
+  if (!/each reading `diff\.patch`/.test(s)) out.push('reduced-class members are not told to read diff.patch')
   // The order of the rules in the text: instruction/config strictly before docs.
   if (s.indexOf(rules[0]) > s.indexOf(rules[1])) out.push('the instruction/config rule does not come before the docs rule')
   return out
@@ -300,7 +300,7 @@ export function collectPrincipleDefects(body: string): string[] {
   if (!/`diff\.patch`/.test(p1) || !/`diff-\{focus\}\.patch`/.test(p1)) out.push('principle 1 does not name the patch writes')
   if (!/the writes \([^)]*, the marker and its `mkdir -p`\)/.test(p1)) out.push('principle 1 does not name the marker and its `mkdir -p` among the writes')
   if (!/the writes \(the review-directory claim, `diff\.patch`, `diff-\{focus\}\.patch`, `pr-description\.txt`, `prior-resolutions\.txt`, the marker/.test(p1)) out.push('principle 1 does not name the PR body file and the prior resolutions file among the writes')
-  if (!/exceptions? named in Principle 1/.test(line(3))) out.push('principle 3 does not point at the exceptions of Principle 1')
+  if (!/except as named in Principle 1/.test(line(3))) out.push('principle 3 does not point at the exceptions of Principle 1')
   return out
 }
 

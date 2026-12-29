@@ -85,8 +85,8 @@ const NOTICE_CASES: readonly NoticeCase[] = [
   [SETTINGS_FAIL_CLOSED_LINE, 'UTF-8 support for names', null],
   [SETTINGS_FAIL_CLOSED_LINE, 'ACME-142`id` ACME-143', null],
   [settingsLine('github', 'none'), 'ACME-142 ACME-143', null],
-  [settingsLine('github', 'mismatch'), 'ACME-142 ACME-143', null],
-  ...['jira', 'linear'].flatMap(tracker => ['none', 'invalid'].map((warn): NoticeCase =>
+  [settingsLine('github', 'mismatch'), 'ACME-142 ACME-143', notice('ACME-142, ACME-143')],
+  ...['jira', 'linear'].flatMap(tracker => ['none', 'mismatch', 'invalid'].map((warn): NoticeCase =>
     [settingsLine(tracker, warn), 'ACME-142 ACME-143', null])),
 ]
 
@@ -106,7 +106,7 @@ function collectNoticeDefects(prompt: string, cases: readonly NoticeCase[]): str
 }
 
 for (const host of ['plan', 'debug', 'implement'] as const) {
-  it.each(compiledBuilds('commands', host))('$label names each key that unreadable settings turn into text, once', ({ text }) => {
+  it.each(compiledBuilds('commands', host))('$label names each key that unusable settings turn into text, once', ({ text }) => {
     expect(collectNoticeDefects(text, [...NOTICE_CASES, SINGLE_KEY[host]])).toEqual([])
     expect(issueCandidates(text, 'github', 'ACME-142'), 'the key is still no candidate').toEqual([])
   })
@@ -122,8 +122,11 @@ it('known-bad probe: a notice rule that is absent, too wide or repeats the Track
   expect(collectNoticeDefects(seed(PLAN_MD, 'For `TRACKER=github` with', 'With'), [SINGLE_KEY.plan])).toEqual([
     `${fallback} TRACKER_WARN=invalid | ACME-142 → null`,
   ])
-  const wide = collectNoticeDefects(seed(PLAN_MD, 'For `TRACKER=github` with `TRACKER_WARN=invalid`,', 'For `TRACKER=github`,'), NOTICE_CASES)
-  expect(wide).toEqual(['none', 'mismatch'].map(warn => `${fallback} TRACKER_WARN=${warn} | ACME-142 ACME-143 → ${notice('ACME-142, ACME-143')}`))
+  const wrongState = collectNoticeDefects(seed(PLAN_MD, '`TRACKER_WARN` not `none`', '`TRACKER_WARN` not `mismatch`'), NOTICE_CASES)
+  expect(wrongState).toEqual([
+    `${fallback} TRACKER_WARN=none | ACME-142 ACME-143 → ${notice('ACME-142, ACME-143')}`,
+    `${fallback} TRACKER_WARN=mismatch | ACME-142 ACME-143 → null`,
+  ])
   expect(collectNoticeDefects(seed(implement, ' that Track does not get', ''), [SINGLE_KEY.implement])).toEqual([
     `${fallback} TRACKER_WARN=invalid | ACME-142 → ${notice('ACME-142')}`,
   ])

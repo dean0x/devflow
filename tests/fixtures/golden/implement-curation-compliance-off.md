@@ -60,7 +60,7 @@ The accepted line is the only source of these values.
 
 **Issue-reference grammar.** Scan `COMMAND_INPUT` for `#`-prefixed tokens or bare digit runs.
 For `TRACKER=jira` or `TRACKER=linear`, split on commas too. Add bare `^[A-Za-z][A-Za-z0-9_]{0,9}-[1-9][0-9]{0,8}$` keys only if all tokens fit one of the three forms.
-For `TRACKER=github` with `TRACKER_WARN=invalid`, do the same split and test, but add no key. For found `{keys}` that Track does not get, print this line once, then go on: `Tracker settings unusable: {keys} used as text, not an issue. Fix errors in .devflow/project.json and config.json, then run devflow init.`
+For `TRACKER=github` with `TRACKER_WARN` not `none`, do the same split and test but add no key. For found `{keys}` that Track does not get, print this line once and go on: `Tracker settings unusable: {keys} used as text, not an issue. Fix errors in .devflow/project.json and config.json, then run devflow init.`
 Send `ISSUE_REFS` verbatim to Track in source order. Track validates each token and reports the result in Output.
 
 Note: under `github`, only the Track agent decides if a bare digit run is a reference.
