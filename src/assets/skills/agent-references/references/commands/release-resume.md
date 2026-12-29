@@ -29,6 +29,8 @@ Run Phases 1, 1b and 1c as usual. Never run Phases 2 and 3. Never run a step tha
 
 In both cases, first run the clean-tree check of Phase 4. While step 3 is not done, it allows the version files and the changelog that RELEASE-FLOW.md names. Any other listed path stops Resume.
 
+A saved PR number means that step 3b is done: go to **After a pull request**.
+
 Load `devflow:git` with the Skill tool before your first git write.
 
 ## Step 3 again
@@ -53,7 +55,9 @@ Never force.
 
 ## Evidence
 
-When `EVIDENCE_POLICY` is `required` and the checkpoint `EVIDENCE_SHA` is not `RELEASE_SHA`, do these steps before step 4. **After a pull request** and **Ancestor check** send you here.
+Come here only from **After a pull request** or **Ancestor check**, or when RELEASE_EVIDENCE is missing (last paragraph). In every other Resume, keep the saved RELEASE_EVIDENCE: after the tag exists, a new gather finds no commits.
+
+When `EVIDENCE_POLICY` is `required` and the checkpoint `EVIDENCE_SHA` is not `RELEASE_SHA`, do these steps before step 4:
 1. Drop the saved RELEASE_EVIDENCE and everything that Phase 5 saved from it.
 2. `git switch --detach {RELEASE_SHA}`. The gather range ends at `HEAD`, so it now ends at the release commit.
 3. Gather as Phase 4 states.

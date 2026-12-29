@@ -831,6 +831,8 @@ const RESUME_RULES: readonly FlowRule[] = [
   { rule: 'one rebased commit', line: '- Exactly one', says: ['ask the user', 'confirm', '`RELEASE_SHA`', 'gather the evidence again'] },
   { rule: 'no commit to take', line: '- Zero', says: ['more than one', 'stop'] },
   { rule: 'no force', line: 'Never force', says: ['Never force'] },
+  { rule: 'pull request open', line: 'A saved PR number', says: ['step 3b is done', '**After a pull request**'] },
+  { rule: 'evidence kept', line: 'Come here only from', says: ['**After a pull request**', '**Ancestor check**', 'keep the saved RELEASE_EVIDENCE'] },
   { rule: 'evidence again', line: 'When `EVIDENCE_POLICY` is `required`', says: ['`EVIDENCE_SHA` is not `RELEASE_SHA`', 'before step 4'] },
   { rule: 'drop', line: '1. Drop', says: ['saved RELEASE_EVIDENCE', 'Phase 5 saved from it'] },
   { rule: 'range end', line: '2. `git switch --detach {RELEASE_SHA}`', says: ['ends at `HEAD`'] },
