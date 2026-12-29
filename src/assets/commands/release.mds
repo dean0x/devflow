@@ -30,9 +30,7 @@ Parse from `COMMAND_INPUT`:
 
 **Produces:** RELEASE_CONFIG, CONFIG_STATE (`learned` | `fresh`)
 
-**Continuation detection**: If `.release/.progress.json` exists, a release was interrupted. Offer user:
-- **Resume**: start at the first step not done
-- **Restart**: delete it and begin from Phase 1
+**Continuation detection**: If `.release/.progress.json` exists, run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash, Read `<that directory>/skills/devflow:agent-references/references/commands/release-resume.md` with the Read tool and follow it. If the Read fails, stop.
 
 Read `.release/RELEASE-FLOW.md`:
 - If exists → parse as structured config, set CONFIG_STATE = learned, skip to Phase 4
@@ -98,16 +96,16 @@ Skip credential files (`.env*`, `*credentials*`, `*secret*`, `*.key`). Max 20 fi
 
 ### Phase 3: Build Config (First Run Only)
 
-**Produces:** RELEASE_CONFIG (written to disk)
+**Produces:** RELEASE_CONFIG
 **Requires:** RELEASE_SIGNALS
 
 Map RELEASE_SIGNALS to `.release/RELEASE-FLOW.md` with sections: Packages, Pre-release Checks, Changelog, Build & Test, Publish, Post-release. Publish names the workflow that makes the GitHub release, if one does.
 
-**Conventions naming:** `.devflow/conventions.md` (written by the Git `learn-conventions` operation) names versions, tags and version PR titles; compliance defaults apply when it is absent. A main+integration branching model ships by a version PR.
+**Conventions naming:** `.devflow/conventions.md` names versions, tags and version PR titles; compliance defaults apply when it is absent. A main+integration branching model ships by a version PR.
 
 Use AskUserQuestion for any gaps that cannot be inferred.
 
-Create `.release/.gitignore` with `.progress.json` and `.lock/`.
+Create `.release/.gitignore` with `.lock/`.
 
 ### Phase 4: Pre-release Checks
 
@@ -117,7 +115,7 @@ Create `.release/.gitignore` with `.progress.json` and `.lock/`.
 **Version determination** (in order):
 1. Explicit version from args → use directly
 2. Bump type from args → compute from current version
-3. `semver-auto` strategy → analyze commits since the last release tag: the tag that `node "$HOME/.devflow/scripts/release-trace.cjs" last-tag`, run from the repository root, prints as `LAST_TAG <tag>` (`LAST_TAG none` ⇒ the initial commit) — never `git describe`, which can return a local marker tag
+3. `semver-auto` strategy → analyze commits since the last release tag: the tag that `node "$HOME/.devflow/scripts/release-trace.cjs" last-tag`, run from the repository root, prints as `LAST_TAG <tag>` (`LAST_TAG none` ⇒ the initial commit) — never `git describe`
 4. None → use AskUserQuestion
 
 Pre-release checks:
@@ -133,7 +131,7 @@ Spawn `Agent(subagent_type="Validate")` for build + test.
 **Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-commit-list` operation: `OPERATION: gather-commit-list` on prompt line 1. Keep `COMMIT_LIST` as RELEASE_EVIDENCE.
 <!-- compliance:end -->
 
-Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint, with RELEASE_EVIDENCE when it was gathered.
+Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint with `VERSION`, and RELEASE_EVIDENCE when it was gathered. Before each write of it, `git check-ignore -q .release/.progress.json` must pass; else run `printf '\n.progress.json\n' >> .release/.gitignore`, check again; still failing ⇒ stop.
 
 <!-- compliance:on -->
 `--dry-run`: report what would happen and, when evidence was gathered, the Phase 5 traceability arms, the untraced list and the exempt counts — never asking — then **halt after this phase**.
@@ -185,7 +183,7 @@ No ask, but the trace lists an exempt commit ⇒ `TRACEABILITY_EXCEPTIONS` is th
 <!-- compliance:end -->
 Build ordered execution plan from RELEASE_CONFIG. For monorepo: respect dependency ordering, present package selection to user.
 
-Confirm with user via AskUserQuestion before executing:
+Confirm with user via AskUserQuestion before executing; on yes, mark Phase 5 done:
 "Ready to release v{VERSION}. Plan: {steps summary}, push the branch{, open a pull request}. Proceed?"
 
 ### Phase 6: Execute Release
@@ -201,29 +199,25 @@ Sequential execution. Mark each step done in `.release/.progress.json`:
 1. **Version bumps** — write new version to configured files
 2. **Changelog update** — move Unreleased section to versioned entry (if configured)
 
-**Load Companion Skills** (D-RELEASE-GIT-LOAD-LATE) — Load via Skill tool: `devflow:git`. A resume that skips step 3 loads it before its next main-thread git write. If a skill fails to load, continue without it.
+**Load Companion Skills** (D-RELEASE-GIT-LOAD-LATE) — Load via Skill tool: `devflow:git`. If a skill fails to load, continue without it.
 
-3. **Release commit** — `chore(release): v{VERSION}`, with `.release/`. When RELEASE_CONFIG ships by pull request, first `git switch -c chore/release-v{VERSION}`. Save its SHA as `RELEASE_SHA` in `.release/.progress.json`.
-3b. **Push the branch** — `git merge-base --is-ancestor {RELEASE_SHA} HEAD`, and then `git push -u origin HEAD`; never force. A failure ⇒ stop before the tag and say so: no tag, no release.
+3. **Release commit** — `chore(release): v{VERSION}`. When RELEASE_CONFIG ships by pull request, first `git switch -c chore/release-v{VERSION}`. Run `git add -- {version files} {changelog} .release/RELEASE-FLOW.md .release/.gitignore`, skip missing paths; nothing else from `.release/`. Save its SHA as `RELEASE_SHA` in `.release/.progress.json`.
+3b. **Push the branch** — `git merge-base --is-ancestor {RELEASE_SHA} HEAD`, and then `git push -u origin HEAD`; never force. A failure ⇒ stop before the tag and say so: no tag, no release. After a refused push, say: merge the remote branch (do not rebase), then run /devflow:release again.
 <!-- compliance:on -->
    By pull request: spawn `Agent(subagent_type="Git")` with `OPERATION: ensure-pr-ready` on prompt line 1, `PR_TEST_PLAN_BLOCK: (none)`, `COMMIT_UNCOMMITTED: false`, `APPLY_CONVENTIONS` and any configured `BASE_BRANCH`. BLOCKED or no PR ⇒ stop and say so. Else save the PR number `{n}`, say `Merge PR #{n}, then run /devflow:release again.` and **stop**.
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Tag and title use `.devflow/conventions.md` or defaults; only when `EVIDENCE_POLICY` is `required`, pass `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Only when `EVIDENCE_POLICY` is `required`, pass `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
+   Show the user each part it lists as not in the release.
+   `release did not appear` ⇒ step 4 is not done: keep the checkpoint, run no 4b or 4c, name the workflow, say to run /devflow:release again when it ends, **stop**.
 4b. **Back-link shipped issues** (only when `EVIDENCE_POLICY` is `required`) — spawn `Agent(subagent_type="Track")` with `OPERATION: backlink-shipped-issues` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track dedupes comments by marker and applies its bounds and D4 throttle.
 4c. **Associate shipped issues with the release** (only when `EVIDENCE_POLICY` is `required` and `SHIPPED_ISSUES` is non-empty) — spawn `Agent(subagent_type="Track")` with `OPERATION: associate-release` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Track adds issues to the release tracker marker without replacement. Apply D4; never block the release.
 <!-- compliance:off -->
    By pull request: spawn `Agent(subagent_type="Git")` with `OPERATION: ensure-pr-ready` on prompt line 1, `COMMIT_UNCOMMITTED: false`, `APPLY_CONVENTIONS` and any configured `BASE_BRANCH`. BLOCKED or no PR ⇒ stop and say so. Else save the PR number `{n}`, say `Merge PR #{n}, then run /devflow:release again.` and **stop**.
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Tag and title use `.devflow/conventions.md` or defaults; only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Pass `RELEASE_SHA`, `CHANGELOG_CONTENT` (the new entry) and `RELEASE_WORKFLOW` (the workflow that RELEASE-FLOW.md says makes the GitHub release, else `(none)`). Only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE.
+   Show the user each part it lists as not in the release.
+   `release did not appear` ⇒ step 4 is not done: keep the checkpoint, name the workflow, say to run /devflow:release again when it ends, **stop**.
 <!-- compliance:end -->
 5. **Publish** — CI-driven (report) or manual (provide instructions)
 6. **Post-release steps** — version bump to next dev
-
-<!-- compliance:on -->
-**Resume:** a checkpoint missing the RELEASE_EVIDENCE its Phase 4 gate called for is gathered again, with Phase 5's traceability step re-run, only before step 4; after step 4, report `evidence lost on resume` and continue — never block.
-<!-- compliance:off -->
-**Resume:** a checkpoint missing the RELEASE_EVIDENCE its Phase 4 gate called for is gathered again only before step 4; after step 4, report `evidence lost on resume` and continue — never block.
-<!-- compliance:end -->
-
-**Resume after a pull request** (a saved PR number): `gh pr view {n} --json state,mergeCommit,baseRefName`. `OPEN` or `CLOSED` is not a merge: stop and say so. `MERGED`: `git switch` to `baseRefName` (stop unless it holds only `A-Za-z0-9._/-`), `git pull --ff-only`, set `RELEASE_SHA` to `mergeCommit.oid`, go to step 4.
 
 Delete `.release/.progress.json` on success.
 
@@ -240,7 +234,7 @@ Pass a given `WORKTREE_PATH` to every spawned agent.
 ## Output
 
 On completion:
-- Git tag created: `v{VERSION}` (or configured tag format)
+- Git tag created: `v{VERSION}` (or other format)
 <!-- compliance:on -->
 - GitHub Release created with release notes — `## Traceability exceptions` last, when composed (Record, or the no-ask exempt rule)
 <!-- compliance:off -->

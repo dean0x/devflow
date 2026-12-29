@@ -617,17 +617,20 @@ interface FlowRule {
 }
 
 const FLOW_RULES: readonly FlowRule[] = [
-  { rule: 'resume', line: '- **Resume**', says: ['start at the first step not done'] },
+  { rule: 'continuation', line: '**Continuation detection**', says: ['`.release/.progress.json` exists', 'references/commands/release-resume.md', 'with the Read tool', 'If the Read fails, stop'] },
+  { rule: 'checkpoint write', line: 'Unless `DRY_RUN` is true, write', says: ['with `VERSION`', 'Before each write', '`git check-ignore -q .release/.progress.json`', 'check again', 'stop'] },
+  { rule: 'plan confirmed', line: 'Confirm with user via AskUserQuestion', says: ['mark Phase 5 done'] },
   { rule: 'workflow named by the config', line: 'Map RELEASE_SIGNALS', says: ['Publish names the workflow that makes the GitHub release'] },
   { rule: 'clean tree', line: '- Clean working directory', says: ["`git status --porcelain -- ':(top,exclude).release/'` prints nothing"] },
   { rule: 'tag check', line: '- Tag does not already exist', says: ['(not on Resume)'] },
   { rule: 'confirm', line: '"Ready to release v{VERSION}', says: ['push the branch', 'pull request'] },
   { rule: 'checkpoints', line: 'Sequential execution', says: ['Mark each step done in `.release/.progress.json`'] },
-  { rule: 'release commit', line: '3. **Release commit**', says: ['with `.release/`', '`git switch -c chore/release-v{VERSION}`', '`RELEASE_SHA`', '`.release/.progress.json`'] },
-  { rule: 'push', line: '3b. **Push the branch**', says: ['`git merge-base --is-ancestor {RELEASE_SHA} HEAD`', '`git push -u origin HEAD`', 'never force', 'stop before the tag', 'no tag, no release'] },
+  { rule: 'release commit', line: '3. **Release commit**', says: ['`git add -- {version files} {changelog} .release/RELEASE-FLOW.md .release/.gitignore`', 'nothing else from `.release/`', '`git switch -c chore/release-v{VERSION}`', '`RELEASE_SHA`', '`.release/.progress.json`'] },
+  { rule: 'push', line: '3b. **Push the branch**', says: ['`git merge-base --is-ancestor {RELEASE_SHA} HEAD`', '`git push -u origin HEAD`', 'never force', 'stop before the tag', 'no tag, no release', 'merge the remote branch (do not rebase), then run /devflow:release again'] },
   { rule: 'pull request', line: '   By pull request:', says: ['`OPERATION: ensure-pr-ready`', '`COMMIT_UNCOMMITTED: false`', 'BLOCKED or no PR ⇒ stop', 'run /devflow:release again', '**stop**'] },
-  { rule: 'resume after the merge', line: '**Resume after a pull request** (a saved PR number):', says: ['`gh pr view {n} --json state,mergeCommit,baseRefName`', '`OPEN` or `CLOSED` is not a merge: stop and say so', '`MERGED`', '`git pull --ff-only`', '`RELEASE_SHA` to `mergeCommit.oid`', 'step 4'] },
   { rule: 'create-release inputs', line: '4. **Tag and GitHub Release**', says: ['`RELEASE_SHA`', '`CHANGELOG_CONTENT`', '`RELEASE_WORKFLOW`'] },
+  { rule: 'not in the release', line: '   Show the user', says: ['each part', 'not in the release'] },
+  { rule: 'release did not appear', line: '   `release did not appear`', says: ['step 4 is not done', 'keep the checkpoint', 'name the workflow', 'run /devflow:release again', '**stop**'] },
 ]
 
 /** Named collector: each release rule a build does not state on its own line. */
@@ -656,6 +659,16 @@ describe('the release commit is pushed before the tag, and a Resume repeats no s
       .map(start => text.indexOf(`\n${start}`))
     expect(at.every(i => i > -1)).toBe(true)
     expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it.each(FOUR_BUILDS)('$label holds no Resume rule of its own', ({ text }) => {
+    expect(text).not.toContain('**Resume after a pull request**')
+    expect(text).not.toContain('evidence lost on resume')
+  })
+
+  it.each(FOUR_BUILDS.filter(b => b.key === 'on' || b.key === 'curation-off'))('$label runs no back-link and no associate step when the release did not appear', ({ text }) => {
+    const line = text.split('\n').find(l => l.startsWith('   `release did not appear`'))
+    expect(line).toContain('run no 4b or 4c')
   })
 
   it('known-bad probes: a lost push line and a push that may be forced are reported', () => {
@@ -714,5 +727,163 @@ describe('the commands the release prompt states, run in a scratch repository', 
     expect(repo.sh(check.replace('{RELEASE_SHA}', sha)).status).toBe(0)
     repo.ok('git commit -q --amend -m rewritten')
     expect(repo.sh(check.replace('{RELEASE_SHA}', sha)).status).toBe(1)
+  })
+
+  const stated = (prefix: string): string => statedCommand(release(), prefix)
+
+  it.each([
+    { ignore: 'no ignore file', before: undefined },
+    { ignore: 'an ignore file with no final newline', before: '.lock/' },
+  ])('the flow file and $ignore: the checkpoint is ignored before the release commit, and stays out of it', ({ before }) => {
+    const repo = start()
+    repo.write('.release/RELEASE-FLOW.md', 'flow\n')
+    if (before !== undefined) repo.write('.release/.gitignore', before)
+    const check = stated('git check-ignore -q')
+    expect(repo.sh(check).status).not.toBe(0)
+    repo.ok(stated('printf '))
+    expect(repo.sh(check).status).toBe(0)
+    if (before !== undefined) expect(repo.ok('cat .release/.gitignore').split('\n')).toContain(before)
+    repo.write('.release/.progress.json', '{"VERSION":"1.0.1"}\n')
+    repo.write('version.txt', '1.0.1\n')
+    repo.ok(stated('git add -- ').replace('{version files}', 'version.txt').replace(' {changelog}', ''))
+    repo.ok('git commit -q -m "chore(release): v1.0.1"')
+    expect(repo.ok('git show --name-only --format= HEAD').split('\n').sort())
+      .toEqual(['.release/.gitignore', '.release/RELEASE-FLOW.md', 'version.txt'])
+  })
+
+  it('a tracked checkpoint is seen as tracked, and an untracked one is not', () => {
+    const repo = start()
+    const tracked = statedCommand(resumeRef(), 'git ls-files')
+    repo.write('.release/.progress.json', '{}\n')
+    expect(repo.ok(tracked)).toBe('')
+    repo.ok('git add .release/.progress.json')
+    expect(repo.ok(tracked)).toBe('.release/.progress.json')
+  })
+
+  it('a merge after a refused push keeps the ancestor check; a rebase breaks it and leaves one release commit to confirm', () => {
+    const repo = start()
+    repo.ok('git commit -q --allow-empty -m other')
+    repo.ok('git push -q origin main')
+    repo.ok('git reset -q --hard HEAD~1')
+    repo.write('version.txt', '1.0.1\n')
+    repo.ok('git commit -q -am "chore(release): v1.0.1"')
+    const sha = repo.ok('git rev-parse HEAD')
+    const check = stated('git merge-base --is-ancestor').replace('{RELEASE_SHA}', sha)
+    expect(repo.sh(stated('git push -u origin')).status, 'the push is refused').not.toBe(0)
+
+    repo.ok('git merge -q --no-edit origin/main')
+    expect(repo.sh(check).status).toBe(0)
+
+    repo.ok(`git reset -q --hard ${sha}`)
+    repo.ok('git rebase -q origin/main')
+    expect(repo.sh(check).status).toBe(1)
+    const found = repo.ok(statedCommand(resumeRef(), 'git log --format'))
+      .split('\n').filter(line => line.slice(line.indexOf(' ') + 1) === 'chore(release): v1.0.1')
+    expect(found).toEqual([`${repo.ok('git rev-parse HEAD')} chore(release): v1.0.1`])
+  })
+
+  it('the step 3 commands tell a release branch and a release commit that exist from none', () => {
+    const repo = start()
+    const branch = statedCommand(resumeRef(), 'git rev-parse -q --verify refs/heads/').replace('{VERSION}', '1.0.1')
+    const subject = statedCommand(resumeRef(), 'git log -1')
+    expect(repo.sh(branch).status).not.toBe(0)
+    repo.ok('git switch -q -c chore/release-v1.0.1')
+    repo.ok('git commit -q --allow-empty -m "chore(release): v1.0.1"')
+    repo.ok('git switch -q main')
+    expect(repo.sh(branch).status).toBe(0)
+    repo.ok(statedCommand(resumeRef(), 'git switch chore/').replace('{VERSION}', '1.0.1'))
+    expect(repo.ok(subject)).toBe('chore(release): v1.0.1')
+  })
+
+  it('the stated detached checkout ends the gather range at the release commit, not at a later one', () => {
+    const repo = start()
+    repo.ok('git tag v1.0.0')
+    repo.ok('git commit -q --allow-empty -m "chore(release): v1.0.1"')
+    const sha = repo.ok('git rev-parse HEAD')
+    repo.ok('git commit -q --allow-empty -m later')
+    const range = statedCommand(opSection(gitMd(), 'gather-commit-list'), 'git log --oneline').replace('{last_tag}', 'v1.0.0')
+    expect(repo.ok(range)).toContain('later')
+    repo.ok(statedCommand(resumeRef(), 'git switch --detach').replace('{RELEASE_SHA}', sha))
+    expect(repo.ok(range)).toContain('chore(release): v1.0.1')
+    expect(repo.ok(range)).not.toContain('later')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The Resume rules, in the reference the command reads
+// ---------------------------------------------------------------------------
+
+const RESUME_RULES: readonly FlowRule[] = [
+  { rule: 'tracked checkpoint', line: 'Run `git ls-files', says: ['counts as absent', 'tell the user'] },
+  { rule: 'version', line: '- `VERSION`', says: ['`^[0-9]+\\.[0-9]+\\.[0-9]+$`', 'offer only **Restart**'] },
+  { rule: 'release commit form', line: '- `RELEASE_SHA`', says: ['`^([0-9a-f]{40}|[0-9a-f]{64})$`'] },
+  { rule: 'PR number', line: '- The PR number', says: ['digits only'] },
+  { rule: 'saved version', line: 'Use the saved `VERSION`', says: ['Never compute it again'] },
+  { rule: 'never again', line: 'Run Phases 1, 1b and 1c', says: ['Never run Phases 2 and 3', 'Never run a step that the checkpoint marks done'] },
+  { rule: 'after Phase 5', line: '- Phase 5 marked done', says: ['do not run Phases 2 to 5 again', 'first Phase 6 step not done'] },
+  { rule: 'clean tree', line: 'In both cases', says: ['clean-tree check', 'While step 3 is not done', 'version files and the changelog', 'Any other listed path stops Resume'] },
+  { rule: 'step 3 again', line: 'If `git rev-parse', says: ['`git switch chore/release-v{VERSION}`', '`chore(release): v{VERSION}`', 'do not commit again', 'save the SHA of HEAD as `RELEASE_SHA`'] },
+  { rule: 'pull request state', line: 'When a PR number is saved', says: ['`gh pr view {n} --json state,mergeCommit,baseRefName`', '`OPEN` or `CLOSED` is not a merge: stop and say so', '`MERGED`'] },
+  { rule: 'base branch', line: '1. `baseRefName`', says: ['`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`', 'stop'] },
+  { rule: 'pull', line: '2. `git switch {baseRefName}`', says: ['`git pull --ff-only`'] },
+  { rule: 'merge commit', line: '3. Save `mergeCommit.oid`', says: ['`RELEASE_SHA`', 'form'] },
+  { rule: 'ancestor check', line: 'Run `git merge-base --is-ancestor', says: ['before step 3b', 'before step 4'] },
+  { rule: 'one rebased commit', line: '- Exactly one', says: ['ask the user', 'confirm', '`RELEASE_SHA`', 'gather the evidence again'] },
+  { rule: 'no commit to take', line: '- Zero', says: ['more than one', 'stop'] },
+  { rule: 'no force', line: 'Never force', says: ['Never force'] },
+  { rule: 'evidence again', line: 'When `EVIDENCE_POLICY` is `required`', says: ['`EVIDENCE_SHA` is not `RELEASE_SHA`', 'before step 4'] },
+  { rule: 'drop', line: '1. Drop', says: ['saved RELEASE_EVIDENCE', 'Phase 5 saved from it'] },
+  { rule: 'range end', line: '2. `git switch --detach {RELEASE_SHA}`', says: ['ends at `HEAD`'] },
+  { rule: 'gather', line: '3. Gather', says: ['as Phase 4 states'] },
+  { rule: 'phase 5 again', line: '5. ', says: ['**Traceability**', 'again'] },
+  { rule: 'mark', line: '6. ', says: ['`EVIDENCE_SHA`', '`RELEASE_SHA`'] },
+  { rule: 'switch fails', line: 'If a switch fails', says: ['stop'] },
+  { rule: 'evidence lost', line: 'A checkpoint without the RELEASE_EVIDENCE', says: ['before step 4', '`evidence lost on resume`', 'Never block'] },
+]
+
+const resumeRef = (): string => readAgentReference('commands/release-resume.md')
+
+/** Named collector: each Resume rule the reference does not state on its own line. */
+export function collectResumeDefects(text: string): string[] {
+  const lines = text.split('\n')
+  return RESUME_RULES.flatMap(({ rule, line, says }) => {
+    const found = lines.filter(l => l.startsWith(line))
+    if (found.length === 0) return [`${rule}: no line`]
+    return says.filter(s => !found.some(f => f.includes(s))).map(s => `${rule}: the line omits ${s}`)
+  })
+}
+
+/** The anchored form that the line starting with `start` states for a value. */
+function statedForm(start: string): RegExp {
+  const line = resumeRef().split('\n').find(l => l.startsWith(start))
+  const source = line === undefined ? undefined : [...line.matchAll(/`(\^[^`]+\$)`/g)][0]?.[1]
+  if (source === undefined) throw new Error(`the Resume reference states no form on the line: ${start}`)
+  return new RegExp(source)
+}
+
+describe('the Resume rules of /release', () => {
+  it('states every rule', () => {
+    expect(collectResumeDefects(resumeRef())).toEqual([])
+  })
+
+  it('known-bad probe: a base branch name with no stated form is reported', () => {
+    const text = resumeRef()
+    const line = text.split('\n').find(l => l.startsWith('1. `baseRefName`'))!
+    expect(collectResumeDefects(seedOnce(text, line, '1. `baseRefName` is taken as given.')))
+      .toEqual(['base branch: the line omits `^[A-Za-z0-9._][A-Za-z0-9._/-]*$`', 'base branch: the line omits stop'])
+  })
+
+  it.each([
+    { value: 'baseRefName', start: '1. `baseRefName`', good: ['main', 'release/1.x', 'feat_a.b-c'], bad: ['-main', '--detach', '/main', 'a b', 'a;b', '$(x)', ''] },
+    { value: 'RELEASE_SHA', start: '- `RELEASE_SHA`', good: ['a'.repeat(40), '0'.repeat(64)], bad: ['A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), 'HEAD', ''] },
+    { value: 'VERSION', start: '- `VERSION`', good: ['1.0.1', '10.20.30'], bad: ['v1.0.1', '1.0', '1.0.1-rc.1', '1.0.1; x', ''] },
+  ])('the stated form of $value takes good values and refuses the rest', ({ start, good, bad }) => {
+    const form = statedForm(start)
+    expect(good.filter(v => !form.test(v))).toEqual([])
+    expect(bad.filter(v => form.test(v))).toEqual([])
+  })
+
+  it('is the same text for every build, so it names no posting operation and no compliance value', () => {
+    expect(resumeRef()).not.toMatch(/TRACEABILITY_EXCEPTIONS|SHIPPED_|backlink-shipped-issues|associate-release|gather-release-evidence|compliance/i)
   })
 })
