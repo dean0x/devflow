@@ -66,6 +66,11 @@ it, so the merged step list is one list in one file:
 <!-- compliance:end -->
    - Cap the composed body at 60000 characters. If over, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`. If still over, cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`.
 6. If `gh release view "{tag}" --json url -q .url` succeeds, edit nothing: say that the release exists and give its URL. Else, if `RELEASE_WORKFLOW` is given and not `(none)`, never create: run this one Bash call with `timeout: 600000`: `for i in $(seq 1 17); do gh release view "{tag}" --json url -q .url && break; [ "$i" = 17 ] || sleep 30; done`. Report the URL it prints; with none, report `release did not appear` and the workflow name. Else write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
+<!-- compliance:on -->
+7. If step 6 created no release, the step 5 notes are not used. Never edit the release. Run `gh release view "{tag}" --json body -q .body | grep -Eo '^## (Commits|Shipped Issues|Traceability exceptions)'`. Under `Not in the release`, name each of these parts that step 5 composed and the command did not print.
+<!-- compliance:off -->
+7. If step 6 created no release, the step 5 notes are not used. Never edit the release. Run `gh release view "{tag}" --json body -q .body | grep -Eo '^## Commits'`. Under `Not in the release`, name `## Commits` if step 5 composed it and the command did not print it.
+<!-- compliance:end -->
 @end
 
 @define shipped_issues_step_0():

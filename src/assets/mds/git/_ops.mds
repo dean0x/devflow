@@ -277,7 +277,8 @@ Create a tagged GitHub release.
 ```markdown
 ## Release Created
 **Version**: v{version}
-**URL**: {release_url}
+**URL**: {release_url}, or `release did not appear` ({workflow})
+**Not in the release**: {parts, or none}
 
 ### Next Steps
 - Verify at: {url}
