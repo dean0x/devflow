@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+`/devflow:resolve` now spends less work on small findings: `standard` and `lean` no longer repair a low finding, and `full` drops findings that are not faults. Several faults of the command are also repaired. After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Changed
+- **`standard` and `lean` repair no low finding** — `/devflow:resolve` puts it on the list, or drops it when it has no real effect. Before, it repaired a low finding that had a real effect and that the review was less than 80% sure of. An older finding stays on the list. A security finding is still repaired or given to you.
+- **`full` drops what is not a fault** — a wish, a style point, a name or duplicate code gets no repair and no ticket. `resolution-summary.md` lists it under `No Effect` with the reason. A real fault in a file that your branch changes is still repaired at each severity and age. A security or compliance finding is never dropped this way.
+- **The final report counts the open findings** — it gives the number of findings that are not repaired and the file that lists them.
+
+### Fixed
+- **A cut or missing security report stops the run** — `/devflow:resolve` repairs nothing in that worktree and says to run `/devflow:code-review --full`. Before, it went on without the security findings.
+- **A cut report is named** — before, `/devflow:resolve` could miss a report that was cut off.
+- **The checks run in the correct worktree** — with several worktrees, they could run in another one.
+- **A failed repair is undone** — before, its partial edits could stay in your files.
+- **Blocked and escalated findings come back in the next review** while the fault is in the code. Before, the review could leave them out.
+- **A run with open faults is never `READY`** — a blocked or escalated finding, a failed check or a push that did not reach the pull request gives `NOT_READY (open faults)`.
+- **Two faults on the same lines stay two findings** — before, one could be lost as a duplicate of the other.
+- **A compliance finding is not dropped with a duplicate** — before, `standard` and `lean` could drop it when it shared one repair with another finding.
+
 ---
 
 ## [3.37.0] - 2026-12-29
