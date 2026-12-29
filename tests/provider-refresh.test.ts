@@ -610,6 +610,27 @@ it('keeps a hand-edited fallback and releases its old owned value', async () => 
   expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
 });
 
+it.each(['composer', 'grok', 'cursor:composer', 'cursor:grok-4.5'])(
+  'releases an owned fallback of the removed Cursor route: %s', async key => {
+    await agent('sonnet');
+    const user = { 'user-model': { claudeModel: 'opus' }, 'cursor:mine': { claudeModel: 'haiku' } };
+    setOwned({ [key]: kimiFallback });
+    writeFileSync(config, JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: { [key]: kimiFallback, ...user } }));
+    expect(await refreshProviderState(dir, {}, { ...hotDeps, readCatalog: () => ({ known: false }) })).toBe('ok');
+    expect(routingData()).toEqual({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: user });
+    expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
+  });
+
+it.each([['an unowned value', {}], ['an edited value', { composer: { claudeModel: 'opus' } }]])(
+  'keeps a Cursor fallback of the user with %s', async (_name, owned) => {
+    await agent('sonnet');
+    setOwned(owned);
+    const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: { composer: kimiFallback } });
+    writeFileSync(config, base);
+    await refreshProviderState(dir, {}, hotDeps);
+    expect(readFileSync(config, 'utf8')).toBe(base);
+  });
+
 it('releases ownership before checks and never claims a proposed value after a rejected rename', async () => {
   await agent();
   setOwned({ 'kimi-model': { claudeModel: 'opus' } });

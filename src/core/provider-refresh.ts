@@ -26,7 +26,7 @@ import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
-import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+import { HINT_NOT_ENABLED, isRoutingProviderId, isSavedCursorChoice, ROUTING_PROVIDERS, type OptInProviderId,
   type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
@@ -567,7 +567,9 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     let authority = proposedAuthority(evidence);
     const deriveWith = (authorized: ReadonlySet<RoutingProviderId>) => derive(proposed, authorized, fallbackCatalog, claudeCatalog, defaults);
     let derived = deriveWith(authority);
+    // This rule sees only entries that Devflow owns, so it never drops an entry of the user.
     const plan = planFallbacks(routing.value.authFallbacks, generated, owned, key => {
+      if (isSavedCursorChoice({ model: key })) return false;
       const provider = providerOfName(catalog, key);
       if (!mapping.ok || provider === null) return true;
       const { mode } = providers[provider];
