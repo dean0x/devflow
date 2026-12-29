@@ -310,6 +310,7 @@
       ".claude/skills/devflow:agent-references/references/commands/implement-revalidate.md",
       ".claude/skills/devflow:agent-references/references/commands/knowledge-evidence.md",
       ".claude/skills/devflow:agent-references/references/commands/plan-levels.md",
+      ".claude/skills/devflow:agent-references/references/commands/release-resume.md",
       ".claude/skills/devflow:agent-references/references/commands/resolve-levels.md",
       ".claude/skills/devflow:agent-references/references/curate/maintain.md",
       ".claude/skills/devflow:agent-references/references/synthesize/bug-analysis.md",

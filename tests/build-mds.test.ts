@@ -81,6 +81,7 @@ import {
   gitAgentSinkCorpus,
   walkFiles,
   collectBackslashBraceLeaks,
+  compiledBuilds,
   type EmittedFile,
 } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
@@ -1768,6 +1769,15 @@ describe('Phase F traceability — release.md evidence (Step 2.9)', () => {
   });
 });
 
+describe('only the user can start /release', () => {
+  it('every build of release.md keeps disable-model-invocation: true in its frontmatter', () => {
+    for (const { label, text } of compiledBuilds('commands', 'release')) {
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      expect(frontmatter.split('\n'), label).toContain('disable-model-invocation: true');
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // §19  Phase C publication gate wiring — _publication.mds partial (11th partial)
 //      code-review.md, resolve.md and (since #363) implement.md must expand the
@@ -2437,6 +2447,7 @@ describe('gh issue scope guard — no gh issue calls outside Git spawn fences (A
     'code-review.md',  // code-review.mds:76-78
     'bug-analysis.md', // bug-analysis.mds:43-45
     'resolve.md',      // resolve.mds:63
+    'release.md',      // Resume after a release pull request reads whether it merged
   ]);
 
   it('no dist command contains gh issue invocations or descriptive mentions outside a Git spawn fence', async () => {

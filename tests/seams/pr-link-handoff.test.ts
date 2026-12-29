@@ -1215,7 +1215,10 @@ const REVIEW_CALLERS: readonly string[] = ['code-review.md', 'bug-analysis.md']
 const IMPLEMENT_CALLER = 'implement.md'
 
 /** The deployed commands that spawn ensure-pr-ready. Named, and cross-checked against discovery. */
-const ENSURE_PR_READY_CALLERS: readonly string[] = [...REVIEW_CALLERS, IMPLEMENT_CALLER]
+const PLAN_CALLERS: readonly string[] = [...REVIEW_CALLERS, IMPLEMENT_CALLER]
+
+/** Every caller: those with a test-plan block, and /release, whose pull request has none and passes `(none)`. */
+const ENSURE_PR_READY_CALLERS: readonly string[] = [...PLAN_CALLERS, 'release.md']
 
 const ENSURE_PR_READY_OP = 'OPERATION: ensure-pr-ready'
 
@@ -1322,6 +1325,7 @@ describe('PR_TEST_PLAN_BLOCK forwarding — every ensure-pr-ready spawn carries 
     // …and /implement's Phase 9 (#448) dropped from the named set is the drift this arm caught.
     expect(collectCallerDrift(corpus, REVIEW_CALLERS)).toEqual([
       `${IMPLEMENT_CALLER}: spawns ensure-pr-ready but is not a named caller`,
+      'release.md: spawns ensure-pr-ready but is not a named caller',
     ])
   }, 20_000) // pays for the memoised committed-tree build.
 
@@ -1337,7 +1341,7 @@ describe('PR_TEST_PLAN_BLOCK forwarding — every ensure-pr-ready spawn carries 
     ).toEqual([])
     for (const p of payloads) {
       expect(p.block, `${p.file}:${p.line}: the key must carry the rendered value or (none)`)
-        .toContain('PR_TEST_PLAN_BLOCK: {PR_TEST_PLAN_BLOCK verbatim, or (none)}')
+        .toContain(PLAN_CALLERS.includes(p.file) ? 'PR_TEST_PLAN_BLOCK: {PR_TEST_PLAN_BLOCK verbatim, or (none)}' : '`PR_TEST_PLAN_BLOCK: (none)`')
     }
   }, 20_000)
 

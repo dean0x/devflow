@@ -18,7 +18,7 @@ Ambient mode, curation, working memory, the session archive, compliance and the 
 
 ## Your data
 
-Everything Devflow generates lives under `.devflow/` — working memory, decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
+Everything Devflow generates lives under `.devflow/` — working memory, decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`, unless Git ignores `.devflow/` already. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
 
 ```gitignore
 # Devflow runtime data — local by default (memory, curation, docs, locks).
@@ -42,7 +42,9 @@ Everything Devflow generates lives under `.devflow/` — working memory, decisio
 
 The `!.devflow/policy.json` line keeps a retired policy file shared while teammates on an older devflow still read it (see [Evidence policy](evidence.md)). When your block predates a line, the next hook run or `devflow init` inserts the missing line inside the block, where a fresh block holds it — never at the end of the file, so a re-ignore of your own further down still wins. The paired lines — `!.devflow/features/` then `.devflow/features/*` — are required: git never descends into an excluded directory to reach a re-included file. The final `.claudeignore` line is left out when your `.gitignore` already has its own `.claudeignore` or `!.claudeignore` entry.
 
-To keep the knowledge bases or conventions local, add `.devflow/features/` or `.devflow/conventions.md` to your own `.gitignore`. A `/.devflow/` line of your own opts the whole project out: Devflow then leaves your `.gitignore` alone.
+To keep the knowledge bases or conventions local, add `.devflow/features/` or `.devflow/conventions.md` to your own `.gitignore`.
+
+If Git ignores the folder `.devflow` already, Devflow changes no ignore file. This applies to each way: a line such as `.devflow/` in your `.gitignore`, `.git/info/exclude` or a global excludes file. Devflow then adds no `.claudeignore` line. Git also ignores the shared files: the knowledge bases, `conventions.md`, `policy.json` and `project.json`. To share one of them, use `git add -f`. Devflow cannot commit a new knowledge base there. If you remove the ignore line, the next session adds the block.
 
 **Session archive.** If you turn on the archive, it keeps its store outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
 

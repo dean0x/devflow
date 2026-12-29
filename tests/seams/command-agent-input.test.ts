@@ -297,7 +297,7 @@ describe('Git and Track spawn counts (TP-37)', () => {
     ['debug', [1, 1], [1, 1]],
     ['implement', [2, 1], [2, 1]],
     ['resolve', [4, 1], [1, 0]],
-    ['release', [1, 3], [2, 0]],
+    ['release', [2, 3], [3, 0]],
     ['code-review', [2, 0], [1, 0]],
     ['bug-analysis', [1, 0], [1, 0]],
   ] as const)('%s has the expected [Git, Track] counts in both trees', (name, on, off) => {
@@ -319,7 +319,7 @@ it('release gathers evidence through Track only with compliance on', () => {
   expect(on).toContain('spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence`')
   expect(on).not.toContain('gather-commit-list')
   expect(off).toContain(
-    'spawn `Agent(subagent_type="Git")` with `gather-commit-list` operation: `OPERATION: gather-commit-list` on prompt line 1',
+    'spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list` on prompt line 1',
   )
   expect(off).not.toContain('gather-release-evidence')
 })

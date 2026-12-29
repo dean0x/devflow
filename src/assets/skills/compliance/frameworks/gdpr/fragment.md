@@ -1,5 +1,5 @@
 ## Mapping
-| Art. 25 | Art. 32 | Art. 32 | Art. 30/32 | Art. 17 | Art. 25 |
+| Art. 25 | Art. 32 | Art. 32 | Art. 32, Art. 5(2) | Art. 17 | Art. 25 |
 
 ## Reference
 Data-subject rights endpoints, Art. 25/30/32/33 as code-level checks

@@ -7,8 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+`/devflow:release` now pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind. After you update Devflow, run `devflow init`.
 
+### Changed
+- **The compliance reviewer runs in every code review** — while compliance is on, each `/devflow:code-review` starts it, also for docs, tests and lockfiles, at every gate level. Before, it started only when a change looked like regulated code. The cost is one more Review agent for each review. Run `devflow init`.
+- **The review comment names the reviewed commit** — the full commit ID is under the heading. The resolution comment does not change.
+- **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
+- **The release commit includes the release config** — it holds the version files, the changelog, `.release/RELEASE-FLOW.md` and `.release/.gitignore`, and never the progress file. The clean-tree check ignores the files in `.release/`.
+- **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit. Under the `required` evidence policy, it collects the evidence again at that commit.
+
+### Fixed
+- **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
+- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced. The advice fits the reason that git gives: merge the remote branch, ship by pull request, or repair another cause. If you rebased, the command asks you to confirm the release commit.
+- **A pre-release version stops at once** — `/devflow:release 1.5.0-beta.1` changes nothing and says that pre-releases are not supported. Before, it stopped only at the tag.
+- **A learned clean-tree check does not stop a release** — the command uses its own check, which ignores the files in `.release/`.
+- **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
+- **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits about 8 minutes for it and creates none. The command names each part of its notes that the release does not hold.
+- **A release that does not appear is not reported as done** — the command keeps its progress and says to run it again when the workflow ends.
+- **An interrupted release resumes from its saved state** — it uses the saved version, does not repeat finished phases, and can run the release commit step again. It checks the saved values before it uses them, and ignores a progress file that Git tracks.
+- **Control numbers and texts of the compliance frameworks** — several were wrong or unclear. Run `devflow init` to get the new texts.
+  - HIPAA: the 6 years apply to required HIPAA documentation, not to all records. State law sets the period for medical records. PHI in logs is §164.502(b). Encryption is §164.312(a)(2)(iv) and (e)(2)(ii).
+  - SOC 2: removal of access is CC6.2 and CC6.3, not CC6.5. Incident response is CC7.4. Change gates include CC8.1. Retention is C1.2.
+  - PCI DSS: a stored full card number is permitted only if it is unreadable and has a stated business need. CVV, PIN and track data are not kept after authorization. Configuration is Req 1/2, and hard-coded credentials are Req 8.6.2.
+  - SOX: there is no fixed number of years for the company. The 7 years bind the auditor. To destroy records is a crime when there is intent to impede an investigation.
+  - ISO 27001: secure development is A.8.25 to A.8.29, not A.14.2. Configuration is A.8.9. Test data is A.8.33.
+  - GDPR: audit trails are Art. 32 and Art. 5(2). The sources list now cites NIST SSDF PW.1 and OWASP ASVS V13 and V15, and says which numbers come from secondary sources.
+- **HIPAA and the Devflow relay** — the CLI reference now says that Anthropic's HIPAA configuration does not apply to a session with a custom base URL, and the relay sets one.
+- **`/devflow:resolve` sees an approval on a branch that requires no review** — before, it said `no approving review`. An approval now counts when it is of the current head, from a person who can push who is not the PR author. A change request from a person who can push blocks. An approval of an older commit does not count, and the report says so.
+- **Your `.gitignore` stays as it is when Git ignores `.devflow/` already** — the session start and `devflow init` then change no ignore file. This applies to a `.devflow/` line, `.git/info/exclude` and a global excludes file. There, use `git add -f` to share `.devflow/project.json`, `policy.json`, `conventions.md` or a knowledge base. An old `.devflow/` line is no longer replaced by the block of Devflow. Remove the line to get the block.
 - **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` take a Jira or Linear key as you know it**, such as `ACME-142`. Before, `/devflow:plan ACME-142` read the key as a description and could create a second issue, and `/devflow:implement #ACME-142` was refused. With `/devflow:plan` or `/devflow:debug`, start with `#ACME-142` if a description follows the key.
 - **A finished Jira or Linear issue is now in the release.** Before, its pull request always got `Refs`, which does not count as finished. Now finished work gets `Closes` and partial work gets `Refs`. For the key `GH`, finished work also gets `Refs` and does not count as finished, because GitHub reads `GH-142` as its own issue 142. `/devflow:implement` also puts this line in one commit, because a release on Jira or Linear reads commit messages. A squash merge that keeps only the pull request title loses the line. The [CLI reference](docs/cli-reference.md#release-trace-on-jira-and-linear) names the GitHub settings that keep it.
 - If you connect Linear to GitHub, a pull request merge can move the issue to the team's merge status. It is **Done** by default. Each team can change it.
