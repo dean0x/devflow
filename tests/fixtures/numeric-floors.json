@@ -742,35 +742,35 @@
     },
     {
       "id": "triage-body-max",
-      "ceiling": 11654,
-      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_654",
+      "ceiling": 11647,
+      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_647",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path. Old value: 11458. New value: 11654. Reason: Triage looks for the real place of a finding whose location needs a check."
+      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path. Old value: 11458. New value: 11654. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 11654. New value: 11647. Reason: Cuts of repeated text are larger than the added drop rule and group rule."
     },
     {
       "id": "triage-body-curation-off-max",
-      "ceiling": 10919,
-      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_919",
+      "ceiling": 10912,
+      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_912",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,704 to 10,723. Reason: read the PR body from its path. Old value: 10723. New value: 10919. Reason: Triage looks for the real place of a finding whose location needs a check."
+      "description": "Measured ceiling: 10,704 to 10,723. Reason: read the PR body from its path. Old value: 10723. New value: 10919. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 10919. New value: 10912. Reason: Cuts of repeated text are larger than the added drop rule and group rule."
     },
     {
       "id": "triage-body-compliance-off-max",
-      "ceiling": 11593,
-      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_593",
+      "ceiling": 11586,
+      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_586",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path. Old value: 11397. New value: 11593. Reason: Triage looks for the real place of a finding whose location needs a check."
+      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path. Old value: 11397. New value: 11593. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 11593. New value: 11586. Reason: Cuts of repeated text are larger than the added drop rule and group rule."
     },
     {
       "id": "triage-body-both-off-max",
-      "ceiling": 10858,
-      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_858",
+      "ceiling": 10851,
+      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_851",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,643 to 10,662. Reason: read the PR body from its path. Old value: 10662. New value: 10858. Reason: Triage looks for the real place of a finding whose location needs a check."
+      "description": "Measured ceiling: 10,643 to 10,662. Reason: read the PR body from its path. Old value: 10662. New value: 10858. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 10858. New value: 10851. Reason: Cuts of repeated text are larger than the added drop rule and group rule."
     },
     {
       "id": "curate-body-max",
@@ -1210,7 +1210,7 @@
       "pattern": "['resolve', 'compliance-off', 42_506],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42324. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 42324. New value: 42449. Reason: The real place of a finding that Triage finds goes to the Code agent. Old value: 42449. New value: 42691. Reason: The final report lists each finding that was not fixed and the used knowledge bases. The Deferred to Tech Debt table has a Tracked column. Old value: 42691. New value: 42489. Reason: The command writes the knowledge before its one push (#964). The second push and its rules are removed. Old value: 42489. New value: 42513. Reason: The resolve write-back step states that the next worktree follows the push of this one (#964). Old value: 42513. New value: 42445. Reason: Quote the worktree path in each command and shorten the edge-case row for no reviews. Old value: 42445. New value: 42678. Reason: Name each review report that is missing, with the path of its kept text. Old value: 42678. New value: 42668. Reason: The NO_EFFECT row accepts the verdict from Triage at any level, in fewer words. Old value: 42668. New value: 42667. Reason: A cut security report stops its worktree, Validate gets the worktree path and the report gives the open count, paid by cuts. Old value: 42667. New value: 42506. Reason: Cuts of repeated text are larger than the added report, list and open-fault rules."
+      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42324. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 42324. New value: 42449. Reason: The real place of a finding that Triage finds goes to the Code agent. Old value: 42449. New value: 42691. Reason: The final report lists each finding that was not fixed and the used knowledge bases. The Deferred to Tech Debt table has a Tracked column. Old value: 42691. New value: 42489. Reason: The command writes the knowledge before its one push (#964). The second push and its rules are removed. Old value: 42489. New value: 42513. Reason: The resolve write-back step states that the next worktree follows the push of this one (#964). Old value: 42513. New value: 42445. Reason: Quote the worktree path in each command and shorten the edge-case row for no reviews. Old value: 42445. New value: 42678. Reason: Name each review report that is missing, with the path of its kept text. Old value: 42678. New value: 42506. Reason: The command accepts a drop verdict at every level, stops on a cut security report, gives the open count and marks open faults. Cuts of repeated text are larger than these rules."
     },
     {
       "id": "command-resolve-both-off-max",
@@ -1218,7 +1218,7 @@
       "pattern": "['resolve', 'both-off', 40_566],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40303. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 40303. New value: 40428. Reason: The real place of a finding that Triage finds goes to the Code agent. Old value: 40428. New value: 40751. Reason: The final report lists each finding that was not fixed and the used knowledge bases. The Deferred to Tech Debt table has a Tracked column. Old value: 40751. New value: 40549. Reason: The command writes the knowledge before its one push (#964). The second push and its rules are removed. Old value: 40549. New value: 40573. Reason: The resolve write-back step states that the next worktree follows the push of this one (#964). Old value: 40573. New value: 40505. Reason: Quote the worktree path in each command and shorten the edge-case row for no reviews. Old value: 40505. New value: 40738. Reason: Name each review report that is missing, with the path of its kept text. Old value: 40738. New value: 40728. Reason: The NO_EFFECT row accepts the verdict from Triage at any level, in fewer words. Old value: 40728. New value: 40727. Reason: A cut security report stops its worktree, Validate gets the worktree path and the report gives the open count, paid by cuts. Old value: 40727. New value: 40566. Reason: Cuts of repeated text are larger than the added report, list and open-fault rules."
+      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40303. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 40303. New value: 40428. Reason: The real place of a finding that Triage finds goes to the Code agent. Old value: 40428. New value: 40751. Reason: The final report lists each finding that was not fixed and the used knowledge bases. The Deferred to Tech Debt table has a Tracked column. Old value: 40751. New value: 40549. Reason: The command writes the knowledge before its one push (#964). The second push and its rules are removed. Old value: 40549. New value: 40573. Reason: The resolve write-back step states that the next worktree follows the push of this one (#964). Old value: 40573. New value: 40505. Reason: Quote the worktree path in each command and shorten the edge-case row for no reviews. Old value: 40505. New value: 40738. Reason: Name each review report that is missing, with the path of its kept text. Old value: 40738. New value: 40566. Reason: The command accepts a drop verdict at every level, stops on a cut security report, gives the open count and marks open faults. Cuts of repeated text are larger than these rules."
     },
     {
       "id": "quality-cut-bullet-max-bytes",
