@@ -1,6 +1,6 @@
 # SOX — Code-Level Checks
 
-**Law**: Sarbanes-Oxley Act of 2002 — §404 (Internal Controls) and §802 (Records Retention)
+**Law**: Sarbanes-Oxley Act of 2002 — §404 (Internal Controls) and §802 (criminal penalties for altering documents)
 
 SOX §404 applies to internal controls over financial reporting (ICFR). Relevant code areas: financial data stores, general ledger integrations, ERP connectors, billing systems, and the CI/CD change-management pipeline that deploys them.
 
@@ -29,20 +29,21 @@ All changes to financial systems must follow:
 
 - Access to financial system databases must be role-based; no shared credentials
 - Privileged access (e.g., direct DB write to a ledger table) requires just-in-time approval and audit logging
-- Offboarding must revoke financial system access within one business day
+- Offboarding must revoke financial system access promptly, within the period your control sets
 
-## §802 — Records Retention
+## Records Retention and Destruction
 
-Financial records must be retained for **7 years**. Code obligations:
-- `retainUntil` on financial records = created + 7 years
-- Deletion of financial records before retention period is a criminal violation; implement hard guards
-- Audit logs covering financial transactions are themselves financial records — same 7-year rule
+SOX sets no general retention period for the financial records of a company. The auditor keeps audit records for 7 years (17 CFR 210.2-06; PCAOB AS 1215.14). Set your own period with counsel. Code obligations:
+- `retainUntil` on financial records = created + the period in your retention policy
+- It is a crime to destroy records with intent to impede a federal investigation (§802, 18 U.S.C. 1519). Block deletion during a legal hold; implement hard guards
+- Keep audit logs that cover financial transactions for the period in your retention policy
 
 ```typescript
-// SOX §802: financial records retained for 7 years; hard guard against early deletion
+// Retention guard: block deletion before the end of the policy period
 async function deleteRecord(id: string): Promise<Result<void, DeleteError>> {
   const record = await financialRepo.findById(id);
   if (!record) return Err({ type: 'NotFound' });
+  if (record.legalHold) return Err({ type: 'LegalHold' });
   if (record.retainUntil > new Date()) {
     return Err({ type: 'RetentionPolicyViolation', retainUntil: record.retainUntil });
   }
@@ -54,14 +55,13 @@ async function deleteRecord(id: string): Promise<Result<void, DeleteError>> {
 ## Delta vs SOC 2 CC8.1
 
 SOC 2 CC8.1 covers change management for all in-scope systems. SOX adds:
-- **Criminal liability** for records destruction (§802)
-- Mandatory external audit attestation (§404)
+- **Criminal liability** for records destruction with intent to impede an investigation (§802)
+- External audit attestation (§404(b)); non-accelerated filers and emerging growth companies are exempt
 - Explicit segregation of duties for financial transaction approvals
-- 7-year retention anchor (vs. the variable periods in SOC 2)
 
 ## Common Code-Level Gaps
 
-- No retention guard on financial record deletion (§802 violation risk)
+- No retention guard or legal hold on financial record deletion
 - Developer self-merging PRs for financial system changes (ITGC-SOD)
 - Audit log sink with write access granted to the application service account (ITGC-AM)
 - Financial data in a non-production environment without de-identification (ITGC-AM)

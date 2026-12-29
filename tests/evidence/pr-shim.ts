@@ -78,6 +78,15 @@ export interface ShimComment {
   readonly url?: string
 }
 
+/** One node of `latestOpinionatedReviews`: a person's latest approval, change request or dismissal. */
+export interface ShimLatestReview {
+  readonly state: string
+  readonly authorCanPushToRepository: boolean
+  readonly commit: { readonly oid: string } | null
+  /** `null` is a deleted account. */
+  readonly author: { readonly login: string } | null
+}
+
 export interface ShimScenario {
   readonly body?: string
   readonly bodies?: readonly string[]
@@ -103,6 +112,10 @@ export interface ShimScenario {
   /** The GraphQL thread answer's `reviewThreads`. Absent answers an unscripted failure. */
   readonly threads?: { readonly totalCount: number; readonly nodes: ReadonlyArray<{ readonly isResolved: unknown }> }
   readonly reviews?: ReadonlyArray<{ readonly author: { readonly login: string }; readonly authorAssociation: string; readonly state: string }>
+  /** The nodes of the GraphQL `latestOpinionatedReviews` answer. Absent answers no review. */
+  readonly latestReviews?: ReadonlyArray<ShimLatestReview>
+  /** The exact stdout the review read answers instead; `null` makes the call fail. */
+  readonly reviewsReply?: string | null
   readonly author?: string
   readonly viewer?: string
 }
@@ -210,6 +223,13 @@ if (a === 'pr' && b === 'checks') {
 }
 if (a === 'api' && b === 'graphql') {
   log()
+  if (args.some(x => x.includes('latestOpinionatedReviews'))) {
+    if (state.reviewsReply === null) stop('gh: Bad Gateway (HTTP 502)\n')
+    if (state.reviewsReply !== undefined) { out(state.reviewsReply); process.exit(0) }
+    const reviews = { pageInfo: { hasNextPage: false }, nodes: state.latestReviews || [] }
+    out({ data: { repository: { pullRequest: { headRefOid: state.pr.headRefOid, author: { login: state.pr.author }, latestOpinionatedReviews: reviews } } } })
+    process.exit(0)
+  }
   if (!state.threads) stop('gh: unscripted graphql\n', 97)
   out({ data: { repository: { pullRequest: { reviewThreads: state.threads } } } })
   process.exit(0)
@@ -335,6 +355,8 @@ export function createGhShim(root: string, scenario: ShimScenario = {}): GhShim 
     checks: scenario.checks,
     checksExit: scenario.checksExit,
     threads: scenario.threads,
+    latestReviews: scenario.latestReviews,
+    reviewsReply: scenario.reviewsReply,
     viewer,
     reads: 0,
   }

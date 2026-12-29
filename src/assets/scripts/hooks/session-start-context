@@ -135,8 +135,9 @@ else
   dbg "project work skipped: not a git project, or the project root is HOME"
 fi
 
-# Ensure the project root .gitignore ignores .devflow/ wholesale. This runs on every
-# git-project session regardless of feature toggles, so memory-off projects
+# Ensure the project root .gitignore carries the .devflow/ carve-out, unless git
+# ignores .devflow/ already. This runs on every git-project session regardless of
+# feature toggles, so memory-off projects
 # (curation/knowledge only) still get .devflow/ ignored — this is the
 # memory-independent path that fixes the gitignore/memory coupling. Single
 # source of truth: ensure-root-gitignore. Soft-fail: a gitignore write must never

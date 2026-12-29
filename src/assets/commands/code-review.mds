@@ -192,7 +192,7 @@ Set `DIFF_CLASS` by these rules. The first that decides wins:
 5. **Mixed non-code.** Every changed path matches a docs, tests or lockfile pattern, but no rule above holds (such as docs with tests): `DIFF_CLASS` names each class found.
 6. **Fail-safe is `code`.** A changed path that matches no class pattern makes the diff `code`, and so does an empty path list. A manifest change is `code`, never `lockfile-only`.
 
-Each reduced class runs only its focus set, each reading `diff.patch`:
+Each reduced class runs only its focus set, plus `compliance` when Step 1.2b adds it, each reading `diff.patch`:
 
 - `docs-only`: documentation, consistency, security
 - `tests-only`: testing, reliability, consistency, security
@@ -203,7 +203,7 @@ A mixed non-code diff runs the union of the sets of the classes it holds. Langua
 #### Step 1.2: Choose the focuses
 
 **Produces:** REVIEW_FOCUS_LIST (code class)
-**Requires:** DIFF_CLASS, CHANGED_PATHS, COMPLIANCE_ACTIVE
+**Requires:** DIFF_CLASS, CHANGED_PATHS
 
 When `DIFF_CLASS` is `code`, choose conditional reviews by `paths.txt`:
 
@@ -220,9 +220,6 @@ When `DIFF_CLASS` is `code`, choose conditional reviews by `paths.txt`:
 | DB/migration files | database |
 | Dependency files changed | dependencies |
 | Docs or significant code | documentation |
-| COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |
-
-If `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (data models, auth flows, logging/observability, payments, IaC, retention): on a `code` diff, add `compliance`.
 
 **Language focus stamp.** The eight language focuses — `typescript`, `react`, `accessibility`, `ui-design`, `go`, `java`, `python`, `rust` — ship with optional plugins. Each install and `uninstall --plugin` stamps the installed ones onto this line:
 
@@ -233,7 +230,7 @@ A language focus is spawned only when its file-type condition above fires AND it
 #### Step 1.2b: Narrow by gate level
 
 **Produces:** REVIEW_FOCUS_LIST, GATE_LEVEL
-**Requires:** REVIEW_FOCUS_LIST, DIFF_CLASS, CHANGED_PATHS, GATE_LEVEL
+**Requires:** REVIEW_FOCUS_LIST, DIFF_CLASS, CHANGED_PATHS, GATE_LEVEL, COMPLIANCE_ACTIVE
 
 **Gate level.** Narrow REVIEW_FOCUS_LIST, for every class, by this worktree's `GATE_LEVEL`. `full` keeps it and reads nothing.
 
@@ -242,7 +239,8 @@ At `standard` or `lean`, once per run, run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d
 - Apply each class's row to that class's own set, then take the union of the results. A row only removes focuses.
 - If the Read fails, or a row is missing or malformed, set `GATE_LEVEL` to `full` for every worktree of this run and say `level reference unreadable: full sets applied`.
 - Security runs at every level and in every class.
-- Compliance keeps the trigger above at every level.
+
+**Compliance, last.** While `COMPLIANCE_ACTIVE` is `true`, add `compliance` to REVIEW_FOCUS_LIST after the narrowing: every `DIFF_CLASS`, every `GATE_LEVEL`. No path, file name or file content decides it.
 
 #### Step 1.3: Write the diff files
 
@@ -325,7 +323,7 @@ Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST 
 | database | conditional | diff.patch |
 | dependencies | conditional | diff.patch |
 | documentation | conditional | diff.patch |
-| compliance | diff-driven | diff.patch |
+| compliance | lens-gated | diff.patch |
 
 {{compliance_focus_inject()}}
 
@@ -402,6 +400,7 @@ PR_NUMBER: {pr_number}
 REVIEW_SUMMARY_PATH: .devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md
 CYCLE_NUMBER: {cycle_number}
 REVIEW_TIMESTAMP: {timestamp}
+HEAD_SHA: {head_sha}
 REVIEW_PUBLICATION: {REVIEW_PUBLICATION}
 WORKTREE_PATH: {worktree_path}  (omit if cwd)"
 ```

@@ -9,7 +9,7 @@
 | Control | Code obligation |
 |---------|----------------|
 | A.5.12 Classification of information | Annotate data models with classification level (public / internal / confidential / restricted) |
-| A.5.10 Acceptable use of information | Confidential/restricted data must be encrypted at rest and in transit |
+| A.5.10 Acceptable use of information | Handle each classification level by documented rules (for encryption, A.8.24) |
 
 ### A.8 — Technological Controls (Logging, Monitoring, Cryptography, Secure Development)
 
@@ -19,7 +19,7 @@
 | A.8.15 Logging | Log privileged access, authentication events, and data access to regulated stores; logs must be append-only or write to a tamper-resistant sink; no log deletion by app code |
 | A.8.16 Monitoring activities | Monitor and alert on anomalous access patterns and privilege escalation |
 | A.8.17 Clock synchronization | All log timestamps from NTP-synchronized source; UTC ISO-8601 format |
-| A.8.24 Use of cryptography | Approved algorithms only (AES-256-GCM, RSA-4096+, ECDSA-P256+); no MD5/SHA-1 for security |
+| A.8.24 Use of cryptography | Encrypt confidential/restricted data at rest and in transit; approved algorithms only (for example AES-256-GCM, RSA-4096+, ECDSA-P256+); no MD5/SHA-1 for security |
 | A.8.25 Secure development life cycle | Security review gates in the CI/CD pipeline |
 | A.8.26 Application security requirements | TLS enforced; no HTTP fallback for services handling regulated data |
 | A.8.27 Secure system architecture and engineering principles | Defense in depth; fail secure; least privilege |
@@ -41,5 +41,5 @@ interface EmployeeRecord {
 
 - No data classification in model definitions (A.5.12)
 - Logs written to the same sink as application output — no tamper protection (A.8.15)
-- Development environment using production data without de-identification (A.8.29)
+- Development environment using production data without de-identification (A.8.33, A.8.11)
 - Deprecated cryptographic primitives (MD5, SHA-1) used for data integrity (A.8.24)

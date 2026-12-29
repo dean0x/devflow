@@ -28,6 +28,7 @@ import {
   prHostRel,
   requireDistFile,
   requireDistFiles,
+  resolveCurationOffSource,
   ROOT,
   type CorpusEntry,
   type OrderRule,
@@ -597,6 +598,40 @@ describe('summary paths reach a PR repo-relative (§3.4, AC-4)', () => {
     expect(resolve).toMatch(/`TARGET_DIR_REL` to `TARGET_DIR` relative to the worktree root/)
     expect(resolve, 'resolution-summary.md is posted whole in FULL mode').toContain('**Review**: {TARGET_DIR_REL}')
     expect(resolve).not.toContain('**Review**: {TARGET_DIR}\n')
+  })
+})
+
+describe('the review comment names the reviewed commit', () => {
+  const ref = (): string => requireRef(prHostRel('post-review-summary'))
+
+  it('/code-review passes the head of the reviewed DIFF_RANGE, in the builds that post', () => {
+    const builds = [requireDistFile('code-review.md'), resolveCurationOffSource('commands', 'code-review') ?? '']
+    for (const text of builds) {
+      expect(text).toContain('Set `DIFF_RANGE` to `{base_ref}...{head_sha}`')
+      const spawn = text.slice(text.indexOf('"OPERATION: post-review-summary'))
+      expect(spawn.slice(0, spawn.indexOf('\n```'))).toContain('\nHEAD_SHA: {head_sha}\n')
+    }
+  })
+
+  it('the contract lists HEAD_SHA as an optional input', () => {
+    expect(soleLine(ref(), '**Input:**')).toContain('`HEAD_SHA` (optional)')
+  })
+
+  it('the FULL and STUB templates each name the commit directly under the heading', () => {
+    const line = /## Code Review — Cycle \{CYCLE_NUMBER\}\n\n +Reviewed commit: \{HEAD_SHA\}\n/g
+    expect(ref().match(line)).toHaveLength(2)
+  })
+
+  it('a value that is no commit ID leaves the line out, and the rest posts', () => {
+    expect(soleLine(ref(), '5. Compose body.')).toContain(
+      'only when `HEAD_SHA` is exactly 40 or 64 lowercase hex characters; else leave that line out and post the rest.',
+    )
+  })
+
+  it('the marker and the dedup key do not take the commit', () => {
+    const markers = ref().split('\n').filter(line => line.includes('<!-- devflow:review-summary'))
+    expect(markers.length).toBeGreaterThanOrEqual(2)
+    for (const marker of markers) expect(marker).not.toContain('HEAD_SHA')
   })
 })
 

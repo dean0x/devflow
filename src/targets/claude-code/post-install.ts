@@ -1430,6 +1430,31 @@ async function resolveGitignoreTarget(gitRoot: string, gitignorePath: string): P
 }
 
 /**
+ * True when git ignores the folder `.devflow` itself, by any way.
+ *
+ * D-GITIGNORE-IGNORED-ALREADY: then neither writer changes anything — no .gitignore,
+ * no exclude file and no marker. The twin of the check in ensure-root-gitignore,
+ * which says why the call has this exact form. The folder is made first, because a
+ * `.devflow/` line matches no folder that is absent; nothing is made through a link.
+ * Every answer but exit 0 (not ignored, no git, no repository) reads false.
+ */
+async function isDevflowFolderIgnored(gitRoot: string): Promise<boolean> {
+  const devflowDir = path.join(gitRoot, '.devflow');
+  if ((await firstSymbolicLink([devflowDir])) === null) {
+    // A folder that cannot be made is reported by the marker step, which needs it.
+    await fs.mkdir(devflowDir, { recursive: true }).catch(() => undefined);
+  }
+  try {
+    execFileSync('git', ['-C', gitRoot, 'check-ignore', '-q', '--no-index', '.devflow'], {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Deterministically ensure the project root .gitignore applies the `.devflow/`
  * carve-out (local by default; feature knowledge, conventions.md, the evidence
  * policy and the project settings shared via git).
@@ -1441,7 +1466,8 @@ async function resolveGitignoreTarget(gitRoot: string, gitignorePath: string): P
  * DEVFLOW_GITIGNORE_BLOCK_WITHOUT_CLAUDEIGNORE when the project owns that entry — and
  * emit identical bytes, so the two paths are byte-compatible and mutually idempotent.
  * Called unconditionally (independent of every feature toggle) whenever a git
- * root is known.
+ * root is known. Where git ignores `.devflow` already, nothing is written
+ * (D-GITIGNORE-IGNORED-ALREADY, {@link isDevflowFolderIgnored}).
  *
  * Stamps a versioned project-local marker (`.devflow/.root-gitignore-configured-v6`),
  * the claim the hooks' fast path reads: the shell twin and ensure-devflow-init skip
@@ -1467,6 +1493,11 @@ export async function ensureDevflowGitignore(
     const gitignorePath = await resolveGitignoreTarget(gitRoot, rootGitignore);
     if (gitignorePath === null) {
       p.log.warn(`.gitignore not updated: ${rootGitignore} is a symbolic link that leads outside the project, into a .git, or nowhere; devflow writes nothing through it`);
+      return;
+    }
+
+    if (await isDevflowFolderIgnored(gitRoot)) {
+      if (verbose) p.log.info('.gitignore not changed: git ignores .devflow/ already');
       return;
     }
 

@@ -4,7 +4,7 @@
 
 ## The 18 PHI Identifiers
 
-Any field containing one of these transforms ordinary data into PHI requiring full safeguards:
+These identifiers make health information identifiable (§164.514(b)(2)(i)). An identifier alone is not always PHI:
 
 Names, geographic data below state level, dates (except year) for individuals, phone numbers, fax numbers, email addresses, SSNs, medical record numbers, health plan beneficiary numbers, account numbers, certificate/license numbers, vehicle identifiers, device identifiers, URLs, IPs, biometric identifiers, full-face photographs, any other unique identifying number.
 
@@ -18,6 +18,7 @@ Names, geographic data below state level, dates (except year) for individuals, p
 | Audit controls | (b) | Log all PHI access: user, timestamp, record touched, action |
 | Integrity | (c)(1) | Checksums or MACs on PHI at rest; detect tampering |
 | Transmission security | (e)(1) | TLS 1.2+ for all PHI in transit; no plaintext channels |
+| Encryption (addressable) | (a)(2)(iv), (e)(2)(ii) | Encrypt PHI at rest and in transit, or document why not |
 
 ## Minimum Necessary Principle (§164.502(b))
 
@@ -28,8 +29,8 @@ Code reviews must check:
 
 ## Retention
 
-HIPAA §164.530(j) requires covered entities to retain required documentation (policies, procedures, and records mandated by the rules) for **6 years** from creation or last effective date. HIPAA sets **no federal PHI retention period** — state law governs how long medical records must be kept. Code must:
-- Store a `retainUntil` timestamp on every PHI record (6 years is a conservative default covering required documentation; verify applicable state law for medical records)
+HIPAA §164.316(b)(2)(i) (Security Rule) and §164.530(j) (Privacy Rule) require covered entities to retain required documentation (policies, procedures, and records mandated by the rules) for **6 years** from creation or the date it was last in effect, whichever is later. HIPAA sets **no federal PHI retention period** — state law governs how long medical records must be kept. Code must:
+- Store a `retainUntil` timestamp on every PHI record; set it from the state law or contract that applies, not from the 6-year documentation period
 - Prevent deletion before the retention period unless a HIPAA-compliant destruction process is followed
 
 ## Business Associate Agreements (BAA)

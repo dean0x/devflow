@@ -27,7 +27,8 @@ import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { makeFifo, realGit } from '../evidence-policy/scripted-shim.js'
 import { extractOpSectionFromCorpus, gitOperationReferenceCorpus, prHostRel } from '../helpers.js'
 import { cleanShimRoots, runScript, SHIM_HEAD, warmGhShim, type ScriptRun, type ShimScenario } from './pr-shim.js'
-import { PR_EVIDENCE_SCRIPT, SUBPROCESS_TIMEOUT_MS, trackedCheckAnswer, VERIFY_EVIDENCE_SCRIPT } from './seam.js'
+import { green, PASSING, RESOLVED } from './readiness-scenario.js'
+import { SUBPROCESS_TIMEOUT_MS, trackedCheckAnswer, VERIFY_EVIDENCE_SCRIPT } from './seam.js'
 
 interface ReadinessBlock {
   pr: number
@@ -58,16 +59,11 @@ interface CiRead {
   status: string
   failing: string
 }
-interface EvidenceApi {
-  exception(line: string): { ok: boolean; value?: unknown }
-  render(plan: { tps: readonly unknown[] }, ev: object, mode: string): { ok: boolean; value: { text: string } }
-}
 
 const req = createRequire(import.meta.url)
 /** The module object the scripts load: a spy on it reaches their file calls, which the `import * as fs` namespace cannot give. */
 const nodeFs = req('fs') as typeof fs
 const VE = req(VERIFY_EVIDENCE_SCRIPT) as VerifyApi
-const PE = req(PR_EVIDENCE_SCRIPT) as EvidenceApi
 
 const OP = 'check-merge-readiness'
 /** Each test spawns node a dozen times (the script, the scrubber, the gh fake): generous under a loaded full-suite run. */
@@ -80,24 +76,6 @@ afterAll(cleanShimRoots)
 // ---------------------------------------------------------------------------
 // Scenario building blocks
 // ---------------------------------------------------------------------------
-
-/** An evidence comment by the viewer carrying a `test-plan` exception: it makes the plan's absence deliberate. */
-function exceptionRecord(): string {
-  const exc = PE.exception('- `test-plan` self-attested by @octocat at 2026-09-25T10:00:00Z: no plan for a docs-only change')
-  if (!exc.ok) throw new Error('the exception fixture no longer parses')
-  const rendered = PE.render({ tps: [] }, { head: SHIM_HEAD, key: '0123456789ab', htmlUrl: '', records: [], exceptions: [exc.value] }, 'full')
-  if (!rendered.ok) throw new Error('the record fixture no longer renders')
-  return rendered.value.text
-}
-
-const RECORD_COMMENT = { author: { login: 'devflow-bot' }, authorAssociation: 'OWNER', body: exceptionRecord(), viewerDidAuthor: true }
-const PASSING = [{ name: 'unit', state: 'SUCCESS', bucket: 'pass', workflow: 'CI' }, { name: 'lint', state: 'SUCCESS', bucket: 'pass', workflow: 'CI' }]
-const RESOLVED = { totalCount: 2, nodes: [{ isResolved: true }, { isResolved: true }] }
-
-/** Everything green, so each scenario spoils exactly one thing. */
-function green(over: ShimScenario = {}): ShimScenario {
-  return { reviewDecision: 'APPROVED', checks: PASSING, threads: RESOLVED, comments: [RECORD_COMMENT], ...over }
-}
 
 function run(
   scenario: ShimScenario,

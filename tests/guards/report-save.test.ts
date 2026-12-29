@@ -54,7 +54,7 @@ const BUG_SUMMARY_READ = 'Only when `bug-analysis-summary: saved`, Read `{ANALYS
 // Add one row per command. Each row uses the same collectors in all compiled builds.
 const COMMANDS: readonly Command[] = [{
   name: 'code-review', family: 'reviews', agent: 'Review', directory: 'REVIEW_DIR', summary: 'review-summary',
-  names: /^\| ([a-z-]+) \| (?:core|stamp-gated|conditional|diff-driven) \|/gm,
+  names: /^\| ([a-z-]+) \| (?:core|stamp-gated|conditional|lens-gated) \|/gm,
   summaryFormat: REPORT_FORMATS['review-summary'],
   saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 4: Write Review Head Marker & Report', variants: 4,
   runSource: 'REVIEW_FOCUS_LIST',

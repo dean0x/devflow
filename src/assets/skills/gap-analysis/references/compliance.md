@@ -12,7 +12,7 @@ Detect regulatory gaps that security doesn't cover. Load `devflow:compliance` be
 - Missing encryption requirements — regulated data at rest or in transit without specified encryption control
 - Sensitive data in observability — PII or credentials leaking into logs, traces, or metrics
 - IaC exposure — infrastructure definitions without required security controls (open ports, unencrypted storage, missing IAM boundaries)
-- Self-approval flows — change requires segregation of duties (SOX/SOC 2 CC8.1) but single-actor path exists in the design
+- Self-approval flows — change requires segregation of duties (SOX/SOC 2 CC6.3, CC8.1) but single-actor path exists in the design
 
 **Explicit scope note:** Do NOT duplicate §3 Security's checks (secrets, injection, authZ). Compliance focus is on regulatory control requirements — retention periods, erasure rights, audit completeness, and segregation of duties — not general application security.
 
