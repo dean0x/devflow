@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+If you use Grok, Composer or a Cursor model for an agent, read "Removed" below: the route through Cursor is gone, and Grok now uses the Grok Build program.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Added
+- **Grok models through your own Grok Build program**: Devflow offers them in `devflow agents` when `grok` is installed, with no question and no extra step. Install Grok Build 2.0.25 or later in major version 2, start `grok`, and sign in. Devflow does not check the version or the sign-in: the first request shows a problem. The agent conversation and tool results go to SpaceXSI. The route takes no pictures, documents or effort levels. Grok has no automatic return to Claude after a sign-out. To turn it off, run `devflow proxy --provider grok --off`. See [Grok, Antigravity, Devin and GLM](docs/reference/proxy.md#grok-antigravity-devin-and-glm).
+
+### Changed
+- **Routing relay pin: 0.19.0.** Devflow restarts the relay only when its version is not the installed one.
+
+### Removed
+- **BREAKING: Composer and all other Cursor models.** Agents set to one of them use their default model. The saved choice stays on disk, and Devflow shows one notice. To use Grok again, install Grok Build, choose a Grok model in `devflow agents`, and start a new session. A saved off for Cursor does not turn Grok off. See [Removed Cursor route](docs/reference/proxy.md#removed-cursor-route).
+- **The Cursor quota row of the status line**, and the paid mark in the model picker. No provider uses them now.
+
 ---
 
 ## [3.37.0] - 2026-12-29
