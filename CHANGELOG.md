@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
 - **The release commit includes the release config** — it holds the version files, the changelog, `.release/RELEASE-FLOW.md` and `.release/.gitignore`, and never the progress file. The clean-tree check ignores the files in `.release/`.
 - **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit. Under the `required` evidence policy, it collects the evidence again at that commit.
+- **The session archive has a daily token limit** — it is now `@dean0x/archive` 0.2.3 (from 0.2.2). The calls that write lessons get 150,000 tokens for each project and UTC day, in addition to the limit of ten calls in 24 hours. A call that does not fit waits for the next UTC day. The archive loses no session text. The check uses an estimate, so a larger call can go over the limit. `devflow archive --status` shows the use and any wait for a daily limit. To use the new version, run `devflow init` after you update Devflow.
 
 ### Fixed
 - **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
