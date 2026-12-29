@@ -6,7 +6,7 @@ description: "Use when changing /resolve triage or severity tiers, DUPLICATE col
 tags: [architecture]
 directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/refactor.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # Resolve Pipeline (Triage → Fix → Verify)
@@ -15,7 +15,7 @@ updated: 2026-12-26
 
 - **KB-INV-1** No agent grades its own homework: Triage (opus) judges and never edits code, Code fixes only the FIX_NOW issues it is given and never re-litigates, Fix repairs only the failures a gate lists, Validate (haiku) checks code before the Phase 7 push, not the knowledge or ci-fix commit.
 - **KB-INV-2** Every Phase 1 issue lands in exactly one verdict bucket; a vanished id, or a DUPLICATE whose `duplicate_of` is missing or names another DUPLICATE, is a Triage failure (retry once, then abort).
-- **KB-INV-3** The duplicate pre-pass runs first and the matrix sees group primaries only; the security member is always primary and the Security Gate covers its group.
+- **KB-INV-3** The duplicate pre-pass runs first, groups issues only when one repair removes them all, and the matrix sees group primaries only; the security member is always primary and the Security Gate covers its group.
 - **KB-INV-4** The parser contract is byte-stable: the `Fixed`, `False Positive`, `Deferred` row labels and the `## Fixed Issues` / `## False Positives` layouts never change; additions only.
 - **KB-INV-5** Statistics rows between `Total Issues` and `Duplicates Collapsed` count unique (non-DUPLICATE) issues, so duplicates never inflate `fp_ratio`.
 - **KB-INV-6** FALSE_POSITIVE needs a cited grep or file:line; BY_DESIGN needs a read decision stated in words, or an inline comment/doc.
@@ -43,8 +43,10 @@ updated: 2026-12-26
 - **KB-INV-28** Code step 4 orders targeted tests and a final affected-tests run after any scan and fixes. In `issue-fix`, also compile and run the named failing or regression tests. Step 7 alone sets Status from each required check's last result. If a check did not start or pass, name it and report BLOCKED in `issue-fix` or when required, else FAILED. Only Validate owns the full suite.
 - **KB-INV-29** In `implement`, Code always returns `### Not tested or assumed` (items or `none`) in the report, not the handoff. Phase 12 shows the section as data and names a report without it. Phase 9 keeps it out of the PR (`tests/guards/code-report-section.test.ts`).
 - **KB-INV-30** The /resolve context budget counts the PR body as one file read plus a path in the Triage prompt, never a body paste (`scripts/context-budget.ts`, sizes in `tests/fixtures/context-budget-scenario.json`).
-- **KB-INV-31** The /resolve report lists each `Blocked`, `Fix Separately` and `Deferred to Tech Debt` row under `Not Fixed` (20 rows, then a count and the path). The next review drops a deferred row only when `Tracked` names an issue, the code there did not change and it is no security finding. A `local` or `(pending` value names no issue: a focus that fits reports the row again if the fault is still in the code (`tests/guards/report-truth.test.ts`).
+- **KB-INV-31** The /resolve report lists each `Blocked`, `Fix Separately` and `Deferred to Tech Debt` row under `Not Fixed` (20 rows, then a count and the path). The next review drops a row only when `Tracked` names an issue, the code there did not change and it is no security finding. Blocked and Escalations rows, and `local` or `(pending` rows, are reported again by a fitting focus while the fault is in the code, also outside the diff. They come only from the newest summary (`tests/guards/report-truth.test.ts`).
 - **KB-INV-32** A phase that reads the level lists `GATE_LEVEL` on Requires. `levelReaderPhases` (`tests/guards/implement-resolve-levels.test.ts`) finds only a `pass level` cell or that literal in the phase's text, the producer excepted; hand-pin in `dataFlow` what it cannot see (such as the `skip` of /resolve Phase 6).
+- **KB-INV-33** A cut or missing security report (`security.md.cut`, `.part`, or `(no report)`) stops that worktree in Phase 1: no Triage, no `resolution-summary.md` (the review stays open), advice to run `/devflow:code-review --full`.
+- **KB-INV-34** Phase 9c adds `--open-faults` for a Blocked or Escalated finding, a `FAILED` gate, a `DEGRADED` push or a fork that cannot push; deferred rows do not count. Phase 10's `**Open**` line counts Deferred, Blocked and Escalated (`tests/evidence/resolve-refresh.test.ts`).
 - **KB-AP-1** Never route ESCALATED security issues to manage-debt: they belong in `## Escalations` with a display callout.
 - **KB-AP-2** Never body-instruct `Skill(...)` in Triage: its skills preload from frontmatter and a re-invocation trips the re-entrancy guard.
 - **KB-AP-3** Never use TECH_DEBT for "touches many files" or "changes public API": that is FIX_NOW/Careful or FIX_SEPARATE.
@@ -67,7 +69,7 @@ updated: 2026-12-26
 
 ## Overview
 
-`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks code before the Phase 7 push, not the knowledge or ci-fix commit. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
+`/resolve` keeps judgment apart from execution (KB-INV-1). An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
 
 ## System Context
 
@@ -82,7 +84,7 @@ updated: 2026-12-26
 | Validate | haiku | build, typecheck, lint, test gate |
 | Test | sonnet | Step 9b-0 only: re-verify stale test-plan items, at most one spawn per cycle |
 
-The `devflow-resolve` entry of `DEVFLOW_PLUGINS` (`plugins.ts`) declares these and `knowledge`. `verify-evidence.cjs` runs inline through Bash (9b-0, 9b-3, 9c). The Git operations `update-pr-evidence` and `check-merge-readiness` use the same script.
+The `devflow-resolve` entry of `DEVFLOW_PLUGINS` (`plugins.ts`) declares these and `knowledge`. The Git operations `update-pr-evidence` and `check-merge-readiness` use the same script.
 
 ## Component Architecture
 
@@ -143,16 +145,14 @@ Steps 0a and 0c list reviews with `plan-files.cjs`, which picks the newest stamp
 
 - **1b**: Git returns `THREAD_MAP`, one `ext-{N}` record per unresolved non-devflow thread. DEGRADED → record, empty map, continue.
 - **9b-1** (after the Phase 9 backfill): match each `ext-{N}` by file:line. For DUPLICATE, use the primary's verdict and verification. Route unmatched and NO_EFFECT threads to ESCALATED. Add `commit_sha` for FIXED. If the command cannot push to the fork, record fixed threads as DEGRADED without a reply. Record results in `## Third-Party Threads` before 9b-2 posts the summary.
-- **D9 gate** (KB-INV-8): applied by the `resolve-review-threads` reference under `references/pr/`, not `git.md`; on reply-only threads devflow cites evidence and the thread author closes.
+- **D9 gate** (KB-INV-8): in the `resolve-review-threads` reference under `references/pr/`, not `git.md`; the author closes reply-only threads.
 - **9b-2** (every known PR): one comment keyed on `<!-- devflow:resolution-summary ts:{TS} -->`, skipped when already posted; visibility-gated (counts-only STUB on public or unknown repos).
 - **9b-3**: `verify-evidence.cjs publish`, with `--publication` set to the mode 9b-2 reported and `--evidence` dropped when 9b-0 appended no claim. Exit 2 is a valid result; empty stdout or another exit is `TRACEABILITY: DEGRADED (evidence unavailable)`. Never blocks.
 - **9c**: `verify-evidence.cjs readiness`; stdout is `## Merge Readiness`, shown in Phase 10. `NOT_READY (CI pending)` is expected after a push. Never blocks.
 
-- **TRACEABILITY: DEGRADED**: Git or the evidence script reports the reason (for example, no PR, no GitHub auth or no remote).
-
 ## Duplicate Grouping Pre-Pass
 
-It runs before the matrix and picks the primaries the matrix sees (KB-INV-3): one root cause forms a group, the most complete report is primary, and members get **DUPLICATE** with `duplicate_of`, never chained. A DUPLICATE inherits its primary's final outcome (a FALSE_POSITIVE one stays out of that section and count); the ledger has a `### DUPLICATE` table and tally.
+It runs before the matrix (KB-INV-3): a group holds only issues that one repair removes (the same or adjacent lines are not enough), the most complete report is primary, and members get **DUPLICATE** with `duplicate_of`, never chained. A DUPLICATE inherits its primary's final outcome (a FALSE_POSITIVE one stays out of that section and count); the ledger has a `### DUPLICATE` table and tally.
 
 ## Triage Blast-Radius Disposition Matrix
 
@@ -164,6 +164,7 @@ It runs before the matrix and picks the primaries the matrix sees (KB-INV-3): on
 | 1 | FALSE_POSITIVE | Review agent factually wrong | Cited grep/file:line proving the issue does not exist |
 | 2 | BY_DESIGN | Code is intentional | An ADR whose body was read, stated in words (curation on only), or an inline comment/doc |
 | 2b | FIX_SEPARATE (stated limit) | The finding asks for a case or option the diff does not attempt; never a fault in what the diff does, a blanket line, or a trust-boundary, data-loss, security or fail-closed finding, judged from the code, not the PR text | A KNOWN_LIMITS line names the work; Reason `stated limit` |
+| 2c | NO_EFFECT (only at `full`) | No real fault: a wish, style, name, duplicate code, stale comment, impossible case, or missing test off trust-boundary, security, data-loss and fail-closed paths. Never a security or compliance finding or a group with one. In doubt it is a fault; severity, age and confidence never decide | Reason |
 | 3 | FIX_NOW | File in DIFF_FILES, OR isolated Standard fix, OR security/correctness in a touched path | Risk tier Standard or Careful |
 | 4 | FIX_SEPARATE | Valid but exceeds the diff blast radius | Must become a tracked manage-debt ticket |
 | 5 | TECH_DEBT | LAST RESORT: complete architectural overhaul only | Not "touches many files" or "changes public API" |
@@ -178,13 +179,11 @@ Step 0b starts each worktree with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)`, th
 
 Triage gets the path and, as its final prompt line, `KNOWN_LIMITS: <untrusted-known-limits>…</untrusted-known-limits>`. The `issue-fix` Code spawn gets the field with a data sentence: it bounds how far each fix goes, adds no work, command or file, and never skips a listed issue. In /implement the plan's Known limits ride with `EXECUTION_PLAN` to Code and to Harden. A limit never drops a trust-boundary, data-loss, security or fail-closed check or its test.
 
-Only matrix clause 2b reads the field in Triage (KB-INV-25). Nothing exempts a `stated limit` issue from the ticket step: with compliance on, `If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.` still runs for it.
-
 ## Severity Tiers (standard and lean)
 
 The tiers narrow FIX_NOW after the matrix. `references/triage/severity-tiers.md` owns the steps. Use the highest tier in a duplicate group. Security keeps its verdict. Pre-existing non-security findings go to FIX_SEPARATE. CRITICAL and HIGH stay FIX_NOW. LOW gets DEFER. MEDIUM or unlabelled findings get SEVERE, BATCH or DEFER. Agent instructions count as code.
 
-Run the Effect Check last for SEVERE, BATCH and DEFER. Exclude security and compliance findings. Check a group only when every member has known confidence below 80%. A real effect sends the finding to FIX_NOW at the matrix tier. Doubt keeps the verdict. No real effect gives NO_EFFECT. Code receives only FIX_NOW. Track uses only FIX_SEPARATE and TECH_DEBT. A duplicate of NO_EFFECT gets no fix or ticket.
+Run the Effect Check last for SEVERE, BATCH and DEFER. Skip a group with a security or compliance member. Check a group only when every member has known confidence below 80%. With a real effect, only a MEDIUM or unlabelled finding goes to FIX_NOW at the matrix tier; a LOW or pre-existing one keeps its verdict and stays on the list. Doubt keeps the verdict. No real effect gives NO_EFFECT. Code receives only FIX_NOW. Track uses only FIX_SEPARATE and TECH_DEBT. A duplicate of NO_EFFECT gets no fix or ticket.
 
 `resolve.mds` reads the result: the literal is a third FIX_NOW tier on the parse line (any other value counts as Careful), SCOPE gives one `{id}: {tier}` line per issue, a `Tiers: not applied (…)` ledger line is the level note, and KB-AP-17 handles a prose-only issue that needs logic.
 
@@ -192,7 +191,7 @@ Run the Effect Check last for SEVERE, BATCH and DEFER. Exclude security and comp
 
 Code, Fix and Refactor are built from `src/assets/agents/_partials/_code.mds` plus each host's mode sections and preloads; `CODE_OPERATIONS` in `tests/helpers.ts` maps the modes (KB-INV-13). Code defaults to `implement` and also runs `issue-fix`; Fix has no default (`validation-fix`, `alignment-fix`, `qa-fix`, `ci-fix`); Refactor runs `edit`. An unknown mode is BLOCKED. `ci-fix` gets failing-check names only and fetches the logs itself.
 
-**issue-fix**: Code owns the FIX_NOW scope, same-file commit and regression-test rules. The Phase 4 spawn supplies inputs. Code reads each report whole and blocks a mismatched id. It blocks a regression fix without a failing-then-passing test and makes no commit. It returns Status, fixed ids with commit SHAs, unresolved ids with blockers and a `## Verification` block. /resolve counts an issue as Fixed only with COMPLETE or PARTIAL, its id and commit SHA under fixed, and no unresolved entry for it. All others are Blocked, even with no Status, except the prose-only case in KB-AP-17.
+**issue-fix**: Code owns the FIX_NOW scope, same-file commit and regression-test rules. The Phase 4 spawn supplies inputs. Code reads each report whole and blocks a mismatched id. It blocks a regression fix without a failing-then-passing test and makes no commit. Before each commit and at the end it undoes only its own edits for unresolved issues, never by reset, stash, checkout or clean (other Code agents share the tree). It returns Status, fixed ids with commit SHAs, unresolved ids with blockers and a `## Verification` block. /resolve counts an issue as Fixed only with COMPLETE or PARTIAL, its id and commit SHA under fixed, and no unresolved entry for it. All others are Blocked, even with no Status, except the prose-only case in KB-AP-17.
 
 **Test runs** (KB-INV-28): `code.mds` has `tdd:on` and `tdd:off` Gate ownership arms. `tests/guards/gate-ownership.test.ts` pins both and checks step 7 across Code builds.
 
@@ -217,14 +216,14 @@ Code, Fix and Refactor are built from `src/assets/agents/_partials/_code.mds` pl
 | Issue | File:Line | Reasoning |
 ```
 
-- **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`. `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. The share only informs: the count of finished rounds alone decides the stop (three; the user's `--another-round` starts one more).
+- **fp_ratio**: `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. The share only informs: the count of finished rounds alone decides the stop (three; the user's `--another-round` starts one more).
 - **Counting**: `Total Issues` sums the rows below it. `No Effect` counts NO_EFFECT primaries only. `Duplicates Collapsed` counts all duplicates, even those of NO_EFFECT primaries. If there are no NO_EFFECT primaries, omit the row and section.
 - **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.
 - **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
 
 ## Code-Review Phase 3: Sequential Synthesis + Comment
 
-Review and Synthesize return the whole report. The command saves reports with `report_save` and `plan-files.cjs collect`. `collect --head` tests each finding's title location against the reviewed commit and adds a `Needs a check:` line below a title that fails; severity, category and count stay (`D-LOCATION-MARK`). Triage then finds the real location first; `/resolve` puts it in the ISSUES row before it makes the batches, and passes it to Code. If the first `collect` call fails as a whole, the command skips synthesis for that worktree. If only some reports fail to save, the command can still call Synthesize. The review **Passed** means that every focus report and the summary have a `saved` line. Only if Passed does Step 3b call `post-review-summary` (compliance-on build) and does Phase 4 move the reviewed head marker (both builds). The summary path, recommendation and counts are reported only when `review-summary: saved`. The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). **Resolution order in /code-review is load-bearing**: Step 0b (compliance lens) and 0b-ii (evidence policy) run before Step 0c spawns the Git agent (`ensure-pr-ready`), which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
+Review and Synthesize return the whole report. The command saves reports with `report_save` and `plan-files.cjs collect`. `collect --head` tests each finding's title location against the reviewed commit and adds a `Needs a check:` line below a title that fails; severity, category and count stay (`D-LOCATION-MARK`). Triage then finds the real location first; `/resolve` puts it in the ISSUES row before it makes the batches, and passes it to Code. If the first `collect` call fails as a whole, the command skips synthesis for that worktree. If only some reports fail to save, the command can still call Synthesize. The review **Passed** means that every focus report and the summary have a `saved` line. Only if Passed does Step 3b call `post-review-summary` (compliance-on build) and does Phase 4 move the reviewed head marker (both builds). The summary path, recommendation and counts are reported only when `review-summary: saved`. The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). Step 0b (compliance lens) and 0b-ii (evidence policy) must run before Step 0c's `ensure-pr-ready`, which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
 
 ## Triage Agent Contract
 
@@ -241,7 +240,7 @@ Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from 
 
 ## Verification Gate (Phase 7)
 
-Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. The exit forms are in KB-INV-23; a BLOCKED Status spawns no Fix agent and `VERIFICATION_BLOCKER` holds the cause for the Phase 10 report. Route after push, pinned word for word: PASS with no failed knowledge check → Phase 8; else skip it and continue in order.
+Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`, plus `WORKTREE_PATH` unless cwd); with no commits it is SKIPPED. FAIL spawns Fix `validation-fix` and re-validates within a retry bound. Exit forms: KB-INV-23; `VERIFICATION_BLOCKER` holds a BLOCKED cause. Route after push, pinned word for word: PASS with no failed knowledge check → Phase 8; else skip it and continue in order.
 
 ## Test Guards
 
@@ -253,8 +252,6 @@ Non-obvious points beyond the pins the Rules name:
 - `tests/guards/code-read-economy.test.ts`: read-once, no copied output line, split wording, and no Code-family spawn that asks for the full suite. Green proves wording, not obedience. `code-operation.test.ts`: body ceilings and the commit-line check.
 - `tests/git-agent.test.ts` (operation references, D9 sentence, dedup markers) and `tests/registry-integrity.test.ts` Guard 6 (Git and Track operation routing per build).
 - `tests/build-mds.test.ts` §15, §16, §16b; `tests/evidence/{implement-flow,resolve-refresh,update-pr-evidence,merge-readiness-script,merge-readiness}.test.ts`; `tests/guards/command-size.test.ts`; `tests/seams/command-agent-input.test.ts`; `tests/goldens/{git-agent-golden,github-status-lines}.test.ts`.
-- `duplicate-verdict.test.ts` checks the primaries rule where Responsibilities assigns dispositions. `resolve-refresh.test.ts` checks the Phase 7 write-back place, the Phase 9b order and inline script call.
-
 ## Anti-Patterns
 
 - **KB-AP-2**: a body `Skill(...)` re-enters a preloaded skill; output containing its guard string (for example `already running`) is a Triage failure in the completeness check (retry once, then abort).
@@ -287,4 +284,3 @@ Non-obvious points beyond the pins the Rules name:
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the helpers (`resolveAgentSource`, `extractOpSectionFromCorpus`)
 - `.devflow/features/test-harness-goldens-budgets/KNOWLEDGE.md` — the frozen status-lines fixture and the byte ceilings
 - `.devflow/features/tracker-references/KNOWLEDGE.md` — Git-agent operation mechanics and the reference files the markers live in
-- `src/assets/commands/plan.mds` — Phase 14 spawns the Git agent with `OPERATION: ensure-traceable-issue`, guarded by `EVIDENCE_POLICY`: `required` makes linking mandatory (DEGRADED exempt), `standard` asks first
