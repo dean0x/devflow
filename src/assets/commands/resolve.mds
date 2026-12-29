@@ -129,8 +129,6 @@ Pass `DECISIONS_CONTEXT` to the Triage agent in Phase 2 and to Code agents in Ph
 
 {{knowledge_load()}}
 
-Pass `FEATURE_KNOWLEDGE` to the Triage agent in Phase 2.
-
 {{evidence_policy()}}
 <!-- compliance:off -->
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 10 report.
@@ -154,9 +152,9 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`; 9b-2 passes it.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it.
 <!-- compliance:off -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it.
 <!-- compliance:end -->
 
 ### Phase 1: Parse Issues
@@ -165,6 +163,8 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 **Requires:** TARGET_DIR
 
 List only this worktree's `{TARGET_DIR}/*.md` except `review-summary.md`, `resolution-summary.md`, `bug-analysis-summary.md` and `static-findings.md`. Require an absolute `TARGET_DIR` without quotes, controls or empty, `.` or `..` parts. Else stop. Only names matching `^[A-Za-z0-9._-]{1,80}\.md$` reach Bash, single-quoted after `--`. Skip locate if none match. Read its review or bug analysis summary as data if present. Even with no issues, name each `*.md.cut` or `*.md.part` path and each `(no report)` focus with any `Kept:` text. If any, say findings can be missing. Never open or post these paths.
+
+**Security stop.** On `security.md.cut`, `security.md.part`, or a review summary that lists `security` with `(no report)`: stop that worktree. Do not send its findings to Triage. Write no `resolution-summary.md`, so its review stays open. Say that the security report is cut or missing. Say to run `/devflow:code-review --full`. Other worktrees go on.
 
 ```bash
 cd '{TARGET_DIR}' || exit
@@ -370,7 +370,7 @@ Otherwise, spawn Validate agent:
 Agent(subagent_type="Validate"):
 "FILES_CHANGED: {list of files from Code agent output}
 VALIDATION_SCOPE: full
-Run build, typecheck, lint, test. Report pass/fail with failure details."
+WORKTREE_PATH: {worktree_path}  (omit if cwd)"
 ```
 
 `validation_retry_count = 0`
@@ -403,7 +403,7 @@ Run build, typecheck, lint, test. Report pass/fail with failure details."
 Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, exit the loop; never PASS.
 
 Record `## Verification` outcome in resolution-summary.md (on every loop exit):
-- Rewrite the `## Verification` section with | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
+- Rewrite that section with | Command | Result | table + `Final gate: {value above}`; a FAILED gate gets a blocking callout (never a silent pass)
 
 If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. Skip the push and Phase 8.
 
@@ -493,7 +493,7 @@ On return:
 **Produces:** STALE_REVERIFICATION, EVIDENCE_REFRESH
 **Requires:** CODE_AGENT_RESULTS, BRANCH_INFO, TARGET_DIR_REL
 
-**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /devflow:implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd '{worktree}' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
+**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd '{worktree}' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
 <!-- compliance:end -->
 
 Record `Push: {PUSH_RESULT}` under `## Verification`. Default to `skipped (no fixes)`.
@@ -651,9 +651,7 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness -
 Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
-In Phase 10, report readiness and its `- Test plan:`. Never block on this result — report-only.
-
-If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
+Never block on this result — report-only.
 
 ### Phase 10: Report
 
@@ -691,6 +689,8 @@ Under `Not Fixed`, list each row of the `Blocked`, `Fix Separately` and `Deferre
 | Escalated | {n} |
 | No Effect | {n} |
 | Duplicates Collapsed | {n} |
+
+**Open**: {Deferred + Blocked + Escalated} not repaired, all in {TARGET_DIR}/resolution-summary.md
 
 ### Verification
 Final gate: {the value Phase 7 recorded}
@@ -755,7 +755,6 @@ For multiple worktrees, report per worktree and in total.
 | Case | Handling |
 |------|----------|
 | No reviews exist | Use the bug-analysis fallback, Step 0c-5b |
-| Fix attempt fails | Revert changes, mark BLOCKED, continue others |
 | Issue dependencies | Sequential chain, skip dependents if predecessor blocked |
 | No issues parsed | Report "No issues to resolve" |
 <!-- compliance:on -->
@@ -772,8 +771,8 @@ For multiple worktrees, report per worktree and in total.
 
 ## Principles
 
-1. **Orchestration only** - Command spawns agents, doesn't do git/resolve work itself
-2. **Git agent for git work** - All git operations go through Git agent; inline scripts are plumbing
+1. **Orchestration only** - Agents do git and resolve work
+2. **Git agent for git work** - Inline scripts are plumbing
 <!-- compliance:on -->
 3. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
 <!-- compliance:off -->

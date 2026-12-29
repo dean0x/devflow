@@ -3,6 +3,9 @@
  * agent checked, and the docs promise a backlog issue only where the installed build can make one.
  *
  *   - Every /resolve build lists its blocked and deferred findings, with a cap and the path of the file.
+ *   - Every /resolve build gives the number of open findings and the file, once.
+ *   - A cut or missing security report stops its worktree before Triage, so it never reads as clean.
+ *   - The Phase 7 Validate spawn names the worktree that it must test.
  *   - Both deferred tables of resolution-summary.md hold a Tracked column, and the next review reads it.
  *   - Each command that loads feature knowledge and knows its files prints the one knowledge line.
  *   - /implement shows the Code agent's `Red run:` lines.
@@ -15,7 +18,7 @@ import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { variantArm } from '../../src/core/curation-variants.js'
-import { ROOT, compiledBuilds, countOf, sectionBetween, type Build } from '../helpers.js'
+import { ROOT, compiledBuilds, countOf, isAgentBlock, parseFences, sectionBetween, type Build } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
 
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf-8')
@@ -67,6 +70,85 @@ describe('/resolve names each finding that it did not fix', () => {
       expect(probe(LIST_TEMPLATE, '\n### Deferred Items\n- {n} items\n')).toEqual(['the report template has no Not Fixed section'])
       expect(probe('| Risk Factor | Tracked |', '| Risk Factor |')).toEqual(['the Deferred to Tech Debt table has no Tracked column'])
     }
+  })
+})
+
+const OPEN_LINE = '**Open**: {Deferred + Blocked + Escalated} not repaired, all in {TARGET_DIR}/resolution-summary.md'
+
+/** Named collector: how one /resolve build fails to say how many findings are open, and where they are. */
+function collectOpenLineDefects(text: string): string[] {
+  const report = sectionBetween(text, '\n### Phase 10: Report\n', '\n## Edge Cases\n') ?? ''
+  const stats = sectionBetween(text, '\n## Statistics\n', '\n## Verification\n') ?? ''
+  const out: string[] = []
+  if (countOf(text, OPEN_LINE) !== 1 || !report.split('\n').includes(OPEN_LINE)) out.push('the report does not give the open line once')
+  for (const row of ['Deferred', 'Blocked', 'Escalated']) {
+    if (!stats.includes(`\n| ${row} | {n} |\n`)) out.push(`Statistics has no ${row} row`)
+  }
+  return out
+}
+
+/** The parts of the security stop whose loss would let a cut security report read as clean. */
+const SECURITY_STOP_PARTS: ReadonlyArray<readonly [string, string]> = [
+  ['cut report sign', '`security.md.cut`'],
+  ['part report sign', '`security.md.part`'],
+  ['missing report sign', 'a review summary that lists `security` with `(no report)`'],
+  ['stop', 'stop that worktree'],
+  ['no Triage order', 'Do not send its findings to Triage.'],
+  ['no summary order', 'Write no `resolution-summary.md`'],
+  ['named cause', 'Say that the security report is cut or missing.'],
+  ['next command', '`/devflow:code-review --full`'],
+  ['other worktrees rule', 'Other worktrees go on.'],
+]
+
+/** Named collector: how one /resolve build lets a cut or missing security report read as clean. */
+function collectSecurityStopDefects(text: string): string[] {
+  const phase1 = sectionBetween(text, '\n### Phase 1: Parse Issues\n', '\n### Phase 2: Global Triage\n') ?? ''
+  const rules = phase1.split('\n').filter(line => line.startsWith('**Security stop.**'))
+  if (rules.length !== 1) return [`Phase 1 holds ${rules.length} security stop rules, expected 1`]
+  const [rule] = rules
+  const out = SECURITY_STOP_PARTS.filter(([, part]) => !rule.includes(part)).map(([name]) => `the security stop lacks its ${name}`)
+  const at = text.indexOf(rule)
+  if (!(at < text.indexOf('say "No issues to resolve"'))) out.push('the security stop comes after "No issues to resolve"')
+  if (!(at < text.indexOf('Agent(subagent_type="Triage")'))) out.push('the security stop comes after the Triage spawn')
+  return out
+}
+
+/** Named collector: how the Phase 7 Validate spawn of one /resolve build can test the wrong folder. */
+function collectValidatePathDefects(text: string): string[] {
+  const phase7 = sectionBetween(text, '\n### Phase 7: Verification Gate\n', '\n### Phase 8:') ?? ''
+  const spawns = parseFences(phase7).filter(fence => isAgentBlock(fence, 'Validate'))
+  if (spawns.length !== 1) return [`Phase 7 holds ${spawns.length} Validate spawns, expected 1`]
+  return spawns[0].includes('\nWORKTREE_PATH: {worktree_path}  (omit if cwd)') ? [] : ['the Validate spawn gets no worktree path']
+}
+
+describe('/resolve reports what is open and never reads a cut security report as clean', () => {
+  const builds = compiledBuilds('commands', 'resolve')
+
+  it('reads the four builds', () => {
+    expect(builds.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it.each(builds)('$label gives the number of open findings and the file, once', ({ text }) => {
+    expect(collectOpenLineDefects(text)).toEqual([])
+    expect(collectOpenLineDefects(seedOnce(text, OPEN_LINE, ''))).toEqual(['the report does not give the open line once'])
+    expect(collectOpenLineDefects(seedOnce(text, '{Deferred + Blocked + Escalated}', '{Deferred}'))).toEqual(['the report does not give the open line once'])
+  })
+
+  it.each(builds)('$label stops a worktree with a cut or missing security report before Triage', ({ text }) => {
+    expect(collectSecurityStopDefects(text)).toEqual([])
+    for (const [name, part] of SECURITY_STOP_PARTS) {
+      const rule = text.split('\n').find(line => line.startsWith('**Security stop.**')) ?? ''
+      expect(collectSecurityStopDefects(seedOnce(text, rule, rule.replace(part, ''))), name).toEqual([`the security stop lacks its ${name}`])
+    }
+    const rule = `${text.split('\n').find(line => line.startsWith('**Security stop.**'))}\n`
+    expect(collectSecurityStopDefects(seedOnce(text, rule, ''))).toEqual(['Phase 1 holds 0 security stop rules, expected 1'])
+    expect(collectSecurityStopDefects(seedOnce(text, rule, '').replace('say "No issues to resolve" and stop.', m => `${m}\n\n${rule}`)))
+      .toContain('the security stop comes after "No issues to resolve"')
+  })
+
+  it.each(builds)('$label gives the Validate spawn of Phase 7 its worktree path', ({ text }) => {
+    expect(collectValidatePathDefects(text)).toEqual([])
+    expect(collectValidatePathDefects(seedOnce(text, 'VALIDATION_SCOPE: full\nWORKTREE_PATH: {worktree_path}  (omit if cwd)', 'VALIDATION_SCOPE: full'))).toEqual(['the Validate spawn gets no worktree path'])
   })
 })
 
