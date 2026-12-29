@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.37.0] - 2026-12-29
 
-`/devflow:release` now pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind. If a release stops before its end, run the command again: it continues from its saved state.
+If a `/devflow:release` run stops before its end, run the command again: it continues from its saved state. The command now also pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind.
 
-If you use Jira or Linear, you can give an issue key such as `ACME-142` to `/devflow:plan`, `/devflow:debug` and `/devflow:implement`. `/devflow:code-review` finds the plan of that issue, and a finished issue is in the release.
+If you use Jira or Linear, `/devflow:code-review` now finds the plan of an issue such as `ACME-142`. You can also give this key to `/devflow:plan`, `/devflow:debug` and `/devflow:implement`, and a finished issue is in the release.
 
-If you use compliance, its reviewer now runs in every code review, and the control numbers of the frameworks are corrected.
+If you use compliance, the control numbers and texts of the frameworks are corrected, and the compliance reviewer runs in every code review.
+
+If you use the session archive, the calls that write lessons now have a daily limit of 150,000 tokens for each project. The archive loses no session text.
 
 After you update Devflow, run `devflow init`, then start a new Claude Code session.
 
