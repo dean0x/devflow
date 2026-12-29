@@ -2134,6 +2134,16 @@ describe('reapplyAgentMapping — shipped effort survives', () => {
 // carryAgentOverrides — the converge's frontmatter carry
 // ---------------------------------------------------------------------------
 
+it.each([['grok', undefined], ['cursor:grok-4.5', undefined], ['opus', 'cursor']])(
+  'says that the route of a carried line with model %s and provider %s is removed', (model, provider) => {
+    const source = '---\nname: Code\nmodel: sonnet\n---\n';
+    const line = provider === undefined ? '' : `provider: ${provider}\n`;
+    const warnings: string[] = [];
+    expect(carryAgentOverrides(source, `---\nname: Code\nmodel: ${model}\n${line}---\n`,
+      { agent: 'code', onWarning: message => warnings.push(message) })).toBe(source);
+    expect(warnings).toEqual([expect.stringContaining(`"code" has a model of the removed Cursor route: model "${model}"`)]);
+  });
+
 describe('carryAgentOverrides', () => {
   const shipped = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n\nbody ON\n';
   const variant = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n\nbody OFF\n';

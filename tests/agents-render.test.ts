@@ -13,6 +13,7 @@ import { runAgentsTui } from '../src/cli/agents-view/terminal.js';
 import {
   renderFrame,
   buildPickerAxes,
+  buildRow,
   computeViewportHeight,
   formatAgentName,
   FIXED_ROWS,
@@ -95,6 +96,26 @@ describe('renderFrame — structure', () => {
     expect(text).toContain('custom');
     expect(text).not.toMatch(/unavailable|signed in/);
   });
+  it.each([true, false])('says that the route of a saved Cursor row is removed (proxy on: %s)', proxyEnabled => {
+    const saved = (savedModel: string | undefined, savedProvider: 'cursor' | undefined, savedPair: AgentRow['savedPair']) => buildRow({
+      name: 'code', shippedDefault: 'sonnet', shippedEffort: undefined, savedModel, savedProvider, savedPair,
+      savedEffort: undefined, proxyEnabled, installed: true, inRegistry: true });
+    const rows = [
+      saved('grok', 'cursor', { kind: 'mismatch' }), saved('grok', undefined, { kind: 'mismatch' }),
+      saved('cursor:grok-4.5', undefined, { kind: 'agreed', provider: 'cursor' }), saved(undefined, 'cursor', { kind: 'mismatch' }),
+    ];
+    const frame = renderStripped(makeState({ rows, cursor: 0, activeField: 'provider', proxyEnabled, providerSignIn: () => 'sign-in unknown' }));
+    expect(frame.filter(line => line.includes(' (removed)'))).toHaveLength(4);
+    expect(frame.join('\n')).toContain('The Cursor route is removed. Use the provider key to select another provider.');
+    expect(frame.join('\n')).not.toMatch(/mismatch|sign-in unknown/);
+    expect(frame.every(line => line.length <= 80)).toBe(true);
+  });
+
+  it('removes the mark when the user selects another provider', () => {
+    const rows = [makeRow({ originalModel: 'grok', originalProvider: 'cursor', savedPair: { kind: 'mismatch' }, configuredModel: 'sonnet' })];
+    expect(renderStripped(makeState({ rows, cursor: 0 })).join('\n')).not.toMatch(/removed/);
+  });
+
   it('returns an array of strings', () => {
     const lines = renderFrame(makeState(), { rows: 24, cols: 80 });
     expect(Array.isArray(lines)).toBe(true);
@@ -918,7 +939,7 @@ describe('STATE column (Fix 3)', () => {
 });
 
 describe('saved model outside the picker', () => {
-  it('renders a saved Cursor name bare when there is no catalog', () => {
+  it('marks a saved Cursor name as removed when there is no catalog', () => {
     const model = 'cursor:paid';
     const state = makeState({
       rows: [makeRow({ configuredModel: model, originalModel: model })],
@@ -928,7 +949,7 @@ describe('saved model outside the picker', () => {
 
     const frame = renderStripped(state);
     const rowLine = frame.find(line => line.includes('Code'));
-    expect(rowLine).toMatch(/cursor:paid\s+‹/);
+    expect(rowLine).toMatch(/cursor:paid \(removed\)\s*‹/);
     expect(frame.join('\n')).not.toMatch(/subswitch/i);
   });
 

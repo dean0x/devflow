@@ -331,12 +331,23 @@ describe('buildListRows', () => {
   it('marks a mismatch and shows an unproven line without a mark', async () => {
     const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true,
       providerSignIn: () => 'signed in', mapping: { version: 1, agents: {
-        code: { model: 'opus', provider: 'cursor' }, review: { model: 'custom', provider: 'cursor' },
+        code: { model: 'opus', provider: 'kimi' }, review: { model: 'custom', provider: 'kimi' },
       } } });
     const output = formatListOutput(rows, true);
     expect(output).toContain('opus (mismatch)');
     expect(output).toContain('custom');
     expect(output).not.toContain('signed in');
+  });
+
+  it('says that the route of each saved Cursor choice is removed', async () => {
+    const agents: AgentMappingFile['agents'] = { code: { model: 'grok', provider: 'cursor' }, review: { model: 'composer' },
+      git: { model: 'cursor:grok-4.5' }, test: { provider: 'cursor' }, debug: { model: 'grok', provider: 'grok' } };
+    const rows = await buildListRows({ agentNames: Object.keys(agents), installDir, shippedDefaults: {}, proxyEnabled: true,
+      providerSignIn: () => 'sign-in unknown', mapping: { version: 1, agents } });
+    const output = stripAnsi(formatListOutput(rows, true));
+    for (const model of ['grok', 'composer', 'cursor:grok-4.5', 'default']) expect(output).toContain(`${model} (route removed)`);
+    expect(output.match(/route removed/g)).toHaveLength(4);
+    expect(output).not.toMatch(/mismatch|sign-in unknown/);
   });
 
   it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {

@@ -17,6 +17,7 @@ import {
   unsavedCount,
   choiceFor,
   effortCycleFor,
+  hasRemovedRoute,
   lockedProviderFor,
   lockedReason,
   persistedModelFor,
@@ -26,6 +27,7 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
+import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, RELAY_HOLD_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -147,15 +149,24 @@ function renderCell(value: string, dirty: boolean, cursor: boolean, focused: boo
 
 function modelValue(row: AgentRow, view: AgentsViewState, width: number): string {
   const model = persistedModelFor(row);
-  const mismatch = !isDirtyModel(row) && row.savedPair?.kind === 'mismatch';
+  const removed = hasRemovedRoute(row);
+  const mismatch = removed || (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch');
   if (model === 'default' && !mismatch) return `default ${dim(`(${sanitizeCell(row.shippedDefault)})`)}`;
   const choice = choiceFor(row, view.picker);
   const name = sanitizeCell(choice?.name ?? model);
   let mark = '';
-  if (mismatch) mark = ' (mismatch)';
+  if (removed) mark = ' (removed)';
+  else if (mismatch) mark = ' (mismatch)';
   else if (lockedProviderFor(row, view.picker) !== undefined) mark = ' (locked)';
   if (mark.length >= width) return name;
   return truncateVisible(name, width - mark.length) + dim(mark);
+}
+
+/** Why the model field of the row cannot keep or change its model, if there is a reason. */
+function modelFieldReason(row: AgentRow, view: AgentsViewState, signIn: ProviderSignInLabel | undefined): string | undefined {
+  if (hasRemovedRoute(row)) return 'The Cursor route is removed. Use the provider key to select another provider.';
+  const locked = lockedProviderFor(row, view.picker);
+  return locked === undefined ? undefined : lockedReason(locked, view.relayOutdated, signIn);
 }
 
 /** Two styled lines for the cursor row. A lock reason wins the second line; a locked key press shows it in yellow. */
@@ -167,15 +178,16 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns:
   const line = model === 'default' ? `default (${sanitizeCell(row.shippedDefault)})` : sanitizeCell(model);
   const fit = (text: string) => truncateVisible(text, columns);
   const modelLine = dim(fit(`  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`));
-  const locked = lockedProviderFor(row, view.picker);
-  if (locked !== undefined) {
-    const reason = fit(`  ${lockedReason(locked, view.relayOutdated, signIn)}`);
+  const cause = modelFieldReason(row, view, signIn);
+  if (cause !== undefined) {
+    const reason = fit(`  ${cause}`);
     return [modelLine, view.lockedPress === true ? yellow(reason) : dim(reason)];
   }
   return [modelLine, ''];
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
+  if (hasRemovedRoute(row)) return undefined;
   if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
   const provider = persistedProviderFor(row);
   return provider === undefined ? undefined : view.providerSignIn?.(provider);

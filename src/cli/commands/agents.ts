@@ -82,6 +82,7 @@ import {
   CURSOR_ROUTE_GONE,
   isOptInProviderId,
   isRoutingProviderId,
+  isSavedCursorChoice,
   QUALIFIED_MODEL_ID_RE,
   parseQualifiedModel,
   providerSetupLine,
@@ -414,6 +415,7 @@ export interface ListRow {
   shippedEffort?: EffortLevel;
   state: AgentState;
   mismatch?: true;
+  routeRemoved?: true;
   signIn?: ProviderSignInLabel;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
@@ -463,9 +465,11 @@ export async function buildListRows(
     const provider = pair.kind === 'claude' ? 'claude' : external ??
       (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
     const choice = external === undefined ? undefined : byLine.get(configured);
-    const signIn = external === undefined ? undefined : providerSignIn?.(external);
+    const routeRemoved = isSavedCursorChoice(entry ?? {});
+    const signIn = external === undefined || routeRemoved ? undefined : providerSignIn?.(external);
     return { name, defaultModel, configured, provider, modelName: choice?.name, effort, shippedEffort, state,
       ...(pair.kind === 'mismatch' ? { mismatch: true } : {}),
+      ...(routeRemoved ? { routeRemoved } : {}),
       ...(signIn === undefined ? {} : { signIn }),
       ...(rejected || entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
         fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
@@ -528,6 +532,7 @@ function providerLabel(provider: ListRow['provider']): string {
 
 function listModelLabel(row: ListRow): string {
   const model = stripAnsi(row.modelName ?? row.configured);
+  if (row.routeRemoved) return `${model} (route removed)`;
   if (row.mismatch) return `${model} (mismatch)`;
   return row.signIn === undefined ? model : `${model} (${row.signIn})`;
 }

@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { asksForCursorRoute, checkModelLinePair, namesCursorRoute, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { asksForCursorRoute, checkModelLinePair, isSavedCursorChoice, namesCursorRoute, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
@@ -1028,6 +1028,10 @@ export async function readAgentCarryCatalog(devflowDir: string): Promise<AgentCa
 function pairWarning(agent: string, entry: ModelLineEntry): string {
   const describe = (value: unknown) => typeof value === 'string' ? JSON.stringify(value.slice(0, 160))
     : value === undefined ? '(absent)' : '(invalid value)';
+  if (isSavedCursorChoice(entry)) {
+    return `agent-models: ${describe(agent)} has a model of the removed Cursor route: model ${describe(entry.model)}, ` +
+      `provider ${describe(entry.provider)}. The agent uses its default model.`;
+  }
   return `agent-models: model/provider mismatch for ${describe(agent)}: model ${describe(entry.model)}, provider ${describe(entry.provider)}.`;
 }
 
