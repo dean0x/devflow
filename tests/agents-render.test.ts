@@ -371,9 +371,9 @@ describe('proxy-off with dormant row', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider hint and labels', () => {
-  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi']), {
+  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi', 'devin']), {
     kimi: { mode: 'off', evidence: { kind: 'problem' } },
-    cursor: { mode: 'auto', evidence: { kind: 'not_checked' } },
+    devin: { mode: 'auto', evidence: { kind: 'not_checked' } },
   });
 
   it('prints each provider hint line under the footer', () => {
@@ -381,7 +381,7 @@ describe('provider hint and labels', () => {
 
     expect(lines.slice(-2)).toEqual([
       '  Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
-      '  Cursor: sign-in status unavailable.',
+      '  Devin: sign-in status unavailable.',
     ]);
     expect(lines.join('\n')).not.toMatch(/Gemini|agy/);
   });
@@ -404,30 +404,16 @@ describe('provider hint and labels', () => {
     expect(computeViewportHeight(10, OFF_HINT.length)).toBe(1);
   });
 
-  it('shows the Cursor family in the table and the exact routed line and ID in the hint', () => {
-    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus', resolvedId: 'claude-opus-test', billing: 'included' })]);
-    const row = makeRow({ configuredModel: 'cursor:opus', originalModel: 'cursor:opus', configuredProvider: 'cursor', originalProvider: 'cursor' });
-    const frame = renderStripped(makeState({ rows: [row], cursor: 0, activeField: 'effort', picker: buildPickerAxes(catalog, new Set(['cursor'])) }));
+  it('shows the Devin family in the table and the exact routed line and ID in the hint', () => {
+    const catalog = modelCatalog([modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus', resolvedId: 'claude-opus-test' })]);
+    const row = makeRow({ configuredModel: 'devin:opus', originalModel: 'devin:opus', configuredProvider: 'devin', originalProvider: 'devin' });
+    const frame = renderStripped(makeState({ rows: [row], cursor: 0, activeField: 'effort', picker: buildPickerAxes(catalog, new Set(['devin'])) }));
     const line = frame.find(line => line.includes('Code')) ?? '';
-    expect(line.slice(14, 23).trim()).toBe('Cursor');
+    expect(line.slice(14, 23).trim()).toBe('Devin');
     expect(line.slice(23, 44).trim()).toBe('opus');
-    expect(frame.join('\n')).toContain('Model line: cursor:opus · ID: claude-opus-test');
+    expect(frame.join('\n')).toContain('Model line: devin:opus · ID: claude-opus-test');
   });
 
-  it('shows the relay price gate only in the selected paid row hint', () => {
-    const model = 'cursor:opus';
-    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: model,
-      resolvedId: 'claude-opus-test', billing: 'paid-only' })]);
-    const paid = makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' });
-    const state = makeState({ rows: [paid, makeRow({ name: 'debug' })], cursor: 0,
-      picker: buildPickerAxes(catalog, new Set(['cursor'])) });
-    const notice = 'The relay refuses it until you set allowPaidModels: true in the Cursor block.';
-    const frame = renderStripped(state);
-    const hint = frame.findIndex(line => line.includes('Model line: cursor:opus · ID: claude-opus-test'));
-    expect(frame[hint + 1]?.trim()).toBe(notice);
-    expect(frame.filter(line => line.includes('allowPaidModels'))).toHaveLength(1);
-    expect(renderStripped({ ...state, cursor: 1 }).join('\n')).not.toContain('allowPaidModels');
-  });
 
   it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows %s for a saved provider', stateLabel => {
     const lines = renderStripped(makeState({
@@ -448,7 +434,7 @@ describe('provider hint and labels', () => {
   });
 
   it('keeps the held command pair whole at startup and on resize', async () => {
-    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.18.0 or newer).';
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.19.0 or newer).';
     const reason = 'The relay update failed: the new relay did not start.';
     const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
     const held = [count, 'This step affects all Claude Code sessions on this computer.',
@@ -486,7 +472,6 @@ describe('provider hint and labels', () => {
         expect(footer).toEqual([reason, ...(full ? [...held, first, second] : [count]),
           'Codex: sign-in status unknown.', 'Devflow shows Codex models after a check confirms sign-in: codex login.',
           'Kimi: sign-in status unknown.', 'Devflow shows Kimi models after a check confirms sign-in: kimi login.',
-          'Cursor: sign-in status unknown.', 'Devflow shows Cursor models after a check confirms sign-in: agent login.',
           warning]);
       }
     } finally {
@@ -929,30 +914,6 @@ describe('STATE column (Fix 3)', () => {
     // offset PREFIX(2) + AGENT(12) + MODEL(30) + EFFORT(22) = 66. A surviving tab
     // would shift it, because padToVisible counts \t as a single character.
     expect(rowLine?.slice(66)).toBe('unknown');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-describe('billing mark', () => {
-  it.each([
-    ['included', 'opus'],
-    ['included-quota', 'opus'],
-    ['subscription', 'opus'],
-    ['paid-only', 'opus (paid)'],
-    [undefined, 'opus (paid)'],
-  ])('shows the correct mark for Cursor Opus with billing %s', (billing, label) => {
-    const model = 'cursor:opus';
-    const catalog = modelCatalog([modelRow('cursor', 'opus', {
-      bareName: null, modelLine: model, resolvedId: 'claude-opus-test', billing, verified: false,
-    })]);
-    const enabled = new Set(['cursor'] as const);
-    const frame = renderStripped(makeState({
-      rows: [makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' })], cursor: 0, activeField: 'effort',
-      picker: buildPickerAxes(catalog, enabled),
-    }));
-    expect(frame.find(line => line.includes('Code'))?.slice(23, 44).trim()).toBe(label);
   });
 });
 

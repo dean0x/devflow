@@ -154,7 +154,6 @@ function modelValue(row: AgentRow, view: AgentsViewState, width: number): string
   let mark = '';
   if (mismatch) mark = ' (mismatch)';
   else if (lockedProviderFor(row, view.picker) !== undefined) mark = ' (locked)';
-  else if (choice?.billing === 'paid-only') mark = ' (paid)';
   if (mark.length >= width) return name;
   return truncateVisible(name, width - mark.length) + dim(mark);
 }
@@ -173,7 +172,7 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns:
     const reason = fit(`  ${lockedReason(locked, view.relayOutdated, signIn)}`);
     return [modelLine, view.lockedPress === true ? yellow(reason) : dim(reason)];
   }
-  return [modelLine, dim(fit(choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : ''))];
+  return [modelLine, ''];
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {

@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { asksForCursorRoute, checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
@@ -1038,7 +1038,8 @@ export function carryAgentOverrides(source: string, installed: string, options: 
   if (!model.ok || !effort.ok || !provider.ok || model.value === '') return source;
   const entry = { model: model.value, provider: provider.value };
   const pair = providerOfEntry(options.catalog ?? unknownCatalog, entry, options.relayVersion);
-  if (pair.kind === 'mismatch') {
+  // A Cursor line without a provider line also goes, because the relay can read it as Grok.
+  if (pair.kind === 'mismatch' || asksForCursorRoute(model.value, provider.value)) {
     options.onWarning?.(pairWarning(options.agent ?? 'installed agent', entry));
     return source;
   }

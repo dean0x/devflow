@@ -88,7 +88,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
+import { ACCESS_WORDS, CURSOR_ROUTE_GONE, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
   type OptInProviderId, type RelayOn, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1143,7 +1143,7 @@ export const proxyCommand = new Command('proxy')
       if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) || modes.length > 1 || options.enable ||
           options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh || options.swapRelay ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
-        p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
+        p.log.error(id === 'cursor' ? CURSOR_ROUTE_GONE : 'Use --provider with a supported provider and at most one of --on, --off, or --auto.');
         process.exitCode = 1;
         return;
       }

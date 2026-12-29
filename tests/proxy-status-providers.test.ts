@@ -143,7 +143,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(output).toContain('Gemini: routing off, mode never (policy), provisioned no, authorized no');
     expect(readFileSync(join(home, '.devflow', 'proxy-providers.json'), 'utf8')).toBe(modes);
     expect(JSON.parse(readFileSync(join(home, '.devflow', 'proxy-routing.json'), 'utf8')).providers).toHaveProperty('gemini', {});
-    expect(output).toContain('Cursor: routing off, mode auto (default), provisioned yes, authorized no');
+    expect(output).toContain('Cursor: routing off, mode never (policy), provisioned no, authorized no');
     expect(output).toContain('Codex: routing off, mode auto (default), provisioned not required, authorized no');
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
@@ -151,13 +151,13 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   it('counts an authorized route but not a mismatched row', async () => {
     seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
       checkStatus: 'ok', pendingSince: null,
-      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] }));
+      providers: [{ id: 'devin', state: 'signed_in', expiresAt: null, renewable: false, active: true }] }));
     seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
-      code: { model: 'cursor:opus', provider: 'cursor' },
-      review: { model: 'cursor:grok', provider: 'codex', fallback: ['cursor:composer'] },
+      code: { model: 'devin:opus', provider: 'devin' },
+      review: { model: 'devin:swe', provider: 'codex', fallback: ['devin:opus'] },
     } }));
-    const output = stripVTControlCharacters((await statusInfo({ cursor: {} })).join('\n'));
-    expect(output).toContain('Cursor: routing on');
+    const output = stripVTControlCharacters((await statusInfo({ devin: {} })).join('\n'));
+    expect(output).toContain('Devin: routing on');
     expect(output.split('\n').filter(line => line.startsWith('External-mapped agents:')))
       .toEqual(['External-mapped agents: 1']);
   });
@@ -212,7 +212,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   it.each([{ codex: {} }, null])('does not suggest provider on without stored off', async blocks => {
     const text = (await statusInfo(blocks)).join('\n');
     expect(text).not.toMatch(/^Gemini: (?:sign-in|To sign in)/m);
-    expect(text).toContain('Cursor: sign-in status unavailable.');
+    expect(text).toContain('Kimi: sign-in status unavailable.');
     expect(text).not.toContain('--on');
   });
 
@@ -220,11 +220,11 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
       providers: [
         { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false, active: true },
-        { id: 'cursor', state: 'signed_out', expiresAt: null, renewable: false, active: false },
+        { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, active: false },
       ] }));
     const text = (await statusInfo({ kimi: {} })).join('\n');
     expect(text).toContain('Kimi: sign-in status unknown. Devflow shows Kimi models after a check confirms sign-in: kimi login.');
-    expect(text).toContain('Cursor: To sign in, run agent login.');
+    expect(text).toContain('Codex: To sign in, run codex login.');
     expect(text).not.toContain('--on');
   });
 
@@ -246,13 +246,13 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   it('prints the fallback warning after provider setup lines', async () => {
     seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(),
       checkStatus: 'ok', pendingSince: null, ruleChangesSkipped: true,
-      providers: [{ id: 'cursor', state: 'not_checked', active: false, expiresAt: null, renewable: false }] }));
+      providers: [{ id: 'kimi', state: 'not_checked', active: false, expiresAt: null, renewable: false }] }));
     const info = vi.mocked(p.log.info).mockImplementation(() => {});
     const warn = vi.mocked(p.log.warn).mockImplementation(() => {});
 
     await statusInfo(null);
 
-    const setup = info.mock.calls.findIndex(([line]) => String(line).includes('Cursor: sign-in status unavailable.'));
+    const setup = info.mock.calls.findIndex(([line]) => String(line).includes('Kimi: sign-in status unavailable.'));
     const warning = warn.mock.calls.findIndex(([line]) => String(line) ===
       'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.');
     expect(setup).toBeGreaterThanOrEqual(0);
@@ -301,7 +301,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   });
 
   it('prints no provider hint when every opt-in provider is on', async () => {
-    const info = await statusInfo({ codex: {}, kimi: {}, cursor: {} });
+    const info = await statusInfo({ codex: {}, kimi: {}, grok: {}, agy: {}, devin: {}, zai: {} });
 
     expect(info.join('\n')).not.toContain('turns on at the next routing check');
   });

@@ -4547,6 +4547,7 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
       { model: 'x'.repeat(64), valid: true },
       { model: 'x'.repeat(65), valid: false },
       { model: 'cursor:opus', valid: true },
+      { model: 'grok:grok-4.7', valid: true },
       { model: 'cursor:', valid: false },
       { model: 'Cursor:composer-2.5', valid: false },
       { model: 'together:example', valid: false },
@@ -5228,7 +5229,7 @@ describe('ensure-proxy behavioral tests', () => {
         }
         fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
           schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
-          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
+          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'kimi', agents: 0 }] },
         }), { mode: 0o600 });
       } else {
         fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
@@ -5258,7 +5259,7 @@ describe('ensure-proxy behavioral tests', () => {
         expect(JSON.parse(result.stdout)).toEqual({
           systemMessage: kind === 'trusted' ? 'Provider notice ready' : [
             'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.',
-            'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+            'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
           ].join(' '),
           hookSpecificOutput: {
             hookEventName: 'SessionStart',

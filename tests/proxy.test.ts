@@ -1136,7 +1136,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'identity'], ['0.18.0', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'identity'], ['0.18.0', 'identity'], ['0.19.0', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
@@ -1535,10 +1535,10 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Cursor lines but hides Gemini even with a saved block, and omits Kimi when off', () => {
+  it('hides Gemini and Cursor even with a saved block, and omits Kimi when off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, composer')}`);
+      .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
   it('lists Kimi names but omits Gemini and Cursor when Cursor is off', () => {
@@ -1549,13 +1549,13 @@ describe('formatExternalModelsLine (AC-F6)', () => {
 
   it('reports only selectable choices, in provider order, with exact model lines', () => {
     const catalog = modelCatalog([
-      modelRow('cursor', 'astra', { bareName: null, modelLine: 'cursor:astra', resolvedId: 'gpt-astra' }),
+      modelRow('devin', 'astra', { bareName: null, modelLine: 'devin:astra', resolvedId: 'gpt-astra' }),
       modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
       modelRow('codex', 'specific-version', { family: null, picker: false }),
-      modelRow('cursor', 'composer', { picker: false }),
+      modelRow('devin', 'swe', { bareName: null, modelLine: 'devin:swe', picker: false }),
     ]);
-    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'cursor'])))
-      .toBe(`External models: ${color.cyan('astra, cursor:astra')}`);
+    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'devin'])))
+      .toBe(`External models: ${color.cyan('astra, devin:astra')}`);
   });
 
   it('known catalog with no lines for the enabled provider → no names shown, no log path', () => {

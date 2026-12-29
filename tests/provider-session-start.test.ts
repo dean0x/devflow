@@ -107,7 +107,7 @@ function holdProbe(version = '0.14.0', pid = 123): identity.RelayProbe {
 
 const pictureNotice = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
 const geminiNotice = 'External model routing no longer offers Gemini. Agents set to Gemini use their default model. To choose another model, run devflow agents, then start a new session.';
-const fixedClaims = ['codex-pictures-v1', 'gemini-removed-v1'];
+const fixedClaims = ['codex-pictures-v1', 'gemini-removed-v1', 'cursor-removed-v1'];
 
 function seedRoutingClaims(dir = devflowDir): void {
   for (const name of fixedClaims) mkdirSync(join(dir, '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
@@ -260,10 +260,10 @@ it('shows the restart line when a busy update lock prevents refresh', async () =
 
 describe('cold swap at session start', () => {
   const waits = 'The relay update waits for an idle moment.';
-  const installedRelay = (version = '0.18.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+  const installedRelay = (version = '0.19.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
     value: { binPath: '/fixture', npxWarning: false, version } });
   const saveAttempt = (state: string, at: number, reason?: string) => writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE),
-    JSON.stringify({ pair: { running: '0.14.0', installed: '0.18.0' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
+    JSON.stringify({ pair: { running: '0.14.0', installed: '0.19.0' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
   beforeEach(() => {
     seedRoutingClaims();
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
@@ -741,13 +741,13 @@ describe('held-agent state at session start', () => {
     if (kind === 'hint') attempt('failed', '0.14.0', 'lsof-unavailable');
     else mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     await publish(kind === 'hint' ? at : at - 61_000, { occurrence: occurrence(at - 61_000), items: Array.from({ length: 8 },
-      () => ({ kind: 'written-back', provider: 'cursor', agents: 999 })) });
+      () => ({ kind: 'written-back', provider: 'kimi', agents: 999 })) });
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
     const held = kind === 'hint'
       ? `\nThe relay update failed: Devflow cannot count the open requests. ${notice('999 or more')}`
       : `\n${notice('999 or more')}`;
-    const providerLine = 'Cursor: The saved model is active for 999 agents. To turn it off, run devflow proxy --provider cursor --off.';
+    const providerLine = 'Kimi: The saved model is active for 999 agents. To turn it off, run devflow proxy --provider kimi --off.';
     const providerNotice = `\n${Array.from({ length: 8 }, () => providerLine).join('\n')}`;
     const lines = print.mock.calls.flat();
     expect(lines).toEqual([pictureNotice, `\n${geminiNotice}`, ...(kind === 'hint' ? [held, providerNotice] : [providerNotice, held])]);
@@ -832,7 +832,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   const id = occurrence(now);
   const print = vi.fn();
   await publish(now, { occurrence: id, items: [
-    { kind: 'turned-on', provider: 'cursor', agents: 0 },
+    { kind: 'turned-on', provider: 'kimi', agents: 0 },
     { kind: 'written-back', provider: 'codex', agents: 1 },
     { kind: 'fell-back', provider: 'kimi', agents: 2 },
   ] });
@@ -841,7 +841,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   await runSessionStart({ ...deps(), print });
 
   expect(print).toHaveBeenCalledExactlyOnceWith([
-    'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+    'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
     'Codex: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider codex --off.',
     'Kimi: 2 agents use their default model. Kimi is turned off.',
   ].join('\n'));
@@ -907,7 +907,7 @@ it('claims the notice and preserves installed state byte for byte at refresh lau
   await publish(at, fallBack(id));
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
   vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
-    value: { binPath: '/fixture', npxWarning: false, version: '0.18.0' } });
+    value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
   const { claudeDir, snapshot } = seedInstalledFiles(at);
   const before = snapshot();
   const print = vi.fn();
@@ -1148,9 +1148,9 @@ describe('refresh after init', () => {
 
     it('starts nothing for an old relay that the record already covers', async () => {
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.18.0' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
       writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), JSON.stringify({
-        pair: { running: '0.14.0', installed: '0.18.0' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
+        pair: { running: '0.14.0', installed: '0.19.0' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
       }), { mode: 0o600 });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
@@ -1161,7 +1161,7 @@ describe('refresh after init', () => {
         enabled: true, port: 49123, binPath: '/fixture', configPath: '/elsewhere/proxy-routing.json',
       }));
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.18.0' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });

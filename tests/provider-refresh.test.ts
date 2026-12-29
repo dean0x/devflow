@@ -328,18 +328,18 @@ function setOwned(map: Record<string, unknown>) {
 }
 
 it.each([
-  ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', PINNED_RELAY_VERSION, 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', PINNED_RELAY_VERSION, 'signed_out', ['kimi']],
+  ['absent', null, 'signed_in', ['kimi', 'zai']],
+  ['capable', PINNED_RELAY_VERSION, 'signed_in', ['kimi', 'zai']],
+  ['capable with signed-out GLM', PINNED_RELAY_VERSION, 'signed_out', ['kimi']],
   ['identity only', '0.14.0', 'signed_in', []],
   ['old', '0.13.0', 'signed_in', []],
-] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
+] as const)('commits one hot change for an %s listener', async (_, version, zai, adds) => {
   await agent();
   writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: haiku\n---\nCode.\n');
-  await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'kimi-model' }, code: { model: 'cursor:example' } } });
+  await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'kimi-model' }, code: { model: 'codex:example' } } });
   const base = '{"port" : 60132,"providers":{"together" : { "other":true }},"limits" : {"max": 42}}';
   writeFileSync(config, base);
-  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', cursor, codex: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', zai, codex: 'signed_in' }));
   const rename = vi.spyOn(fs, 'rename');
   try {
     await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity(version) });
@@ -348,7 +348,7 @@ it.each([
     expect(rename.mock.calls.filter(([, to]) => to === config)).toHaveLength(1);
     expect(routingData()).toEqual({ port: 60132, limits: { max: 42 }, hints: hint,
       providers: { together: { other: true }, ...Object.fromEntries(adds.map(id => [id, {}])) },
-      authFallbacks: { 'kimi-model': kimiFallback, ...(adds.some(id => id === 'cursor') ? { 'cursor:example': { claudeModel: 'haiku' } } : {}) } });
+      authFallbacks: { 'kimi-model': kimiFallback, 'codex:example': { claudeModel: 'haiku' } } });
     expect(readFileSync(config, 'utf8')).toContain('"together" : { "other":true }');
     expect(readFileSync(config, 'utf8')).toContain('"port" : 60132');
   } finally { rename.mockRestore(); }
@@ -364,39 +364,39 @@ it.each(['0.13.9', '0.14', null])('writes no hot key with doctor version %s', as
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
 });
 
-it('adds an empty Cursor block on refresh (TP-51)', async () => {
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+it('adds an empty GLM block on refresh (TP-51)', async () => {
+  deps.runDoctor.mockResolvedValue(report({ zai: 'signed_in' }));
 
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
-  expect(routingData()).toEqual({ port, providers: { kimi: {}, cursor: {} }, hints: hint });
+  expect(routingData()).toEqual({ port, providers: { kimi: {}, zai: {} }, hints: hint });
 });
 
-it('keeps the Cursor paid opt-in when refresh adds another provider (TP-50)', async () => {
-  const cursor = '{ "allowPaidModels": true }';
-  writeFileSync(config, `{"port":${port},"providers":{"cursor":${cursor}}}`);
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_out', kimi: 'signed_in' }));
+it('keeps the keys of an existing block when refresh adds another provider (TP-50)', async () => {
+  const zai = '{ "userKey": true }';
+  writeFileSync(config, `{"port":${port},"providers":{"zai":${zai}}}`);
+  deps.runDoctor.mockResolvedValue(report({ zai: 'signed_out', kimi: 'signed_in' }));
 
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
-  expect(routingData()).toEqual({ port, providers: { cursor: { allowPaidModels: true }, kimi: {} }, hints: hint });
-  expect(readFileSync(config, 'utf8')).toContain(`"cursor":${cursor}`);
+  expect(routingData()).toEqual({ port, providers: { zai: { userKey: true }, kimi: {} }, hints: hint });
+  expect(readFileSync(config, 'utf8')).toContain(`"zai":${zai}`);
 });
 
 it.each(['signed_out', 'expired', 'unknown', 'not_checked'] as const)('keeps existing blocks with %s evidence', async state => {
-  const base = '{"port":60132,"providers":{"kimi":{ "userKey": true }, "cursor": { "allowPaidModels": false }}}';
+  const base = '{"port":60132,"providers":{"kimi":{ "userKey": true }, "zai": { "userKey": false }}}';
   writeFileSync(config, base);
-  deps.runDoctor.mockResolvedValue(report({ kimi: state, cursor: state }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: state, zai: state }));
   await refreshProviderState(dir, {}, hotDeps);
-  expect(readFileSync(config, 'utf8')).toContain('"providers":{"kimi":{ "userKey": true }, "cursor": { "allowPaidModels": false }}');
+  expect(readFileSync(config, 'utf8')).toContain('"providers":{"kimi":{ "userKey": true }, "zai": { "userKey": false }}');
 });
 
 it.each([
   ['signed_in', false, true], ['not_checked', false, false], ['not_checked', true, false],
-] as const)('uses committed Cursor evidence after %s (stored on: %s)', async (state, on, adds) => {
-  if (on) await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { cursor: 'on' }));
-  deps.runDoctor.mockResolvedValueOnce(report({ cursor: state })).mockResolvedValueOnce(report({ cursor: 'signed_in' }));
+] as const)('uses committed GLM evidence after %s (stored on: %s)', async (state, on, adds) => {
+  if (on) await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { zai: 'on' }));
+  deps.runDoctor.mockResolvedValueOnce(report({ zai: state })).mockResolvedValueOnce(report({ zai: 'signed_in' }));
   await refreshProviderState(dir, {}, hotDeps);
   expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
-    expect.objectContaining({ id: 'cursor', active: adds, state: adds ? 'signed_in' : state }),
+    expect.objectContaining({ id: 'zai', active: adds, state: adds ? 'signed_in' : state }),
   ]) } });
 });
 
@@ -419,7 +419,7 @@ it('keeps a saved Gemini block and mode without activating Gemini', async () => 
 it('discards a block when the candidate check reports unknown sign-in', async () => {
   const base = JSON.stringify({ port, hints: hint });
   writeFileSync(config, base);
-  deps.runDoctor.mockResolvedValueOnce(report({ cursor: 'signed_in' })).mockResolvedValueOnce(report({ cursor: 'unknown' }));
+  deps.runDoctor.mockResolvedValueOnce(report({ zai: 'signed_in' })).mockResolvedValueOnce(report({ zai: 'unknown' }));
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
   expect(readFileSync(config, 'utf8')).toBe(base);
@@ -429,7 +429,7 @@ it('discards a block when the candidate check reports unknown sign-in', async ()
 it('rechecks the absent relay start path before it adds a block', async () => {
   const base = JSON.stringify({ port, hints: hint });
   writeFileSync(config, base);
-  const signedIn = report({ cursor: 'signed_in' });
+  const signedIn = report({ zai: 'signed_in' });
   deps.runDoctor.mockResolvedValueOnce(signedIn).mockImplementationOnce(async () => {
     await setEnabled(true, '/fixture/other-relay.js');
     return signedIn;
@@ -445,7 +445,7 @@ it('does not authorize absent routing from a different start path', async () => 
   await setEnabled(true, '/fixture/other-relay.js');
   const base = JSON.stringify({ port });
   writeFileSync(config, base);
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ zai: 'signed_in' }));
   expect(await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity() })).toBe('ok');
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
   expect(readFileSync(config, 'utf8')).toBe(base);
@@ -454,7 +454,7 @@ it('does not authorize absent routing from a different start path', async () => 
 
 it('publishes evidence but does not write or promote with an identity-only listener', async () => {
   const opts = await agent();
-  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', cursor: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', zai: 'signed_in' }));
   const verifyIdentity = async () => ({ ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } } as const);
   expect(await refreshProviderState(dir, opts, { ...hotDeps, verifyIdentity })).toBe('ok');
   expect(readFileSync(config, 'utf8')).toBe(routing);
@@ -465,15 +465,15 @@ it('publishes evidence but does not write or promote with an identity-only liste
   expect(readProviderState(dir)).not.toHaveProperty('value.relayCapable');
 });
 
-it('keeps an existing Cursor block without a hot change or promotion on a 0.14 listener', async () => {
-  const base = '{"port":60132,"providers":{"cursor":{ "allowPaidModels": true }}}';
+it('keeps an existing Kimi block without a hot change or promotion on a 0.14 listener', async () => {
+  const base = '{"port":60132,"providers":{"kimi":{ "userKey": true }}}';
   writeFileSync(config, base);
-  const opts = await agent('cursor:example');
+  const opts = await agent('kimi:example');
   const onRestartRequired = vi.fn();
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
   writeFileSync(join(dir, PROVIDER_STATE_FILE), JSON.stringify({ schema: 1, relayCapable: true,
     resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-    providers: [{ id: 'cursor', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+    providers: [{ id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
   }), { mode: 0o600 });
 
   expect(await refreshProviderState(dir, { ...opts, onRestartRequired }, { ...hotDeps, verifyIdentity: identity('0.14.0') })).toBe('ok');
@@ -487,12 +487,12 @@ it('keeps an existing Cursor block without a hot change or promotion on a 0.14 l
 it('does not add a signed-in provider in stored off during enable', async () => {
   const base = JSON.stringify({ port, hints: hint });
   writeFileSync(config, base);
-  const live = report({ cursor: 'signed_in', kimi: 'signed_in' });
+  const live = report({ zai: 'signed_in', kimi: 'signed_in' });
   if (!live.ok) throw new Error('Invalid enable fixture');
   deps.runDoctor.mockResolvedValue(live);
 
   const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
-    expect((await writeOverride(handle, { cursor: 'off' })).ok).toBe(true);
+    expect((await writeOverride(handle, { zai: 'off' })).ok).toBe(true);
     return refreshLocked(handle, { context: 'explicit', doctorBase: readRoutingBase(dir), doctorResult: live.value }, hotDeps);
   });
 
@@ -541,30 +541,30 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
 it.each([[null, PINNED_RELAY_VERSION], [PINNED_RELAY_VERSION, '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ zai: 'signed_in' }));
   await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
   expect(routingData()).toEqual({ port: 60132 });
   expect(verifyIdentity).toHaveBeenCalledTimes(2);
 });
 
-const cursorCodeBefore = '---\nname: Code\nmodel: sonnet\neffort: low\n---\nCode.\n';
+const kimiCodeBefore = '---\nname: Code\nmodel: sonnet\neffort: low\n---\nCode.\n';
 it.each([
-  { listener: 'same', recheckPid: 12, expected: '---\nname: Code\nmodel: grok\nprovider: cursor\neffort: high\n---\nCode.\n' },
-  { listener: 'replaced at the same version', recheckPid: 13, expected: cursorCodeBefore },
-])('uses the exact Cursor catalog only for the same listener ($listener)', async ({ recheckPid, expected }) => {
+  { listener: 'same', recheckPid: 12, expected: '---\nname: Code\nmodel: neon\nprovider: kimi\neffort: high\n---\nCode.\n' },
+  { listener: 'replaced at the same version', recheckPid: 13, expected: kimiCodeBefore },
+])('uses the exact Kimi catalog only for the same listener ($listener)', async ({ recheckPid, expected }) => {
   const claudeDir = join(dir, 'alternate-config');
   const shipped = join(dir, 'shipped');
   const installed = join(claudeDir, 'agents', 'devflow');
   const path = join(installed, 'code.md');
   mkdirSync(shipped);
   mkdirSync(installed, { recursive: true });
-  writeFileSync(join(shipped, 'code.md'), cursorCodeBefore);
-  writeFileSync(path, cursorCodeBefore);
-  expect((await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'high' } } })).ok).toBe(true);
-  writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, PINNED_RELAY_VERSION));
-  const exact = { ...modelCatalog([modelRow('cursor', 'grok')]), subswitchVersion: PINNED_RELAY_VERSION };
-  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.19.0' };
+  writeFileSync(join(shipped, 'code.md'), kimiCodeBefore);
+  writeFileSync(path, kimiCodeBefore);
+  expect((await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'neon', provider: 'kimi', effort: 'high' } } })).ok).toBe(true);
+  writeFileSync(config, JSON.stringify({ port, providers: { kimi: {} }, hints: hint }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }, PINNED_RELAY_VERSION));
+  const exact = { ...modelCatalog([modelRow('kimi', 'neon')]), subswitchVersion: PINNED_RELAY_VERSION };
+  const newer = { ...modelCatalog([modelRow('kimi', 'other-model')]), subswitchVersion: '0.20.0' };
   const readCatalog = (_cacheDir: string, version?: string) => version === PINNED_RELAY_VERSION ? exact : newer;
   const verifyIdentity = vi.fn(identity(PINNED_RELAY_VERSION, recheckPid)).mockImplementationOnce(identity(PINNED_RELAY_VERSION));
 
@@ -575,7 +575,7 @@ it.each([
 });
 
 it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does not use candidate effects when the %s', async scenario => {
-  const opts = await agent('cursor:example');
+  const opts = await agent('zai:example');
   const rename = fs.rename;
   const io = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
     if (scenario === 'rename fails' && to === config) throw new Error('inert fixture');
@@ -583,11 +583,11 @@ it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does no
   });
   await refreshProviderState(dir, {}, hotDeps);
   const base = '{"port":60132}';
-  const edit = '{"port":60132,"providers":{"cursor":{"user":true}}}';
+  const edit = '{"port":60132,"providers":{"zai":{"user":true}}}';
   writeFileSync(config, base);
-  deps.runDoctor.mockResolvedValueOnce(report({ cursor: 'signed_in' })).mockImplementationOnce(async () => {
+  deps.runDoctor.mockResolvedValueOnce(report({ zai: 'signed_in' })).mockImplementationOnce(async () => {
     if (scenario !== 'rename fails') writeFileSync(config, scenario === 'live edit' ? edit : '[');
-    return report({ cursor: 'signed_in' });
+    return report({ zai: 'signed_in' });
   });
   try {
     await refreshProviderState(dir, opts, hotDeps);
@@ -595,7 +595,7 @@ it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does no
     expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
     expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { notice: null,
       checkStatus: scenario === 'rename fails' ? 'ok' : 'pending',
-      providers: expect.arrayContaining([expect.objectContaining({ id: 'cursor', active: scenario === 'live edit' })]),
+      providers: expect.arrayContaining([expect.objectContaining({ id: 'zai', active: scenario === 'live edit' })]),
     } });
   } finally { io.mockRestore(); }
 });
@@ -678,7 +678,7 @@ it('clears an earlier turn-on notice when an off check is pending', async () => 
 it('does not promote a saved choice with an unreadable override', async () => {
   const opts = await agent();
   writeFileSync(join(dir, 'proxy-providers.json'), '{', { mode: 0o600 });
-  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', cursor: 'signed_in' }));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', zai: 'signed_in' }));
   await refreshProviderState(dir, opts, hotDeps);
   expect(readFileSync(config, 'utf8')).toBe(routing);
   expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
@@ -861,7 +861,7 @@ it('names only the authorized provider when two blocks are added', async () => {
   const expires = Date.now() + 30_000;
   deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
     { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
-    { id: 'cursor', state: 'signed_in', expiresAt: new Date(expires).toISOString(), renewable: false },
+    { id: 'zai', state: 'signed_in', expiresAt: new Date(expires).toISOString(), renewable: false },
   ] })), 0));
   const now = vi.spyOn(Date, 'now');
   const harness = namedHarness(read => {
@@ -873,9 +873,9 @@ it('names only the authorized provider when two blocks are added', async () => {
     expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
   } finally { now.mockRestore(); }
 
-  expect(routingData()).toHaveProperty('providers', { kimi: {}, cursor: {} });
+  expect(routingData()).toHaveProperty('providers', { kimi: {}, zai: {} });
   expect(readProviderState(dir, expires)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
-    expect.objectContaining({ id: 'cursor', state: 'expired', active: true }),
+    expect.objectContaining({ id: 'zai', state: 'expired', active: true }),
   ]), notice: { items: [{ kind: 'turned-on', provider: 'kimi', agents: 0 }] } } });
 });
 

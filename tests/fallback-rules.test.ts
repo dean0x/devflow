@@ -22,7 +22,7 @@ function catalog(...extra: unknown[]): ExternalModelCatalog {
     modelRow('codex', 'sol', { resolvedId: 'gpt-test' }),
     modelRow('codex', 'gpt-test', { family: null, picker: false }),
     modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }),
-    modelRow('cursor', 'composer'), modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
+    modelRow('grok', 'grok-next'), modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
   ]);
 }
 
@@ -67,7 +67,7 @@ describe('fallback input', () => {
     expect(parseTriggers(raw)).toMatchObject({ ok: false });
   });
 
-  it.each(['composer', 'cursor:composer'])('names supported providers when %s cannot be a fallback', name => {
+  it.each(['grok-next', 'grok:grok-next'])('names supported providers when %s cannot be a fallback', name => {
     expect(validateFallbackTargets([name], catalog())).toMatchObject({
       ok: false, error: expect.stringMatching(/cannot use .* as a fallback.*Codex, Kimi/),
     });

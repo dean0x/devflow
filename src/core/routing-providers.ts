@@ -1,12 +1,13 @@
 import { isDormantExternalModel } from './external-models.js';
-import type { ModelChoice } from './model-choices.js';
 import { INSTALLED_LABEL } from './provider-sign-in.js';
 import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
- * Keep Gemini for its label, saved data and the HUD quota. Keep Together for
- * parity with the relay. Devflow does not offer either provider. The fallback
+ * Gemini and Cursor are retired: Devflow does not offer either. Keep Gemini for its
+ * label, saved data and the HUD quota. Keep Cursor, because saved files can name it,
+ * and an unknown ID makes a whole file invalid. Keep Together for
+ * parity with the relay. Devflow does not offer it. The fallback
  * column follows the relay's credential policy, except for Together's metered opt-in.
  * `authFallback` marks a provider whose model can be the source of a sign-in
  * fallback. The relay refuses the whole config for any other source.
@@ -26,7 +27,8 @@ export const ROUTING_PROVIDERS = {
   codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
   kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
   gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  cursor: { label: 'Cursor', activation: 'never', catalog: 'rows', qualifier: 'cursor:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  grok: { label: 'Grok', activation: 'block', catalog: 'rows', qualifier: 'grok:', signIn: null, access: 'sign-in', step: 'Start `grok` and sign in, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
   agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
   devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
   zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
@@ -40,13 +42,6 @@ export const ACCESS_WORDS = {
 } as const;
 
 export const CLAUDE_PROVIDER_LABEL = 'Claude';
-
-/** D-BILLING-MARK: Price is advisory. The relay owns the request gate. */
-export const PAID_MODEL_HINT = 'Set allowPaidModels: true in the Cursor block to use paid models.';
-
-export function isPaidModelName(choices: readonly ModelChoice[], modelLine: string): boolean {
-  return choices.some(choice => choice.modelLine === modelLine && choice.billing === 'paid-only');
-}
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
@@ -251,11 +246,37 @@ export interface ModelLineEntry {
   readonly provider?: unknown;
 }
 
+/**
+ * D-CURSOR-ROUTE-GONE: The relay has no route through the Cursor CLI. Saved files
+ * and old commands still name it. A choice of that route never moves to Grok by
+ * itself, because the request would go to another company.
+ */
+export const CURSOR_ROUTE_GONE = 'External model routing no longer offers Cursor or Composer. To use Grok, install Grok Build, sign in with grok, then choose the provider grok or the model grok:grok.';
+
+/** The bare names of the route. A saved choice from before the model and provider pair holds only the name. */
+const CURSOR_BARE_NAMES: ReadonlySet<string> = new Set(['composer', 'grok']);
+
+/** Says that a new choice asks for the removed route. A bare `grok` is a Grok name, so it passes. */
+export function asksForCursorRoute(model: string | undefined, provider: unknown): boolean {
+  return provider === 'cursor' || model?.startsWith('cursor:') === true || model === 'composer';
+}
+
+function isOldBareName({ model, provider }: ModelLineEntry): boolean {
+  return provider === undefined && CURSOR_BARE_NAMES.has(model ?? '');
+}
+
+/** Says that a saved choice is of the removed route. */
+export function isSavedCursorChoice(entry: ModelLineEntry): boolean {
+  return asksForCursorRoute(entry.model, entry.provider) || isOldBareName(entry);
+}
+
 type ModelLinePair = { kind: 'claude' | 'legacy' | 'mismatch' }
   | { kind: 'agreed' | 'bare'; provider: RoutingProviderId };
 
 /** D-MODEL-PROVIDER-PAIR: A qualifier proves ownership. A bare external pair needs catalog proof. */
-export function checkModelLinePair({ model, provider }: ModelLineEntry): ModelLinePair {
+export function checkModelLinePair(entry: ModelLineEntry): ModelLinePair {
+  if (isOldBareName(entry)) return { kind: 'mismatch' };
+  const { model, provider } = entry;
   const qualified = parseQualifiedModel(model ?? '');
   if (provider !== undefined &&
       (typeof provider !== 'string' || !isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {

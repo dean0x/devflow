@@ -91,3 +91,50 @@ describe('routing notices', () => {
     expect(print.mock.calls).toEqual([[pictures], [gemini], [pictures]]);
   });
 });
+
+describe('Cursor removed notice', () => {
+  const cursor = 'External model routing no longer offers Cursor or Composer. Agents set to a Cursor model use their default model. To use Grok, install Grok Build, sign in with grok, and choose grok:grok in devflow agents. A saved Cursor off does not turn Grok off. To turn Grok off, run devflow proxy --provider grok --off.';
+  let devflowDir: string;
+  let claim: string;
+  let seen: string[];
+  const save = (file: string, content: object) =>
+    writeFileSync(join(devflowDir, file), JSON.stringify(content), { mode: 0o600 });
+  const show = async (): Promise<void> => showRoutingNotices(devflowDir, text => { seen.push(text); });
+
+  beforeEach(() => {
+    devflowDir = mkdtempSync(join(realpathSync(tmpdir()), 'routing-notices-cursor-'));
+    claim = join(devflowDir, '.proxy-notice-seen', 'cursor-removed-v1');
+    seen = [];
+  });
+  afterEach(() => rmSync(devflowDir, { recursive: true, force: true }));
+
+  it.each([
+    ['a saved agent with the Cursor provider', 'agent-models.json', { version: 1, agents: { code: { model: 'grok', provider: 'cursor' } } }],
+    ['a saved cursor: model', 'agent-models.json', { version: 1, agents: { code: { model: 'cursor:opus' } } }],
+    ['a saved bare grok with no provider', 'agent-models.json', { version: 1, agents: { code: { model: 'grok' } } }],
+    ['a saved bare composer with no provider', 'agent-models.json', { version: 1, agents: { code: { model: 'composer' } } }],
+    ['a saved off for cursor', 'proxy-providers.json', { version: 1, providers: { cursor: 'off' } }],
+    ['a saved on for cursor', 'proxy-providers.json', { version: 1, providers: { cursor: 'on' } }],
+    ['a routing block that turns cursor off', 'proxy-routing.json', { providers: { cursor: { enabled: false } } }],
+  ])('prints once for %s and keeps the saved file', async (_name, file, content) => {
+    save(file, content);
+    const before = readFileSync(join(devflowDir, file));
+    await show();
+    await show();
+    expect(seen.filter(text => text === cursor)).toHaveLength(1);
+    expect(statSync(claim).mode & 0o7777).toBe(0o700);
+    expect(readFileSync(join(devflowDir, file))).toEqual(before);
+  });
+
+  it.each([
+    ['nothing saved', undefined, undefined],
+    ['a Grok agent', 'agent-models.json', { version: 1, agents: { code: { model: 'grok', provider: 'grok' } } }],
+    ['another saved mode', 'proxy-providers.json', { version: 1, providers: { grok: 'off' } }],
+    ['a cursor block that is on', 'proxy-routing.json', { providers: { cursor: {} } }],
+  ] as const)('stays silent and unclaimed with %s', async (_name, file, content) => {
+    if (file !== undefined) save(file, content);
+    await show();
+    expect(seen).not.toContain(cursor);
+    expect(existsSync(claim)).toBe(false);
+  });
+});
