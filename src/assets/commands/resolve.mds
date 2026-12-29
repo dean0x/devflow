@@ -14,8 +14,8 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/devflow:resolve                        (latest review on current branch or all worktrees)
-/devflow:resolve #42                    (specific PR)
+/devflow:resolve  (latest review on current branch or all worktrees)
+/devflow:resolve #42  (specific PR)
 /devflow:resolve --review 2026-03-28_0900  (review by timestamp)
 /devflow:resolve --path /path/to/worktree  (one worktree)
 ```
@@ -23,8 +23,6 @@ output-dir: dist/commands
 ## Phases
 
 ### Phase 0: Worktree Discovery & Pre-Flight
-
-**Fewest turns.** Batch independent Bash and Read calls. Reuse 0d's `resolve-root.cjs` per start directory.
 
 #### Step 0a: Discover Worktrees
 
@@ -651,6 +649,8 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness -
 Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
+Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED` or `PUSH_RESULT` starts `DEGRADED`. Rows under Fix Separately and Deferred to Tech Debt do not count.
+
 Never block on this result — report-only.
 
 ### Phase 10: Report
@@ -739,8 +739,6 @@ Final gate: {the value Phase 7 recorded}
 - Readiness file: {.devflow/docs/readiness-{branch_slug}.md (local; not posted) | SKIPPED (reason)}
 <!-- compliance:end -->
 ```
-
-For multiple worktrees, report per worktree and in total.
 
 ## Architecture
 

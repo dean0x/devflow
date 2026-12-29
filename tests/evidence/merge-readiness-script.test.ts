@@ -1236,3 +1236,56 @@ describe('the boundary prints a readiness block only when it parses back to itse
     expect(fs.existsSync(VERIFY_EVIDENCE_SCRIPT)).toBe(true)
   })
 })
+
+describe('readiness --open-faults: a run with open faults never reads READY', () => {
+  const OPEN = 'NOT_READY (open faults)'
+  const outText = (state: string, r: ScriptRun): string => `READINESS pr:7 head:${SHIM_HEAD} status:${state} source=pr\n${r.stdout}`
+
+  const cases: ReadonlyArray<{ name: string; scenario: ShimScenario; without: string }> = [
+    { name: 'every input green', scenario: green(), without: 'READY' },
+    {
+      name: 'unresolved threads',
+      scenario: green({ threads: { totalCount: 1, nodes: [{ isResolved: false }] } }),
+      without: 'NOT_READY (unresolved threads: 1)',
+    },
+    { name: 'changes requested', scenario: green({ reviewDecision: 'CHANGES_REQUESTED' }), without: 'NOT_READY (changes requested)' },
+    { name: 'failing CI', scenario: green({ checks: [FAILED_ROW] }), without: 'NOT_READY (CI failing: e2e)' },
+    { name: 'unknown test-plan evidence', scenario: green(NOT_A_PLAN), without: 'NOT_READY (test-plan evidence unavailable)' },
+  ]
+
+  for (const { name, scenario, without } of cases) {
+    it(`${name}: the switch is the first arm, on stdout and in the --out file`, SPAWN_BUDGET, () => {
+      expect(status(run(scenario))).toBe(without)
+      const out = path.join(localDir(), 'readiness.txt')
+      const r = run(scenario, 'false', ['--open-faults', '--out', out])
+      expect(r.code, r.stderr).toBe(0)
+      expect(status(r)).toBe(OPEN)
+      expect(fs.readFileSync(out, 'utf8')).toBe(outText('NOT_READY', r))
+      expect(r.writes).toEqual([])
+    })
+  }
+
+  it('a PR that cannot be read stays DEGRADED, on stdout and in the --out file', SPAWN_BUDGET, () => {
+    for (const { scenario, head } of [{ scenario: { noPr: true }, head: 'none' }, { scenario: green({ threads: undefined }), head: SHIM_HEAD }]) {
+      const out = path.join(localDir(), 'degraded.txt')
+      const plain = run(scenario)
+      const r = run(scenario, 'false', ['--open-faults', '--out', out])
+      expect(r.code).toBe(2)
+      expect(block(r).status).toBe('DEGRADED')
+      expect(r.stdout).toBe(plain.stdout)
+      expect(fs.readFileSync(out, 'utf8')).toBe(`READINESS pr:7 head:${head} status:DEGRADED source=pr\n${r.stdout}`)
+    }
+  })
+
+  it('a value after the switch, or the switch twice, is a usage error: no call, no stdout, no --out file', SPAWN_BUDGET, () => {
+    for (const extra of [['--open-faults', 'true'], ['--open-faults', 'false'], ['--open-faults', '--open-faults'], ['--open-faults=true']]) {
+      const out = path.join(localDir(), 'readiness.txt')
+      const r = run(green(), 'false', ['--out', out, ...extra])
+      expect(r.code, extra.join(' ')).toBe(1)
+      expect(r.stdout, extra.join(' ')).toBe('')
+      expect(r.stderr, extra.join(' ')).toContain('[--open-faults]')
+      expect(r.calls, extra.join(' ')).toEqual([])
+      expect(fs.existsSync(out), extra.join(' ')).toBe(false)
+    }
+  })
+})
