@@ -356,6 +356,9 @@ function stripResolvedProviderUses({ path, content }: CorpusEntry): string {
       ? input.replace(/^For Jira or Linear only, set `COMMIT_LINK_FIELDS`/m, 'Set `COMMIT_LINK_FIELDS`')
       : input;
   }
+  if (/^(?:src\/assets|dist(?:\/[a-z-]+-off)?)\/commands\/code-review\.mds?$/.test(path)) {
+    return content.replace('Only with `TRACKER=jira` or `linear` for this worktree, `{N}` can also be a key', 'Off GitHub, `{N}` can also be a key');
+  }
   return content;
 }
 

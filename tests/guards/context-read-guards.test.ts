@@ -123,8 +123,8 @@ const hosts: readonly Host[] = [
       { from: '#### Step 0d:', to: '#### Step 0e-i:', claims: [
         ['reject unsafe review worktree', worktreeStop],
         ['bind plan issue to leading frontmatter', 'Require the same issue in the leading frontmatter, not the body.'],
-        ['digits-only issue number before the grep sink', "Only for digits-only `{N}`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$'"],
-        ['no number from a plain reference', 'Use no number from a plain reference.'],
+        ['whole issue number or key before the grep sink', "Only for digits-only `{N}`, or a key that wholly matches `^[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$'"],
+        ['no number or key from a plain reference', 'Use no number or key from a plain reference or `Refs`.'],
         ['never paste Overview text', 'Never paste Overview text.'],
         ['check tracked state of the selected Overview path', "git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo \"exit=$?\""],
         ['accept Overview only on a complete untracked result', 'Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`.'],

@@ -29,7 +29,7 @@ function collectNotFixedDefects({ key, text }: Build): string[] {
   const report = sectionBetween(text, '\n### Phase 10: Report\n', '\n## Edge Cases\n') ?? ''
   if (countOf(report, LIST_RULE) !== 1) out.push('the report does not list the rows that were not fixed')
   if (countOf(report, LIST_TEMPLATE) !== 1) out.push('the report template has no Not Fixed section')
-  const tracked = variantArm(key, 'compliance') === 'on' ? '{ISSUE_REF}' : 'local'
+  const tracked = variantArm(key, 'compliance') === 'on' ? '{ISSUE_REF} or local' : 'local'
   for (const [heading, reason] of [['Fix Separately', 'Reason'], ['Deferred to Tech Debt', 'Risk Factor']] as const) {
     const table = sectionBetween(text, `\n## ${heading}\n`, '\n## ') ?? ''
     if (!table.startsWith(`\n## ${heading}\n| Issue | File:Line | ${reason} | Tracked |\n`)) out.push(`the ${heading} table has no Tracked column`)

@@ -1687,3 +1687,85 @@ describe('manage-debt item sources', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// The GitHub backlog filter for security and compliance rows
+// ---------------------------------------------------------------------------
+//
+// A GitHub issue has the visibility of its repository. Unless the publication value is `full` or
+// the probe answers PRIVATE or INTERNAL, step 0 of the GitHub `manage-debt` reference leaves the
+// marked rows out, fail-closed, and returns their count. Jira and Linear have no such step.
+
+const DEBT_FILTER_INPUT = '**GitHub input:** `REVIEW_PUBLICATION` (optional)';
+const DEBT_FILTER_OUTPUT = '**GitHub output:** always add `- Left out: {n}` under `### Changes`: the number of rows that step 0 leaves out, `0` when it keeps all rows.';
+const DEBT_FILTER_STEP = [
+  "0. If `REVIEW_PUBLICATION` is not `full` (absent too), run `gh repo view --json visibility --jq '.visibility'` once. Compare its answer case-insensitively.",
+  '   - `PRIVATE` or `INTERNAL`: keep all rows.',
+  '   - Any other answer, no output or an error: leave out each row whose Issue cell opens with a bracket that names security or compliance, such as `[HIGH, security]` or `[compliance]`. Count those rows and go on.',
+  '   - Never add or quote a left-out row in steps 1–7.',
+  '   - With no row left to add, search for the open backlog issue. If one is open, go on with step 2. If none is open, create none, write the Output with `**Issue**: none` and stop.',
+].join('\n');
+
+/** Text of the filter that no tool-call tracker reference carries. */
+const DEBT_FILTER_MARKERS = ['REVIEW_PUBLICATION', 'Left out', 'gh repo view', '.visibility'] as const;
+
+/** Named collector: what the GitHub `manage-debt` reference lacks of the filter. */
+function collectDebtFilterDrift(text: string): string[] {
+  const out: string[] = [];
+  const lines = text.split('\n');
+  const start = lines.findIndex(line => line.startsWith('0. '));
+  const next = lines.findIndex(line => line.startsWith('1. '));
+  if (lines.filter(line => line === DEBT_FILTER_INPUT).length !== 1) out.push('the GitHub input line is absent');
+  if (lines.filter(line => line === DEBT_FILTER_OUTPUT).length !== 1) out.push('the GitHub output line is absent');
+  if (start === -1 || next === -1 || start > next) out.push('no step 0 before step 1');
+  else if (lines.slice(start, next).join('\n') !== DEBT_FILTER_STEP) out.push('step 0 is not the pinned filter');
+  return out;
+}
+
+/** Named collector: every filter text that a tool-call tracker reference carries. */
+function collectDebtFilterLeaks(files: readonly ManageDebtFile[]): string[] {
+  return files.flatMap(({ label, text }) =>
+    DEBT_FILTER_MARKERS.filter(marker => text.includes(marker)).map(marker => `${label}: ${marker}`),
+  );
+}
+
+describe('manage-debt leaves security and compliance rows out of a backlog that is not proven private', () => {
+  const github = (): string => readGenerated('tracker/github/manage-debt.md');
+  const toolCall = (): ManageDebtFile[] =>
+    TOOL_CALL_PROVIDERS.map(p => ({ label: `${p.subdir}/manage-debt.md`, text: readGenerated(`${p.subdir}/manage-debt.md`) }));
+
+  it('the GitHub reference states the input, the fail-closed step 0 and the count line', () => {
+    expect(collectDebtFilterDrift(github())).toEqual([]);
+  });
+
+  it('known-bad probes: a weakened condition, answer, mark, no-issue rule, input or count is each reported', () => {
+    const text = github();
+    const probes: ReadonlyArray<readonly [string, string, string]> = [
+      ['is not `full` (absent too)', 'is `auto`', 'step 0 is not the pinned filter'],
+      ['`PRIVATE` or `INTERNAL`: keep', '`PRIVATE`, `INTERNAL` or `PUBLIC`: keep', 'step 0 is not the pinned filter'],
+      ['Any other answer, no output or an error', 'Any other answer', 'step 0 is not the pinned filter'],
+      ['security or compliance, such', 'security, such', 'step 0 is not the pinned filter'],
+      ['create none, write', 'create one, write', 'step 0 is not the pinned filter'],
+      ['case-insensitively', 'exactly', 'step 0 is not the pinned filter'],
+      [`${DEBT_FILTER_INPUT}\n`, '', 'the GitHub input line is absent'],
+      [DEBT_FILTER_OUTPUT, '', 'the GitHub output line is absent'],
+      [`${DEBT_FILTER_STEP}\n`, '', 'no step 0 before step 1'],
+    ];
+    for (const [from, to, defect] of probes) {
+      expect(text.split(from).length - 1, `the seed "${from}" must occur once`).toBe(1);
+      expect(collectDebtFilterDrift(text.replace(from, () => to)), from).toEqual([defect]);
+    }
+  });
+
+  it('the Jira and Linear references carry none of it', () => {
+    expect(TOOL_CALL_PROVIDERS.length).toBeGreaterThanOrEqual(2);
+    expect(collectDebtFilterLeaks(toolCall())).toEqual([]);
+  });
+
+  it('known-bad probe: the filter seeded into a tool-call reference is reported', () => {
+    const [first, ...rest] = toolCall();
+    expect(collectDebtFilterLeaks([{ ...first, text: `${first.text}\n${DEBT_FILTER_INPUT}` }, ...rest])).toEqual([
+      `${first.label}: REVIEW_PUBLICATION`,
+    ]);
+  });
+});

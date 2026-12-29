@@ -42,7 +42,7 @@ understand a label, and nothing breaks if that read is deferred.
 | D8 | Resolution-summary dedup — one posted resolution-summary comment per workflow run, marker-keyed, never edited after posting |
 <!-- compliance:on -->
 | D9 | Thread-resolution gate — `resolveReviewThread` is called only when `VERIFICATION_STATUS == PASS` AND verdict `FIXED` AND `commit_sha` non-empty |
-| D10 | Publication gate — probe repo visibility before posting summary comments; fail-closed to STUB on public repo or any error (`post-review-summary` and `post-resolution-summary` only) |
+| D10 | Publication gate — probe repo visibility before posting summary comments; fail-closed to STUB on public repo or any error (`post-review-summary` and `post-resolution-summary`; the GitHub debt backlog probes too) |
 <!-- compliance:end -->
 @end
 
@@ -109,7 +109,7 @@ When `.devflow/conventions.md` already exists the operation returns
 @define publication_gate():
 ## Publication gate (D10)
 
-Applies to **`post-review-summary` and `post-resolution-summary` only.** No other op probes repo visibility.
+Applies to **`post-review-summary` and `post-resolution-summary` only.** The GitHub debt backlog also probes.
 
 **Step order:**
 1. Dedup check (D7/D8 marker; stays first).
