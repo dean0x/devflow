@@ -27,12 +27,12 @@ const RESOLVE_OFF = resolveCurationOffSource('commands', 'resolve')
 if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md is absent: run `npm run build:mds`')
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
-/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. */
+/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10357, sha256: '1e9254f36c6a47db203292ce2acf669dc2eb9607b3e02afad42be9950d31ce16' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9622, sha256: 'd74fe98558ae65454d3d34aaf2ca09cbc80d68ac8ea10f90f01305bfb099822e' },
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10353, sha256: '0cf5dc6b3417048e01ad081c267cbb437fd234089333b8b4b29fb043bd77d979' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9618, sha256: '56681fa0939430604650e4ea0508f4aedef3fb42c93b262ce7b0880bfc9eeeb2' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */
@@ -457,6 +457,71 @@ export function collectCodeScopeSeamDefects(body: string): string[] {
     ? []
     : ['the Code issue-fix Inputs line does not name the prose-only opener']
 }
+
+// ---------------------------------------------------------------------------
+// What each level repairs: clause 2c at `full`, the cut after the Effect Check
+// ---------------------------------------------------------------------------
+
+/** Matrix clause 2c, byte for byte. At `full` Triage reads no tier reference, so this line must be complete alone. */
+const NO_FAULT_CLAUSE = '**2c. NO_EFFECT** (only at `full`) — no real fault: a wish, style, a name, duplicate code, a stale code comment, an impossible case, or a missing test outside a trust-boundary, security, data-loss or fail-closed path. Never a security or compliance finding. A wrong result in a case that can occur, a false user document or agent instruction, or a test that passes with the fix reverted is a fault. In doubt, it is a fault. Severity, age and confidence never decide.'
+
+/** The parts of clause 2c whose loss would let a real or a security fault be dropped. */
+const NO_FAULT_PARTS: ReadonlyArray<readonly [string, string]> = [
+  ['full limit', ' (only at `full`)'],
+  ['doubt rule', ' In doubt, it is a fault.'],
+  ['security and compliance exception', ' Never a security or compliance finding.'],
+]
+
+/** How a Triage build falls short of clause 2c: one line, between clause 2b and clause 3, with each part, byte for byte. */
+export function collectNoFaultClauseDefects(body: string): string[] {
+  const lines = body.split('\n')
+  const found = lines.filter(line => line.startsWith('**2c. NO_EFFECT**'))
+  if (found.length !== 1) return [`the body holds ${found.length} clause 2c lines, expected 1`]
+  const [line] = found
+  const out = NO_FAULT_PARTS.filter(([, part]) => !line.includes(part)).map(([name]) => `clause 2c lacks its ${name}`)
+  if (out.length === 0 && line !== NO_FAULT_CLAUSE) out.push('clause 2c is not byte for byte as approved')
+  const [before, at, after] = ['**2b. ', '**2c. ', '**3. FIX_NOW**'].map(opener => lines.findIndex(l => l.startsWith(opener)))
+  if (!(before > -1 && before < at && at < after)) out.push('clause 2c is not between clause 2b and clause 3')
+  return out
+}
+
+const NO_EFFECT_TABLE = '### NO_EFFECT\n| Issue ID | File:Line | Reason |\n|---|---|---|\n| {id} | {file}:{line} | {why normal use gives no wrong result, in one short sentence} |\n'
+const NO_EFFECT_COUNT = '- NO_EFFECT: {n}'
+
+/** How the NO_EFFECT ledger falls short: every level reads it in the Triage body, after DUPLICATE, and the tier reference holds no second copy. */
+export function collectNoEffectLedgerDefects(body: string, ref: string): string[] {
+  const out: string[] = []
+  const output = sectionBetween(body, '## Output\n', '## Core rules') ?? ''
+  const [duplicate, table, summary] = ['### DUPLICATE\n', NO_EFFECT_TABLE, '### Summary\n'].map(anchor => output.indexOf(anchor))
+  if (countOf(body, NO_EFFECT_TABLE) !== 1 || !(duplicate > -1 && duplicate < table && table < summary)) out.push('the ledger lacks the NO_EFFECT table once, between DUPLICATE and Summary')
+  if (countOf(body, `\n- DUPLICATE: {n}\n${NO_EFFECT_COUNT}\n`) !== 1) out.push('the Summary lacks the NO_EFFECT count after the DUPLICATE count')
+  if (ref.includes('### NO_EFFECT') || ref.includes(NO_EFFECT_COUNT)) out.push('the tier reference holds a second copy of the NO_EFFECT ledger lines')
+  return out
+}
+
+/** Effect Check item 5: at `standard` and `lean` a real effect repairs a MEDIUM or unlabelled item only. */
+const EFFECT_CUT_ITEM = '5. If there is a real effect, a MEDIUM or unlabelled item gets FIX_NOW at the matrix risk tier, also when its tier was DEFER. A LOW or pre-existing item keeps its verdict and stays on the list. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.'
+
+export function collectEffectCutDefects(ref: string): string[] {
+  const check = sectionBetween(ref, '## Effect Check\n', '\n## Examples\n') ?? ''
+  const item = check.split('\n').filter(line => line.startsWith('5. '))
+  return item.length === 1 && item[0] === EFFECT_CUT_ITEM ? [] : ['Effect Check item 5 does not keep a LOW or pre-existing item on the list']
+}
+
+/** The second paragraph of the Gate Level section, byte for byte. */
+const GATE_SECURITY_PARAGRAPH = 'A security finding keeps its matrix verdict, FIX_NOW or ESCALATED, at every severity: LOW, unlabelled, pre-existing or in a duplicate group. It never takes the prose-only value. Judge security by the defect read in the code, not only by its type or severity label: a security control that fails open or is weakened, or a false security or safety claim, is a security finding at every severity.'
+
+/** Clause 0, the security definition and the Gate Level security paragraph: each a whole paragraph or line of the build. */
+export function collectSecurityTextDefects(body: string): string[] {
+  const lines = body.split('\n')
+  const out: string[] = []
+  if (!lines.includes(MATRIX_CLAUSE_0)) out.push('matrix clause 0 is not byte for byte as shipped')
+  if (!lines.includes(MATRIX_DEFINITION)) out.push('the security-finding definition is not byte for byte as shipped')
+  if ((gateLevelSection(body) ?? '').split('\n\n')[2] !== GATE_SECURITY_PARAGRAPH) out.push('the second Gate Level paragraph is not byte for byte as shipped')
+  return out
+}
+
+const ALL_TRIAGE_BUILDS = compiledBuilds('agents', 'triage')
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -911,22 +976,20 @@ describe('the Effect Check contract', () => {
       expect.stringContaining('a case that can occur in normal use, and the wrong result that a person gets.'),
       expect.stringContaining('a case that the checks in the code make impossible.'),
       expect.stringContaining('Low confidence, a LOW label, soft words'),
-      expect.stringMatching(/verdict is FIX_NOW.*If the code leaves doubt, keep the verdict\./),
+      expect.stringMatching(/gets FIX_NOW.*If the code leaves doubt, keep the verdict\./),
       expect.stringMatching(/verdict to NO_EFFECT.*it is not fixed and gets no ticket\./),
     ])
-    expect(check).toContain('- NO_EFFECT: {n}')
-    expect(check).toContain('### NO_EFFECT\n| Issue ID | File:Line | Reason |')
   })
 
-  it.each(TRIAGE_BUILDS)('$label: full does not name the Effect Check or its verdict', ({ body }) => {
-    expect(stripGateLevel(body).text).not.toMatch(/Effect Check|NO_EFFECT/)
+  it.each(TRIAGE_BUILDS)('$label: full does not name the Effect Check', ({ body }) => {
+    expect(stripGateLevel(body).text).not.toContain('Effect Check')
   })
 
-  it.each(RESOLVE_ALL_BUILDS)('$label: accepts the verdict from the reference only at standard or lean', ({ body }) => {
+  it.each(RESOLVE_ALL_BUILDS)('$label: accepts the verdict from Triage at any level', ({ body }) => {
     const triage = sectionBetween(body, '### Phase 2: Global Triage', '### Phase 3:') ?? ''
     const verdict = /^- ([A-Z_]+): only the Effect Check gives this verdict\.$/m.exec(REFERENCE)?.[1]
     expect(verdict).toBe('NO_EFFECT')
-    expect(triage).toMatch(new RegExp(`^- \\*\\*${verdict}\\*\\*: .+standard.+lean`, 'm'))
+    expect(triage.split('\n')).toContain(`- **${verdict}**: Valid, with no real effect. Accept only from Triage, at any level. No fix or ticket.`)
     expect(triage).toContain('`reviewer_confidence` as `confidence`')
   })
 
@@ -1178,5 +1241,50 @@ describe('/resolve keeps a postponed security or compliance finding out of a pub
   it.each(offBuilds)('$label carries no mark, publication value or local count', ({ body }) => {
     expect(COMPLIANCE_ON_ONLY.filter(text => body.includes(text))).toEqual([])
     expect(COMPLIANCE_ON_ONLY.filter(text => `${body}\n${MARK_SENTENCE}`.includes(text)), 'a seeded mark is reported').toEqual([MARK_SENTENCE, 'compliance]'])
+  })
+})
+
+describe('full drops a finding that is no real fault (clause 2c)', () => {
+  it('reads every compiled Triage build', () => {
+    expect(ALL_TRIAGE_BUILDS.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it.each(ALL_TRIAGE_BUILDS)('$label: holds clause 2c after 2b, with its full limit, doubt rule and security exception', ({ text }) => {
+    expect(collectNoFaultClauseDefects(text)).toEqual([])
+  })
+
+  it.each(ALL_TRIAGE_BUILDS)('$label: known-bad probes: the loss of each part, a reworded and a missing clause are each reported', ({ text }) => {
+    for (const [name, part] of NO_FAULT_PARTS) {
+      expect(collectNoFaultClauseDefects(seedOnce(text, part, '')), name).toEqual([`clause 2c lacks its ${name}`])
+    }
+    expect(collectNoFaultClauseDefects(seedOnce(text, 'a stale code comment', 'a stale comment'))).toEqual(['clause 2c is not byte for byte as approved'])
+    expect(collectNoFaultClauseDefects(seedOnce(text, `${NO_FAULT_CLAUSE}\n`, ''))).toEqual(['the body holds 0 clause 2c lines, expected 1'])
+  })
+
+  it.each(ALL_TRIAGE_BUILDS)('$label: the ledger holds the NO_EFFECT table and count, and the tier reference holds neither', ({ text }) => {
+    expect(collectNoEffectLedgerDefects(text, REFERENCE)).toEqual([])
+    expect(collectNoEffectLedgerDefects(seedOnce(text, NO_EFFECT_TABLE, ''), REFERENCE)).toEqual(['the ledger lacks the NO_EFFECT table once, between DUPLICATE and Summary'])
+    expect(collectNoEffectLedgerDefects(seedOnce(text, `\n${NO_EFFECT_COUNT}`, ''), REFERENCE)).toEqual(['the Summary lacks the NO_EFFECT count after the DUPLICATE count'])
+    expect(collectNoEffectLedgerDefects(text, `${REFERENCE}\n${NO_EFFECT_TABLE}`)).toEqual(['the tier reference holds a second copy of the NO_EFFECT ledger lines'])
+  })
+})
+
+describe('standard and lean keep a LOW or pre-existing item on the list', () => {
+  it('Effect Check item 5 repairs a MEDIUM or unlabelled item only', () => {
+    expect(collectEffectCutDefects(REFERENCE)).toEqual([])
+  })
+
+  it('known-bad probe: an item 5 that repairs every item with a real effect is reported', () => {
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, 'a MEDIUM or unlabelled item gets FIX_NOW', 'the verdict is FIX_NOW'))).toEqual(['Effect Check item 5 does not keep a LOW or pre-existing item on the list'])
+    expect(collectEffectCutDefects(seedOnce(REFERENCE, ' A LOW or pre-existing item keeps its verdict and stays on the list.', ''))).toEqual(['Effect Check item 5 does not keep a LOW or pre-existing item on the list'])
+  })
+})
+
+describe('the security texts of Triage are byte for byte as shipped', () => {
+  it.each(ALL_TRIAGE_BUILDS)('$label: clause 0, the definition and the second Gate Level paragraph', ({ text }) => {
+    expect(collectSecurityTextDefects(text)).toEqual([])
+    expect(collectSecurityTextDefects(seedOnce(text, 'Never BY_DESIGN or any deferral', 'Never BY_DESIGN or a deferral'))).toEqual(['matrix clause 0 is not byte for byte as shipped'])
+    expect(collectSecurityTextDefects(seedOnce(text, 'SSRF, ', ''))).toEqual(['the security-finding definition is not byte for byte as shipped'])
+    expect(collectSecurityTextDefects(seedOnce(text, 'fails open or is weakened', 'fails open'))).toEqual(['the second Gate Level paragraph is not byte for byte as shipped'])
   })
 })

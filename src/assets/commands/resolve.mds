@@ -242,7 +242,7 @@ Parse the Triage ledger:
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
 - **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
-- **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
+- **NO_EFFECT**: Valid, with no real effect. Accept only from Triage, at any level. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
 

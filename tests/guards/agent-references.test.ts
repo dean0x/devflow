@@ -43,7 +43,7 @@ const RESOLVE_LEVELS_REF_MAX_BYTES = 2_690
 const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 
 /** The Triage severity-tiers reference, in bytes. The manifest records the ceiling and each change. */
-const TRIAGE_TIERS_REF_MAX_BYTES = 6_284
+const TRIAGE_TIERS_REF_MAX_BYTES = 6_119
 
 /** Triage body ceilings in bytes. The manifest records each change and its reason. */
 const TRIAGE_BODY_MAX_BYTES = 11_654

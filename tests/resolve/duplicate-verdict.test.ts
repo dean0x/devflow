@@ -32,6 +32,15 @@ describe('triage.md — duplicate grouping pre-pass', () => {
     ).toBeLessThan(matrix)
   })
 
+  it('groups issues only when one repair removes them all, never on line nearness alone', () => {
+    const section = extractSection(TRIAGE, '## Duplicate Grouping Pre-Pass', '## Blast-Radius')
+    expect(
+      section,
+      'a group keeps one fix for its primary — a second fault on the next line would be lost as a duplicate',
+    ).toContain('group issues only when one repair removes them all, also when foci word it differently. The same or adjacent lines alone are not enough.')
+    expect(section).not.toContain('typically the same or adjacent file:line')
+  })
+
   it('forbids duplicate_of chaining', () => {
     const section = extractSection(TRIAGE, '## Duplicate Grouping Pre-Pass', '## Blast-Radius')
     expect(
