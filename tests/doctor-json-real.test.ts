@@ -48,7 +48,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   async function runWithConfig(path: string, ...args: string[]): Promise<string> {
     const { stdout } = await exec(process.execPath, [BIN, ...args], {
-      cwd: home, env: relayEnvironment(home, path),
+      cwd: home, env: relayEnvironment(home, path), timeout: 10_000, killSignal: 'SIGKILL',
     });
     return stdout;
   }
@@ -202,6 +202,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(choices.some(choice => choice.provider === 'cursor')).toBe(false);
     expect(choices.filter(choice => choice.provider === 'grok').map(choice => choice.modelLine))
       .toEqual(['grok', 'grok:grok-4.7', 'grok:grok-4.6', 'grok:grok-4.5']);
+  });
+
+  it('lists no Grok model while the config turns Grok off', async () => {
+    await writeFile(configPath, JSON.stringify({ providers: { grok: { enabled: false } } }));
+    const stdout = await run('models', '--json', '--schema-version', '4');
+    expect(JSON.parse(stdout)).toMatchObject({ providers: expect.arrayContaining([
+      expect.objectContaining({ id: 'grok', enabled: false }),
+    ]) });
+    const parsed = parseModelsJson(stdout);
+    assert(parsed.ok);
+    const choices = buildModelChoices({ known: true, source: 'live', ...parsed.value });
+    expect(choices.some(choice => choice.provider === 'codex')).toBe(true);
+    expect(choices.filter(choice => choice.provider === 'grok')).toEqual([]);
   });
 
   it('reloads Kimi settings and preserves the sign-in error with a fallback (TP-169)', async () => {
