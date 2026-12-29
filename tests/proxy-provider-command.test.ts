@@ -1168,7 +1168,7 @@ describe('a refused off names the file, the cause and the present state', () => 
 });
 
 describe('the removed Cursor route', () => {
-  const gone = 'External model routing no longer offers Cursor or Composer. To use Grok, install Grok Build, sign in with grok, then choose the provider grok or the model grok:grok.';
+  const gone = 'External model routing no longer offers Cursor or Composer. To use Grok, install Grok Build, sign in with grok, then choose Grok in devflow agents, or run devflow agents --set <agent> --model grok:grok.';
 
   it.each([[['cursor']], [['cursor', '--on']], [['cursor', '--off']], [['cursor', '--auto']]])(
     'refuses --provider %j, changes no file and says what to choose', async args => {

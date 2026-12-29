@@ -226,12 +226,15 @@ export interface ModelLineEntry {
   readonly provider?: unknown;
 }
 
+/** The steps to a Grok choice. The command needs both the agent and the model. */
+export const GROK_CHOICE_STEPS = 'To use Grok, install Grok Build, sign in with grok, then choose Grok in devflow agents, or run devflow agents --set <agent> --model grok:grok.';
+
 /**
  * D-CURSOR-ROUTE-GONE: The relay has no route through the Cursor CLI. Saved files
  * and old commands still name it. A choice of that route never moves to Grok by
  * itself, because the request would go to another company.
  */
-export const CURSOR_ROUTE_GONE = 'External model routing no longer offers Cursor or Composer. To use Grok, install Grok Build, sign in with grok, then choose the provider grok or the model grok:grok.';
+export const CURSOR_ROUTE_GONE = `External model routing no longer offers Cursor or Composer. ${GROK_CHOICE_STEPS}`;
 
 /** The bare names of the route. A saved choice from before the model and provider pair holds only the name. */
 const CURSOR_BARE_NAMES: ReadonlySet<string> = new Set(['composer', 'grok']);

@@ -93,7 +93,7 @@ describe('routing notices', () => {
 });
 
 describe('Cursor removed notice', () => {
-  const cursor = 'External model routing no longer offers Cursor or Composer. Agents set to a Cursor model use their default model. To use Grok, install Grok Build, sign in with grok, and choose grok:grok in devflow agents. A saved Cursor off does not turn Grok off. To turn Grok off, run devflow proxy --provider grok --off.';
+  const cursor = 'External model routing no longer offers Cursor or Composer. Agents set to a Cursor model use their default model. Start a new session, because an open session can keep the old model. To use Grok, install Grok Build, sign in with grok, then choose Grok in devflow agents, or run devflow agents --set <agent> --model grok:grok. A saved Cursor off does not turn Grok off. To turn Grok off, run devflow proxy --provider grok --off.';
   let devflowDir: string;
   let claim: string;
   let seen: string[];

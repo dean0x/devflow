@@ -2,11 +2,11 @@ import { join } from 'node:path';
 import { ensurePrivateFolder, preparePrivateFolder } from './private-folder.js';
 import { PROVIDER_NOTICE_CLAIM_DIR } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
-import { isSavedCursorChoice, type ModelLineEntry } from './routing-providers.js';
+import { GROK_CHOICE_STEPS, isSavedCursorChoice, type ModelLineEntry } from './routing-providers.js';
 
 const CODEX_PICTURES = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
 const GEMINI_REMOVED = 'External model routing no longer offers Gemini. Agents set to Gemini use their default model. To choose another model, run devflow agents, then start a new session.';
-const CURSOR_REMOVED = 'External model routing no longer offers Cursor or Composer. Agents set to a Cursor model use their default model. To use Grok, install Grok Build, sign in with grok, and choose grok:grok in devflow agents. A saved Cursor off does not turn Grok off. To turn Grok off, run devflow proxy --provider grok --off.';
+const CURSOR_REMOVED = `External model routing no longer offers Cursor or Composer. Agents set to a Cursor model use their default model. Start a new session, because an open session can keep the old model. ${GROK_CHOICE_STEPS} A saved Cursor off does not turn Grok off. To turn Grok off, run devflow proxy --provider grok --off.`;
 
 async function hasSavedAgent(devflowDir: string, matches: (row: ModelLineEntry) => boolean): Promise<boolean> {
   const { readAgentMapping } = await import('./agent-models.js');
