@@ -7,9 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-`/devflow:release` now pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind. After you update Devflow, run `devflow init`.
+---
+
+## [3.37.0] - 2026-12-29
+
+If a `/devflow:release` run stops before its end, run the command again: it continues from its saved state. The command now also pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind.
+
+If you use Jira or Linear, `/devflow:code-review` now finds the plan of an issue such as `ACME-142`. You can also give this key to `/devflow:plan`, `/devflow:debug` and `/devflow:implement`, and a finished issue is in the release.
+
+If you use compliance, the control numbers and texts of the frameworks are corrected, and the compliance reviewer runs in every code review.
+
+If you use the session archive, the calls that write lessons now have a daily limit of 150,000 tokens for each project. The archive loses no session text.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
 
 ### Changed
+- **Devflow recognizes the server name `linear-server` by default** — with two connected Linear servers that qualify, Devflow makes no tracker call until you choose one. Run `devflow tracker --servers <one name>`.
+- **`devflow tracker --status` shows the attempts left and does not reset them** — use `devflow tracker --set <provider>` to get new attempts.
+- **A merge can move a Linear issue** — if you connect Linear to GitHub, a merge of a pull request with `Closes` can move the issue to the merge status of the team. It is **Done** by default. Each team can change it.
 - **The compliance reviewer runs in every code review** — while compliance is on, each `/devflow:code-review` starts it, also for docs, tests and lockfiles, at every gate level. Before, it started only when a change looked like regulated code. The cost is one more Review agent for each review. Run `devflow init`.
 - **The review comment names the reviewed commit** — the full commit ID is under the heading. The resolution comment does not change.
 - **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
@@ -41,9 +56,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/devflow:code-review` finds the plan of a Jira or Linear issue**, such as `ACME-142`, as it does for a GitHub issue number. It takes the key from the branch name or from `Closes ACME-142` in the pull request description.
 - **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` tell you when they read a Jira or Linear key as text** because the tracker settings are not usable. Before, they gave no message.
 - **A finished Jira or Linear issue is now in the release.** Before, its pull request always got `Refs`, which does not count as finished. Now finished work gets `Closes` and partial work gets `Refs`. For the key `GH`, finished work also gets `Refs` and does not count as finished, because GitHub reads `GH-142` as its own issue 142. `/devflow:implement` also puts this line in one commit, because a release on Jira or Linear reads commit messages. A squash merge that keeps only the pull request title loses the line. The [CLI reference](docs/cli-reference.md#release-trace-on-jira-and-linear) names the GitHub settings that keep it.
-- If you connect Linear to GitHub, a pull request merge can move the issue to the team's merge status. It is **Done** by default. Each team can change it.
-- Devflow now recognizes `linear-server` by default. With two connected Linear servers that qualify, Devflow makes no tracker call until you choose one. Run `devflow tracker --servers <one name>`.
-- `devflow tracker --status` now shows attempts left without a reset. Use `devflow tracker --set <provider>` to get new attempts.
 
 ---
 
@@ -3162,7 +3174,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.36.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.37.0...HEAD
+[3.37.0]: https://github.com/dean0x/devflow/compare/v3.36.1...v3.37.0
 [3.36.1]: https://github.com/dean0x/devflow/compare/v3.36.0...v3.36.1
 [3.36.0]: https://github.com/dean0x/devflow/compare/v3.35.0...v3.36.0
 [3.35.0]: https://github.com/dean0x/devflow/compare/v3.34.1...v3.35.0
