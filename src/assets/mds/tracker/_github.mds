@@ -147,7 +147,7 @@ Load when the resolved tracker provider is `github` and the operation is `fetch-
 
 **GitHub input:** `REVIEW_PUBLICATION` (optional)
 
-**GitHub output:** always add `- Left out: {n}` under `### Changes`, the number of rows that step 0 leaves out.
+**GitHub output:** always add `- Left out: {n}` under `### Changes`: the number of rows that step 0 leaves out, `0` when it keeps all rows.
 
 Load when the resolved tracker provider is `github` and the operation is `manage-debt`.
 
@@ -159,7 +159,7 @@ Load when the resolved tracker provider is `github` and the operation is `manage
    - `PRIVATE` or `INTERNAL`: keep all rows.
    - Any other answer, no output or an error: leave out each row whose Issue cell opens with a bracket that names security or compliance, such as `[HIGH, security]` or `[compliance]`. Count those rows and go on.
    - Never add or quote a left-out row in steps 1–7.
-   - With no row left to add, only search for the open backlog issue. If none is open, create none, write the Output with `**Issue**: none` and stop.
+   - With no row left to add, search for the open backlog issue. If one is open, go on with step 2. If none is open, create none, write the Output with `**Issue**: none` and stop.
 1. Find or create "Tech Debt Backlog" issue with `tech-debt` label
 2. Check issue body size; archive if > 60000 chars, as in the fence below.
 {{opsteps.manage_debt_step_3()}}

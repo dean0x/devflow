@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **With compliance on, `/devflow:resolve` keeps postponed security and compliance findings out of a public GitHub backlog issue.** They stay in `resolution-summary.md`, and the final report counts them. A private or internal repository, or the `full` publication setting, adds them as before.
+- **With compliance on, `/devflow:resolve` keeps some postponed findings out of a public GitHub backlog issue.** They stay in `resolution-summary.md`, and the final report counts them. A private or internal repository, or the `full` publication setting, adds them as before.
 - **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` take a Jira or Linear key as you know it**, such as `ACME-142`. Before, `/devflow:plan ACME-142` read the key as a description and could create a second issue, and `/devflow:implement #ACME-142` was refused. With `/devflow:plan` or `/devflow:debug`, start with `#ACME-142` if a description follows the key.
 - **`/devflow:code-review` finds the plan of a Jira or Linear issue**, such as `ACME-142`, as it does for a GitHub issue number. It takes the key from the branch name or from `Closes ACME-142` in the pull request description.
 - **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` tell you when they read a Jira or Linear key as text** because the tracker settings are not usable. Before, they gave no message.

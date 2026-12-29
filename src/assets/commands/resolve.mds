@@ -337,7 +337,7 @@ Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.
 <!-- compliance:on -->
 Use the template from the Output Artifact section below. Put text not for public posting in a final `## Private notes` section.
 
-In both deferred tables, if the ID of the finding or of a duplicate starts `security:` or `compliance:`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.
+In both deferred tables, if the ID of the finding or of a duplicate starts `security` or `compliance`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.
 <!-- compliance:off -->
 Use the template from the Output Artifact section below.
 <!-- compliance:end -->
@@ -477,7 +477,7 @@ Note: Deferred issues (FIX_SEPARATE and TECH_DEBT) from triage are in resolution
 under ## Fix Separately and ## Deferred to Tech Debt."
 ```
 
-Then:
+On return:
 - **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, using the backlog issue's provider-canonical rendered reference (`Tracked = #{n}` under `github`). Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.
 - **DEGRADED**: if Track agent returns `TRACEABILITY: DEGRADED ({reason})`, warn and record in resolution-summary.md; `Tracked` stays `(pending — TRACEABILITY: DEGRADED ({reason}))` for each affected item.
 
@@ -578,7 +578,7 @@ If Git agent returns `TRACEABILITY: DEGRADED`: warn, record in `## Third-Party T
 
 Capture the returned `### Status:` line as `THREAD_RESOLUTION_RESULT`.
 
-Update `## Third-Party Threads` in resolution-summary.md now: 9b-2 posts that file, so a later update never reaches the PR.
+Update `## Third-Party Threads` in resolution-summary.md with these results now, before 9b-2 posts that file.
 
 **Step 9b-2: Post resolution summary (ALWAYS-ON)**
 
@@ -597,7 +597,7 @@ WORKTREE_PATH: {worktree_path}  (omit if cwd)
 Posts the consolidated resolution-summary comment (marker-deduped by the operation on RESOLUTION_TS)."
 ```
 
-Capture Git's `**Publication**:` and `**Status**:` lines as `PR_COMMENT`. If it returns `TRACEABILITY: DEGRADED ({reason})` instead, its status is `DEGRADED ({reason})`: warn, continue.
+Capture Git's `**Publication**:` and `**Status**:` lines as `PR_COMMENT`. If it returns `TRACEABILITY: DEGRADED ({reason})` instead, `PR_COMMENT` is `DEGRADED ({reason})`: warn, continue.
 
 <!-- compliance:end -->
 <!-- compliance:on -->

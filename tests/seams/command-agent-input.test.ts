@@ -232,8 +232,8 @@ beforeAll(() => {
   // `## Operation: X` anchor, so a sink-wide corpus would make every lookup below
   // match more than once and 'sole' would throw. That is the right behaviour and this
   // is the right corpus: unioning providers would let a key declared by one provider
-  // satisfy the forward check (DR-18), and the contract is one write in `_ops.mds`
-  // so the three providers' copies cannot differ.
+  // satisfy the forward check (DR-18), and the shared contract is one write in `_ops.mds`
+  // so its three copies cannot differ. Only a `**GitHub input:**` line can add a key.
   gitCorpus = []
   opSectionMap = new Map()
   for (const roster of [GIT_OPERATIONS, TRACK_OPERATIONS]) {

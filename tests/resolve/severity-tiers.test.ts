@@ -1107,7 +1107,7 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
 // none of this text.
 // ---------------------------------------------------------------------------
 
-const MARK_SENTENCE = 'In both deferred tables, if the ID of the finding or of a duplicate starts `security:` or `compliance:`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.'
+const MARK_SENTENCE = 'In both deferred tables, if the ID of the finding or of a duplicate starts `security` or `compliance`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.'
 const DEBT_REQUIRES = '**Requires:** TRIAGE_RESULTS, TARGET_DIR, REVIEW_PUBLICATION\n'
 const DEBT_PUBLICATION_KEY = '\nREVIEW_PUBLICATION: {REVIEW_PUBLICATION}\n'
 const LOCAL_RECORD = 'Under `github`, rows marked `security` or `compliance` get `local` unless the result reads `Left out: 0`; with `**Issue**: none`, all rows do.'
@@ -1150,7 +1150,7 @@ describe('/resolve keeps a postponed security or compliance finding out of a pub
 
   it.each(RESOLVE_BUILDS)('$label: known-bad probes: a lost prefix, duplicate, spawn value, record, report line or template row is each reported', ({ body }) => {
     const mark = 'Phase 5 does not mark the security and compliance rows after the severity sentence'
-    for (const [from, to] of [['`security:` or ', ''], [' or `compliance:`', ''], [' or of a duplicate', ''], [', or `[compliance]` with no severity', '']] as const) {
+    for (const [from, to] of [['starts `security` or ', 'starts '], [' or `compliance`, add', ', add'], [' or of a duplicate', ''], [', or `[compliance]` with no severity', '']] as const) {
       expect(collectLocalBacklogDefects(seedOnce(body, from, to)), from).toEqual([mark])
     }
     expect(collectLocalBacklogDefects(seedOnce(body, `TIMESTAMP: {last part of TARGET_DIR}${DEBT_PUBLICATION_KEY}`, 'TIMESTAMP: {last part of TARGET_DIR}\n'))).toEqual(['the manage-debt spawn does not pass REVIEW_PUBLICATION'])
@@ -1158,6 +1158,17 @@ describe('/resolve keeps a postponed security or compliance finding out of a pub
     expect(collectLocalBacklogDefects(seedOnce(body, 'unless the result reads `Left out: 0`', 'when the result reads `Left out`'))).toEqual(['Phase 9 does not record a left-out row as local'])
     expect(collectLocalBacklogDefects(seedOnce(body, `${LOCAL_REPORT}\n`, ''))).toEqual(['the report does not say how many rows stay local, and where'])
     expect(collectLocalBacklogDefects(seedOnce(body, LOCAL_TEMPLATE_ROWS[0], '| {description} | {file}:{line} | {why out of scope} | {ISSUE_REF} |'))).toEqual([`the summary template lacks the row: ${LOCAL_TEMPLATE_ROWS[0]}`])
+  })
+
+  it.each(RESOLVE_BUILDS)('$label: each prefix of the mark opens the finding ID with a report name that has or lacks the file ending', ({ body }) => {
+    expect(body).toContain('use `{report name}:{file}:{line}:I{n}` for the id')
+    const prefixes = [...(/ starts `([^`]+)` or `([^`]+)`, add that focus/.exec(body) ?? [])].slice(1)
+    expect(prefixes).toHaveLength(2)
+    for (const [index, focus] of ['security', 'compliance'].entries()) {
+      for (const reportName of [focus, `${focus}.md`, `${focus}-report.2026-01-01_0900.md`]) {
+        expect(`${reportName}:src/a.ts:1:I1`.startsWith(prefixes[index]), reportName).toBe(true)
+      }
+    }
   })
 
   it('the two compliance-off builds are read', () => {

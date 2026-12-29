@@ -1697,13 +1697,13 @@ describe('manage-debt item sources', () => {
 // marked rows out, fail-closed, and returns their count. Jira and Linear have no such step.
 
 const DEBT_FILTER_INPUT = '**GitHub input:** `REVIEW_PUBLICATION` (optional)';
-const DEBT_FILTER_OUTPUT = '**GitHub output:** always add `- Left out: {n}` under `### Changes`, the number of rows that step 0 leaves out.';
+const DEBT_FILTER_OUTPUT = '**GitHub output:** always add `- Left out: {n}` under `### Changes`: the number of rows that step 0 leaves out, `0` when it keeps all rows.';
 const DEBT_FILTER_STEP = [
   "0. If `REVIEW_PUBLICATION` is not `full` (absent too), run `gh repo view --json visibility --jq '.visibility'` once. Compare its answer case-insensitively.",
   '   - `PRIVATE` or `INTERNAL`: keep all rows.',
   '   - Any other answer, no output or an error: leave out each row whose Issue cell opens with a bracket that names security or compliance, such as `[HIGH, security]` or `[compliance]`. Count those rows and go on.',
   '   - Never add or quote a left-out row in steps 1–7.',
-  '   - With no row left to add, only search for the open backlog issue. If none is open, create none, write the Output with `**Issue**: none` and stop.',
+  '   - With no row left to add, search for the open backlog issue. If one is open, go on with step 2. If none is open, create none, write the Output with `**Issue**: none` and stop.',
 ].join('\n');
 
 /** Text of the filter that no tool-call tracker reference carries. */
