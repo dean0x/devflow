@@ -236,6 +236,9 @@ export const GROK_CHOICE_STEPS = 'To use Grok, install Grok Build, sign in with 
  */
 export const CURSOR_ROUTE_GONE = `External model routing no longer offers Cursor or Composer. ${GROK_CHOICE_STEPS}`;
 
+/** The same answer for a fallback, where Grok is no replacement. */
+export const CURSOR_FALLBACK_GONE = 'External model routing no longer offers Cursor or Composer. A fallback can use Codex or Kimi. Grok cannot be a fallback.';
+
 /** The bare names of the route. A saved choice from before the model and provider pair holds only the name. */
 const CURSOR_BARE_NAMES: ReadonlySet<string> = new Set(['composer', 'grok']);
 

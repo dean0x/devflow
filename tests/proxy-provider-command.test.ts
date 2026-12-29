@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { directProviderState, loadConfig } from 'subswitch/dist/config.js';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { agentsCommand } from '../src/cli/commands/agents.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import * as doctor from '../src/core/doctor-json.js';
@@ -1197,6 +1198,27 @@ describe('the removed Cursor route', () => {
     expect(output()).toContain(gone);
     expect([bytes(mapping), bytes(agent)]).toEqual(before);
     expect(models.getExternalModelsCached).not.toHaveBeenCalled();
+  });
+
+  const fallbackGone = 'External model routing no longer offers Cursor or Composer. A fallback can use Codex or Kimi. Grok cannot be a fallback.';
+
+  it.each(['composer', 'cursor:composer', 'cursor:grok-4.5', 'sol, composer', 'cursor:'])(
+    'agents refuses --fallback %j with no cached model list and changes no file', async fallback => {
+      pin('sonnet');
+      const before = [bytes(mapping), bytes(agent)];
+      for (const option of agentsCommand.options) agentsCommand.setOptionValue(option.attributeName(), undefined);
+      process.exitCode = 0;
+      await agentsCommand.parseAsync(['--set', 'explore', '--fallback', fallback], { from: 'user' });
+      expect(process.exitCode).toBe(1);
+      expect(p.log.error).toHaveBeenCalledExactlyOnceWith(fallbackGone);
+      expect([bytes(mapping), bytes(agent)]).toEqual(before);
+      expect(models.getExternalModelsCached).not.toHaveBeenCalled();
+    });
+
+  it('names each provider that can be a fallback', () => {
+    const able = Object.values(ROUTING_PROVIDERS).filter(row => row.fallback).map(row => row.label);
+    expect(fallbackGone).toContain(`can use ${able.join(' or ')}.`);
+    expect(ROUTING_PROVIDERS.grok.fallback).toBe(false);
   });
 
   it.each(['off', 'on'] as const)('reads a saved cursor %s and routing still starts', async mode => {

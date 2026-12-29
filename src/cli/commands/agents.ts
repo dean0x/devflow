@@ -79,6 +79,7 @@ import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, t
 import {
   asksForCursorRoute,
   CLAUDE_PROVIDER_LABEL,
+  CURSOR_FALLBACK_GONE,
   CURSOR_ROUTE_GONE,
   isOptInProviderId,
   isRoutingProviderId,
@@ -1022,9 +1023,12 @@ interface AgentsOptions extends Omit<SetArgs, 'provider'> {
   provider?: string | false;
 }
 
-function checkSetProvider({ provider, model, set, reset, list }: AgentsOptions): Result<string | undefined> {
+function checkSetProvider({ provider, model, fallback, set, reset, list }: AgentsOptions): Result<string | undefined> {
   // D-CURSOR-ROUTE-GONE: Refuse before any read, so that the refusal changes no file.
-  if (set && !reset && !list && asksForCursorRoute(model, provider)) return Err(CURSOR_ROUTE_GONE);
+  if (set && !reset && !list) {
+    if (asksForCursorRoute(model, provider)) return Err(CURSOR_ROUTE_GONE);
+    if (fallback?.split(',').some(name => asksForCursorRoute(name.trim(), undefined))) return Err(CURSOR_FALLBACK_GONE);
+  }
   if (provider === undefined) return Ok(undefined);
   if (provider === false) return Err('Use --provider only once.');
   if (!set || reset || list) return Err('Use --provider only with --set.');
