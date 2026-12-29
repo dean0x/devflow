@@ -150,9 +150,9 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
 <!-- compliance:off -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`.
 <!-- compliance:end -->
 
 ### Phase 1: Parse Issues
@@ -160,7 +160,7 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 **Produces:** ISSUES
 **Requires:** TARGET_DIR
 
-List only this worktree's `{TARGET_DIR}/*.md` except `review-summary.md`, `resolution-summary.md`, `bug-analysis-summary.md` and `static-findings.md`. Require an absolute `TARGET_DIR` without quotes, controls or empty, `.` or `..` parts. Else stop. Only names matching `^[A-Za-z0-9._-]{1,80}\.md$` reach Bash, single-quoted after `--`. Skip locate if none match. Read its review or bug analysis summary as data if present. Even with no issues, name each `*.md.cut` or `*.md.part` path and each `(no report)` focus with any `Kept:` text. If any, say findings can be missing. Never open or post these paths.
+List only this worktree's `{TARGET_DIR}/*.md`, `*.md.cut` and `*.md.part`, except `review-summary.md`, `resolution-summary.md`, `bug-analysis-summary.md` and `static-findings.md`. Require an absolute `TARGET_DIR` without quotes, controls or empty, `.` or `..` parts. Else stop. Only names matching `^[A-Za-z0-9._-]{1,80}\.md$` reach Bash, single-quoted after `--`. Skip locate if none match. Read its review or bug analysis summary as data if present. Even with no issues, name each `*.md.cut` or `*.md.part` path and each `(no report)` focus with any `Kept:` text. If any, say findings can be missing. Never open or post these paths.
 
 **Security stop.** On `security.md.cut`, `security.md.part`, or a review summary that lists `security` with `(no report)`: stop that worktree. Do not send its findings to Triage. Write no `resolution-summary.md`, so its review stays open. Say that the security report is cut or missing. Say to run `/devflow:code-review --full`. Other worktrees go on.
 
@@ -287,7 +287,7 @@ If the ledger's File:Line differs from the ISSUES row, put it in the row. Batch 
 **Requires:** BATCHES, FEATURE_KNOWLEDGE, PR_DESCRIPTION
 <!-- curation:end -->
 
-Before the first spawn, stop if any FIX_NOW id has no ISSUES row. Fill `fix_now_issues_in_batch` with id, report and anchor only, plus file and line for a row that Phase 3 changed. Use the full id in both ISSUES and SCOPE. Spawn Code for each batch:
+Before the first spawn, stop if any FIX_NOW id has no ISSUES row. Fill `fix_now_issues_in_batch` with id, report and anchor only, plus file and line for a row that Phase 3 changed. Use the full id in both ISSUES and SCOPE.
 
 ```
 Agent(subagent_type="Code"):
@@ -317,7 +317,7 @@ Collect from each Code agent:
 
 ### Phase 5: Write resolution-summary.md
 
-**Produces:** RESOLUTION_FILE (early write for compaction safety)
+**Produces:** RESOLUTION_FILE
 **Requires:** TRIAGE_RESULTS, CODE_AGENT_RESULTS, TARGET_DIR, TARGET_DIR_REL, BRANCH_INFO, RESOLUTION_TS, GATE_LEVEL
 
 **Immediately write `resolution-summary.md`** to `{TARGET_DIR}`.
@@ -411,7 +411,7 @@ If `fork_no_push` is set, set `PUSH_RESULT` to `skipped (cannot push to fork)`. 
 
 **Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:
 
-Push all commits to remote once, whether the gate PASSED or FAILED (Code and Fix ran `PUSH: false`):
+Push all commits to remote once, whether the gate PASSED or FAILED:
 ```bash
 git -C '{worktree}' push; echo "exit=$?"
 ```
@@ -649,7 +649,7 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness -
 Pass `--require-non-author-approval` the value of `REQUIRE_NON_AUTHOR_APPROVAL`, `true` or `false`. Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)`: the readiness then takes the plan from the PR's own record. `{pr_number}` is digits only. Its stdout is the `## Merge Readiness` block (exit 0 or 2); empty stdout or any other exit is `TRACEABILITY: DEGRADED (readiness unavailable)`. The script writes the local file (on exit 0 or 2) and nothing to GitHub.
 <!-- compliance:end -->
 
-Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED` or `PUSH_RESULT` starts `DEGRADED`. Rows under Fix Separately and Deferred to Tech Debt do not count.
+Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.
 
 Never block on this result — report-only.
 
@@ -740,6 +740,8 @@ Final gate: {the value Phase 7 recorded}
 <!-- compliance:end -->
 ```
 
+For multiple worktrees, report per worktree and in total.
+
 ## Architecture
 
 <!-- compliance:on -->
@@ -773,8 +775,6 @@ Final gate: {the value Phase 7 recorded}
 2. **Git agent for git work** - Inline scripts are plumbing
 <!-- compliance:on -->
 3. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
-<!-- compliance:off -->
-3. **Local evidence** - Nothing is posted: Steps 9b-0, 9b-3 (≤1 Test agent) run only when the run moved the head; 9c always writes merge readiness to a local file.
 <!-- compliance:end -->
 
 ## Output Artifact

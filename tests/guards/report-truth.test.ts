@@ -152,6 +152,39 @@ describe('/resolve reports what is open and never reads a cut security report as
   })
 })
 
+const WORKTREE_TOTAL_LINE = 'For multiple worktrees, report per worktree and in total.'
+
+/** Named collector: how one /resolve build reports only one of several worktrees. */
+function collectWorktreeTotalDefects(text: string): string[] {
+  const report = sectionBetween(text, '\n### Phase 10: Report\n', '\n## Edge Cases\n') ?? ''
+  const at = report.indexOf(`\n${WORKTREE_TOTAL_LINE}\n`)
+  return at > report.indexOf('\n## Resolution Summary\n') ? [] : ['the report has no rule for multiple worktrees after its template']
+}
+
+const KEPT_LIST = 'List only this worktree\'s `{TARGET_DIR}/*.md`, `*.md.cut` and `*.md.part`, except '
+
+/** Named collector: how Phase 1 of one /resolve build lists no cut or partial report, so no later rule can see one. */
+function collectReportListDefects(text: string): string[] {
+  const phase1 = sectionBetween(text, '\n### Phase 1: Parse Issues\n', '\n### Phase 2: Global Triage\n') ?? ''
+  return phase1.split('\n').some(line => line.startsWith(KEPT_LIST)) ? [] : ['Phase 1 does not list the cut and partial reports']
+}
+
+describe('/resolve sees each report and each worktree', () => {
+  const builds = compiledBuilds('commands', 'resolve')
+
+  it.each(builds)('$label reports per worktree and in total', ({ text }) => {
+    expect(collectWorktreeTotalDefects(text)).toEqual([])
+    expect(collectWorktreeTotalDefects(seedOnce(text, WORKTREE_TOTAL_LINE, ''))).toEqual(['the report has no rule for multiple worktrees after its template'])
+  })
+
+  it.each(builds)('$label lists the cut and partial reports in Phase 1', ({ text }) => {
+    expect(collectReportListDefects(text)).toEqual([])
+    for (const part of [', `*.md.cut`', ' and `*.md.part`']) {
+      expect(collectReportListDefects(seedOnce(text, KEPT_LIST, seedOnce(KEPT_LIST, part, ''))), part).toEqual(['Phase 1 does not list the cut and partial reports'])
+    }
+  })
+})
+
 describe('a later review and a deferred finding', () => {
   it.each(compiledBuilds('agents', 'review'))('$label drops only a row with an issue, and never a security finding', ({ text }) => {
     const section = sectionBetween(text, '\n## Cross-Cycle Awareness\n', '\n## Issue Categories\n') ?? ''

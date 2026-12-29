@@ -217,7 +217,7 @@ function collectReadinessDefects(md: string): string[] {
 }
 
 /** The Phase 9c rule that keeps a run with open faults from reading READY. */
-const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED` or `PUSH_RESULT` starts `DEGRADED`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
+const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
 
 /** Named collector: how Phase 9c of one /resolve build can report READY with open faults. */
 function collectOpenFaultsDefects(md: string): string[] {
@@ -225,6 +225,7 @@ function collectOpenFaultsDefects(md: string): string[] {
   const out: string[] = []
   if (!phase.split('\n').includes(OPEN_FAULTS_RULE)) out.push('Phase 9c does not state when to pass --open-faults')
   if (parseFences(phase).some(f => f.includes('--open-faults'))) out.push('the readiness call passes the switch on every run')
+  if (phase.includes('skipped (no fixes)')) out.push('Phase 9c passes the switch for a run with no fixes')
   return out
 }
 
@@ -328,15 +329,17 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
     expect(collectReadinessDefects(resolveMd())).toEqual([])
   })
 
-  it.each(compiledBuilds('commands', 'resolve'))('$label 9c passes --open-faults for a Blocked or Escalated finding, a FAILED gate or a failed push', ({ text }) => {
+  it.each(compiledBuilds('commands', 'resolve'))('$label 9c passes --open-faults for a Blocked or Escalated finding, a FAILED gate, a failed push or a fork it cannot push to', ({ text }) => {
     expect(collectOpenFaultsDefects(text)).toEqual([])
     const missing = ['Phase 9c does not state when to pass --open-faults']
-    for (const part of ['Blocked or ', 'or Escalated', '`Final gate:` starts `FAILED`', 'or `PUSH_RESULT` starts `DEGRADED`', ' do not count']) {
+    for (const part of ['Blocked or ', 'or Escalated', '`Final gate:` starts `FAILED`', 'or `PUSH_RESULT` starts `DEGRADED`', ' or is `skipped (cannot push to fork)`', ' do not count']) {
       const weakened = seedOnce(text, OPEN_FAULTS_RULE, seedOnce(OPEN_FAULTS_RULE, part, ''))
       expect(collectOpenFaultsDefects(weakened), part).toEqual(missing)
     }
     const always = seedOnce(text, '" readiness --pr {pr_number} ', '" readiness --pr {pr_number} --open-faults ')
     expect(collectOpenFaultsDefects(always)).toEqual(['the readiness call passes the switch on every run'])
+    const noFixes = seedOnce(text, OPEN_FAULTS_RULE, `${OPEN_FAULTS_RULE} Add it also for \`skipped (no fixes)\`.`)
+    expect(collectOpenFaultsDefects(noFixes)).toEqual([...missing, 'Phase 9c passes the switch for a run with no fixes'])
   })
 
   it('the report, edge cases and Traceability-aware principle name the refresh', () => {
