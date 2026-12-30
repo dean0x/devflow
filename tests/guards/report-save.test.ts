@@ -303,6 +303,9 @@ const RESOLVE_REPORT_RULES = [
   ['**Check ledger completeness first.**', '### Phase 3:',
     'On empty output, `already running`, `Triage failure:`, or a failed ledger check, retry Triage once with the same inputs.',
     'On empty output, `already running`, `Triage failure:`, or an incomplete ledger, retry Triage once with the same inputs.'],
+  ['**Check ledger completeness first.**', '### Phase 3:',
+    'Fail the check if a NO_EFFECT id, or its DUPLICATE, has ISSUES `severity` CRITICAL or HIGH, or `type` `security` or `compliance`.',
+    ''],
 ] as const
 
 for (const { label, text } of compiledBuilds('commands', 'resolve')) {
