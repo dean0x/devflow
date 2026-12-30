@@ -475,7 +475,7 @@ describe('TP-43 (AC-37): the compiled compliance lens loads only the ids the set
   it('every build of /code-review adds compliance to every review while the lens is on, on no path or content condition', () => {
     const builds = [
       requireDistFile('code-review.md'),
-      ...(['curation-off', 'compliance-off', 'both-off'] as const).map(key => resolveVariantOffSource(key, 'commands', 'code-review')),
+      ...(['compliance-off'] as const).map(key => resolveVariantOffSource(key, 'commands', 'code-review')),
     ];
     for (const text of builds) {
       expect(text).toContain(

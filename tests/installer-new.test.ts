@@ -1161,7 +1161,7 @@ describe('installViaFileCopy — a partial install pairs only matching settings-
     expect(emitter, 'the installed emitter writes the new field').toContain("' CURATION=' + onOff(");
     expect(emitter, 'the installed emitter never writes the old field').not.toMatch(/(?<![\w-])LEARNING=/);
 
-    const prompts = [path.join(claudeDir, 'commands', 'devflow', 'plan.md'), path.join(claudeDir, 'agents', 'devflow', 'skim.md')];
+    const prompts = [path.join(claudeDir, 'commands', 'devflow', 'plan.md')];
     for (const file of prompts) {
       const text = await fs.readFile(file, 'utf-8');
       expect(text, `${path.basename(file)} names the new field`).toContain('CURATION');

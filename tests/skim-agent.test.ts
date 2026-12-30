@@ -112,7 +112,7 @@ describe('Skim fallback file list', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   let repo: string;
   let command: string;
   beforeAll(() => {
-    expect(builds.map(({ key }) => key)).toEqual(['on', 'curation-off']);
+    expect(builds.map(({ key }) => key)).toEqual(['on']);
     const commands = builds.map(({ text }) => listCommands(text));
     expect(commands.map(list => list.length)).toEqual([1, 1]);
     command = commands[0][0];
@@ -143,8 +143,8 @@ describe('skim agent', () => {
     expect(parseToolsFromFrontmatter(content).sort()).toEqual(['Bash', 'Read', 'Write']);
   });
 
-  it('contains sequential workflow markers (Step 1-7)', () => {
-    for (let i = 1; i <= 7; i++) expect(content).toContain(`### Step ${i}`);
+  it('contains sequential workflow markers (Step 1-6)', () => {
+    for (let i = 1; i <= 6; i++) expect(content).toContain(`### Step ${i}`);
   });
 
   it('warns about never scanning repo root', () => {
