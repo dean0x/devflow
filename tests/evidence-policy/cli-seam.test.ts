@@ -297,12 +297,12 @@ describe('the --status helpers over the settings layer (D-FEATURES-NARROW-ONLY)'
   });
 
   it('prints nothing when nothing narrows, or the machine switch itself is off', () => {
-    expect(narrowedSwitchLabel(stub(BASE), { dir: tmp }, 'curation')).toBeNull();
-    expect(narrowedSwitchLabel(stub(withSwitch('curation', false, 'machine')), { dir: tmp }, 'curation')).toBeNull();
+    expect(narrowedSwitchLabel(stub(BASE), { dir: tmp }, 'knowledge')).toBeNull();
+    expect(narrowedSwitchLabel(stub(withSwitch('knowledge', false, 'machine')), { dir: tmp }, 'knowledge')).toBeNull();
   });
 
   it('names the file that narrowed it', () => {
-    expect(narrowedSwitchLabel(stub(withSwitch('curation', false, 'project')), { dir: tmp }, 'curation'))
+    expect(narrowedSwitchLabel(stub(withSwitch('knowledge', false, 'project')), { dir: tmp }, 'knowledge'))
       .toBe('disabled (.devflow/project.json)');
     expect(narrowedSwitchLabel(stub(withSwitch('knowledge', false, 'personal')), { dir: tmp }, 'knowledge'))
       .toBe('disabled (.devflow/config.json)');
@@ -310,8 +310,8 @@ describe('the --status helpers over the settings layer (D-FEATURES-NARROW-ONLY)'
 
   it('a resolver that failed to load, or failed closed, says nothing about the repository', () => {
     const notFound: SettingsLoad = { ok: false, error: { kind: 'not-found', path: '/x' } };
-    expect(narrowedSwitchLabel(notFound, { dir: tmp }, 'curation')).toBeNull();
-    expect(narrowedSwitchLabel(stub({ ...withSwitch('curation', false, 'project'), ok: false }), { dir: tmp }, 'curation')).toBeNull();
+    expect(narrowedSwitchLabel(notFound, { dir: tmp }, 'knowledge')).toBeNull();
+    expect(narrowedSwitchLabel(stub({ ...withSwitch('knowledge', false, 'project'), ok: false }), { dir: tmp }, 'knowledge')).toBeNull();
     expect(repoComplianceStatusLines(notFound, { dir: tmp })).toEqual([]);
     expect(repoComplianceStatusLines(stub({ ...BASE, repoCompliance: ['gdpr'], ok: false }), { dir: tmp })).toEqual([]);
   });
@@ -329,15 +329,6 @@ describe('the --status helpers over the settings layer (D-FEATURES-NARROW-ONLY)'
     expect(failed.unreadable).toBe('project');
 
     expect(narrowedSwitchLabel(stub(failed), { dir: repo }, 'knowledge'))
-      .toBe('disabled (.devflow/project.json is unreadable)');
-    expect(narrowedSwitchLabel(stub(failed), { dir: repo }, 'curation')).toBeNull();
-
-    // Curation follows the machine switch and the tracked data check.
-    // No file turned the switch off, so it has no label.
-    const closed = { on: false, source: 'machine' as const };
-    const gitNarrowed = { ...failed, switches: { ...failed.switches, curation: closed } };
-    expect(narrowedSwitchLabel(stub(gitNarrowed), { dir: repo }, 'curation')).toBeNull();
-    expect(narrowedSwitchLabel(stub(gitNarrowed), { dir: repo }, 'knowledge'))
       .toBe('disabled (.devflow/project.json is unreadable)');
     expect(repoComplianceStatusLines(stub(failed), { dir: repo }))
       .toEqual(['Repository: generic controls only (.devflow/project.json is unreadable)', 'Effective here: generic controls only (this machine + the default branch + this checkout)']);
@@ -394,7 +385,7 @@ describe('the --status helpers over the settings layer (D-FEATURES-NARROW-ONLY)'
 
   it('passes the caller\'s dir straight through', () => {
     const seen: unknown[] = [];
-    narrowedSwitchLabel(stub(BASE, seen), { dir: '/some/repo' }, 'curation');
+    narrowedSwitchLabel(stub(BASE, seen), { dir: '/some/repo' }, 'knowledge');
     expect(seen).toEqual([{ dir: '/some/repo' }]);
   });
 
