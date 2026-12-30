@@ -28,6 +28,7 @@ import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent, stripGitTrackerStamp } from './tracker-servers.js';
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { TRACK_AGENT_NAME, TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
+import { RETIRED_HOOK_SCRIPTS } from '../../core/retired-shipped-names.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { restampInstalledCommands } from './language-stamp.js';
 
@@ -1760,8 +1761,9 @@ async function composeScripts(scriptsTarget: string): Promise<void> {
   // run never did and re-init stopped being a no-op on disk (#388 AC-3). Scoping the
   // chmod to the copied entries makes the first and every later run agree.
   const srcScripts = scriptsDir();
+  const retired = new Set(RETIRED_HOOK_SCRIPTS.map(name => path.join(srcScripts, 'hooks', name)));
   try {
-    await copyDirectory(srcScripts, scriptsTarget);
+    await copyDirectory(srcScripts, scriptsTarget, retired);
     if (process.platform !== 'win32') {
       for (const entry of await fs.readdir(srcScripts, { withFileTypes: true })) {
         const copied = path.join(scriptsTarget, entry.name);

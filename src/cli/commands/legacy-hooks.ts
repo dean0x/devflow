@@ -8,6 +8,7 @@ import {
   type Settings,
 } from '../../targets/claude-code/hooks.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
+import { RETIRED_HOOK_SCRIPTS } from '../../core/retired-shipped-names.js';
 
 // ─── Dream worker hook cleanup ──────────────────────────────────────────────
 //
@@ -131,9 +132,7 @@ const LEGACY_HOOK_FILES = [
   'decisions-usage-scan.cjs',
   'learning-lock',
   'lib/learning-store.cjs',
-  'capture-prompt',
-  'capture-turn',
-  'capture-question',
+  ...RETIRED_HOOK_SCRIPTS,
 ] as const;
 
 /** Sweep exact hook scripts and libraries that the additive script copy leaves in place. */

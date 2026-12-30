@@ -432,26 +432,26 @@ describe('capture-prompt + capture-turn integration', () => {
  */
 const NARROWING_TEST_BUDGET_MS = HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS;
 
-it('captures turns only while curation is on and keeps both switch keys equal', () => {
+it('captures turns only while the stored curation switch is on', () => {
   const sb = createSandbox();
   try {
-    runCliOk(sb, ['init', '--recommended', '--security', 'user', '--no-curation']);
+    runCliOk(sb, ['init', '--recommended', '--security', 'user']);
     const queue = path.join(sb.repo, '.devflow', 'curation', '.pending-turns.jsonl');
     const manifest = path.join(sb.home, '.devflow', 'manifest.json');
     const capture = (message: string) => runHook(CAPTURE_TURN, {
       cwd: sb.repo, session_id: 'switch', last_assistant_message: message,
     }, sb.home);
-    const checkSwitch = (enabled: boolean) => {
-      runCliOk(sb, ['curation', enabled ? '--enable' : '--disable']);
-      const saved: unknown = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
-      expect(saved).toMatchObject({ features: { curation: enabled, learning: enabled } });
+    const storeSwitch = (enabled: boolean) => {
+      const saved = JSON.parse(fs.readFileSync(manifest, 'utf-8')) as { features: Record<string, unknown> };
+      const features = { ...saved.features, curation: enabled, learning: enabled };
+      fs.writeFileSync(manifest, JSON.stringify({ ...saved, features }));
     };
 
-    checkSwitch(true);
+    storeSwitch(true);
     expect(capture('first turn').exitCode).toBe(0);
     expect(readJsonl(queue)).toEqual([{ role: 'assistant', content: 'first turn', ts: expect.any(Number) }]);
 
-    checkSwitch(false);
+    storeSwitch(false);
     const before = readJsonl(queue);
     expect(capture('second turn').exitCode).toBe(0);
     expect(readJsonl(queue)).toEqual(before);

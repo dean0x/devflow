@@ -328,3 +328,9 @@ export function retiredPathSet(): RetiredSet {
   }
   return createPathSet(paths);
 }
+
+/**
+ * The hook scripts of turn capture, under scripts/hooks/. No install copies them, and
+ * an install removes the copies of an earlier one.
+ */
+export const RETIRED_HOOK_SCRIPTS: readonly string[] = ['capture-prompt', 'capture-turn', 'capture-question'];
