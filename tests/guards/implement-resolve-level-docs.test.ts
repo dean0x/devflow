@@ -300,7 +300,6 @@ const COMMAND_EFFECT_CHECKS: readonly RouteCheck[] = COMMAND_EFFECTS.map(({ what
 /** The compiled `/implement`, curation on and curation off: the texts that hold the command effects. */
 const IMPLEMENT_COMMANDS: ReadonlyArray<readonly [label: string, text: string]> = [
   ['implement, curation on', requireDistFile('implement.md')],
-  ['implement, curation off', resolveCurationOffSource('commands', 'implement') ?? ''],
 ]
 
 /** What the Harden block of a doc says of the files Harden skips over (#571). */

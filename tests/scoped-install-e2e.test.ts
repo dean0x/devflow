@@ -36,7 +36,7 @@ import { spawnSync } from 'child_process';
 import { requireBuiltCli } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 import { installedReferenceManifest } from '../src/core/mds-variants.js';
-import { DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS, CURATION_GATED_SKILLS, prefixSkillName, skillsOf, getAllSkillNames } from '../src/core/plugins.js';
+import { DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS, prefixSkillName, skillsOf, getAllSkillNames } from '../src/core/plugins.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS } from '../src/core/compliance.js';
 
 const CLI_PATH = requireBuiltCli();
@@ -224,11 +224,8 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
   it('the default install carries the non-optional closure, not every registry skill', async () => {
     expect(init().status).toBe(0);
     // Plus the feature-owned compliance skill, which converge installs on every
-    // machine (D-COMPLIANCE-INSTALL-ALWAYS) — it belongs to no plugin. Minus the
-    // curation-gated skills: this install runs with curation off (D-LEARNING-VARIANT-INSTALL).
-    const gated: readonly string[] = CURATION_GATED_SKILLS;
+    // machine (D-COMPLIANCE-INSTALL-ALWAYS) — it belongs to no plugin.
     const expected = [...skillsOf(DEVFLOW_PLUGINS.filter(p => !p.optional)), ...FEATURE_OWNED_SKILLS]
-      .filter(skill => !gated.includes(skill))
       .map(prefixSkillName).sort();
     expect(await listSkills()).toEqual(expected);
     expect(expected.length, 'scoping must actually narrow something').toBeLessThan(getAllSkillNames().length);
@@ -335,8 +332,8 @@ describe('partial install and selective uninstall', () => {
     { label: 'an older version', installedVersion: '1.0.0', unreadableRunning: false, refresh: true },
     { label: 'an empty running version', installedVersion: undefined, unreadableRunning: true, refresh: true },
   ])('--plugin refreshes other plugins only if needed: $label', async ({ installedVersion, unreadableRunning, refresh }) => {
-    expect(init(['--plugin=devflow-self-review,devflow-explore']).status).toBe(0);
-    const targets = ['commands/devflow/self-review.md', 'agents/devflow/explore.md']
+    expect(init(['--plugin=devflow-plan,devflow-explore']).status).toBe(0);
+    const targets = ['commands/devflow/plan.md', 'agents/devflow/explore.md']
       .map(file => path.join(claudeDir(), file));
     const shipped = await Promise.all(targets.map(file => fs.readFile(file, 'utf-8')));
     const stale = shipped.map(text => `${text}\n<!-- old plugin content -->\n`);

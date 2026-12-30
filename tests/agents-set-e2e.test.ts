@@ -905,7 +905,6 @@ describe('devflow agents (in process, temp HOME)', () => {
       ['scrutinize', 'harden'],
       ['simplify', 'polish'],
       ['diagnose', 'debug'],
-      ['learning', 'curate'],
     ];
 
     it.each(RENAMED)('--set %s stores the setting under %s and says the agent was renamed', async (oldSlug, newSlug) => {

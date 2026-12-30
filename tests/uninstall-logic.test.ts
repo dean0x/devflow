@@ -72,14 +72,14 @@ describe('computeAssetsToRemove: the retained set comes from what is INSTALLED',
   });
 
   it('retains across the CLOSURE — a skill another installed plugin REQUIRES survives', () => {
-    // devflow-explore requires apply-decisions without owning it. Uninstalling
-    // its owner while explore is still installed must not take it away.
-    const installed = [byName('devflow-core-skills'), byName('devflow-explore')];
+    // devflow-resolve requires git without owning it. Uninstalling its owner
+    // while resolve is still installed must not take it away.
+    const installed = [byName('devflow-core-skills'), byName('devflow-resolve')];
     const { skills } = computeAssetsToRemove([byName('devflow-core-skills')], installed);
     expect(
       skills,
       'a skill an installed plugin merely requires is still a skill it needs',
-    ).not.toContain('apply-decisions');
+    ).not.toContain('git');
   });
 
   it('removes the closure of the selected plugins, not only what they own', () => {
@@ -2036,7 +2036,7 @@ describe('removeSelectedPlugins — selective uninstall sweep (TEST-9b)', () => 
     const retained = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-core-skills');
     const selected = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-bug-analysis');
     if (retained === undefined || selected === undefined) throw new Error('Both test plugins must exist');
-    const realAgent = 'curate';
+    const realAgent = 'setup';
     expect(retained.agents).toContain(realAgent);
     expect(selected.agents).not.toContain(realAgent);
     await fs.writeFile(path.join(agentsDir, `${realAgent}.md`), 'real agent', 'utf-8');

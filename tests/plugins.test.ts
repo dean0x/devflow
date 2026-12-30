@@ -158,19 +158,6 @@ describe('skillsOf', () => {
     expect(closure.size).toBe(new Set([...explore.skills, ...explore.requires]).size);
   });
 
-  it('apply-decisions reaches devflow-explore through its Knowledge agent and its own thread', () => {
-    // The widened corpus (design review C1) is what puts it there: explore owns
-    // no consumer skill, and knowledge.mds and explore.mds name apply-decisions.
-    // Synthesize no longer preloads review-methodology, so neither that skill nor
-    // the ten focus skills its body names is part of explore's closure any more.
-    expect(byName('devflow-explore').requires).toContain('apply-decisions');
-    const closure = skillsOf([byName('devflow-explore')]);
-    expect(closure.has('apply-decisions')).toBe(true);
-    for (const gone of ['review-methodology', 'security', 'architecture', 'docs-framework']) {
-      expect(closure.has(gone), `${gone} must not reach devflow-explore`).toBe(false);
-    }
-  });
-
   it('deduplicates across plugins and is empty for an empty selection', () => {
     expect(skillsOf([]).size).toBe(0);
     const pair = skillsOf([byName('devflow-explore'), byName('devflow-research')]);
@@ -226,9 +213,9 @@ describe('skillOwners', () => {
   });
 
   it('never reports a plugin that merely requires the skill', () => {
-    // devflow-explore requires apply-decisions; devflow-core-skills owns it.
-    expect(skillOwners('apply-decisions')).not.toContain('devflow-explore');
-    expect(skillOwners('apply-decisions')).toContain('devflow-core-skills');
+    // devflow-resolve requires git; devflow-core-skills owns it.
+    expect(skillOwners('git')).not.toContain('devflow-resolve');
+    expect(skillOwners('git')).toContain('devflow-core-skills');
   });
 
   it('is empty for an unknown name', () => {
@@ -245,9 +232,9 @@ describe('buildScopedSkillsMap', () => {
   });
 
   it('attributes a required-but-unowned skill to its real owner', () => {
-    const map = buildScopedSkillsMap([explore]);
-    expect(map.get('apply-decisions')).toBe(skillOwners('apply-decisions')[0]);
-    expect(map.get('apply-decisions')).not.toBe('devflow-explore');
+    const map = buildScopedSkillsMap([DEVFLOW_PLUGINS.find(p => p.name === 'devflow-resolve')!]);
+    expect(map.get('git')).toBe(skillOwners('git')[0]);
+    expect(map.get('git')).not.toBe('devflow-resolve');
   });
 
   it('attributes an owned skill to the selected plugin that owns it', () => {
@@ -421,8 +408,6 @@ describe('optional plugin flag', () => {
     // no manual list entry — the registry-diff sweep in the installer
     // (sweepOrphanedAssets) removes any installed file absent from getAllAgentNames()
     expect(resolve!.agents).not.toContain('resolver');
-    // apply-decisions skill declared so Triage agent can cite ADR/PF entries
-    expect(resolve!.skills).toContain('apply-decisions');
   });
 
   it('devflow-implement declares evaluate and test agents and qa skill', () => {
@@ -454,8 +439,7 @@ describe('optional plugin flag', () => {
     // Skills: worktree-support for discovery, apply-feature-knowledge for context
     expect(bugAnalysis!.skills).toContain('worktree-support');
     expect(bugAnalysis!.skills).toContain('apply-feature-knowledge');
-    // Skills added in batch-2: apply-decisions + the 5 debug-agent category skills
-    expect(bugAnalysis!.skills).toContain('apply-decisions');
+    // The debug agent's category skills
     expect(bugAnalysis!.skills).toContain('security');
     expect(bugAnalysis!.skills).toContain('reliability');
     expect(bugAnalysis!.skills).toContain('regression');
@@ -553,10 +537,9 @@ describe('DELETED_PLUGIN_NAMES consistency', () => {
 });
 
 describe('agent registry membership', () => {
-  it("curate is in devflow-core-skills agents (not dream)", () => {
+  it("setup is in devflow-core-skills agents", () => {
     const coreSkills = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-core-skills');
-    expect(coreSkills?.agents).toContain('curate');
-    expect(coreSkills?.agents).not.toContain('dream');
+    expect(coreSkills?.agents).toContain('setup');
   });
 });
 

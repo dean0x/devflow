@@ -1969,12 +1969,4 @@ describe('Setup agent registration (P3a-S10, EC-68)', () => {
     ).toEqual([]);
   });
 
-  it('shares its owning plugin with the other hook-spawned agent', () => {
-    // curate escapes Guard 5 reverse for exactly the same reason. Asserting
-    // they sit together means a future split of that plugin cannot silently move
-    // one out from under the structural pass.
-    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(SETUP_SLUG));
-    expect(owners[0].agents).toContain('curate');
-  });
-
 });

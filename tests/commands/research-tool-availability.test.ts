@@ -25,7 +25,6 @@ export function collectToolCheckDefects(label: string, text: string): string[] {
 describe('/research tells the user why the type narrowed (tool-availability check)', () => {
   const builds: ReadonlyArray<readonly [string, string | null]> = [
     ['research (curation on)', requireDistFile('research.md')],
-    ['research (curation off)', resolveCurationOffSource('commands', 'research')],
   ]
 
   it.each(builds)('%s holds the sentence once, in Phase 2', (label, text) => {

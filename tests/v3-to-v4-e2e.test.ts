@@ -431,7 +431,7 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest).features.memory).toBe(true);
   }, 120_000);
 
-  it.each(['memory', 'refactor', 'code-edit'])('refuses %s before validating the model or writing', name => {
+  it.each(['memory', 'refactor', 'code-edit', 'curate', 'learning'])('refuses %s before validating the model or writing', name => {
     writeFileSync(join(sb.home, '.devflow', 'agent-models.json'), JSON.stringify({ version: 1, agents: { [name]: { model: 'opus' } } }));
     const before = readSandbox(sb);
 
@@ -441,14 +441,6 @@ describe('version 3 installs', () => {
     expect(output.trim()).toBe(`The agent ${name} was removed in 4.0.0. Nothing was changed.`);
     expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
   });
-
-  it('stores a model choice for Curate', () => {
-    runCliOk(sb, INIT);
-    runCliOk(sb, ['agents', '--set', 'curate', '--model', 'sonnet']);
-
-    const mapping: unknown = readManifestJson(join(sb.home, '.devflow', 'agent-models.json'));
-    expect(mapping).toMatchObject({ agents: { curate: { model: 'sonnet' } } });
-  }, 120_000);
 
   it('recovers individual choices from a versionless manifest', () => {
     const data = readManifestJson(manifest);

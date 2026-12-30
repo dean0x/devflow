@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
-import { CURATION_GATED_AGENTS, getAllAgentNames } from '../src/core/plugins.js';
+import { getAllAgentNames } from '../src/core/plugins.js';
 import { requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -112,8 +112,8 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       const memory = { model: 'haiku', effort: 'high' };
       await writeMapping(home, { memory });
 
-      expect(cli(home, 'agents', '--set', 'curate', '--model', 'sonnet').status).toBe(0);
-      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory, curate: { model: 'sonnet' } });
+      expect(cli(home, 'agents', '--set', 'harden', '--model', 'sonnet').status).toBe(0);
+      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory, harden: { model: 'sonnet' } });
       expect(cli(home, 'agents', '--reset', '--yes').status).toBe(0);
       expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory });
     });
@@ -133,15 +133,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       expect(bareRun.status, bareRun.stdout + bareRun.stderr).toBe(0);
       expect(mappedRun.status, mappedRun.stdout + mappedRun.stderr).toBe(0);
 
-      const gated: ReadonlySet<string> = new Set(CURATION_GATED_AGENTS);
-      for (const home of [bare, mapped]) {
-        const installed = await fs.readdir(installedAgentsDir(home));
-        for (const name of gated) {
-          expect(installed, `${name} is not installed with curation off`).not.toContain(`${name}.md`);
-        }
-      }
-
-      for (const name of getAllAgentNames().filter(n => !gated.has(n))) {
+      for (const name of getAllAgentNames()) {
         const installed = await fs.readFile(path.join(installedAgentsDir(bare), `${name}.md`), 'utf-8');
         const source = resolveAgentSource(name).content;
         const model = readFrontmatterModel(installed);

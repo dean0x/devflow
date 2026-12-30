@@ -38,11 +38,8 @@ function collectSizeDefects(label: string, text: string, ceiling: number): strin
 }
 
 function reviewBuilds(): ReadonlyArray<readonly [string, string, number]> {
-  const off = resolveCurationOffSource('agents', 'review')
-  if (off === null) throw new Error('dist/curation-off/agents/review.md is absent: run `npm run build:mds`')
   return [
     ['review.md (curation on)', resolveAgentSource('review').content, REVIEW_BODY_MAX_BYTES],
-    ['review.md (curation off)', off, REVIEW_BODY_CURATION_OFF_MAX_BYTES],
   ]
 }
 
