@@ -226,7 +226,7 @@ describe('the install takes the folder of the exact key (TP-20)', () => {
     await fs.rm(path.join(pkg, ...workflowFoldersRootRelPath(key).split('/'), NAME), { recursive: true });
     expect(await exists(path.join(pkg, ...workflowFoldersRootRelPath('on').split('/'), NAME)), 'precondition: the on tree is there to fall through to').toBe(true);
 
-    await expect(install(BOTH_OFF)).rejects.toThrow(new RegExp(`variant key '${key}'`));
+    await expect(install(COMPLIANCE_OFF)).rejects.toThrow(new RegExp(`variant key '${key}'`));
     expect(await exists(folderDir())).toBe(false);
     expect(await fs.readFile(path.join(commands, 'canary.md'), 'utf-8'), 'the installed tree was left as it was').toBe('installed command\n');
   });
