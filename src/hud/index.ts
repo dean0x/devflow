@@ -9,7 +9,6 @@ import { gatherPart } from './part-limit.js';
 import { readTranscript } from './transcript.js';
 import { persistSessionCost, aggregateCosts } from './cost-history.js';
 import { gatherConfigCounts } from './components/config-counts.js';
-import { gatherLedgerCurationCounts } from './components/curation-counts.js';
 import { REFRESH_VERSION_ARG, refreshLatestVersion } from './components/version-badge.js';
 import { render } from './render.js';
 import type { GatherContext, HudPart, StdinData, UsageData } from './types.js';
@@ -132,23 +131,20 @@ async function run(): Promise<Draw> {
     components.has('todoProgress') ||
     components.has('configCounts');
   const needsConfigCounts = components.has('configCounts');
-  const needsCurationCounts = components.has('curationCounts');
   const needsTokenmeter = components.has('codexQuota') || components.has('limitQuota');
   const needsSessionCost = components.has('sessionCost');
   const needsProviders = components.has('providers');
 
   // Parallel data gathering — only fetch what's needed, each part with its own limit
-  // (D-HUD-PART-LIMIT). The curation counts ride here because resolving the ledger
-  // root is one git call.
+  // (D-HUD-PART-LIMIT).
   const notReady = new Set<HudPart>();
   const transcriptPath = stdin.transcript_path;
-  const [git, transcript, curationCountsData, tokenmeter, providerDisplay] = await Promise.all([
+  const [git, transcript, tokenmeter, providerDisplay] = await Promise.all([
     needsGit ? gatherPart('git', () => gatherGitStatus(cwd), null, notReady) : null,
     // The cache writes must not use time from the render budget.
     needsTranscript && transcriptPath
       ? gatherPart('transcript', () => readTranscript(transcriptPath, devflowDir, { waitForCache: false }), null, notReady)
       : null,
-    needsCurationCounts ? gatherPart('curation', () => gatherLedgerCurationCounts(cwd), null, notReady) : null,
     needsTokenmeter
       ? gatherPart('quota', () => gatherTokenmeterReading(devflowDir, Date.now(), { waitForCache: false }), null, notReady)
       : null,
@@ -200,7 +196,6 @@ async function run(): Promise<Draw> {
     providerLimits: tokenmeter?.limits ?? [],
     ...providerDisplay,
     configCounts: configCountsData,
-    curationCounts: curationCountsData,
     costHistory,
     config: { ...config, components: resolved } as GatherContext['config'],
     devflowDir,

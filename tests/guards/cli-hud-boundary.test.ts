@@ -5,7 +5,7 @@
  * machine on every prompt, under the HUD's budget, and they ship in the HUD's own
  * install closure. A command in src/cli that imports one couples the CLI to the HUD's
  * internals. What both must say or compute lives in src/core, and both import it from
- * there (the move notice is the case: src/core/curation-move-notice.ts).
+ * there.
  *
  * The scan reads each import, re-export and dynamic import specifier of every `.ts`
  * file under src/cli, resolves a relative one against the file's folder, and refuses a
@@ -57,18 +57,18 @@ describe('src/cli does not import from src/hud/components', () => {
   describe('the matcher still sees each spelling (control)', () => {
     const at = path.join(CLI_DIR, 'commands', 'example.ts');
     it.each([
-      ["import { a } from '../../hud/components/curation-counts.js';"],
-      ["import type { A } from '../../hud/components/curation-counts.js';"],
-      ["export { a } from '../../hud/components/curation-counts.js';"],
-      ["import '../../hud/components/curation-counts.js';"],
-      ["const m = await import('../../hud/components/curation-counts.js');"],
-      ["import {\n  a,\n  b,\n} from '../../hud/components/curation-counts.js';"],
+      ["import { a } from '../../hud/components/config-counts.js';"],
+      ["import type { A } from '../../hud/components/config-counts.js';"],
+      ["export { a } from '../../hud/components/config-counts.js';"],
+      ["import '../../hud/components/config-counts.js';"],
+      ["const m = await import('../../hud/components/config-counts.js');"],
+      ["import {\n  a,\n  b,\n} from '../../hud/components/config-counts.js';"],
     ])('flags %s', (source) => {
-      expect(hudComponentImports(at, source)).toEqual(['../../hud/components/curation-counts.js']);
+      expect(hudComponentImports(at, source)).toEqual(['../../hud/components/config-counts.js']);
     });
 
     it('leaves the core and the rest of the HUD alone', () => {
-      expect(hudComponentImports(at, "import { a } from '../../core/curation-move-notice.js';")).toEqual([]);
+      expect(hudComponentImports(at, "import { a } from '../../core/tracked-areas.js';")).toEqual([]);
       expect(hudComponentImports(at, "import { b } from '../../hud/types.js';")).toEqual([]);
       expect(hudComponentImports(at, "import { c } from 'node:fs';")).toEqual([]);
     });

@@ -9,10 +9,9 @@
  *
  * ARCHITECTURE: This module is the single source of truth for path layout.
  *
- * CJS COUNTERPART: src/assets/scripts/hooks/lib/project-paths.cjs must mirror this file
- * exactly. Keep them in sync when adding or changing functions. The one exception is
- * `curationMoveMarkerKey`: the shell writes the marker it names and only the TypeScript
- * readers compute it.
+ * CJS COUNTERPART: src/assets/scripts/hooks/lib/project-paths.cjs holds each function
+ * of this file under the same name, with the same answer. Keep them in sync. The one
+ * exception is `curationMoveMarkerKey`: the shell writes the marker it names.
  */
 
 import * as path from 'path';
@@ -22,9 +21,9 @@ import * as path from 'path';
 // ---------------------------------------------------------------------------
 
 /**
- * The names the rename retires, kept in one place so the one-time ledger move, the
- * backup readers and uninstall all spell them the same way. The CJS mirror and the
- * shell move shim list the same names (tests/project-paths.test.ts pins both).
+ * The old names of the curation data, in one place. Uninstall matches them. The CJS
+ * mirror and the shell move shim list the same names (tests/project-paths.test.ts
+ * pins both).
  */
 export const LEGACY_NAMES = Object.freeze({
   /** The old ledger folder under .devflow/. */
@@ -60,29 +59,9 @@ export function getMemoryDir(projectRoot: string): string {
   return path.join(projectRoot, '.devflow', 'memory');
 }
 
-/** .devflow/curation/ — curation state root */
-export function getCurationDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', CURATION_DIR_NAME);
-}
-
 /** .devflow/features/ — per-feature knowledge bases */
 export function getFeaturesDir(projectRoot: string): string {
   return path.join(projectRoot, '.devflow', 'features');
-}
-
-/** .devflow/docs/ — generated documentation artifacts */
-export function getDocsDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'docs');
-}
-
-/**
- * The global curate-agent tuning file inside the machine directory (`~/.devflow`).
- * The one place that names it: the configure writer, the TypeScript reader, the
- * shell reader (`df_global_tuning_file` in the hooks' git-marker library) and the
- * global-file lists all come through here.
- */
-export function getGlobalCurateTuningConfigPath(machineDir: string): string {
-  return path.join(machineDir, CURATION_TUNING_FILE_NAME);
 }
 
 /** Letters and digits: the bytes the move marker key keeps as they are. */
@@ -100,8 +79,7 @@ const MARKER_KEY_TAIL_BYTES = 60;
  * The hash starts at 5381 and takes each byte as `byte & 255`, setting the hash to
  * 33 times the hash plus the byte, masked to 32 bits. The shell computes the same
  * string with builtins only under LC_ALL=C, so bash 3.2 and bash 5 must agree on a
- * non-ASCII root; status and the HUD read the marker through this function. A key
- * collision only costs one extra move attempt.
+ * non-ASCII root. A key collision only costs one extra move attempt.
  */
 export function curationMoveMarkerKey(projectRoot: string): string {
   const bytes = Buffer.from(projectRoot, 'utf8');
@@ -123,91 +101,4 @@ export function curationMoveMarkerKey(projectRoot: string): string {
 /** .devflow/config.json — per-repo facts {reviewPublication, tracker override} */
 export function getFeatureConfigPath(projectRoot: string): string {
   return path.join(projectRoot, '.devflow', 'config.json');
-}
-
-// ---------------------------------------------------------------------------
-// Curation queue files
-// ---------------------------------------------------------------------------
-
-/** .devflow/curation/.pending-turns.jsonl — decisions detection queue */
-export function getCurationPendingTurnsPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), '.pending-turns.jsonl');
-}
-
-/** .devflow/curation/.pending-turns.processing — the claimed batch a Curate run holds while it processes it */
-export function getCurationPendingTurnsProcessingPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), '.pending-turns.processing');
-}
-
-/** .devflow/curation/.pending-turns.owner — the token of the run that holds the claim (curation-store.cjs) */
-export function getCurationClaimOwnerPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), '.pending-turns.owner');
-}
-
-// ---------------------------------------------------------------------------
-// Curation content files
-// ---------------------------------------------------------------------------
-
-/** .devflow/curation/decisions.md */
-export function getDecisionsFilePath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'decisions.md');
-}
-
-/** .devflow/curation/pitfalls.md */
-export function getPitfallsFilePath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'pitfalls.md');
-}
-
-/** .devflow/curation/curation.json — project-level curate agent tuning config */
-export function getCurateTuningConfigPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), CURATION_TUNING_FILE_NAME);
-}
-
-/** .devflow/curation/decisions-ledger.jsonl — anchored ledger rows (single source of truth for rendering) */
-export function getDecisionsLedgerPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'decisions-ledger.jsonl');
-}
-
-/** .devflow/curation/decisions-log.jsonl */
-export function getDecisionsLogPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'decisions-log.jsonl');
-}
-
-/** .devflow/curation/decisions-log.archive.jsonl — rotated-out stale observing rows (gitignored) */
-export function getDecisionsArchivePath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'decisions-log.archive.jsonl');
-}
-
-/** .devflow/curation/decisions-history.jsonl — prior content versions of rewritten entries (curation-store.cjs) */
-export function getDecisionsHistoryPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'decisions-history.jsonl');
-}
-
-/** .devflow/curation/.decisions.lock — mkdir-based lock directory */
-export function getDecisionsLockDir(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), '.decisions.lock');
-}
-
-/** .devflow/curation/index.md — pre-rendered compact index written by render-decisions.cjs */
-export function getDecisionsIndexPath(projectRoot: string): string {
-  return path.join(getCurationDir(projectRoot), 'index.md');
-}
-
-// ---------------------------------------------------------------------------
-// Docs files
-// ---------------------------------------------------------------------------
-
-/** .devflow/docs/reviews/ */
-export function getReviewsDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'docs', 'reviews');
-}
-
-/** .devflow/docs/design/ */
-export function getDesignDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'docs', 'design');
-}
-
-/** .devflow/docs/research/ */
-export function getResearchDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'docs', 'research');
 }

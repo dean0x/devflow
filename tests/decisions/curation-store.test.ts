@@ -14,11 +14,6 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {
-  DECISIONS_ENTRY_STATUSES,
-  INACTIVE_DECISIONS_STATUSES,
-  isActiveDecisionsStatus,
-} from '../../src/core/observations.js';
-import {
   FIXTURE_NOW,
   GIT_ENV,
   ROOT,
@@ -140,26 +135,6 @@ describe('status helpers', () => {
     expect(store.isV2({ schema: '2' })).toBe(false);
     expect(store.isV2(null)).toBe(false);
   });
-});
-
-describe('the status list is one list across the hooks and TypeScript', () => {
-  it('the store and core/observations hold equal entry and inactive status sets', () => {
-    expect([...store.ENTRY_STATUSES].sort()).toEqual([...DECISIONS_ENTRY_STATUSES].sort());
-    expect([...store.INACTIVE_STATUSES].sort()).toEqual([...INACTIVE_DECISIONS_STATUSES].sort());
-  });
-
-  it('Encoded is inactive in both', () => {
-    expect(store.isActive({ decisions_status: 'Encoded' })).toBe(false);
-    expect(isActiveDecisionsStatus('Encoded')).toBe(false);
-  });
-
-  it.each([undefined, '', ...DECISIONS_ENTRY_STATUSES, 'SomeFutureStatus'])(
-    'both agree on decisions_status=%s',
-    (status) => {
-      const row: Row = status === undefined ? {} : { decisions_status: status };
-      expect(isActiveDecisionsStatus(status)).toBe(store.isActive(row));
-    },
-  );
 });
 
 // ---------------------------------------------------------------------------

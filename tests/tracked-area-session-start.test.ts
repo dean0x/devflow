@@ -16,7 +16,6 @@ import * as path from 'path';
 
 import { git, pathWithFailingGit, snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
-import { MOVE_SKIP_NOTICE } from '../src/core/curation-move-skip.js';
 import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, onRunPath, runHook } from './shell-hooks-helpers.js';
 import { useGitRepoTemplate } from './helpers/git-template.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
@@ -98,14 +97,13 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
   const calls = (prefix: string, word: string): string[] =>
     (fs.existsSync(callLog) ? fs.readFileSync(callLog, 'utf8').split('\n') : []).filter(line => line.startsWith(`${prefix} `) && line.split(' ').includes(word));
 
-  it('control: an untracked ledger reaches the context with its decisions, index and directive', () => {
+  it('control: an untracked ledger reaches the context with its decisions and index', () => {
     seedLedger(main);
 
     const { context, message } = start('startup');
 
     expect(context).toContain('--- PROJECT DECISIONS (TL;DR) ---');
     expect(context).toContain(`Index: ${path.join(main, CURATION, 'index.md')}`);
-    expect(context).toContain('--- CURATION MAINTENANCE ---');
     expect(message).toBe('');
   });
 
@@ -201,7 +199,6 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
       const { envelope, raw } = start('startup');
 
       expect(envelope).toEqual({ systemMessage: AREA_PAUSE_NOTICE.curation.tracked });
-      expect(raw).not.toContain(MOVE_SKIP_NOTICE.tracked);
       expect(calls('node', 'tracked-area'), 'no second question to the area check').toEqual([]);
       expect(calls('node', 'move-ledger')).toHaveLength(1);
       expect(fs.existsSync(callLog) ? calls('git', 'ls-files') : [], 'git lists once: the move asked').toHaveLength(1);
@@ -260,7 +257,6 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
       const { envelope, raw } = start('startup', { env: { PATH: `${fail}:${process.env.PATH ?? '/usr/bin:/bin'}` } });
 
       expect(envelope).toEqual({ systemMessage: AREA_PAUSE_NOTICE.curation.unknown });
-      expect(raw).not.toContain(MOVE_SKIP_NOTICE.unknown);
     });
   });
 

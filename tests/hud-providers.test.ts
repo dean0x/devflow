@@ -16,7 +16,7 @@ const fresh: ProviderState = {
 function show(snapshot?: ProviderState, terminalWidth = 120): Promise<string> {
   const ctx: GatherContext = {
     stdin: {}, git: null, transcript: null, usage: null, codexUsage: null, configCounts: null,
-    curationCounts: null, costHistory: null, sessionStartTime: null, devflowDir: '', terminalWidth,
+    costHistory: null, sessionStartTime: null, devflowDir: '', terminalWidth,
     config: { enabled: true, detail: false, forecast: false, components: ['providers'] },
     providerState: snapshot === undefined ? undefined : { snapshot, now },
   };

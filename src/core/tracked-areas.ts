@@ -10,10 +10,9 @@
  * does the drain of a switched-off curation (src/core/curation-queue-cleanup.ts). The
  * module is loaded with the evidence-policy seam's `loadScript` from the package's own
  * scripts directory and shape-checked against TRACKED_AREAS_SURFACE; the interface below
- * is TRANSCRIBED from the module's JSDoc and is this side's only shape authority (as for
- * the move, see curation-move.ts).
+ * is TRANSCRIBED from the module's JSDoc and is this side's only shape authority.
  *
- * `probeTrackedArea` is the asynchronous runner for the HUD, the CLI and uninstall: it
+ * `probeTrackedArea` is the asynchronous runner for uninstall: it
  * takes the call the leaf describes (`trackedAreaCall`), runs it with a time bound that
  * cannot be outlived, and hands the result to the leaf's judge (`judgeTrackedAreas`), so
  * it answers as the leaf's own synchronous check does.

@@ -67,7 +67,7 @@ async function renderHud(waitForCache = true): Promise<string> {
   return render({
     stdin: { model: { display_name: 'HUD test model' } },
     git: null, transcript: null, usage: null, codexUsage: await gather(waitForCache),
-    configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
+    configCounts: null, costHistory: null, sessionStartTime: null,
     config: { enabled: true, detail: false, components: ['model', 'codexQuota'] },
     devflowDir: root, terminalWidth: 120,
   });
@@ -323,7 +323,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     const { codex, limits } = await gatherReading();
     return render({
       stdin: {}, git: null, transcript: null, usage: null, codexUsage: codex, providerLimits: limits,
-      configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
+      configCounts: null, costHistory: null, sessionStartTime: null,
       config: { enabled: true, detail: false, components: ['codexQuota', 'limitQuota'] },
       devflowDir: root, terminalWidth: 120,
     });

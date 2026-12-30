@@ -78,7 +78,6 @@ function makeCtx(
     usage: null,
     codexUsage: null,
     configCounts: null,
-    curationCounts: null,
     costHistory: null,
     config: {
       enabled: true,
@@ -242,14 +241,12 @@ describe('render', () => {
         todos: { completed: 1, total: 3 },
         skills: [],
       },
-      curationCounts: { decisions: 3, pitfalls: 1 },
     });
     const output = await render(ctx);
     const lines = output.split('\n');
 
-    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines.every((l) => l.length > 0)).toBe(true);
-    expect(stripAnsi(lines[lines.length - 1])).toBe('Curation: 3 decisions, 1 pitfall');
   });
 });
 

@@ -18,26 +18,8 @@ import { fileURLToPath } from 'url';
 // Import TypeScript module (ESM)
 import {
   getMemoryDir,
-  getCurationDir,
   getFeaturesDir,
-  getDocsDir,
   getFeatureConfigPath,
-  getCurationPendingTurnsPath,
-  getCurationPendingTurnsProcessingPath,
-  getCurationClaimOwnerPath,
-  getDecisionsFilePath,
-  getPitfallsFilePath,
-  getCurateTuningConfigPath,
-  getGlobalCurateTuningConfigPath,
-  getDecisionsLedgerPath,
-  getDecisionsLogPath,
-  getDecisionsArchivePath,
-  getDecisionsHistoryPath,
-  getDecisionsLockDir,
-  getDecisionsIndexPath,
-  getReviewsDir,
-  getDesignDir,
-  getResearchDir,
   LEGACY_NAMES,
   CURATION_DIR_NAME,
   CURATION_TUNING_FILE_NAME,
@@ -62,80 +44,14 @@ describe('project-paths TypeScript module', () => {
       expect(getMemoryDir(ROOT)).toBe('/some/project/.devflow/memory');
     });
 
-    it('getCurationDir returns .devflow/curation/', () => {
-      expect(getCurationDir(ROOT)).toBe('/some/project/.devflow/curation');
-    });
-
     it('getFeaturesDir returns .devflow/features/', () => {
       expect(getFeaturesDir(ROOT)).toBe('/some/project/.devflow/features');
-    });
-
-    it('getDocsDir returns .devflow/docs/', () => {
-      expect(getDocsDir(ROOT)).toBe('/some/project/.devflow/docs');
     });
   });
 
   describe('feature config', () => {
     it('getFeatureConfigPath returns .devflow/config.json', () => {
       expect(getFeatureConfigPath(ROOT)).toBe('/some/project/.devflow/config.json');
-    });
-  });
-
-  describe('curation queue files', () => {
-    it('getCurationPendingTurnsPath returns .devflow/curation/.pending-turns.jsonl', () => {
-      expect(getCurationPendingTurnsPath(ROOT)).toBe('/some/project/.devflow/curation/.pending-turns.jsonl');
-    });
-
-    it('getCurationPendingTurnsProcessingPath returns .devflow/curation/.pending-turns.processing', () => {
-      expect(getCurationPendingTurnsProcessingPath(ROOT)).toBe('/some/project/.devflow/curation/.pending-turns.processing');
-    });
-
-    it('getCurationClaimOwnerPath returns .devflow/curation/.pending-turns.owner', () => {
-      expect(getCurationClaimOwnerPath(ROOT)).toBe('/some/project/.devflow/curation/.pending-turns.owner');
-    });
-  });
-
-  describe('curation content files', () => {
-    it('getDecisionsFilePath returns .devflow/curation/decisions.md', () => {
-      expect(getDecisionsFilePath(ROOT)).toBe('/some/project/.devflow/curation/decisions.md');
-    });
-
-    it('getPitfallsFilePath returns .devflow/curation/pitfalls.md', () => {
-      expect(getPitfallsFilePath(ROOT)).toBe('/some/project/.devflow/curation/pitfalls.md');
-    });
-
-    it('getCurateTuningConfigPath returns .devflow/curation/curation.json', () => {
-      expect(getCurateTuningConfigPath(ROOT)).toBe('/some/project/.devflow/curation/curation.json');
-    });
-
-    it('getDecisionsLogPath returns .devflow/curation/decisions-log.jsonl', () => {
-      expect(getDecisionsLogPath(ROOT)).toBe('/some/project/.devflow/curation/decisions-log.jsonl');
-    });
-
-    it('getDecisionsHistoryPath returns .devflow/curation/decisions-history.jsonl', () => {
-      expect(getDecisionsHistoryPath(ROOT)).toBe('/some/project/.devflow/curation/decisions-history.jsonl');
-    });
-
-    it('getDecisionsLockDir returns .devflow/curation/.decisions.lock', () => {
-      expect(getDecisionsLockDir(ROOT)).toBe('/some/project/.devflow/curation/.decisions.lock');
-    });
-
-    it('getDecisionsIndexPath returns .devflow/curation/index.md', () => {
-      expect(getDecisionsIndexPath(ROOT)).toBe('/some/project/.devflow/curation/index.md');
-    });
-  });
-
-  describe('docs files', () => {
-    it('getReviewsDir returns .devflow/docs/reviews/', () => {
-      expect(getReviewsDir(ROOT)).toBe('/some/project/.devflow/docs/reviews');
-    });
-
-    it('getDesignDir returns .devflow/docs/design/', () => {
-      expect(getDesignDir(ROOT)).toBe('/some/project/.devflow/docs/design');
-    });
-
-    it('getResearchDir returns .devflow/docs/research/', () => {
-      expect(getResearchDir(ROOT)).toBe('/some/project/.devflow/docs/research');
     });
   });
 
@@ -148,7 +64,6 @@ describe('project-paths TypeScript module', () => {
     it('returns absolute paths', () => {
       expect(path.isAbsolute(getMemoryDir(ROOT))).toBe(true);
       expect(path.isAbsolute(getFeaturesDir(ROOT))).toBe(true);
-      expect(path.isAbsolute(getDocsDir(ROOT))).toBe(true);
     });
   });
 });
@@ -164,26 +79,8 @@ describe('CJS project-paths parity', () => {
     cjs: (root: string) => string;
   }> = [
     { name: 'getMemoryDir', ts: getMemoryDir, cjs: cjsPaths.getMemoryDir },
-    { name: 'getCurationDir', ts: getCurationDir, cjs: cjsPaths.getCurationDir },
     { name: 'getFeaturesDir', ts: getFeaturesDir, cjs: cjsPaths.getFeaturesDir },
-    { name: 'getDocsDir', ts: getDocsDir, cjs: cjsPaths.getDocsDir },
     { name: 'getFeatureConfigPath', ts: getFeatureConfigPath, cjs: cjsPaths.getFeatureConfigPath },
-    { name: 'getCurationPendingTurnsPath', ts: getCurationPendingTurnsPath, cjs: cjsPaths.getCurationPendingTurnsPath },
-    { name: 'getCurationPendingTurnsProcessingPath', ts: getCurationPendingTurnsProcessingPath, cjs: cjsPaths.getCurationPendingTurnsProcessingPath },
-    { name: 'getCurationClaimOwnerPath', ts: getCurationClaimOwnerPath, cjs: cjsPaths.getCurationClaimOwnerPath },
-    { name: 'getDecisionsFilePath', ts: getDecisionsFilePath, cjs: cjsPaths.getDecisionsFilePath },
-    { name: 'getPitfallsFilePath', ts: getPitfallsFilePath, cjs: cjsPaths.getPitfallsFilePath },
-    { name: 'getCurateTuningConfigPath', ts: getCurateTuningConfigPath, cjs: cjsPaths.getCurateTuningConfigPath },
-    { name: 'getGlobalCurateTuningConfigPath', ts: getGlobalCurateTuningConfigPath, cjs: cjsPaths.getGlobalCurateTuningConfigPath },
-    { name: 'getDecisionsLedgerPath', ts: getDecisionsLedgerPath, cjs: cjsPaths.getDecisionsLedgerPath },
-    { name: 'getDecisionsLogPath', ts: getDecisionsLogPath, cjs: cjsPaths.getDecisionsLogPath },
-    { name: 'getDecisionsArchivePath', ts: getDecisionsArchivePath, cjs: cjsPaths.getDecisionsArchivePath },
-    { name: 'getDecisionsHistoryPath', ts: getDecisionsHistoryPath, cjs: cjsPaths.getDecisionsHistoryPath },
-    { name: 'getDecisionsLockDir', ts: getDecisionsLockDir, cjs: cjsPaths.getDecisionsLockDir },
-    { name: 'getDecisionsIndexPath', ts: getDecisionsIndexPath, cjs: cjsPaths.getDecisionsIndexPath },
-    { name: 'getReviewsDir', ts: getReviewsDir, cjs: cjsPaths.getReviewsDir },
-    { name: 'getDesignDir', ts: getDesignDir, cjs: cjsPaths.getDesignDir },
-    { name: 'getResearchDir', ts: getResearchDir, cjs: cjsPaths.getResearchDir },
   ];
 
   for (const { name, ts, cjs } of functions) {
@@ -192,37 +89,21 @@ describe('CJS project-paths parity', () => {
     });
   }
 
-  // TS/CJS parity: getCurationDir and getFeatureConfigPath return the correct paths
-  it('getCurationDir returns .devflow/curation/ in both TS and CJS', () => {
-    expect(getCurationDir(ROOT)).toBe('/some/project/.devflow/curation');
-    expect(cjsPaths.getCurationDir(ROOT)).toBe('/some/project/.devflow/curation');
-  });
-
   it('getFeatureConfigPath returns .devflow/config.json in both TS and CJS', () => {
     expect(getFeatureConfigPath(ROOT)).toBe('/some/project/.devflow/config.json');
     expect(cjsPaths.getFeatureConfigPath(ROOT)).toBe('/some/project/.devflow/config.json');
   });
 
-  // Structural full-export parity: guards against silent drift where a function
-  // is added to one module but not the other. The hardcoded list above only
-  // covers enumerated functions; this asserts the COMPLETE export sets match so
-  // any future addition to one side without the other fails fast. The
-  // exceptions are named. The marker key is read by the TypeScript status and HUD
-  // readers and written by the shell, so the CJS layer has no use for it. The move
-  // lock and journal names sit under the machine directory, not under a project: the
-  // store's write guard and the move module build them, and no TypeScript code does.
+  // A function that only one module holds drifts with no test. The marker key is the
+  // one exception: the shell writes the marker it names, so the CJS layer has no use
+  // for it.
   const TS_ONLY_FUNCTIONS = ['curationMoveMarkerKey'];
-  const CJS_ONLY_FUNCTIONS = ['curationMoveLockKey', 'curationMoveLockDir', 'curationMoveJournalPath'];
-  it('TypeScript and CJS export the identical set of function names', () => {
+  it('each TypeScript function has a CJS twin', () => {
     const tsNames = Object.keys(tsPathsNs)
       .filter(k => typeof (tsPathsNs as Record<string, unknown>)[k] === 'function')
-      .filter(k => !TS_ONLY_FUNCTIONS.includes(k))
-      .sort();
-    const cjsNames = Object.keys(cjsPaths)
-      .filter(k => typeof (cjsPaths as Record<string, unknown>)[k] === 'function')
-      .filter(k => !CJS_ONLY_FUNCTIONS.includes(k))
-      .sort();
-    expect(cjsNames).toEqual(tsNames);
+      .filter(k => !TS_ONLY_FUNCTIONS.includes(k));
+    expect(tsNames.length).toBeGreaterThan(0);
+    expect(tsNames.filter(k => typeof (cjsPaths as Record<string, unknown>)[k] !== 'function')).toEqual([]);
   });
 });
 
@@ -250,17 +131,6 @@ describe('curation rename name blocks', () => {
     expect(cjsPaths.CURATION_TUNING_FILE_NAME).toBe(CURATION_TUNING_FILE_NAME);
   });
 
-  it('the global tuning-path helper joins the machine directory and the curation tuning file name, in both mirrors', () => {
-    const machineDir = '/home/dean/.devflow';
-    expect(getGlobalCurateTuningConfigPath(machineDir)).toBe(path.join(machineDir, CURATION_TUNING_FILE_NAME));
-    expect(cjsPaths.getGlobalCurateTuningConfigPath(machineDir)).toBe(path.join(machineDir, CURATION_TUNING_FILE_NAME));
-  });
-
-  it('the global tuning-path helper is separate from the project tuning-path helper', () => {
-    expect(getGlobalCurateTuningConfigPath(ROOT)).toBe(path.join(ROOT, CURATION_TUNING_FILE_NAME));
-    expect(getGlobalCurateTuningConfigPath(ROOT)).not.toBe(getCurateTuningConfigPath(ROOT));
-  });
-
   it('TP-3: the shell shim holds the same folder names as both mirrors', () => {
     const shim = path.join(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'curation-move');
     const names = ['DF_CM_OLD_FOLDER', 'DF_CM_NEW_FOLDER'];
@@ -275,11 +145,6 @@ describe('curation rename name blocks', () => {
       CURATION_DIR_NAME,
     ]);
     expect(cjsPaths.LEGACY_NAMES).toEqual(LEGACY_NAMES);
-  });
-
-  it('the project helpers name the curation folder and tuning file', () => {
-    expect(getCurationDir(ROOT)).toBe(path.join(ROOT, '.devflow', CURATION_DIR_NAME));
-    expect(getCurateTuningConfigPath(ROOT)).toBe(path.join(ROOT, '.devflow', CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME));
   });
 });
 

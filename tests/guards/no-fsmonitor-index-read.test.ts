@@ -140,10 +140,9 @@ const NOTICE_COMMAND_PHRASES: readonly string[] = [
 /**
  * The files that hold a notice: the TypeScript copies and the session start hook. The only files where the phrases are prose.
  */
-const NOTICE_TS_FILE = 'src/core/curation-move-skip.ts';
 const AREA_PAUSE_TS_FILE = 'src/core/area-pause-notice.ts';
 const NOTICE_SHELL_FILE = 'src/assets/scripts/hooks/session-start-context';
-const NOTICE_FILES: readonly string[] = [NOTICE_TS_FILE, AREA_PAUSE_TS_FILE, NOTICE_SHELL_FILE];
+const NOTICE_FILES: readonly string[] = [AREA_PAUSE_TS_FILE, NOTICE_SHELL_FILE];
 
 /**
  * True when `index` stands inside a single-quoted span of its shell line. A scan from the
@@ -359,7 +358,6 @@ describe('no-fsmonitor-index-read guard: seeded probes', () => {
     const notice = 'To find them, run `git ls-files .devflow`. Untrack them with `git rm --cached <file>`, and delete them.';
     expect(findUnguardedIndexReads([
       { path: NOTICE_SHELL_FILE, content: `AREA_PAUSE_MESSAGE='Devflow curation is paused: ${notice}'\n` },
-      { path: NOTICE_TS_FILE, content: `const T = '${notice}';\nconst U =\n  \`${notice}\`;` },
       { path: AREA_PAUSE_TS_FILE, content: `const T = '${notice}';\nconst U =\n  \`${notice}\`;` },
     ])).toEqual([]);
   });

@@ -163,7 +163,7 @@ describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', 
     const output = await render({
       stdin: { model: { display_name: 'Contract model' } },
       git: null, transcript: null, usage: null, codexUsage: reading.codex, providerLimits: reading.limits,
-      configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
+      configCounts: null, costHistory: null, sessionStartTime: null,
       config: { enabled: true, detail: false, components: ['codexQuota', 'limitQuota', 'model'] },
       devflowDir, terminalWidth: 99,
     });

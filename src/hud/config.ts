@@ -25,7 +25,6 @@ export const HUD_COMPONENTS: readonly ComponentId[] = [
   'todoProgress',
   'providers',
   'configCounts',
-  'curationCounts',
 ];
 
 export function getConfigPath(): string {

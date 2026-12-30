@@ -2,9 +2,8 @@
 // The status line runs from the scripts directory the installer lays out under
 // ~/.devflow/scripts/ (hud/, core/, hooks/lib/), with no package.json above it. These
 // tests compose that layout in a temp directory and run the HUD from there: it prints a
-// status line, shows the curation counts for a project that git does not track, and
-// hides them for one that git tracks. A tracked-areas check that can not find its
-// scripts answers unknown and never rejects.
+// status line, with no curation line for a project that holds a ledger. A
+// tracked-areas check that can not find its scripts answers unknown and never rejects.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'node:fs';
@@ -91,7 +90,6 @@ afterAll(() => {
 describe('the HUD run from the installed scripts directory', { timeout: 30_000 }, () => {
   it('is laid out with the check module beside hud/ and core/, and no package.json above', () => {
     expect(fs.existsSync(path.join(scripts, TRACKED_AREAS_SCRIPT_NAME))).toBe(true);
-    expect(fs.existsSync(path.join(scripts, 'core', 'tracked-areas.js'))).toBe(true);
     expect(fs.existsSync(path.join(scripts, 'core', 'cache.js'))).toBe(true);
     expect(fs.existsSync(path.join(scripts, 'hud', 'tokenmeter.js'))).toBe(true);
     expect(fs.existsSync(path.join(scripts, 'hud', 'token-format.js'))).toBe(true);
@@ -232,14 +230,8 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     }
   });
 
-  it('prints a status line with the curation counts for a project git does not track', () => {
+  it('prints a status line with no curation line for a project that holds a ledger', () => {
     const line = runInstalledHud(makeProject('untracked', false));
-    expect(line).not.toBe('');
-    expect(line).toContain('Curation: 1 decision');
-  });
-
-  it('prints a status line without the curation counts for a project git tracks', () => {
-    const line = runInstalledHud(makeProject('tracked', true));
     expect(line).not.toBe('');
     expect(line).not.toContain('Curation');
   });

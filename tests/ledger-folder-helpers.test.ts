@@ -18,7 +18,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { getGlobalCurateTuningConfigPath } from '../src/core/project-paths.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GIT_MARKER = path.join(HERE, '..', 'src', 'assets', 'scripts', 'hooks', 'git-marker');
@@ -158,18 +157,18 @@ describe('df_ledger_queue (shell)', () => {
   });
 });
 
-describe('df_global_tuning_file (shell) and getGlobalCurateTuningConfigPath (TypeScript)', () => {
-  it('name the same file in the machine directory', () => {
+describe('df_global_tuning_file (shell)', () => {
+  it('names the tuning file in the machine directory', () => {
     const machineDir = path.join(tmp, '.devflow');
     const res = bash('df_global_tuning_file "$1"; printf %s "$DF_GLOBAL_TUNING_FILE"', machineDir);
     expect(res.status).toBe(0);
-    expect(res.stdout).toBe(getGlobalCurateTuningConfigPath(machineDir));
+    expect(res.stdout).toBe(path.join(machineDir, 'curation.json'));
   });
 
   it('keeps a machine directory with spaces and shell characters literal', () => {
     const machineDir = path.join(tmp, 'm $(touch pwned) `x`', '.devflow');
     const res = bash('df_global_tuning_file "$1"; printf %s "$DF_GLOBAL_TUNING_FILE"', machineDir);
-    expect(res.stdout).toBe(getGlobalCurateTuningConfigPath(machineDir));
+    expect(res.stdout).toBe(path.join(machineDir, 'curation.json'));
     expect(fs.existsSync(path.join(tmp, 'pwned'))).toBe(false);
   });
 });

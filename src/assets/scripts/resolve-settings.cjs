@@ -1053,8 +1053,7 @@ function holdsLedger(main) {
 
 /**
  * Where the curation ledger lives for the checkout whose toplevel git named: the rule the
- * hooks apply (DF_LEDGER_ROOT of df_resolve_roots in hooks/resolve-project-root), which the
- * TypeScript twin getLedgerRoot (src/core/ledger-root.ts) shares.
+ * hooks apply (DF_LEDGER_ROOT of df_resolve_roots in hooks/resolve-project-root).
  *   - `<toplevel>/.git` is a folder, or there is none: the toplevel, with no git call. (A
  *     main checkout is its own ledger root; with no entry the leaf lib asks no git call.)
  *   - `<toplevel>/.git` is a file or a link: one `git rev-parse --path-format=absolute
