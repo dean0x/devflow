@@ -31,6 +31,8 @@ it, so the merged step list is one list in one file:
   The three status-line lines the D11 paragraph and the Related Issues rows hold are
   frozen fixture bytes (D-FROZEN-REPOINT): reword nothing in them.
 
+@import "../tracker/_common.mds" as common
+
 @define fetch_issue_step_1():
 1. Strip a leading `#` from `ISSUE_INPUT` (`#42` ≡ `42`) before the numeric/text branch, so a `#`-prefixed reference takes the numeric path and is never treated as a search term. If numeric, fetch directly; if text, search and select first open match
 @end
@@ -50,7 +52,7 @@ it, so the merged step list is one list in one file:
 @end
 
 @define create_release_steps():
-1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls.
+1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls. Stop unless `RELEASE_SHA` is a full commit SHA. Before step 3, read the tag's commit here, `git rev-parse -q --verify "refs/tags/{tag}^{commit}"`, and on origin, `git ls-remote origin "refs/tags/{tag}" "refs/tags/{tag}^{}"` (the `^{}` line, else the only line); if `ls-remote` fails, stop. If a tag commit is not `RELEASE_SHA`, stop, name both commits, and never move or delete a tag. Tag here: skip step 3. Tag on origin only: `git fetch origin tag "{tag}"`, then skip step 3. No tag: step 3 tags `RELEASE_SHA`, even if HEAD moved.
 1b. Conventions: if `.devflow/conventions.md` exists, read the `## Version Names` and `## Version PR Titles` sections. Use the detected tag format when creating the annotated tag in step 3 and when composing the release title in step 5 (defaults when file is absent: tag `v{VERSION}`, title `v{VERSION}`).
 2. Verify clean working directory — fail loudly if dirty
 3. Create annotated tag with changelog content (using the tag format from step 1b) — fail loudly on error
@@ -63,7 +65,12 @@ it, so the merged step list is one list in one file:
    - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it
 <!-- compliance:end -->
    - Cap the composed body at 60000 characters. If over, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`. If still over, cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`.
-6. Write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
+6. If `gh release view "{tag}" --json url -q .url` succeeds, edit nothing: say that the release exists and give its URL. Else, if `RELEASE_WORKFLOW` is given and not `(none)`, never create: run this one Bash call with `timeout: 600000`: `for i in $(seq 1 17); do gh release view "{tag}" --json url -q .url && break; [ "$i" = 17 ] || sleep 30; done`. Report the URL it prints; with none, report `release did not appear` and the workflow name. Else write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
+<!-- compliance:on -->
+7. If step 6 created no release, the step 5 notes are not used. Never edit the release. Run `gh release view "{tag}" --json body -q .body | grep -Eo '^## (Commits|Shipped Issues|Traceability exceptions)'`. Under `Not in the release`, name each of these parts that step 5 composed and the command did not print.
+<!-- compliance:off -->
+7. If step 6 created no release, the step 5 notes are not used. Never edit the release. Run `gh release view "{tag}" --json body -q .body | grep -Eo '^## Commits'`. Under `Not in the release`, name `## Commits` if step 5 composed it and the command did not print it.
+<!-- compliance:end -->
 @end
 
 @define shipped_issues_step_0():
@@ -120,10 +127,10 @@ For each issue reference in `SHIPPED_ISSUES` (sequentially, the first ≤50 in l
    | Tracker grammar | `ISSUE_PR_LINK` must match |
    |---|---|
    | `github` | `^(Closes|Refs) #[1-9][0-9]{0,8}$` |
-   | `jira` | `^Refs [A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$` |
-   | `linear` | `^Refs [A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$` |
+   | `jira` | `{{common.jira_link_pattern()}}` |
+   | `linear` | `{{common.linear_link_pattern()}}` |
 
-   Under `github`, `Closes #{n}` closes the issue at merge and `Refs #{n}` only links it. A caller passes `Refs #{n}` for a PR that is one part of the issue; the last PR keeps `Closes #{n}`.
+   On GitHub, `Closes #{n}` closes the issue at merge. For any tracker, use `Refs` for partial work. Keep the closing line for the last PR.
 
    This is a sink check, not a provider check. Use the rendered line as data. Also reject any newline or length over **60 characters**.
 

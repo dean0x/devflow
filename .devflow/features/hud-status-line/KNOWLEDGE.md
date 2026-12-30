@@ -6,7 +6,7 @@ description: "Use for HUD components, hud.json config, the week forecast, provid
 tags: [architecture]
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
-updated: 2026-12-11
+updated: 2026-12-27
 ---
 
 # HUD status line
@@ -76,7 +76,7 @@ When the tokenmeter dependency pin changes, run `tests/tokenmeter-contract.test.
 `gatherTokenmeterReading` in `src/hud/tokenmeter.ts` supplies both `codexQuota` and `limitQuota`. It reads the cache first. On a miss it reads the binary path from install state and runs `node <bin> hud` with `execFile` and `shell: false`. It checks the output against `schema: tokenmeter.v1`.
 
 - **D-LIMIT-CODEX-LEGACY.** Read Codex only from `data.codex`, not from `data.providers`. Keep the 300- and 10080-minute windows. A bad Codex shape hides only Codex.
-- **D-LIMIT-CACHE.** The cache key is `tokenmeter-hud`. The cache data is `{usage}` or `{usage, limits}`. `usage` is Codex data or `null`. If present, `limits` holds one to three unique rows in Gemini, Kimi, Cursor order. One checker validates live and cached rows against the closed provider table. Keep the bounded pool candidates, not just the winner. A cached winner can reset before the cache expires.
+- **D-LIMIT-CACHE.** The cache key is `tokenmeter-hud`. The cache data is `{usage}` or `{usage, limits}`. `usage` is Codex data or `null`. If present, `limits` holds one or two unique rows in Gemini, Kimi order. One checker validates live and cached rows against the closed provider table. Keep the bounded pool candidates, not just the winner. A cached winner can reset before the cache expires.
 - **D-LIMIT-RESET-HORIZON.** Check each reset against its sample time on both the live and cache paths.
 
 The cache time depends on the age of the Codex reading. `codexQuota` shows `reset` after a window resets and `data Nm old` for old data. It shows red `limited` when Codex reports a reached limit and a window has not reset.
@@ -92,7 +92,6 @@ The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter
 - **D-LIMIT-MONTH-LABEL.** Use `1mo` for a calendar month, not a fixed day count.
 - **D-LIMIT-POOL-MAX.** For each window kind, select the live pool with the highest used percent. On a tie, use the primary pool first, then the provider's pool order.
 - **D-LIMIT-LIMITED.** Show red `limited` if any live candidate from an eligible pool has `over: true` or 100% use.
-- **D-LIMIT-CURSOR-SPEND.** Only the Cursor `spend` pool can set `limited`. The `included` pool cannot set it.
 
 ## Providers segment
 
@@ -100,7 +99,7 @@ The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter
 
 - `gatherProviderState` in `src/hud/index.ts` runs only when `providers` is enabled. It returns `undefined` unless the proxy is enabled (`isProxyEnabled`). Otherwise it calls `readProviderState` on the provider state file under `~/.devflow` and keeps the snapshot only when the read is valid. A missing or invalid file hides the segment.
 - The component reads only that snapshot and the `now` that the gather step took. It reads no credential file and runs no process. Sign-in state comes from the snapshot, never from the HUD.
-- A fresh snapshot (`isFresh`) shows a red `signed out` or `expired` for a problem row. A stale snapshot shows a dim `stale (age)` suffix. A snapshot with no result yet shows `checking`. A nonrenewable credential past its expiry shows red `expired` even when the snapshot is stale.
+- A fresh snapshot (`isFresh`) shows a red `signed out` (`no key` for a key provider) or `expired` for a problem row. An `installed` row shows `(installed, sign-in not checked)`. A stale snapshot shows a dim `stale (age)` suffix. A snapshot with no result yet shows `checking`. A nonrenewable credential past its expiry shows red `expired` even when the snapshot is stale.
 - Below 100 columns the segment shows problem rows only.
 - The state-file reader and its imports (`fs-atomic`, `read-own-file`, `provider-sign-in`, `proxy-state`, `routing-providers`) join the HUD import closure, so KB-INV-1 covers them. `tests/hud-providers.test.ts` covers the segment and `tests/hud-installed-layout.test.ts` covers the installed closure.
 

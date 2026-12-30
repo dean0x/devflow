@@ -10,7 +10,7 @@
 | Scripts, settings and logs | `~/.devflow/` | `devflow uninstall`. It keeps a copy of your choices and of your Claude Code settings file in `~/.devflow/uninstall-copy/`. Delete the folder if you do not want it. If the relay for external models still runs, it also keeps `~/.devflow/proxy.pid`. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
 | Deny list | 170 entries in `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns for files that can hold secrets. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
-| Safe-delete | An `rm` function in your shell profile that moves files to the trash. Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |
+| Safe-delete | An `rm` function that moves files to the trash, in the startup file of your login shell and in the one that Claude Code reads (`~/.zshrc` or `~/.bashrc`). Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |
 | `.claudeignore` | A new file in each Git repository of your Claude Code history that has none. Init shows each path. | Delete the files that init listed |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
@@ -24,7 +24,7 @@ Version 4 does not add to these files or send them to a model.
 To remove the files, run `rm -r .devflow/memory` in the project folder.
 If safe-delete is on, this command moves the folder to the trash.
 
-On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
+On first use Devflow appends one block to your project's root `.gitignore`, unless Git ignores `.devflow/` already. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
 
 ```gitignore
 # Devflow runtime data — local by default (curation, docs, locks).
@@ -48,7 +48,9 @@ On first use Devflow appends one block to your project's root `.gitignore`. It k
 
 The `!.devflow/policy.json` line keeps a retired policy file shared while teammates on an older devflow still read it (see [Evidence policy](evidence.md)). When your block predates a line, the next hook run or `devflow init` inserts the missing line inside the block, where a fresh block holds it — never at the end of the file, so a re-ignore of your own further down still wins. The paired lines — `!.devflow/features/` then `.devflow/features/*` — are required: git never descends into an excluded directory to reach a re-included file. The final `.claudeignore` line is left out when your `.gitignore` already has its own `.claudeignore` or `!.claudeignore` entry.
 
-To keep the knowledge bases or conventions local, add `.devflow/features/` or `.devflow/conventions.md` to your own `.gitignore`. A `/.devflow/` line of your own opts the whole project out: Devflow then leaves your `.gitignore` alone.
+To keep the knowledge bases or conventions local, add `.devflow/features/` or `.devflow/conventions.md` to your own `.gitignore`.
+
+If Git ignores the folder `.devflow` already, Devflow changes no ignore file. This applies to each way: a line such as `.devflow/` in your `.gitignore`, `.git/info/exclude` or a global excludes file. Devflow then adds no `.claudeignore` line. Git also ignores the shared files: the knowledge bases, `conventions.md`, `policy.json` and `project.json`. To share one of them, use `git add -f`. Devflow cannot commit a new knowledge base there. If you remove the ignore line, the next session adds the block.
 
 **Session archive.** If you turn on the archive, it keeps its store outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
 
@@ -76,7 +78,7 @@ These parts use the network by default:
 
 These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive and curation.
 
-With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. See [PR-comment publication](commands.md#pr-comment-publication).
+With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 
 ## Uninstall
 

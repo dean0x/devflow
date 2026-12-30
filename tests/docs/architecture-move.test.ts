@@ -51,7 +51,8 @@ const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'Compliance', bytes: 1678, sha256: 'a018b44dc934f6b7fad19152a393247ba6197799fc476f369b5408e517106284' },
   { lead: 'Claude Code Flags', bytes: 782, sha256: '7843e9825d330ea42971a6b3d61ceec28477d788ec60c792d42557005e8b38b7' },
   { lead: 'Model Strategy', bytes: 399, sha256: '85f640c152f3bda79bde5819ec28e8ca7a84a952f161dff406ef2a25a5bae118' },
-  { lead: 'Review publication', bytes: 1420, sha256: '494c9c9fbbc36dd1d93610630d34f58aa474922a189540432a959801d84fe775' },
+  // Moves from 1420 to 1537 bytes: state the GitHub debt backlog rule for security and compliance rows.
+  { lead: 'Review publication', bytes: 1537, sha256: '489959c00cd201e1df2de5b5368f0f84540995b70e72184b971919a3c836e8a0' },
   { lead: 'Evidence policy', bytes: 1419, sha256: 'e8f0f7b9d8cb829e070e2f2d8c83c88e1a8009c85f4687a342372f7117c63052' },
   // Moves from 938 to 665 bytes: concise provider, Setup and skill-closure rules.
   { lead: 'Tracker', bytes: 665, sha256: '896eacd17b6169452fd174d6bdc222011e949cfbaa2b9e8c2271834d06bdc9e5' },

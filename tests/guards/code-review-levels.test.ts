@@ -5,7 +5,8 @@
  * its own step, Step 1.2b, once per worktree and before the diff files are written:
  *   - `full` is today: the command reads nothing and keeps every set.
  *   - `standard` drops `typescript` and, on a `code` diff, `dependencies` unless a listed manifest changed.
- *   - `lean` keeps security, testing and reliability on a `code` diff, plus compliance on its own trigger.
+ *   - `lean` keeps security, testing and reliability on a `code` diff.
+ *   - While the lens is on, compliance runs in every class at every level; no level row and no path decides it.
  *   - Security runs at every level and in every class.
  * The class-by-level table lives in `references/commands/code-review-levels.md`. The command reads it only
  * at `standard` or `lean`, once per run, through the sanctioned resolution line, and a failed read applies
@@ -41,7 +42,7 @@ const LANGUAGE = ['typescript', 'react', 'accessibility', 'ui-design', 'go', 'ja
 const CONDITIONAL = ['database', 'dependencies', 'documentation'] as const
 const CLASSES = ['code', 'docs-only', 'tests-only', 'lockfile-only'] as const
 const REDUCED = ['docs-only', 'tests-only', 'lockfile-only'] as const
-const VOCABULARY: readonly string[] = [...CORE, ...LANGUAGE, ...CONDITIONAL, 'compliance']
+const VOCABULARY: readonly string[] = [...CORE, ...LANGUAGE, ...CONDITIONAL]
 
 const FULL_REDUCED: Readonly<Record<string, readonly string[]>> = {
   'docs-only': ['documentation', 'consistency', 'security'],
@@ -70,7 +71,7 @@ interface ExpectedCell { readonly op: 'keep' | 'drop'; readonly names: readonly 
 const EXPECTED_CELLS: Readonly<Record<(typeof CLASSES)[number], Readonly<Record<Level, ExpectedCell>>>> = {
   code: {
     standard: { op: 'drop', names: ['typescript', 'dependencies'] },
-    lean: { op: 'keep', names: ['security', 'testing', 'reliability', 'compliance'] },
+    lean: { op: 'keep', names: ['security', 'testing', 'reliability'] },
   },
   'docs-only': {
     standard: { op: 'keep', names: ['documentation', 'consistency', 'security'] },
@@ -107,7 +108,7 @@ const EXPECTED_SETS: Readonly<Record<string, Readonly<Record<string, readonly st
   'docs-only+tests-only+lockfile-only': { full: ALL_THREE, standard: ALL_THREE, lean: ALL_THREE },
 }
 
-/** The twelve Step 1.2 trigger rows as they stood before #474, verbatim. */
+/** The Step 1.2 trigger rows, verbatim. Compliance has none: the lens alone adds it, in Step 1.2b. */
 const TODAY_TRIGGER_ROWS: ReadonlyArray<readonly [string, string]> = [
   ['Any .ts or .tsx files', 'typescript'],
   ['.tsx or .jsx files (React components)', 'react'],
@@ -120,7 +121,6 @@ const TODAY_TRIGGER_ROWS: ReadonlyArray<readonly [string, string]> = [
   ['DB/migration files', 'database'],
   ['Dependency files changed', 'dependencies'],
   ['Docs or significant code', 'documentation'],
-  ['COMPLIANCE_ACTIVE AND diff touches regulated surface', 'compliance'],
 ]
 
 const LEVEL_REFERENCE_PATH = 'skills/devflow:agent-references/references/commands/code-review-levels.md'
@@ -245,7 +245,6 @@ export function collectLevelRefDefects(ref: string, cr: string): string[] {
       for (const name of cell.names) if (!VOCABULARY.includes(name)) out.push(`${where}: "${name}" is not a focus name`)
       if (cell.op === 'keep' && !cell.names.includes('security')) out.push(`${where}: a keep cell without security`)
       if (cell.op === 'drop' && cell.names.includes('security')) out.push(`${where}: a drop cell that drops security`)
-      if (cls !== 'code' && cell.names.includes('compliance')) out.push(`${where}: compliance outside the code class`)
       const full = FULL_REDUCED[cls]
       if (full !== undefined) {
         for (const name of cell.names) if (!full.includes(name)) out.push(`${where}: "${name}" is outside the class's full set`)
@@ -280,7 +279,6 @@ interface Scenario {
   readonly triggered: readonly string[]
   readonly conditional: readonly string[]
   readonly complianceActive: boolean
-  readonly regulated: boolean
   readonly depPath: string
 }
 
@@ -305,16 +303,22 @@ function fullSetOf(cls: string, sc: Scenario): readonly string[] {
 function buildCodeFullSet(sc: Scenario): string[] {
   const language = LANGUAGE.filter(l => sc.triggered.includes(l) && sc.stamped.includes(l))
   const conditional = CONDITIONAL.filter(c => sc.conditional.includes(c) && (c !== 'dependencies' || sc.depPath !== 'none'))
-  const compliance = sc.complianceActive && sc.regulated ? ['compliance'] : []
-  return [...CORE, ...language, ...conditional, ...compliance]
+  return [...CORE, ...language, ...conditional]
 }
+
+/** The focuses the lens adds after any narrowing. */
+const lensSet = (sc: Scenario): readonly string[] => (sc.complianceActive ? ['compliance'] : [])
 
 /** The oracle's expected set at a level, from the hand-written rules and sets only. */
 function expectedSet(level: string, classes: readonly string[], sc: Scenario): readonly string[] {
+  return [...narrowedSet(level, classes, sc), ...lensSet(sc)]
+}
+
+function narrowedSet(level: string, classes: readonly string[], sc: Scenario): readonly string[] {
   if (classes.length === 1 && classes[0] === 'code') {
     const full = fullSetOf('code', sc)
     if (level === 'full') return full
-    if (level === 'lean') return full.filter(n => ['security', 'testing', 'reliability', 'compliance'].includes(n))
+    if (level === 'lean') return full.filter(n => ['security', 'testing', 'reliability'].includes(n))
     const manifestChanged = changesManifest(sc, MANIFESTS)
     return full.filter(n => n !== 'typescript' && (n !== 'dependencies' || manifestChanged))
   }
@@ -322,10 +326,14 @@ function expectedSet(level: string, classes: readonly string[], sc: Scenario): r
 }
 
 /**
- * Narrow the classes' full sets by the parsed reference, as the command's Step 1.2b says. A missing or malformed
- * cell of any class fails closed: the whole run is `full`, so every class keeps its full set.
+ * Narrow the classes' full sets by the parsed reference, as the command's Step 1.2b says, then add the lens focus.
+ * A missing or malformed cell of any class fails closed: the whole run is `full`, so every class keeps its full set.
  */
 export function simulate(level: string, classes: readonly string[], sc: Scenario, ref: ParsedRef): string[] {
+  return [...narrowByRef(level, classes, sc, ref), ...lensSet(sc)]
+}
+
+function narrowByRef(level: string, classes: readonly string[], sc: Scenario, ref: ParsedRef): string[] {
   const fulls = classes.map(cls => fullSetOf(cls, sc))
   if (level === 'full') return unique(fulls.flat())
   const cells: ParsedCell[] = []
@@ -360,15 +368,15 @@ const DEP_PATHS = ['none', 'package.json', 'package-lock.json', 'Podfile'] as co
 const SCENARIOS: readonly Scenario[] = (() => {
   const grid: Scenario[] = []
   for (const stamped of STAMPED) for (const triggered of TRIGGERED) for (const conditional of subsets(CONDITIONAL)) {
-    for (const complianceActive of [false, true]) for (const regulated of [false, true]) for (const depPath of DEP_PATHS) {
-      grid.push({ stamped, triggered, conditional, complianceActive, regulated, depPath })
+    for (const complianceActive of [false, true]) for (const depPath of DEP_PATHS) {
+      grid.push({ stamped, triggered, conditional, complianceActive, depPath })
     }
   }
   return grid
 })()
 
 const describeScenario = (sc: Scenario): string =>
-  `stamped=[${sc.stamped.join(',')}] triggered=[${sc.triggered.join(',')}] conditional=[${sc.conditional.join(',')}] compliance=${sc.complianceActive}/${sc.regulated} dep=${sc.depPath}`
+  `stamped=[${sc.stamped.join(',')}] triggered=[${sc.triggered.join(',')}] conditional=[${sc.conditional.join(',')}] compliance=${sc.complianceActive} dep=${sc.depPath}`
 
 interface OracleRow { readonly full: readonly string[]; readonly want: readonly string[] }
 
@@ -402,13 +410,15 @@ export function collectSimulationDefects(parsed: ParsedRef, run: typeof simulate
       const got = run(level, classes, sc, parsed)
       const { full, want } = expected[i]
       if (!got.includes('security')) report(`${label}|security`, `${label}: no security (${describeScenario(sc)})`)
-      if (got.some(n => !full.includes(n))) report(`${label}|subset`, `${label}: a focus outside the full set (${describeScenario(sc)})`)
-      if (got.includes('compliance') && !classes.includes('code')) report(`${label}|compliance`, `${label}: compliance without the code class`)
+      if (got.some(n => n !== 'compliance' && !full.includes(n))) report(`${label}|subset`, `${label}: a focus outside the full set (${describeScenario(sc)})`)
+      if (got.includes('compliance') !== sc.complianceActive) {
+        report(`${label}|compliance`, `${label}: compliance ${sc.complianceActive ? 'missing with the lens on' : 'present with the lens off'}`)
+      }
       if (!sameSet(got, want)) report(`${label}|set`, `${label}: got [${got.join(', ')}], expected [${want.join(', ')}] (${describeScenario(sc)})`)
     }
   }
   // Manifest names and lockfiles, one at a time, on a standard code diff that has the dependencies trigger.
-  const base: Scenario = { stamped: [], triggered: [], conditional: ['dependencies'], complianceActive: false, regulated: false, depPath: 'none' }
+  const base: Scenario = { stamped: [], triggered: [], conditional: ['dependencies'], complianceActive: false, depPath: 'none' }
   for (const file of [...MANIFESTS.map(manifest => manifest.replaceAll('*', '-dev')), ...GLOB_EXAMPLES]) {
     const got = run('standard', ['code'], { ...base, depPath: file }, parsed)
     if (!got.includes('dependencies')) report(`manifest|${file}`, `standard code: a changed ${file} does not keep dependencies`)
@@ -424,6 +434,11 @@ export function collectSimulationDefects(parsed: ParsedRef, run: typeof simulate
 // 3. The gate-level block of the command
 // ---------------------------------------------------------------------------
 
+/** Step 1.2b: the one rule that adds compliance, in every class, at every level. */
+const COMPLIANCE_RULE =
+  '**Compliance, last.** While `COMPLIANCE_ACTIVE` is `true`, add `compliance` to REVIEW_FOCUS_LIST after the narrowing: ' +
+  'every `DIFF_CLASS`, every `GATE_LEVEL`. No path, file name or file content decides it.'
+
 const BLOCK_ITEMS = [
   "Narrow REVIEW_FOCUS_LIST, for every class, by this worktree's `GATE_LEVEL`.",
   '`full` keeps it and reads nothing.',
@@ -432,7 +447,7 @@ const BLOCK_ITEMS = [
   'If the Read fails, or a row is missing or malformed, set `GATE_LEVEL` to `full` for every worktree of this run',
   'level reference unreadable: full sets applied',
   'Security runs at every level and in every class.',
-  'Compliance keeps the trigger above at every level.',
+  COMPLIANCE_RULE,
 ] as const
 
 /** AC-7, AC-8, AC-9, AC-14: the block that narrows REVIEW_FOCUS_LIST, in one compiled build. */
@@ -503,6 +518,8 @@ export function collectBlockArmDefects(source: string): string[] {
 // 4. Full is today
 // ---------------------------------------------------------------------------
 
+const REDUCED_LEAD_IN = 'Each reduced class runs only its focus set, plus `compliance` when Step 1.2b adds it,'
+
 /** AC-1: the Step 1.1 reduced sets, the rule-1 manifests and the Step 1.2 trigger rows equal the text before #474. */
 export function collectFullIsTodayDefects(body: string): string[] {
   const out: string[] = []
@@ -523,10 +540,8 @@ export function collectFullIsTodayDefects(body: string): string[] {
     const row = rows[i]
     if (row === undefined || row[0] !== condition || row[1] !== adds) out.push(`trigger row ${i + 1} is "${(row ?? []).join(' | ')}", expected "${condition} | ${adds}"`)
   })
-  if (!s12.includes('| COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |')) out.push('the compliance trigger row is not byte-equal')
-  const sentence = s12.split('\n\n').find(p => p.includes('COMPLIANCE_ACTIVE` AND the diff touches regulated surface'))
-  if (sentence === undefined) out.push('Step 1.2 has no compliance sentence')
-  else if (!sentence.endsWith(': on a `code` diff, add `compliance`.')) out.push('the compliance sentence is not limited to the `code` class')
+  if (!(step12b(body) ?? '').split('\n\n').includes(COMPLIANCE_RULE)) out.push('Step 1.2b does not add compliance in every class at every level')
+  if (!s11.includes(REDUCED_LEAD_IN)) out.push('Step 1.1 does not say a reduced set can get compliance')
   return out
 }
 
@@ -642,7 +657,7 @@ function collectVerdictDefects(body: string, syn: string): string[] {
   if (!steps.includes('node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R')) {
     out.push('the review process does not call review-verdict.cjs with all four inputs')
   }
-  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('only for `security: saved`. Otherwise set `R` to `no`.')) {
+  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('only for `security: saved` or `security: saved (format fault)`. Otherwise set `R` to `no`.')) {
     out.push('the verdict inputs do not use Blocking counts and report presence')
   }
   if (!steps.includes('exits with 0 and stdout has one valid `VERDICT=` line, copy its value unchanged to `## Merge Recommendation:`')) {
@@ -746,12 +761,12 @@ describe('the corpus is real', () => {
     expect(GATE_LEVELS.length).toBeGreaterThanOrEqual(3)
     expect(GATE_LEVELS).toContain('full')
     expect(CLASS_COMBOS.length, 'code plus seven non-empty reduced subsets').toBe(8)
-    expect(SCENARIOS.length, 'the scenario grid is empty').toBeGreaterThan(1000)
+    expect(SCENARIOS.length, 'the scenario grid is empty').toBeGreaterThan(500)
   })
 })
 
 describe('the level reference holds the decided sets (AC-2, AC-3, AC-4, AC-6, AC-7)', () => {
-  it('is well formed, a subset by construction and free of compliance logic', () => {
+  it('is well formed, a subset by construction and names no compliance focus', () => {
     expect(collectLevelRefDefects(REF, ON)).toEqual([])
     const parsed = parseLevelRef(REF)
     expect(parsed.cells.size, 'four class rows').toBe(4)
@@ -783,7 +798,7 @@ describe('the level reference holds the decided sets (AC-2, AC-3, AC-4, AC-6, AC
       .toContain('lockfile-only/standard: an exception for "dependencies", only dependencies on code/standard is allowed')
     expect(defects(seed(REF, /(\| `code` \| drop: typescript, dependencies) \(dependencies stays/, '$1 (typescript stays')))
       .toContain('code/standard: an exception for "typescript", only dependencies on code/standard is allowed')
-    expect(defects(seed(REF, /(keep: security, testing, reliability, compliance) \|/, '$1 (dependencies stays when a listed manifest changed) |')))
+    expect(defects(seed(REF, /(\| `code` \| [^|]+\| keep: security, testing, reliability) \|/, '$1 (dependencies stays when a listed manifest changed) |')))
       .toContain('code/lean: an exception for "dependencies", only dependencies on code/standard is allowed')
     expect(collectLevelRefDefects(REF, 'Step 1.1 is absent.')).toContain('no rule-1 manifest names were parsed from Step 1.1')
     expect(defects(seed(REF, '`go.mod`, ', ''))).toContain('the manifest list lacks the rule-1 name go.mod')
@@ -792,10 +807,10 @@ describe('the level reference holds the decided sets (AC-2, AC-3, AC-4, AC-6, AC
     expect(defects(seed(REF, ' A lockfile alone is not a manifest change.', ''))).toContain('the Manifests line lacks: A lockfile alone is not a manifest change.')
     expect(defects(seed(REF, 'A lockfile alone is not a manifest change.', 'A lockfile alone is a manifest change.')))
       .toContain('the Manifests line lacks: A lockfile alone is not a manifest change.')
-    expect(defects(seed(REF, 'keep: security, testing, reliability, compliance', 'keep: testing, reliability, compliance')))
+    expect(defects(seed(REF, 'keep: security, testing, reliability', 'keep: testing, reliability')))
       .toContain('code/lean: a keep cell without security')
     expect(defects(seed(REF, /(\| `docs-only` \| )keep: documentation, consistency, security/, '$1keep: documentation, consistency, security, compliance')))
-      .toContain('docs-only/standard: compliance outside the code class')
+      .toContain('docs-only/standard: "compliance" is not a focus name')
     expect(defects(seed(REF, '| Class | standard | lean |', '| Class | full | standard | lean |')).join('\n')).toMatch(/the header is "Class \| full \| standard \| lean"/)
     expect(defects(seed(REF, '| Class | standard | lean |', '| Class | standard | lean | extra |')).join('\n')).toMatch(/the header is/)
     expect(defects(`${REF}\n<!-- curation:on -->\n`)).toContain('the reference carries a curation marker')
@@ -836,21 +851,24 @@ describe('the simulator reads its rules from the reference and the oracle decide
     expect(defects(seed(REF, ', `deno.json`', ', `deno.json`, `yarn.lock`')).some(d => d.startsWith('standard code: a changed yarn.lock with code keeps dependencies'))).toBe(true)
   })
 
-  it('known-bad probes: a run that adds a focus outside the full set, or compliance without the code class, is reported', () => {
+  it('known-bad probes: a run that adds a focus outside the full set, or gets compliance wrong, is reported', () => {
     const adding = (name: string): typeof simulate => (level, classes, sc, ref) => [...simulate(level, classes, sc, ref), name]
     expect(collectSimulationDefects(parsed, adding('bogus')).some(d => d.includes(': a focus outside the full set ('))).toBe(true)
-    expect(collectSimulationDefects(parsed, adding('compliance')).some(d => d.startsWith('lean docs-only: compliance without the code class'))).toBe(true)
+    expect(collectSimulationDefects(parsed, adding('compliance'))).toContain('lean docs-only: compliance present with the lens off')
+    const codeOnly: typeof simulate = (level, classes, sc, ref) =>
+      simulate(level, classes, sc, ref).filter(n => n !== 'compliance' || classes.includes('code'))
+    expect(collectSimulationDefects(parsed, codeOnly)).toContain('full docs-only: compliance missing with the lens on')
   })
 
   it('a lockfile with code drops the dependencies lens at standard, and a manifest keeps it', () => {
-    const sc: Scenario = { stamped: [], triggered: [], conditional: ['dependencies'], complianceActive: false, regulated: false, depPath: 'package-lock.json' }
+    const sc: Scenario = { stamped: [], triggered: [], conditional: ['dependencies'], complianceActive: false, depPath: 'package-lock.json' }
     expect(simulate('standard', ['code'], sc, parsed)).not.toContain('dependencies')
     expect(simulate('standard', ['code'], { ...sc, depPath: 'package.json' }, parsed)).toContain('dependencies')
     expect(simulate('full', ['code'], sc, parsed)).toContain('dependencies')
   })
 
   it('a missing class row or a malformed cell makes every class of the run full, as Step 1.2b says', () => {
-    const sc: Scenario = { stamped: [], triggered: [], conditional: [], complianceActive: false, regulated: false, depPath: 'none' }
+    const sc: Scenario = { stamped: [], triggered: [], conditional: [], complianceActive: false, depPath: 'none' }
     const fullOf = (classes: readonly string[]): string[] => unique(classes.flatMap(cls => fullSetOf(cls, sc))).sort()
     const run = (ref: ParsedRef, classes: readonly string[]): string[] => [...simulate('lean', classes, sc, ref)].sort()
     const classes = ['tests-only', 'lockfile-only']
@@ -903,7 +921,7 @@ describe('the command carries the gate-level block, outside the curation arms (A
       .toContain('Step 0b Produces does not list GATE_LEVEL')
     expect(defects(seed(ON, '**Requires:** DIFF_RANGE, REVIEW_DIR, COMPLIANCE_ACTIVE, GATE_LEVEL (from Step 0b)', '**Requires:** DIFF_RANGE, REVIEW_DIR, COMPLIANCE_ACTIVE (from Step 0b)')))
       .toContain('Phase 1 Requires does not list GATE_LEVEL')
-    expect(defects(seed(ON, '**Requires:** DIFF_CLASS, CHANGED_PATHS, COMPLIANCE_ACTIVE', '**Requires:** DIFF_CLASS, CHANGED_PATHS, COMPLIANCE_ACTIVE, GATE_LEVEL')))
+    expect(defects(seed(ON, '**Requires:** DIFF_CLASS, CHANGED_PATHS', '**Requires:** DIFF_CLASS, CHANGED_PATHS, GATE_LEVEL')))
       .toContain('Step 1.2 Requires lists GATE_LEVEL, which only Step 1.2b reads')
     expect(defects(seed(ON, '**Produces:** REVIEW_FOCUS_LIST (code class)', '**Produces:** REVIEW_FOCUS_LIST (code class; every class by level)')))
       .toContain('Step 1.2 Produces claims every class, which only Step 1.2b narrows')
@@ -929,9 +947,9 @@ describe('the command carries the gate-level block, outside the curation arms (A
     expect(defects(unconditional)).toContain('Step 1.2 does not say the code list starts with the eight core focuses')
     expect(defects(seed(ON, 'one per focus in REVIEW_FOCUS_LIST', 'for the focus set `DIFF_CLASS` selects')))
       .toContain('Phase 2 does not spawn one Review agent per REVIEW_FOCUS_LIST focus')
-    expect(defects(seed(ON, 'Compliance keeps the trigger above at every level.', 'Compliance keeps the trigger above at every level.\nInstalled language focuses: go')))
+    expect(defects(seed(ON, COMPLIANCE_RULE, `${COMPLIANCE_RULE}\nInstalled language focuses: go`)))
       .toContain('the block carries a second stamp line')
-    expect(defects(seed(ON, 'Compliance keeps the trigger above at every level.', 'Compliance keeps the trigger above at every level for react and rust.')))
+    expect(defects(seed(ON, COMPLIANCE_RULE, `${COMPLIANCE_RULE} It skips react and rust.`)))
       .toContain('the block restates a language focus list')
     expect(defects(seed(ON, 'It sets the diff range, never the gate level', 'It applies to all'))).toContain('Edge Cases does not say --full sets the diff range, never the gate level')
     const inArm = seed(seed(SOURCE, '#### Step 1.2b: Narrow by gate level', '<!-- curation:on -->\n#### Step 1.2b: Narrow by gate level'),
@@ -940,7 +958,7 @@ describe('the command carries the gate-level block, outside the curation arms (A
   })
 
   it('the language-focus check reads whole names: a word that contains a name passes, and every real name is reported', () => {
-    const anchor = 'Compliance keeps the trigger above at every level.'
+    const anchor = COMPLIANCE_RULE
     const withSentence = (sentence: string): string[] => collectGateLevelBlockDefects(seed(ON, anchor, `${anchor} ${sentence}`))
     for (const word of ['untrusted', 'javascript', 'reactive', 'pythonic', 'inaccessibility']) {
       expect(withSentence(`The ${word} table is ignored.`), `"${word}" is not a focus name`).toEqual([])
@@ -954,16 +972,18 @@ describe('the command carries the gate-level block, outside the curation arms (A
 })
 
 describe('full is today (AC-1)', () => {
-  it.each(VARIANTS)('$label: the reduced sets, the rule-1 manifests and the twelve trigger rows are unchanged', ({ body }) => {
+  it.each(VARIANTS)('$label: the reduced sets, the rule-1 manifests, the eleven trigger rows and the compliance rule hold', ({ body }) => {
     expect(collectFullIsTodayDefects(body)).toEqual([])
   })
 
   it('known-bad probes: an edited trigger row, a reduced set and a manifest name are each reported', () => {
     expect(collectFullIsTodayDefects(seed(ON, '| .go files | go |', '| .go files | golang |')).join('\n')).toMatch(/trigger row 5 is ".go files \| golang"/)
-    expect(collectFullIsTodayDefects(seed(ON, '| COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |', '| COMPLIANCE_ACTIVE AND diff touches PII | compliance |')))
-      .toContain('the compliance trigger row is not byte-equal')
-    expect(collectFullIsTodayDefects(seed(ON, ': on a `code` diff, add `compliance`.', ': add `compliance`.')))
-      .toContain('the compliance sentence is not limited to the `code` class')
+    expect(collectFullIsTodayDefects(seed(ON, '| Docs or significant code | documentation |', '| Docs or significant code | documentation |\n| Regulated data | compliance |')))
+      .toContain('12 trigger rows, expected 11')
+    expect(collectFullIsTodayDefects(seed(ON, 'every `DIFF_CLASS`, every `GATE_LEVEL`', 'on a `code` diff')))
+      .toContain('Step 1.2b does not add compliance in every class at every level')
+    expect(collectFullIsTodayDefects(seed(ON, ', plus `compliance` when Step 1.2b adds it,', ',')))
+      .toContain('Step 1.1 does not say a reduced set can get compliance')
     expect(collectFullIsTodayDefects(seed(ON, '- `docs-only`: documentation, consistency, security', '- `docs-only`: documentation, security')))
       .toContain('docs-only set is "documentation, security", expected "documentation, consistency, security"')
     expect(collectFullIsTodayDefects(seed(ON, '`CMakeLists.txt`)', '`CMakeLists.txt`, `Gemfile`)')).join('\n')).toMatch(/the rule-1 manifests are/)
@@ -1012,7 +1032,7 @@ describe('the summary names the level and the focuses (AC-11)', () => {
   })
 
   it('rejects a security flag set to yes without a saved security report', () => {
-    const fault = seed(SYN, 'Set `R` to `yes` only for `security: saved`. Otherwise set `R` to `no`.', 'Always set `R` to `yes`.')
+    const fault = seed(SYN, 'Set `R` to `yes` only for `security: saved` or `security: saved (format fault)`. Otherwise set `R` to `no`.', 'Always set `R` to `yes`.')
     expect(collectVerdictDefects(SYN_BODY, fault)).toContain('the verdict inputs do not use Blocking counts and report presence')
   })
 

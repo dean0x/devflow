@@ -18,6 +18,7 @@ import {
   assertScratchTarget, freeLoopbackPort, HOST, relayEnvironment, BIN, stopRelay, waitForPinnedRelay,
 } from './fixtures/pinned-relay.js';
 import { TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../src/core/routing-providers.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(),
   intro: vi.fn(), note: vi.fn(), spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn(), clear: vi.fn() }),
@@ -99,7 +100,8 @@ beforeEach(async () => {
   // The real check can read a sign-in outside HOME.
   const row = { valid: true, state: 'signed_out', expiresAt: null, renewable: false } as const;
   vi.spyOn(doctor, 'runDoctorJson').mockResolvedValue({ ok: true, value: {
-    versionOk: true, version: '0.17.0', providers: { codex: row, kimi: row, cursor: row, gemini: row, together: row },
+    versionOk: true, version: '0.19.0', providers: Object.fromEntries(
+      Object.keys(ROUTING_PROVIDERS).map(id => [id, row])) as Record<RoutingProviderId, typeof row>,
   } });
   vi.spyOn(discovery, 'discoverExternalModels').mockResolvedValue({ known: false });
   for (const log of ['info', 'warn', 'success', 'error'] as const) vi.spyOn(p.log, log).mockImplementation(() => {});
@@ -136,9 +138,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it.each([
-    ['another application', { name: 'other', version: '0.17.0', pid: 'OWN_PID', nonce: 'a'.repeat(32) }],
-    ['a relay reply that names another PID', { name: 'subswitch', version: '0.17.0', pid: 1, nonce: 'a'.repeat(32) }],
-    ['a relay reply without a nonce', { name: 'subswitch', version: '0.17.0', pid: 'OWN_PID' }],
+    ['another application', { name: 'other', version: '0.19.0', pid: 'OWN_PID', nonce: 'a'.repeat(32) }],
+    ['a relay reply that names another PID', { name: 'subswitch', version: '0.19.0', pid: 1, nonce: 'a'.repeat(32) }],
+    ['a relay reply without a nonce', { name: 'subswitch', version: '0.19.0', pid: 'OWN_PID' }],
   ])('never records or stops %s', async (_name, body) => {
     const foreign = await startForeign(body);
     await seedState(true);
@@ -221,6 +223,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(lines()).toContain(`Process: running (pid ${relay.pid}). Its PID record is missing.`);
     expect(lines()).toContain('To restore the record: devflow proxy --enable');
     expect(await readRecord()).toBeNull();
+  });
+
+  it('shows in status both logs, and the relay writes to the relay log that status names', async () => {
+    await startRelay();
+    await seedState(true);
+
+    await run('--status');
+
+    expect(lines()).toContain(`Proxy log: ${join(devflowDir, 'logs', 'proxy.log')}\n  How Devflow runs the relay: `);
+    const relayLog = /^Relay log: (.+)\n {2}What the relay does: at log level info, one line for each request /m.exec(lines())?.[1] ?? '';
+    await vi.waitFor(async () => expect(await fs.readFile(relayLog, 'utf8')).toContain('event=relay_started'), { timeout: 5_000 });
   });
 
   it.each([true, false])('shows in status the step for a relay that Devflow cannot prove (routing on: %s)', async enabled => {

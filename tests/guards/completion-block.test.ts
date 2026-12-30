@@ -23,7 +23,7 @@ const AGENTS = [
     blocked: [NO_EXIT, 'a block under step 7'],
     refusals: ['unknown `OPERATION`', 'unreadable `PLAN_FILE`', 'a regression fix with no failing-then-passing test'],
     keep: [
-      WAIT_REFUSAL, '`implement` (default when absent)', 'If PLAN_FILE cannot be read, return BLOCKED.',
+      WAIT_REFUSAL, '`implement` (default when absent)', 'Never edit PLAN_FILE. If unreadable, return BLOCKED.',
       'Any other value returns BLOCKED, naming it, and changes nothing.',
       'Report BLOCKED rather than commit an unverified fix.',
       'end with the section you appended to `HANDOFF_FILE`',

@@ -50,8 +50,8 @@ import {
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
 import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
-import { detectShell, getProfilePath } from '../../core/safe-delete.js';
-import { isAlreadyInstalled, removeFromProfile } from '../../core/safe-delete-install.js';
+import { allProfilePaths } from '../../core/safe-delete.js';
+import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
@@ -2437,27 +2437,30 @@ export async function runCleanupPhase(opts: {
   }
 
   // 5. Safe-delete shell function
-  const shell = detectShell();
-  const profilePath = getProfilePath(shell);
-  if (profilePath && await isAlreadyInstalled(profilePath)) {
+  const candidates = allProfilePaths();
+  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
+  const installedPaths = candidates.filter((_, index) => holdsBlock[index]);
+  if (installedPaths.length > 0) {
+    const files = installedPaths.join(' and ');
     if (isTTY) {
-      const removeSafeDelete = await confirm({
-        message: `Remove safe-delete function from ${profilePath}?`,
+      const removeConfirmed = await confirm({
+        message: `Remove safe-delete function from ${files}?`,
         initialValue: false,
       });
 
-      if (!p.isCancel(removeSafeDelete) && removeSafeDelete) {
-        const removed = await removeFromProfile(profilePath);
-        if (removed) {
-          p.log.success(`Safe-delete removed from ${profilePath}`);
-        } else {
-          p.log.warn(`Could not remove safe-delete from ${profilePath}`);
+      if (!p.isCancel(removeConfirmed) && removeConfirmed) {
+        for (const removal of await removeSafeDelete(installedPaths)) {
+          if (removal.kind === 'removed') {
+            p.log.success(`Safe-delete removed from ${removal.profilePath}`);
+          } else {
+            p.log.warn(`Could not remove safe-delete from ${removal.profilePath}: ${removal.reason}`);
+          }
         }
       } else {
         p.log.info('Safe-delete preserved in shell profile');
       }
     } else {
-      p.log.info(`Safe-delete function preserved in ${profilePath} (non-interactive mode)`);
+      p.log.info(`Safe-delete function preserved in ${files} (non-interactive mode)`);
     }
   }
 }

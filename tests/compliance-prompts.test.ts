@@ -27,7 +27,7 @@ import {
 } from '../src/cli/commands/compliance-prompts.js';
 import { COMPLIANCE_FRAMEWORKS } from '../src/core/compliance.js';
 import { composeComplianceSkill } from '../src/core/compliance-compose.js';
-import { ROOT, requireDistFile, requireDistFiles, resolveAgentSource, walkFiles } from './helpers.js';
+import { ROOT, requireDistFile, requireDistFiles, resolveAgentSource, resolveVariantOffSource, walkFiles } from './helpers.js';
 
 // ── Fake prompt builder ────────────────────────────────────────────────────────
 
@@ -468,9 +468,23 @@ describe('TP-43 (AC-37): the compiled compliance lens loads only the ids the set
         /\*\*Resolve the settings line\*\*[\s\S]*\*\*Set the compliance lens\*\* from that line/,
       );
     }
-    expect(requireDistFile('code-review.md')).toContain('| COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |');
     expect(requireDistFile('plan.md')).toContain('| compliance | Regulatory gaps');
     expect(requireDistFile('plan.md')).toContain('(only when COMPLIANCE_ACTIVE) |');
+  });
+
+  it('every build of /code-review adds compliance to every review while the lens is on, on no path or content condition', () => {
+    const builds = [
+      requireDistFile('code-review.md'),
+      ...(['curation-off', 'compliance-off', 'both-off'] as const).map(key => resolveVariantOffSource(key, 'commands', 'code-review')),
+    ];
+    for (const text of builds) {
+      expect(text).toContain(
+        'While `COMPLIANCE_ACTIVE` is `true`, add `compliance` to REVIEW_FOCUS_LIST after the narrowing: ' +
+          'every `DIFF_CLASS`, every `GATE_LEVEL`. No path, file name or file content decides it.',
+      );
+      expect(text).not.toContain('touches regulated surface');
+      expect(text).toContain('| compliance | lens-gated | diff.patch |');
+    }
   });
 
   it('/implement, /resolve and /debug set the Code directive from the lens without gating on it', () => {

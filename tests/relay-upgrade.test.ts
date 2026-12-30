@@ -97,18 +97,12 @@ describe('relay handover', () => {
   }
 
   it.each([
-    'done', 'already_current', 'exit 1', 'exit 3', 'exit 4', 'bad JSON', 'verify fail',
+    'done', 'exit 1', 'exit 3', 'exit 4', 'bad JSON', 'verify fail',
   ] as const)('uses only the documented restart for %s', async outcome => {
     const { deps, record, run, configPath, pidPath, recordPath, statePath } = fixture();
-    const current = { ...old, version: next.version };
-    if (outcome === 'already_current') {
-      deps.identify.mockResolvedValue(proof(current));
-      deps.listeningPid.mockResolvedValue(old.pid);
-    }
     if (outcome === 'verify fail') deps.listeningPid.mockResolvedValue(old.pid);
     const output = outcome.startsWith('exit') ? { code: Number(outcome.at(-1)), stdout: response().stdout }
-      : outcome === 'bad JSON' ? { code: 0, stdout: 'not JSON' }
-        : outcome === 'already_current' ? response(current, outcome) : response();
+      : outcome === 'bad JSON' ? { code: 0, stdout: 'not JSON' } : response();
     const restart = fakeRestart(output);
     const saved = readFileSync(statePath);
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
@@ -120,7 +114,7 @@ describe('relay handover', () => {
       queueMicrotask(restart.close);
       return restart.child;
     });
-    const success = outcome === 'done' || outcome === 'already_current';
+    const success = outcome === 'done';
     expect(await run()).toBe(success ? outcome : 'failed');
     expect(record()).toMatchObject({ state: success ? 'done' : 'failed' });
     expect(spawn).toHaveBeenCalledExactlyOnceWith(process.execPath, [binPath, 'restart', '--port', String(port), '--by', 'devflow'],
@@ -149,7 +143,7 @@ describe('relay handover', () => {
     ['wrong version', JSON.stringify({ ...reply(), version: old.version }), next.pid],
     ['wrong previous version', JSON.stringify({ ...reply(), previousVersion: next.version }), next.pid],
     ['done with old PID', JSON.stringify(reply({ ...next, pid: old.pid })), old.pid],
-    ['already current with new PID', JSON.stringify(reply(next, 'already_current')), next.pid],
+    ['an already_current result', JSON.stringify(reply({ ...old, version: next.version }, 'already_current')), old.pid],
     ['two JSON lines', doneLine + doneLine, next.pid],
     ['one JSON object across multiple lines', JSON.stringify(reply(), null, 2), next.pid],
     ['1025 bytes', doneLine.trimEnd().padEnd(1024) + '\n', next.pid],
@@ -381,30 +375,21 @@ describe('relay handover', () => {
     return { dist, bin };
   }
 
-  it.each(['permitted', 'refused', 'no source module', 'no loader'] as const)(
+  it.each(['accepted', 'refused', 'no loader'] as const)(
     'uses the installed loader to decide a handover: %s', async scenario => {
       const { dist, bin } = relayPackage();
       const { deps, run, state, configPath, pidPath, record } = fixture(port, bin);
-      const sourceModule = scenario === 'permitted' || scenario === 'refused';
-      writeFileSync(configPath, JSON.stringify({ port, ...(sourceModule ? { providers: { devin: {} } } : {}) }));
+      writeFileSync(configPath, JSON.stringify({ port, ...(scenario === 'refused' ? { bad: true } : {}) }));
       if (scenario !== 'no loader') {
         writeFileSync(join(dist, 'config.js'), `export function loadConfig(options) {
           const config = JSON.parse(options.readFile(options.configPath));
-          if (config.providers?.devin && options.checkDevinSource?.(options.configPath) !== true) {
-            return { ok: false, error: { reason: 'schema', message: 'private refusal detail' } };
-          }
-          if (!config.providers && Object.hasOwn(options, 'checkDevinSource')) throw new Error('Unexpected option');
+          if (config.bad) return { ok: false, error: { reason: 'schema', message: 'private refusal detail' } };
           return { ok: true, value: { config } };
         }`);
       }
-      if (sourceModule) {
-        const allowedPath = scenario === 'permitted' ? configPath : join(root, 'user', 'proxy-routing.json');
-        writeFileSync(join(dist, 'devin-config-source.js'),
-          `export const checkDevinConfigSource = source => source === ${JSON.stringify(allowedPath)};`);
-      }
       deps.validConfig.mockImplementation(realDeps.validConfig);
 
-      const canStart = scenario === 'permitted' || scenario === 'no source module';
+      const canStart = scenario === 'accepted';
       expect(await run()).toBe(canStart ? 'done' : 'hint');
       expect(childProcess.spawn).toHaveBeenCalledTimes(canStart ? 1 : 0);
       const runtime = { binPath: bin, version: next.version };
@@ -469,9 +454,8 @@ describe('relay handover', () => {
     expect(await realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath))).toBe(expected);
   });
 
-  it.each(['config.js', 'devin-config-source.js', 'server.js', 'logger.js'])('does not load %s if another user can write it', async file => {
+  it.each(['config.js', 'server.js', 'logger.js'])('does not load %s if another user can write it', async file => {
     const { bin, configPath, dist } = startCheckFixture(startCheck);
-    writeFileSync(join(dist, 'devin-config-source.js'), 'export const checkDevinConfigSource = () => true;');
     const check = () => realDeps.validConfig({ port, binPath: bin, configPath, version: next.version }, readFileSync(configPath));
     chmodSync(join(dist, file), 0o664);
     expect(await check()).toBe('unavailable');

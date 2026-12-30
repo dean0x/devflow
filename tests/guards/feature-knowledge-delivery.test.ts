@@ -277,7 +277,10 @@ it.each([
   })
 })
 
-it('skips only the KB over 40,000 bytes, names it and reads the KBs after it', () => {
+/** Budget for a test that spawns git and bash for every load host build (slow under full-suite load). */
+const SPAWN_BUDGET = { timeout: 20_000 } as const
+
+it('skips only the KB over 40,000 bytes, names it and reads the KBs after it', SPAWN_BUDGET, () => {
   for (const name of LOAD_HOSTS) {
     for (const { label, text } of compiledBuilds('commands', name)) {
       const commands = proofCommands(spanOf(text))

@@ -225,6 +225,32 @@ describe('refresh with a cold swap', () => {
     expect(handover).toHaveBeenCalledOnce();
   });
 
+  it.each(['cold swap', 'upgrade'] as const)('resets an agent file that names the removed Cursor route before the %s', async kind => {
+    const { wait, swap, handover } = spies();
+    const agent = path.join(home, '.claude', 'agents', 'devflow', 'code.md');
+    await fsAsync.mkdir(path.dirname(agent), { recursive: true });
+    await fsAsync.writeFile(agent, '---\nname: Code\nmodel: cursor:grok-4.5\n---\n');
+    const [chosen, other] = kind === 'cold swap' ? [swap, handover] : [handover, swap];
+    if (kind === 'upgrade') wait.mockResolvedValue(undefined);
+    const atSwap: string[] = [];
+    chosen.mockImplementation(async () => { atSwap.push(await fsAsync.readFile(agent, 'utf8')); return 'failed'; });
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(atSwap).toEqual(['---\nname: Code\nmodel: sonnet\neffort: high\n---\n']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('gives the claim back and keeps the relay when an agent file cannot be reset', async () => {
+    const { swap, release, handover } = spies();
+    const folder = path.join(home, '.claude', 'agents', 'devflow');
+    await fsAsync.mkdir(folder, { recursive: true });
+    await fsAsync.writeFile(path.join(folder, 'no-default.md'), '---\nname: Fixture\nmodel: grok\n---\n');
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(swap).not.toHaveBeenCalled();
+    expect(handover).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledExactlyOnceWith(dir, claim, expect.anything());
+    expect(await fsAsync.readFile(path.join(dir, 'logs', 'proxy.log'), 'utf8')).toContain('no-default.md names the removed Cursor route.');
+  });
+
   it('gives the claim back when the refresh cannot take the update lock', async () => {
     const { swap, release } = spies();
     vi.spyOn(updateLock, 'proxySwapWaitOptions').mockReturnValue({ wait: 'extended', waitMs: 100, onBusy: () => undefined });
@@ -349,7 +375,10 @@ describe('proxy status fallback rules', () => {
     expect(lines()).toContain('Fallbacks: 1 agent, 1 Devflow rule, 2 user rules.');
     expect(lines()).toContain('Main-session routing rules: opus.');
     expect(lines()).toContain(`Devflow fallback rules: ${state}.`);
-    expect(lines().join('\n')).not.toMatch(/subswitch|restart|paid|workspace/i);
+    // The path of the relay log holds the folder name of the relay. The words around it do not name the relay package.
+    const relayLog = path.join(home, '.cache', 'subswitch', 'relay', '49201', 'relay.log');
+    expect(lines().join('\n')).toContain(relayLog);
+    expect(lines().join('\n').replace(relayLog, '')).not.toMatch(/subswitch|restart|paid|workspace/i);
     expect(identity.verifyRelayIdentity).toHaveBeenCalledOnce();
     expect(healthGet).toHaveBeenCalledOnce();
     expect(cpSpawn).not.toHaveBeenCalled();
@@ -1133,7 +1162,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'identity'], ['0.18.0', 'identity'], ['0.19.0', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
@@ -1532,10 +1561,10 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Cursor lines but hides Gemini even with a saved block, and omits Kimi when off', () => {
+  it('hides Gemini and Cursor even with a saved block, and omits Kimi when off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, composer')}`);
+      .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
   it('lists Kimi names but omits Gemini and Cursor when Cursor is off', () => {
@@ -1546,13 +1575,13 @@ describe('formatExternalModelsLine (AC-F6)', () => {
 
   it('reports only selectable choices, in provider order, with exact model lines', () => {
     const catalog = modelCatalog([
-      modelRow('cursor', 'astra', { bareName: null, modelLine: 'cursor:astra', resolvedId: 'gpt-astra' }),
+      modelRow('devin', 'astra', { bareName: null, modelLine: 'devin:astra', resolvedId: 'gpt-astra' }),
       modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
       modelRow('codex', 'specific-version', { family: null, picker: false }),
-      modelRow('cursor', 'composer', { picker: false }),
+      modelRow('devin', 'swe', { bareName: null, modelLine: 'devin:swe', picker: false }),
     ]);
-    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'cursor'])))
-      .toBe(`External models: ${color.cyan('astra, cursor:astra')}`);
+    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'devin'])))
+      .toBe(`External models: ${color.cyan('astra, devin:astra')}`);
   });
 
   it('known catalog with no lines for the enabled provider → no names shown, no log path', () => {

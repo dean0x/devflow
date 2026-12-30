@@ -938,7 +938,7 @@ describe('copy-git-override-to-track-v1 migration', () => {
   const seed = (agents: Record<string, unknown>) => fs.writeFile(file, JSON.stringify({ version: 1, agents }));
   const read = async (): Promise<unknown> => JSON.parse(await fs.readFile(file, 'utf-8'));
 
-  it('copies a non-paid Git model and effort once without rewriting on a rerun', async () => {
+  it('copies a Claude Git model and effort once without rewriting on a rerun', async () => {
     const git = { model: 'opus', effort: 'high', extra: 'keep' };
     await seed({ git });
 
@@ -959,35 +959,37 @@ describe('copy-git-override-to-track-v1 migration', () => {
     expect((await run()).newlyApplied).not.toContain(id);
   });
 
-  it('warns once and copies only effort for a bare Cursor model with a provider', async () => {
-    const git = { model: 'grok', provider: 'cursor', effort: 'high' };
+  it.each([
+    ['a bare Cursor model with a provider', { model: 'grok', provider: 'cursor' }],
+    ['a qualified Cursor model', { model: 'cursor:example-model' }],
+    ['a bare Cursor name with no provider', { model: 'composer' }],
+    ['a qualified Gemini model', { model: 'gemini:example-model' }],
+  ])('copies only effort, with no warning, for %s', async (_name, saved) => {
+    const git = { ...saved, effort: 'high' };
     await seed({ git });
 
-    expect((await run()).warnings).toEqual([
-      expect.stringContaining('because it can incur charges. To set it, run `devflow agents --set track --model grok`.'),
-    ]);
-    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
     expect((await run()).warnings).toEqual([]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
   });
 
   it.each([
-    ['codex', 'subscription', { model: 'grok', provider: 'codex', effort: 'high' }],
-    ['cursor', 'paid-only', { effort: 'high' }],
-  ] as const)('uses the cached owner of a legacy bare model: %s', async (provider, billing, track) => {
-    const git = { model: 'grok', effort: 'high' };
-    const payload = JSON.stringify(modelPayload([modelRow(provider, git.model, { billing })]));
+    ['codex', { model: 'astra', provider: 'codex', effort: 'high' }],
+    ['cursor', { effort: 'high' }],
+  ] as const)('uses the cached owner of a legacy bare model: %s', async (provider, track) => {
+    const git = { model: 'astra', effort: 'high' };
+    const payload = JSON.stringify(modelPayload([modelRow(provider, git.model)]));
     await writeCache(modelCacheDir(devflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`, payload, 60_000);
     await seed({ git });
 
-    expect((await run()).warnings).toEqual(billing === 'subscription' ? [] : [expect.stringContaining('can incur charges')]);
+    expect((await run()).warnings).toEqual([]);
     expect(await read()).toEqual({ version: 1, agents: { git, track } });
   });
 
   it('copies only effort when a legacy bare name has no fresh catalog owner', async () => {
-    const git = { model: 'grok', effort: 'high' };
+    const git = { model: 'astra', effort: 'high' };
     await seed({ git });
 
-    expect((await run()).warnings).toEqual([expect.stringContaining('can incur charges')]);
+    expect((await run()).warnings).toEqual([expect.stringContaining('cannot confirm its subscription route')]);
     expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
   });
 
@@ -1007,23 +1009,23 @@ describe('copy-git-override-to-track-v1 migration', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
   });
 
-  it('copies only effort for a paid Git model and warns exactly once', async () => {
-    const git = { model: 'cursor:example-model', effort: 'high' };
+  it('copies only effort for a Git model with no confirmed route and warns exactly once', async () => {
+    const git = { model: 'example-model', effort: 'high' };
     await seed({ git });
 
     expect((await run()).warnings).toEqual([
-      'Did not copy the Git model override `cursor:example-model` to Track because it can incur charges. To set it, run `devflow agents --set track --model cursor:example-model`.',
+      'Did not copy the Git model override `example-model` to Track because Devflow cannot confirm its subscription route. To set it, run `devflow agents --set track --model example-model`.',
     ]);
     expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
     expect((await run()).warnings).toEqual([]);
   });
 
-  it('warns once without adding an empty Track row for a paid model alone', async () => {
-    await seed({ git: { model: 'cursor:example-model' } });
+  it('warns once without adding an empty Track row for a model alone', async () => {
+    await seed({ git: { model: 'example-model' } });
     const before = await fs.readFile(file, 'utf-8');
 
     const result = await run();
-    expect(result.warnings).toEqual([expect.stringContaining('can incur charges')]);
+    expect(result.warnings).toEqual([expect.stringContaining('cannot confirm its subscription route')]);
     expect(result.newlyApplied).toContain(id);
     expect((await run()).warnings).toEqual([]);
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
@@ -1058,13 +1060,13 @@ describe('copy-git-override-to-track-v1 migration', () => {
     expect((await run()).warnings).toEqual([]);
   });
 
-  it('shows the paid-model warning together with the limit warning', async () => {
-    await seed({ git: { model: 'cursor:example-model', effort: 'high' }, ...rowsAtLimit() });
+  it('shows the route warning together with the limit warning', async () => {
+    await seed({ git: { model: 'example-model', effort: 'high' }, ...rowsAtLimit() });
 
     const result = await run();
     expect(result.newlyApplied).toContain(id);
     expect(result.warnings).toEqual([
-      expect.stringContaining('Did not copy the Git model override `cursor:example-model` to Track because it can incur charges. To set it, run `devflow agents --set track --model cursor:example-model`.'),
+      expect.stringContaining('Did not copy the Git model override `example-model` to Track because Devflow cannot confirm its subscription route. To set it, run `devflow agents --set track --model example-model`.'),
       expect.stringContaining('Too many agent mapping rows'),
     ]);
     expect(result.warnings[1]).toContain(`\`${MANUAL_COMMAND()}\``);

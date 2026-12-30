@@ -75,7 +75,7 @@ import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as discovery from '../src/core/model-discovery.js';
 import { buildModelChoices } from '../src/core/model-choices.js';
-import { isPaidModelName, ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
+import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
 import { modelCacheDir, parseRawEnvelope, writeCache } from '../src/core/cache.js';
@@ -381,7 +381,7 @@ describe('schema 4 catalog', () => {
 
   it('drops all rows with the same bare line, with no winner', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
-      modelRow('codex', 'astra'), modelRow('cursor', 'astra'), modelRow('kimi', 'astra'), modelRow('gemini', 'carbon'),
+      modelRow('codex', 'astra'), modelRow('grok', 'astra'), modelRow('kimi', 'astra'), modelRow('gemini', 'carbon'),
     ])));
     expect(result).toMatchObject({ ok: true, value: {
       bareLines: new Map([['carbon', expect.objectContaining({ provider: 'gemini' })]]), droppedRows: 3,
@@ -390,40 +390,50 @@ describe('schema 4 catalog', () => {
 
   it('drops a bare claim that collides with another provider’s resolved ID', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
-      modelRow('cursor', 'custom-id'),
+      modelRow('grok', 'custom-id'),
       modelRow('codex', 'sol', { resolvedId: 'custom-id' }),
     ])));
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }], droppedRows: 1 } });
   });
 
+  it('keeps a bare line when a provider that needs its qualifier has the same ID', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('gemini', 'gemini-4-hydrogen-high'),
+      modelRow('agy', 'gemini-4-hydrogen-high', { bareName: null, modelLine: 'agy:gemini-4-hydrogen-high' }),
+    ])));
+    assert(result.ok);
+    expect(result.value.droppedRows).toBe(0);
+    expect(result.value.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+  });
+
   it('drops conflicting provider-local family choices instead of picking a winner', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
       modelRow('codex', 'sol'), modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
-      modelRow('cursor', 'grok'),
+      modelRow('grok', 'grok'),
     ])));
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'grok' }], droppedRows: 2 } });
   });
 
   it.each([
-    { modelLine: undefined }, { modelLine: null }, { modelLine: 'cursor:sol' }, { modelLine: 'codex:wrong' },
+    { modelLine: undefined }, { modelLine: null }, { modelLine: 'grok:sol' }, { modelLine: 'codex:wrong' },
     { bareName: 'other' }, { bareName: 'x'.repeat(65) }, { resolvedId: 'bad\u001b[2J' },
     { provider: 'together' }, { modelLine: 'sol\n' }, { picker: 'true' },
   ])('drops and counts a malformed row: %j', patch => {
-    const result = parseModelsJson(JSON.stringify(modelPayload([modelRow('codex', 'sol', patch), modelRow('cursor', 'grok')])));
+    const result = parseModelsJson(JSON.stringify(modelPayload([modelRow('codex', 'sol', patch), modelRow('grok', 'grok')])));
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'grok' }], droppedRows: 1 } });
   });
 
   it.each(['inherit', 'default', 'best', 'claude-opus-test'])('drops reserved routed name %s', name => {
-    const row = modelRow('cursor', name, { bareName: null, modelLine: `cursor:${name}` });
+    const row = modelRow('devin', name, { bareName: null, modelLine: `devin:${name}` });
     expect(parseModelsJson(JSON.stringify(modelPayload([row]))).ok).toBe(false);
   });
 
-  it.each(['haiku', 'sonnet', 'opus', 'fable'])('admits routed Cursor %s but rejects its bare and other provider forms', name => {
+  it.each(['haiku', 'sonnet', 'opus', 'fable'])('admits routed Devin %s but rejects its bare and other provider forms', name => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
-      modelRow('cursor', name, { bareName: null, modelLine: `cursor:${name}` }), modelRow('cursor', name),
+      modelRow('devin', name, { bareName: null, modelLine: `devin:${name}` }), modelRow('devin', name),
       modelRow('codex', name, { bareName: null, modelLine: `codex:${name}` }),
     ])));
-    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: `cursor:${name}` }], droppedRows: 2 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: `devin:${name}` }], droppedRows: 2 } });
   });
 
   it('proves bare pairs for non-picker, retired and unroutable rows without offering their families', () => {
@@ -434,7 +444,7 @@ describe('schema 4 catalog', () => {
     ])));
     if (!result.ok) assert.fail(result.error);
     expect([...result.value.families.get('kimi') ?? []]).toEqual([['kimi', expect.objectContaining({
-      modelLine: 'kimi', contextWindow: null, billing: 'subscription', efforts: ['low', 'max'],
+      modelLine: 'kimi', contextWindow: null, efforts: ['low', 'max'],
     })]]);
     const catalog = { known: true, source: 'cache', ...result.value } as const;
     expect(['k3', 'retired', 'blocked'].map(model => providerOfEntry(catalog, { model, provider: 'kimi' }, PINNED_RELAY_VERSION)))
@@ -447,17 +457,16 @@ describe('schema 4 catalog', () => {
   });
 
   it('ignores payload qualifiers, enablement, aliases, pins and verification', () => {
-    const row = modelRow('cursor', 'grok', { billing: 'paid-only', contextWindow: 100 });
+    const row = modelRow('grok', 'grok', { contextWindow: 100 });
     const base = parseModelsJson(JSON.stringify(modelPayload([row])));
     const result = parseModelsJson(JSON.stringify({ ...modelPayload([{
       ...row, verified: false, aliases: [{ name: 'user-alias' }],
-    }]), providers: [{ id: 'cursor', qualifier: 'fake:', enabled: false, allowPaidModels: true }], pins: { grok: 'other' } }));
+    }]), providers: [{ id: 'grok', qualifier: 'fake:', enabled: false }], pins: { grok: 'other' } }));
     if (!base.ok || !result.ok) assert.fail('Both catalogs must parse');
     const choices = buildModelChoices({ known: true, source: 'cache', ...result.value });
     const baseline = buildModelChoices({ known: true, source: 'cache', ...base.value });
     expect(choices.map(choice => choice.modelLine)).toEqual(['grok']);
     expect(choices).toEqual(baseline);
-    expect([isPaidModelName(choices, 'grok'), isPaidModelName(baseline, 'grok')]).toEqual([true, true]);
     expect([...result.value.bareLines]).toEqual([...base.value.bareLines]);
     expect([...result.value.families]).toEqual([...base.value.families]);
   });
@@ -482,13 +491,13 @@ describe('schema 4 catalog', () => {
   it('resolves a qualifier first, then a bare line, then a unique provider-local name', () => {
     const parsed = parseModelsJson(JSON.stringify(modelPayload([
       modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
-      modelRow('cursor', 'astra', { resolvedId: 'gpt-astra', bareName: null, modelLine: 'cursor:astra' }),
+      modelRow('grok', 'astra', { resolvedId: 'gpt-astra', bareName: null, modelLine: 'grok:astra' }),
       modelRow('kimi', 'local', { bareName: null, modelLine: 'kimi:local' }),
     ])));
     if (!parsed.ok) assert.fail(parsed.error);
     const catalog = { known: true, source: 'cache', ...parsed.value } as const;
-    expect(['cursor:astra', 'astra', 'local', 'opus', 'other:astra'].map(name => providerOfName(catalog, name)))
-      .toEqual(['cursor', 'codex', 'kimi', null, null]);
+    expect(['grok:astra', 'astra', 'local', 'opus', 'other:astra'].map(name => providerOfName(catalog, name)))
+      .toEqual(['grok', 'codex', 'kimi', null, null]);
   });
 });
 
@@ -588,14 +597,14 @@ describe('getExternalModelsCached', () => {
   it('proves bare ownership only for the current relay, even if another fresh cache entry is newer', async () => {
     const pair = { model: 'carbon', provider: 'kimi' };
     const current = modelPayload([modelRow('kimi', 'carbon')]);
-    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.18.0' };
+    const newer = { ...modelPayload([modelRow('grok', 'carbon')]), subswitchVersion: '0.20.0' };
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
-    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.18.0`, JSON.stringify(newer), CACHE_TTL_MS);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.20.0`, JSON.stringify(newer), CACHE_TTL_MS);
     const exact = getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION, { displayFallback: true });
-    const display = getExternalModelsCached(cacheDir, '0.19.0', { displayFallback: true });
+    const display = getExternalModelsCached(cacheDir, '0.20.0', { displayFallback: true });
     expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'kimi' });
-    expect(providerOfEntry(display, pair, '0.18.0')).toEqual({ kind: 'mismatch' });
-    expect(providerOfEntry(display, pair, '0.19.0')).toEqual({ kind: 'unproven' });
+    expect(providerOfEntry(display, pair, '0.20.0')).toEqual({ kind: 'mismatch' });
+    expect(providerOfEntry(display, pair, '0.21.0')).toEqual({ kind: 'unproven' });
   });
 
   it('returns known:false when the only entry has a corrupt payload', async () => {
@@ -1271,17 +1280,23 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    expect(result.subswitchVersion).toBe('0.17.0');
+    expect(result.subswitchVersion).toBe(PINNED_RELAY_VERSION);
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
-      ['cursor', ['composer', 'grok']],
+      ['zai', ['glm', 'glm-flash']], ['agy', ['hydrogen', 'neon', 'carbon']],
+      ['devin', ['swe', 'fable', 'opus', 'sonnet', 'gemini', 'gpt', 'claude']], ['grok', ['grok', 'grok-4.7', 'grok-4.6', 'grok-4.5']],
     ]);
-    expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
-      provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
+    // The new qualified-only rows take no bare line from another provider.
+    expect(result.bareLines.get('gemini-4-hydrogen-high')?.provider).toBe('gemini');
+    // A Devin model with a Claude family name stays, under its qualified name only.
+    expect(result.rows.find(row => row.modelLine === 'devin:opus')).toMatchObject({
+      provider: 'devin', family: 'opus', picker: true, routable: true,
     });
+    expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine))
+      .toEqual(expect.arrayContaining(['devin:opus', 'devin:sonnet', 'devin:fable', 'zai:glm', 'agy:hydrogen']));
     expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.17.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
@@ -1293,8 +1308,8 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
       assert(provider !== null && typeof provider === 'object' && 'id' in provider && typeof provider.id === 'string');
       return provider.id;
     });
-    // Devflow does not offer these relay providers, so they have no table row.
-    const unlisted = ['agy', 'devin', 'ollama', 'zai'];
+    // Devflow does not offer this relay provider, so it has no table row.
+    const unlisted = ['ollama'];
     expect(ids.filter((id) => id !== 'anthropic').sort()).toEqual([...Object.keys(ROUTING_PROVIDERS), ...unlisted].sort());
     expect(getExternalModelsCached(cacheDir)).toEqual({ ...result, source: 'cache' });
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);

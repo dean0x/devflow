@@ -115,7 +115,7 @@ function collectLocalEvidenceDefects(md: string): string[] {
   if (results.length !== 1) out.push(`expected one result call, found ${results.length}`)
   else {
     if (!results[0].includes(`--comment-out "${RESULT_FILE}"`)) out.push('--comment-out is not the local result file')
-    if (!results[0].startsWith('```bash\ncd {worktree} && node ')) out.push('the result call does not run from the worktree')
+    if (!results[0].startsWith('```bash\ncd \'{worktree}\' && node ')) out.push('the result call does not run from the worktree')
   }
   if (!phase.includes(`\`STALE_REVERIFICATION\` and \`EVIDENCE_REFRESH\` as \`${NO_FILE}\``)) out.push('no local evidence file does not record SKIPPED for both outputs')
   if (!phase.includes(NO_FILE_ROUTE)) out.push('no local evidence file does not skip 9b-0 and 9b-3 and drop --evidence from 9c')
@@ -136,7 +136,7 @@ function collectReadinessDefects(md: string): string[] {
   const runs = parseFences(phase).filter(f => f.includes(READINESS_RUN))
   if (runs.length !== 1) return [`expected one readiness call, found ${runs.length}`]
   const run = runs[0]
-  if (!run.startsWith('```bash\ncd {worktree} && node ')) out.push('the call does not run from the worktree')
+  if (!run.startsWith('```bash\ncd \'{worktree}\' && node ')) out.push('the call does not run from the worktree')
   if (!run.includes('--require-non-author-approval {REQUIRE_NON_AUTHOR_APPROVAL}')) out.push('the call does not pass the approval value')
   if (!run.includes(`--evidence "${EVIDENCE_FILE}"`)) out.push('the call does not pass the evidence file')
   if (!run.includes(`--out "${READINESS_FILE}"`)) out.push('the call does not write the local readiness file')
@@ -277,7 +277,7 @@ describe('#648 AC-20: Phase 9c of the compliance-off builds runs readiness on ev
       'the phase is not run on every cycle',
       'the phase is still gated on the approval value',
     ].sort())
-    expect(collectReadinessDefects(seedOnce(md, 'cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness', 'node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness'))).toEqual(['the call does not run from the worktree'])
+    expect(collectReadinessDefects(seedOnce(md, 'cd \'{worktree}\' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness', 'node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness'))).toEqual(['the call does not run from the worktree'])
     expect(collectReadinessDefects(seedOnce(md, PHASE10, '```\nAgent(subagent_type="Git"):\n"OPERATION: x"\n```\n\n' + PHASE10))).toEqual(['a Git agent is spawned'])
   })
 })
@@ -288,7 +288,7 @@ describe('#648 AC-21: with no local evidence file the compliance-off builds skip
       const md = resolveMdOff(key)
       const preface = sectionOf(md, PHASE9B) ?? ''
       expect(preface, label).toContain(`\`STALE_REVERIFICATION\` and \`EVIDENCE_REFRESH\` as \`${NO_FILE}\``)
-      expect(preface, label).toContain('When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists')
+      expect(preface, label).toContain('When `cd \'{worktree}\' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists')
       expect(sectionOf(md, PHASE9C), label).toContain(`Drop the \`--evidence\` pair when Phase 9b recorded \`${NO_FILE}\``)
       expect(sectionOf(md, PHASE10), label).toContain('- Test-plan re-verification: {STALE_REVERIFICATION}')
       expect(md, label).toContain('| No local evidence file exists | `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` are `SKIPPED (no local evidence file)`; Phase 9c runs readiness without `--evidence` |')

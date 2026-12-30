@@ -984,6 +984,17 @@ describe('linear module: the clauses AC-3.3, AC-3.11 and §14.3 fix here', () =>
   });
 });
 
+it.each(['fetch-issue', 'fetch-issues-batch'] as const)('%s uses keys, not a search for text or numbers', op => {
+  const prompt = readGenerated(linearRel(op));
+  expect(prompt).toContain('Strip one leading `#`');
+  expect(prompt).not.toMatch(/search and select first open match|parse `ISSUE_REFS` into a list of issue numbers/);
+});
+
+it('strips only one # before the two anchored Linear gates in prepare-task-issue', () => {
+  const prompt = readGenerated(linearRel('prepare-task-issue'));
+  expect(prompt).toMatch(/Strip one leading `#`\.[^\n]*Shape-gate it against[^\n]*`\^\[A-Z\]\[A-Z0-9\]\{0,9\}-\[1-9\]\[0-9\]\{0,8\}\$`[^\n]*`\^\[0-9A-F\]\{8\}(?:-\[0-9A-F\]\{4\}){3}-\[0-9A-F\]\{12\}\$`[^\n]*Refuse invalid input before any issue lookup/);
+});
+
 describe('linear module: the settings SITE outranks the conventions file (AC-42, TP-47)', () => {
   it('the compiled prepare-task-issue rung names the settings line\'s SITE first, then `## Project`', () => {
     expect(collectSiteRungProblems(readGenerated(linearRel('prepare-task-issue')))).toEqual([]);

@@ -1160,3 +1160,81 @@ describe('unknown framework ID never echoed in composed output', () => {
     expect(result.content).not.toContain(injection);
   });
 });
+
+// ── Control numbers: wrong statements that must not come back ─────────────────
+
+/** Each shipped text that states a control number, plus the output of all six composed. */
+function complianceTexts(): Array<[string, string]> {
+  const ids = COMPLIANCE_FRAMEWORKS.map(fw => fw.id);
+  const read = (file: string): [string, string] => [file, readFileSync(path.join(skillsDir(), file), 'utf-8')];
+  const fragments = loadShippedFragments();
+  return [
+    ...ids.flatMap(id => [
+      read(`compliance/frameworks/${id}/fragment.md`),
+      read(`compliance/frameworks/${id}/reference.md`),
+    ]),
+    read('compliance/references/sources.md'),
+    read('gap-analysis/references/compliance.md'),
+    ['composed SKILL.md', composeComplianceSkill(readFileSync(SHIPPED_SKILL_SRC, 'utf-8'), ids, fragments).content],
+    ['composed rule', composeComplianceRule(readFileSync(SHIPPED_RULE_SRC, 'utf-8'), ids, fragments).content],
+  ];
+}
+
+/** `name: line` for each line of each text that `isDefect` accepts. */
+function defectLines(texts: Array<[string, string]>, isDefect: (line: string) => boolean): string[] {
+  return texts.flatMap(([name, content]) =>
+    content.split('\n').filter(isDefect).map(line => `${name}: ${line}`),
+  );
+}
+
+describe('shipped compliance texts: control numbers', () => {
+  const texts = complianceTexts();
+
+  it.each<[string, RegExp]>([
+    ['CC6.5 is about storage media, not removal of access', /CC6\.5.*(access|employment)/i],
+    ['CC6.5 is not the criterion for shared credentials', /credentials.*CC6\.5/i],
+    ['incident response procedures are CC7.4', /CC7\.3.*incident response/i],
+    ['change-management gates are CC8.1', /CC6\/CC7 controls/],
+    ['HIPAA sets no 6-year period for records', /retain records for/i],
+    ['PCI DSS permits an unreadable stored PAN', /CVV,? (or )?full PAN/i],
+    ['PCI DSS network and configuration controls are Req 1/2', /Req 1\/6\.x/],
+    ['SOX sets no offboarding period', /one business day/i],
+    ['destroying records is a crime only with intent', /is a criminal violation/i],
+    ['SOX does not make audit logs financial records', /themselves financial records/i],
+    ['A.14 is the 2013 numbering', /\bA\.14\b/],
+    ['production data in development is A.8.33', /production data.*A\.8\.29/i],
+    ['IaC configuration management is A.8.9', /A\.8\.25(\/|–|-| to )A\.8\.27/],
+    ['SSDF PO.1.3 is about component suppliers', /PO\.1\.3/],
+    ['ASVS 5.0 configuration is V13', /ASVS V14/],
+  ])('%s', (_why, wrong) => {
+    expect(defectLines(texts, line => wrong.test(line))).toEqual([]);
+  });
+
+  it('gives a 7-year period only to the auditor', () => {
+    const unbound = (line: string): boolean => /\b(7|seven)[- ]years?\b/i.test(line) && !/auditor/i.test(line);
+    expect(defectLines(texts, unbound)).toEqual([]);
+  });
+});
+
+describe('the two HIPAA files agree', () => {
+  const hipaa = complianceTexts().filter(([name]) => name.startsWith('compliance/frameworks/hipaa/'));
+  const [[, fragment], [, reference]] = hipaa;
+
+  it('maps the limit on PHI in logs to §164.502(b)', () => {
+    expect(loadShippedFragments().get('hipaa')?.mappingCells[1]).toContain('164.502(b)');
+  });
+
+  it('explains in the reference each section the fragment cites', () => {
+    const cited = [...new Set(fragment.match(/164\.\d{3}/g))];
+    expect(cited.filter(section => !reference.includes(section))).toEqual([]);
+  });
+
+  it('gives the 6 years to documentation only', () => {
+    const unbound = (line: string): boolean => /\b6[- ]years?\b/i.test(line) && !/document/i.test(line);
+    expect(defectLines(hipaa, unbound)).toEqual([]);
+  });
+
+  it('leaves the period for medical records to state law, in both files', () => {
+    expect(hipaa.filter(([, content]) => !/state law/i.test(content)).map(([name]) => name)).toEqual([]);
+  });
+});

@@ -45,7 +45,7 @@ type UpgradeRecord = {
   readonly at: number;
   readonly reason?: ColdSwapReason;
 };
-export type UpgradeOutcome = 'none' | 'hint' | 'done' | 'already_current' | 'failed';
+export type UpgradeOutcome = 'none' | 'hint' | 'done' | 'failed';
 
 export const RELAY_WAIT_NOTICE = 'The relay update waits for an idle moment.';
 const COLD_SWAP_REASON_TEXT: Readonly<Record<ColdSwapReason, string>> = {
@@ -312,16 +312,7 @@ async function validConfig(target: Target, bytes: Buffer): ReturnType<RelayUpgra
     if (!object(api) || typeof api.loadConfig !== 'function') return 'unavailable';
     const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const input = { configPath: target.configPath, env: scrubChildEnv(), readFile: () => source };
-    const sourceModule = join(dist, 'devin-config-source.js');
-    let parsed: unknown;
-    if (fileAbsent(sourceModule)) {
-      parsed = api.loadConfig(input);
-    } else {
-      if (!checkTrustedPath(sourceModule, dirs)) return 'unavailable';
-      const sourceApi: unknown = await import(pathToFileURL(sourceModule).href);
-      if (!object(sourceApi) || typeof sourceApi.checkDevinConfigSource !== 'function') return 'unavailable';
-      parsed = api.loadConfig({ ...input, checkDevinSource: sourceApi.checkDevinConfigSource });
-    }
+    const parsed: unknown = api.loadConfig(input);
     if (!object(parsed)) return 'unavailable';
     if (parsed.ok === false && object(parsed.error)) {
       const { reason } = parsed.error;
@@ -365,7 +356,7 @@ export const realDeps: RelayUpgradeDeps = {
   now: () => performance.now(), sleep: ms => delay(ms), log: logProxyDiagnostic,
 };
 
-function parseRestartOutput(stdout: string, old: BoundRelay, version: string): { pid: number; result: 'done' | 'already_current' } | null {
+function parseRestartOutput(stdout: string, old: BoundRelay, version: string): { pid: number } | null {
   if (Buffer.byteLength(stdout) > OUTPUT_CAP || !/^[^\r\n]+\r?\n?$/.test(stdout)) return null;
   try {
     const value: unknown = JSON.parse(stdout);
@@ -373,22 +364,20 @@ function parseRestartOutput(stdout: string, old: BoundRelay, version: string): {
     const { pid, result } = value;
     if (typeof pid !== 'number' || !Number.isInteger(pid) || pid < 1 || pid > 0x7fff_ffff ||
         value.previousPid !== old.pid || value.version !== version) return null;
-    if (result === 'done' && pid !== old.pid && value.previousVersion === old.version) return { pid, result };
-    if (result === 'already_current' && pid === old.pid && value.previousVersion === version) return { pid, result };
-    return null;
+    return result === 'done' && pid !== old.pid && value.previousVersion === old.version ? { pid } : null;
   } catch {
     return null;
   }
 }
 
 /** Read only. Leave both processes alone if the listener does not converge. */
-async function verifyReplacementReadOnly(target: Target, pid: number, old: BoundRelay, deps: HandoverDeps): Promise<boolean> {
+async function verifyReplacementReadOnly(target: Target, pid: number, deps: HandoverDeps): Promise<boolean> {
   const deadline = deps.now() + RELAY_UPGRADE_DEADLINE_MS;
   const remaining = () => Math.floor(deadline - deps.now());
   for (let poll = 0; poll < RELAY_UPGRADE_DEADLINE_MS / POLL_MS && remaining() > 0; poll++) {
     const probe = await deps.identify(target.port, remaining());
     if (probe.ok && probe.value.pid === pid && probe.value.version === target.version && probe.value.nonce !== undefined &&
-        (pid !== old.pid || probe.value.nonce === old.nonce) && remaining() > 0 &&
+        remaining() > 0 &&
         await deps.listeningPid(target.port, remaining()) === pid && remaining() > 0) return true;
     if (remaining() > 0) await deps.sleep(Math.min(POLL_MS, remaining()));
   }
@@ -420,7 +409,7 @@ export async function restartOwnedRelay(dir: string, target: Target, old: BoundR
     return 'failed';
   }
   const reserved = deps.readFile(recordPath, RECORD_POLICY);
-  async function finish(outcome: 'done' | 'already_current' | 'failed', message: string): Promise<UpgradeOutcome> {
+  async function finish(outcome: 'done' | 'failed', message: string): Promise<UpgradeOutcome> {
     const saved = await write(outcome === 'failed' ? 'failed' : 'done', reserved);
     await log(saved ? message : 'Cannot save the handover result.');
     return saved ? outcome : 'failed';
@@ -436,10 +425,10 @@ export async function restartOwnedRelay(dir: string, target: Target, old: BoundR
     .catch((): RestartOutput => ({ code: null, stdout: '' }));
   if (result.code !== 0) return finish('failed', result.code === 3 ? 'The relay does not support handover.' : 'Handover did not complete.');
   const reply = parseRestartOutput(result.stdout, old, target.version);
-  if (reply === null || !await verifyReplacementReadOnly(target, reply.pid, old, deps)) {
+  if (reply === null || !await verifyReplacementReadOnly(target, reply.pid, deps)) {
     return finish('failed', 'Cannot verify the relay after handover.');
   }
-  if (reply.result === 'done' && !await deps.writeFile(pidPath, relayStartRecord(reply.pid, target.configPath), { exactMode: 0o600 },
+  if (!await deps.writeFile(pidPath, relayStartRecord(reply.pid, target.configPath), { exactMode: 0o600 },
     () => stillHeld() && sameRoutingEntry(pidRecord, deps.readFile(pidPath, RELAY_PID_POLICY)))) {
     return finish('failed', 'Cannot save the new relay PID.');
   }
@@ -447,7 +436,7 @@ export async function restartOwnedRelay(dir: string, target: Target, old: BoundR
   if (savedPid.kind !== 'ok' || parseRelayPid(savedPid.bytes) !== reply.pid) {
     return finish('failed', 'The PID record does not name the verified relay.');
   }
-  return finish(reply.result, reply.result === 'done' ? 'Handover complete.' : 'The relay already runs the installed version.');
+  return finish('done', 'Handover complete.');
 }
 
 /** @D-RELAY-SKEW-RESTART The detached refresh owns handover. Recheck under both locks before reservation. */

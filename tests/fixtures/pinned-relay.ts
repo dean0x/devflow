@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Server } from 'node:net';
 import { homedir, userInfo } from 'node:os';
@@ -14,7 +13,7 @@ import { realProbeTcp, verifyRelayIdentity } from '../../src/core/relay-identity
 import { proveOwnedRelay, readPidFile, realResolveListeningPid } from '../../src/core/relay-ownership.js';
 import type { BoundRelay } from '../../src/core/relay-upgrade.js';
 
-export const VERSION = '0.17.0';
+export const VERSION = '0.19.0';
 export const BIN = join(import.meta.dirname, '../../node_modules/subswitch/dist/cli.js');
 export const HOST = '127.0.0.1';
 export const STOP_DEADLINE_MS = 3000;
@@ -186,23 +185,4 @@ export async function stopReplacement(home: string, port: number, spawnedPid: nu
     await delay(PID_POLL_MS);
   }
   throw new Error('Cannot prove ownership of the replacement relay. No signal was sent.');
-}
-
-export async function installFakeCursor(home: string, calls: string, status: 'Logged in' | 'Not logged in' = 'Logged in'): Promise<void> {
-  const sample = '00000000-0000-4000-8000-000000000001';
-  await writeFile(join(home, 'agent'), `#!${process.execPath}
-const { appendFileSync } = require('node:fs');
-const [form, action] = process.argv.slice(2);
-const target = form === '-p' ? process.argv[process.argv.indexOf('--model') + 1] : form;
-appendFileSync(${JSON.stringify(calls)}, target + '\\n');
-if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
-if (form === 'status') { console.log(${JSON.stringify(status)}); process.exit(0); }
-if (form !== '-p') process.exit(2);
-process.stdin.resume();
-for (const event of ${JSON.stringify([
-    { type: 'system', subtype: 'init', session_id: sample, apiKeySource: 'login' },
-    { type: 'assistant', timestamp_ms: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'fake reply' }] } },
-    { type: 'result', subtype: 'success', is_error: false, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
-  ])}) console.log(JSON.stringify(event));
-`, { mode: 0o700 });
 }

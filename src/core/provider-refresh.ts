@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
-  reapplyAgentMappingLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
+  reapplyAgentMappingLocked, resetCursorRouteFilesLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
@@ -17,8 +17,8 @@ import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode,
 import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
-import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
-import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
+import { OVERRIDE_FILE, readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
+import { applySavedOffKeys, commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
@@ -26,7 +26,7 @@ import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
-import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+import { HINT_NOT_ENABLED, isRoutingProviderId, isSavedCursorChoice, ROUTE_RESET_FAILED, ROUTING_PROVIDERS, type OptInProviderId,
   type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
@@ -34,6 +34,7 @@ const alwaysOn: ReadonlySet<RoutingProviderId> = new Set(['codex']);
 const noAdds: readonly OptInProviderId[] = [];
 export interface ProviderRefreshOptions {
   readonly ifStale?: boolean;
+  /** The relay update. It runs only after the agent files name no removed route. */
   readonly beforeRefresh?: (handle: ProxyUpdateLock) => Promise<unknown>;
   /** Validated install root for the frontmatter writer, not the routing runtime. */
   readonly claudeDir?: string;
@@ -58,6 +59,8 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly explicitOn?: boolean;
   readonly stageChange?: typeof writeRoutingConfigHot;
   readonly onRestartRequired?: () => void;
+  /** The check refused the routing config, so a running relay keeps the last one that it accepted. */
+  readonly onConfigRefused?: () => void;
   readonly onEffects?: (effects: ProviderRefreshEffects) => void;
 }
 export interface ProviderRefreshDeps {
@@ -80,13 +83,30 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
   const locked = await withProxyUpdateLock(devflowDir, opts.lockWait ?? { wait: 'none' }, async handle => {
-    await opts.beforeRefresh?.(handle);
+    if (opts.beforeRefresh !== undefined) {
+      if (await resetRemovedRoute(handle, opts.claudeDir, deps, ' The relay stays.')) await opts.beforeRefresh(handle);
+    } else if (opts.claudeDir !== undefined) await resetRemovedRoute(handle, opts.claudeDir, deps);
     return refreshLocked(handle, opts, deps);
   });
   if (locked.ok) return locked.value;
   if (locked.error === 'busy') return 'busy';
   await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] Update lock: ${locked.error}.`);
   return 'failed';
+}
+
+/**
+ * D-CURSOR-ROUTE-GONE: Reset under the update lock and before a relay starts. A refresh after the start can stop
+ * early, and the new relay reads the old names as Grok. A failure writes one line. `effect` ends that line.
+ */
+export async function resetRemovedRoute(handle: ProxyUpdateLock, claudeDir: string | undefined,
+  deps: Pick<ProviderRefreshDeps, 'agentSourceDirs' | 'log'>, effect = ''): Promise<boolean> {
+  const reset = claudeDir === undefined || !isAbsolute(claudeDir)
+    ? { ok: false as const, error: 'The install folder is unknown.' }
+    : await resetCursorRouteFilesLocked(handle, { installDir: join(claudeDir, 'agents', 'devflow'), agentSourceDirs: deps.agentSourceDirs });
+  if (!reset.ok) {
+    await (deps.log ?? logProxyDiagnostic)(handle.devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} ${reset.error}${effect}`);
+  }
+  return reset.ok;
 }
 
 function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps) {
@@ -355,7 +375,17 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (peekDoctorMarker(devflowDir) === 'free') pruneAbandonedRoutingCandidates(handle);
 
   const log: Diagnostic = message => (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
-  const override = readOverride(devflowDir);
+  // D-PROVIDER-OFF-KEY: A failed off write or a restored config can lose a saved off. Write it before the base read.
+  // A caller with its own base needs that base. A caller with its own off has just tried this write and reported it.
+  if (opts.doctorBase === undefined && opts.explicitOff === undefined) {
+    const offs = await applySavedOffKeys(handle, { keyOnly: true });
+    if (!offs.ok) {
+      await log(offs.error.kind === 'unreadable-settings'
+        ? `Cannot read the saved provider settings in ${join(devflowDir, OVERRIDE_FILE)} (${offs.error.reason}). ` +
+          'Devflow did not write the saved offs.'
+        : `Cannot write a saved off into the routing config: ${offs.error.providers.map(({ id, error }) => `${id} (${error})`).join(', ')}.`);
+    }
+  }
   const mapping = await readAgentMapping(devflowDir);
   const cacheDir = modelCacheDir(devflowDir);
   const logPath = join(devflowDir, 'logs', 'proxy.log');
@@ -372,6 +402,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
   const base = opts.doctorBase ?? readRoutingBase(devflowDir);
   const routing = inspectRoutingBase(base);
+  const override = withBlockOff(readOverride(devflowDir), routing.ok ? routing.value.turnedOff : new Set());
   const identify: Identify = async (budget = HEALTH_READ_MS) => {
     const port = proxy.value.port;
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'unreadable' };
@@ -489,12 +520,19 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     await demote();
     return finishPending(fresh.ok ? fresh.value.enabled : alwaysOn, false);
   }
+  const configRefused = !live.ok && live.error === 'config-error' && base.kind !== 'absent';
   if (!live.ok && live.error === 'config-error' && hasOwned && (relay === 'capable' || relay === 'absent')) {
     const repair = await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin, claudeDir, demote }, deps);
+    // A committed repair passed its own check, so the relay accepts the new file.
+    if (configRefused && repair.kind !== 'committed') opts.onConfigRefused?.();
     await demote();
     return finishPending(routing.value.enabled, false, repair.kind === 'failed' && repair.candidateConfigError);
   }
-  if (!live.ok || !live.value.versionOk) return finishPending(routing.value.enabled, true);
+  // A refresh never creates the config: only the full setup writes it, with its port.
+  if (!live.ok || !live.value.versionOk || base.kind === 'absent') {
+    if (configRefused) opts.onConfigRefused?.();
+    return finishPending(routing.value.enabled, true);
+  }
 
   const now = Date.now();
   const context = { kind: opts.context ?? 'refresh', result: live.value, relay } as const;
@@ -529,7 +567,9 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     let authority = proposedAuthority(evidence);
     const deriveWith = (authorized: ReadonlySet<RoutingProviderId>) => derive(proposed, authorized, fallbackCatalog, claudeCatalog, defaults);
     let derived = deriveWith(authority);
+    // This rule sees only entries that Devflow owns, so it never drops an entry of the user.
     const plan = planFallbacks(routing.value.authFallbacks, generated, owned, key => {
+      if (isSavedCursorChoice({ model: key })) return false;
       const provider = providerOfName(catalog, key);
       if (!mapping.ok || provider === null) return true;
       const { mode } = providers[provider];

@@ -169,8 +169,7 @@ const DISPOSITION: readonly DispositionRow[] = [
     on: 'add the compliance lens',
     off: 'no compliance lens',
     sites: [
-      { file: 'commands/code-review.md', anchor: '| COMPLIANCE_ACTIVE AND diff touches', phrase: 'COMPLIANCE_ACTIVE AND' },
-      { file: 'commands/code-review.md', anchor: 'If `COMPLIANCE_ACTIVE` AND the diff', phrase: 'If `COMPLIANCE_ACTIVE` AND' },
+      { file: 'commands/code-review.md', anchor: '**Compliance, last.**', phrase: 'While `COMPLIANCE_ACTIVE` is `true`' },
       { file: 'commands/plan.md', anchor: '**Single-issue**: Spawn 4 Design agents', phrase: '5 when COMPLIANCE_ACTIVE' },
       { file: 'commands/plan.md', anchor: '| compliance | Regulatory gaps', phrase: 'only when COMPLIANCE_ACTIVE' },
       { file: 'commands/plan.md', anchor: '**Multi-issue**: Spawn 6 Design agents', phrase: '7 when COMPLIANCE_ACTIVE' },

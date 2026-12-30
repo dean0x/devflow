@@ -113,10 +113,11 @@ describe('relay mirror pins', () => {
     { provider: 'codex', model: 'gpt-6.2-sol', active: true, refusal: undefined },
     { provider: 'kimi', model: 'kimi-for-coding', active: true, refusal: undefined },
     { provider: 'gemini', model: 'gemini-4-hydrogen-high', active: false, refusal: 'target route was removed' },
-    { provider: 'cursor', model: 'composer', active: true, refusal: 'target does not support fallback' },
+    { provider: 'grok', model: 'grok-4.7', active: true, refusal: 'target does not support fallback' },
+    { provider: 'cursor', model: 'composer', active: false, refusal: 'target route was removed' },
   ] as const)('matches the relay fallback capability for $provider', ({ provider, model, active, refusal }) => {
     const source = 'devflow-capability-probe';
-    const config = load({ ...base, providers: { kimi: {}, gemini: {}, cursor: {} }, modelRedirects: {
+    const config = load({ ...base, providers: { kimi: {}, gemini: {}, grok: {}, cursor: {} }, modelRedirects: {
       [source]: { primary: 'anthropic', claudeModel: 'claude-sonnet-5-5', fallbacks: [{ target: `${provider}:${model}` }] },
     } });
     expect(config).toMatchObject({ ok: true });
@@ -127,6 +128,19 @@ describe('relay mirror pins', () => {
       ? { ok: true, rule: { kind: 'primary', source, fallbacks: [{ provider, id: model }] } }
       : { ok: false, error: [`modelRedirects.${source}.fallbacks.0: ${refusal}`] });
     expect(ROUTING_PROVIDERS[provider].fallback).toBe(refusal === undefined);
+  });
+
+  it('gives a sign-in fallback map that the relay accepts, with no Antigravity, Devin or GLM source', () => {
+    const providers = ['codex', 'kimi', 'grok', 'agy', 'devin', 'zai'] as const;
+    const choices = ['codex:sol', 'kimi:kimi-for-coding', 'grok:grok-4.7', 'agy:hydrogen', 'devin:opus', 'zai:glm']
+      .map(model => ({ model, shippedDefault: 'sonnet' }));
+    const authFallbacks = buildAuthFallbacks(new Set(providers), choices, { known: false }, { kind: 'absent' });
+    const blocks = Object.fromEntries(providers.map(id => [id, {}]));
+    expect(load({ port, providers: blocks, authFallbacks })).toMatchObject({ ok: true });
+    for (const source of ['agy:hydrogen', 'devin:opus', 'zai:glm']) {
+      const refused = { ...authFallbacks, [source]: { claudeModel: 'sonnet' } };
+      expect(load({ port, providers: blocks, authFallbacks: refused }), source).toMatchObject({ ok: false });
+    }
   });
 
   // The relay does not export its capability table, so the api-key row is pinned through the loader.
@@ -196,15 +210,15 @@ describe('real relay binary', () => {
 
   it('keeps the sign-in fallbacks in the retry candidate after the relay rejects a rule', async () => {
     const { authFallbacks, redirects } = signInFallbacks();
-    const providerChange = { addBlocks: ['kimi', 'cursor'], authFallbacks, hints } as const;
-    // Cursor is not a fallback target, so the relay rejects these rules.
+    const providerChange = { addBlocks: ['kimi', 'grok'], authFallbacks, hints } as const;
+    // Grok is not a fallback target, so the relay rejects these rules.
     const rejected = Object.fromEntries(Object.entries(redirects).map(([source, rule]) =>
-      [source, { ...rule, fallbacks: [{ target: 'cursor:composer' }] }]));
+      [source, { ...rule, fallbacks: [{ target: 'grok:grok-4.7' }] }]));
     const first = runAt(DOCTOR_JSON_ARGV, await stageCandidate({ ...providerChange, devflowRedirects: rejected }));
     expect(parseDoctorJson(first.stdout, first.status)).toEqual({ ok: false, error: 'config-error' });
     const retry = await stageCandidate(providerChange);
     const written: unknown = JSON.parse(readFileSync(retry, 'utf8'));
-    expect(written).toMatchObject({ providers: { kimi: {}, cursor: {} }, authFallbacks, hints });
+    expect(written).toMatchObject({ providers: { kimi: {}, grok: {} }, authFallbacks, hints });
     expect(written).not.toHaveProperty('modelRedirects');
     const doctor = runAt(DOCTOR_JSON_ARGV, retry);
     expect(doctor.status).toBe(0);

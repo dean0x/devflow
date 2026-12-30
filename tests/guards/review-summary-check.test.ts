@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { collectOrderViolations, compiledBuilds, countOf, seedOnce } from '../helpers.js'
 
 const PASSED = 'Passed'
-const PASS_RULE = '**Passed** means every focus report and the summary have a `saved` line.'
+const PASS_RULE = '**Passed** means every focus report and the summary have a `saved` or `saved (format fault)` line.'
 const SAVE_SUMMARY = '**Save the summary.**'
 const HEAD_CAPTURE = '`git -C "{worktree}" rev-parse HEAD`'
 const MARKER_READ = 'Check if `{gd}/devflow/reviews/{branch-slug}/.last-review-head` exists'

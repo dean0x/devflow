@@ -182,7 +182,7 @@ describe('readAgentMapping', () => {
   });
 
   it.each(['memory', 'refactor', 'code-edit'])('preserves the %s row on save without warning or counting it', async name => {
-    const model = 'cursor:composer-2.5';
+    const model = 'kimi:k2.5';
     const row = { model, effort: 'low', fallback: ['sol'], triggers: ['limit'] };
     const warnings: string[] = [];
     const file = path.join(dir, 'agent-models.json');
@@ -310,20 +310,20 @@ describe('saveAgentMapping', () => {
   it.each([
     ['a mismatched agent pair', 'code', 'opus', 'Cannot save a new model and provider mismatch.'],
     ['a new Claude choice for a retired row', 'memory', 'sonnet', 'Cannot change a retired agent mapping.'],
-    ['a new routed choice for a retired row', 'memory', 'cursor:grok', 'Cannot change a retired agent mapping.'],
+    ['a new routed choice for a retired row', 'memory', 'kimi:neon', 'Cannot change a retired agent mapping.'],
   ])('refuses %s and keeps the prior mapping bytes', async (_case, agent, model, error) => {
     const file = path.join(dir, 'agent-models.json');
     const prior = Buffer.from('{"agents": {"code": {"model": "haiku"}}, "version": 1}\n');
     await fs.writeFile(file, prior);
 
-    const result = await saveAgentMapping(dir, { version: 1, agents: { [agent]: { model, provider: 'cursor' } } });
+    const result = await saveAgentMapping(dir, { version: 1, agents: { [agent]: { model, provider: 'kimi' } } });
 
     expect(result).toEqual({ ok: false, error });
     expect(await fs.readFile(file)).toEqual(prior);
   });
 
   it('does not create a mapping file for a new mismatched pair', async () => {
-    const result = await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'opus', provider: 'cursor' } } });
+    const result = await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'opus', provider: 'kimi' } } });
 
     expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
     await expect(fs.lstat(path.join(dir, 'agent-models.json'))).rejects.toMatchObject({ code: 'ENOENT' });
@@ -397,7 +397,7 @@ describe('resolveEffective', () => {
   });
 
   it('restores both shipped values when a disabled proxy cannot prove a bare pair', () => {
-    const mapping = makeMapping({ code: { model: 'grok', provider: 'cursor', effort: 'low' } });
+    const mapping = makeMapping({ code: { model: 'neon', provider: 'kimi', effort: 'low' } });
     const shipped = { model: 'sonnet', effort: 'high' } as const;
     expect(resolveEffective('code', mapping, { code: shipped }, false)).toEqual(shipped);
   });
@@ -538,7 +538,7 @@ describe('countHeldAgents', () => {
   it.each([
     ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'kimi' }, 1],
     ['a saved Gemini pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 0],
-    ['a qualified choice without a provider block', 'code', { model: 'cursor:sol' }, 1],
+    ['a qualified choice without a provider block', 'code', { model: 'devin:sol' }, 1],
     ['a worker', 'memory', { model: 'kimi:k2' }, 0],
     ['a Claude model', 'code', { model: 'sonnet' }, 0],
     ['a provider mismatch', 'code', { model: 'kimi:k2', provider: 'codex' }, 0],
@@ -560,7 +560,7 @@ describe('countHeldAgents', () => {
     const catalog = modelCatalog([
       modelRow('kimi', 'carbon'),
       modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
-      modelRow('cursor', 'sol', { bareName: null, modelLine: 'cursor:sol' }),
+      modelRow('devin', 'sol', { bareName: null, modelLine: 'devin:sol' }),
     ]);
     expect(catalog.rows).toHaveLength(3);
     expect(countHeldAgents(mapping({ code: { model: 'carbon' } }), absent, catalog)).toBe(1);
@@ -580,13 +580,21 @@ describe('readHeldCount', () => {
 
   it('reads saved choices, provider modes and legacy names from disk', async () => {
     await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
-      code: { model: 'carbon' }, review: { model: 'cursor:sol' }, git: { model: 'carbon' },
+      code: { model: 'carbon' }, review: { model: 'devin:sol' }, git: { model: 'carbon' },
     } }));
-    await fs.writeFile(path.join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { cursor: 'off' } }), { mode: 0o600 });
+    await fs.writeFile(path.join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { devin: 'off' } }), { mode: 0o600 });
     const cacheDir = modelCacheDir(dir);
     await writeCache(cacheDir, `external-models-v2-${PINNED_RELAY_VERSION}`,
       JSON.stringify(modelPayload([modelRow('kimi', 'carbon')])), 60_000);
     expect(await readHeldCount(dir)).toBe(2);
+  });
+
+  it('does not count a provider that the routing config turns off', async () => {
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+      code: { model: 'devin:swe' }, review: { model: 'kimi:k2' },
+    } }));
+    await fs.writeFile(path.join(dir, 'proxy-routing.json'), '{"providers":{"devin":{"enabled":false}}}');
+    expect(await readHeldCount(dir)).toBe(1);
   });
 
   it('returns zero for a malformed mapping file', async () => {
@@ -698,20 +706,20 @@ describe('reapplyAgentMapping', async () => {
     expect(content).toContain(`model: ${codeShippedDefault}`); // shipped default (read live)
   });
 
-  async function seedCursor(state: 'signed_in' | 'signed_out' | 'unknown' | 'not_checked', age = 0) {
+  async function seedProvider(state: 'signed_in' | 'signed_out' | 'unknown' | 'not_checked', age = 0, id: 'kimi' | 'devin' = 'kimi') {
     await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":true,"port":49123}');
-    await fs.writeFile(path.join(tmpDevflowDir, 'proxy-routing.json'), '{"providers":{"cursor":{}}}');
+    await fs.writeFile(path.join(tmpDevflowDir, 'proxy-routing.json'), JSON.stringify({ providers: { [id]: {} } }));
     await fs.writeFile(path.join(tmpDevflowDir, PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, resultAt: Date.now() - age, checkStatus: 'ok', pendingSince: null,
-      providers: [{ id: 'cursor', state, expiresAt: null, renewable: false, active: true }],
+      providers: [{ id, state, expiresAt: null, renewable: false, active: true }],
     }), { mode: 0o600 });
   }
 
   const reapplyOpts = () => ({ installDir: tmpInstallDir, devflowDir: tmpDevflowDir, proxyEnabled: true });
   const codeFile = () => path.join(tmpInstallDir, 'code.md');
   const savedFile = () => path.join(tmpDevflowDir, 'agent-models.json');
-  const cursorModel = 'cursor:composer-2.5';
-  const routed = () => codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, `model: ${cursorModel}`);
+  const externalModel = 'kimi:k2.5';
+  const routed = () => codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, `model: ${externalModel}`);
 
   it.each([['confirmed', true, true], ['unconfirmed', true, false], ['proxy off', false, true]] as const)
     ('writes the correct model for a %s fallback and keeps its effort', async (_case, enabled, confirmed) => {
@@ -747,10 +755,10 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it('rereads the disabled flag instead of restoring a saved model from stale caller state', async () => {
-    await seedCursor('signed_in');
+    await seedProvider('signed_in');
     await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":false}');
     await fs.writeFile(codeFile(), codeShippedFrontmatter);
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: externalModel } } });
     await reapplyAgentMapping(reapplyOpts());
     expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
   });
@@ -766,18 +774,18 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it.each(['signed_out', 'unknown', 'stale', 'invalid'] as const)('keeps an installed line with %s evidence', async state => {
-    await seedCursor(state === 'stale' || state === 'invalid' ? 'signed_in' : state, state === 'stale' ? PROVIDER_STATE_MAX_AGE_MS : 0);
+    await seedProvider(state === 'stale' || state === 'invalid' ? 'signed_in' : state, state === 'stale' ? PROVIDER_STATE_MAX_AGE_MS : 0);
     if (state === 'invalid') await fs.writeFile(path.join(tmpDevflowDir, PROVIDER_STATE_FILE), '{');
     await fs.writeFile(codeFile(), routed());
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: externalModel } } });
     expect((await reapplyAgentMapping(reapplyOpts())).updatedModel).toEqual([]);
     expect(await fs.readFile(codeFile(), 'utf8')).toBe(routed());
   });
 
   it.each(['unknown', 'not_checked'] as const)('does not restore a model from %s evidence', async state => {
-    await seedCursor(state);
+    await seedProvider(state);
     await fs.writeFile(codeFile(), codeShippedFrontmatter);
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: externalModel } } });
     await reapplyAgentMapping(reapplyOpts());
     expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
   });
@@ -811,13 +819,13 @@ describe('reapplyAgentMapping', async () => {
 
   it('keeps the model bytes with a keep gate and changes only effort', async () => {
     const original = routed().replace('model: ', 'model:   ');
-    await seedCursor('unknown');
+    await seedProvider('unknown');
     await fs.writeFile(codeFile(), original);
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel, effort: 'low' } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: externalModel, effort: 'low' } } });
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'keep', linkPolicy: 'skip' }));
     expect(result).toMatchObject({ ok: true, value: { updated: ['code'], updatedModel: [] } });
-    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model:   ${cursorModel}\neffort: low`);
+    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model:   ${externalModel}\neffort: low`);
   });
 
   it('only applies mappings to direct children of the agent folder', async () => {
@@ -832,11 +840,11 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it('leaves a linked agent and its target alone in the refresh', async () => {
-    await seedCursor('signed_out');
+    await seedProvider('signed_out');
     const target = path.join(tmpInstallDir, 'target');
     await fs.writeFile(target, routed());
     await fs.symlink(target, codeFile());
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: externalModel } } });
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), linkPolicy: 'skip', agentGate: () => 'default' }));
     expect(result).toMatchObject({ ok: true, value: { updated: [], warnings: [expect.stringContaining('link')] } });
@@ -845,8 +853,8 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it('keeps a bare name with a cold catalog even if qualified names can fall back', async () => {
-    await seedCursor('signed_out');
-    const bare = routed().replace(cursorModel, 'unknown-bare');
+    await seedProvider('signed_out');
+    const bare = routed().replace(externalModel, 'unknown-bare');
     await fs.writeFile(codeFile(), bare);
     await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: 'unknown-bare' } } });
     await reapplyAgentMapping(reapplyOpts());
@@ -875,27 +883,53 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it('applies and carries a qualified model with the proxy on and restores the shipped model with it off', async () => {
-    const model = 'cursor:opus';
+    const model = 'devin:opus';
     const agentPath = path.join(tmpInstallDir, 'code.md');
     const mappingPath = path.join(tmpDevflowDir, 'agent-models.json');
     const dirs = { installDir: tmpInstallDir, devflowDir: tmpDevflowDir };
     await fs.writeFile(agentPath, codeShippedFrontmatter);
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model, provider: 'cursor' } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model, provider: 'devin' } } });
     const saved = await fs.readFile(mappingPath);
 
-    await seedCursor('signed_in');
+    await seedProvider('signed_in', 0, 'devin');
     const proof = vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
       value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } });
     try { await reapplyAgentMapping({ ...dirs, proxyEnabled: true }); }
     finally { proof.mockRestore(); }
     const applied = await fs.readFile(agentPath, 'utf-8');
     const variant = codeShippedFrontmatter.replace('body', 'variant body');
-    expect(applied).toContain(`model: ${model}\nprovider: cursor\n`);
-    expect(carryAgentOverrides(variant, applied)).toBe(variant.replace(codeShippedDefault, `${model}\nprovider: cursor`));
+    expect(applied).toContain(`model: ${model}\nprovider: devin\n`);
+    expect(carryAgentOverrides(variant, applied)).toBe(variant.replace(codeShippedDefault, `${model}\nprovider: devin`));
 
     await reapplyAgentMapping({ ...dirs, proxyEnabled: false });
     expect(await fs.readFile(agentPath, 'utf-8')).toBe(codeShippedFrontmatter);
     expect(await fs.readFile(mappingPath)).toEqual(saved);
+  });
+
+  // D-CURSOR-ROUTE-GONE: The relay now reads a saved Grok version of the old route as Grok, which is another company.
+  it.each([
+    { model: 'grok', provider: 'cursor', effort: 'low' },
+    { model: 'composer', provider: 'cursor', effort: 'low' },
+    { model: 'cursor:grok-4.7-high', provider: 'cursor', effort: 'low' },
+    { model: 'cursor:grok-4.7-high', effort: 'low' },
+    { model: 'grok', effort: 'low' },
+  ] as const)('restores the shipped model for a saved Cursor row when Grok is offered %j', async entry => {
+    const dir = tmpDevflowDir;
+    const file = path.join(dir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code: entry } });
+    const paired = 'provider' in entry;
+    await fs.writeFile(path.join(dir, 'proxy.json'), '{"version":1,"enabled":true,"port":49152}');
+    await fs.writeFile(file, saved);
+    await fs.writeFile(codeFile(), `---\nname: Code\nmodel: ${entry.model}\n${paired ? 'provider: cursor\n' : ''}effort: low\n---\n\nbody\n`);
+    const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), catalog: modelCatalog([modelRow('grok', 'grok')]),
+        relayVersion: PINNED_RELAY_VERSION, currentRelayCapable: true,
+        view: buildProviderView(true, { kind: 'absent' }, new Set(['grok']), { kind: 'reader', snapshot: { kind: 'absent' } }, Date.now()) }));
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'], failed: [] } });
+    const content = await fs.readFile(codeFile(), 'utf8');
+    expect(content).toContain(`\nmodel: ${codeShippedDefault}\n`);
+    expect(content).not.toContain('provider:');
+    expect(await fs.readFile(file, 'utf8')).toBe(saved);
   });
 
   it.each([
@@ -922,9 +956,9 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it.each([
-    ['cursor:opus', 'codex'], ['opus', 'cursor'], ['carbon', 'cursor'],
+    ['devin:opus', 'codex'], ['opus', 'kimi'], ['carbon', 'devin'],
   ])('defaults on a mismatch: %s with %s', async (model, provider) => {
-    await seedCursor('signed_in');
+    await seedProvider('signed_in');
     const file = path.join(tmpDevflowDir, 'agent-models.json');
     const saved = JSON.stringify({ version: 1, agents: { code: { model, provider, effort: 'low' } } });
     await fs.writeFile(file, saved);
@@ -941,20 +975,20 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it.each(['cold', 'stale', 'changed', 'missing', 'warm'] as const)('checks bare ownership with a %s catalog', async mode => {
-    await seedCursor('signed_in');
-    const original = routed().replace(`model: ${cursorModel}`, 'model: other\nprovider: cursor');
+    await seedProvider('signed_in');
+    const original = routed().replace(`model: ${externalModel}`, 'model: other\nprovider: kimi');
     await fs.writeFile(codeFile(), original);
     const file = path.join(tmpDevflowDir, 'agent-models.json');
-    const saved = JSON.stringify({ version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'low' } } });
+    const saved = JSON.stringify({ version: 1, agents: { code: { model: 'neon', provider: 'kimi', effort: 'low' } } });
     await fs.writeFile(file, saved);
-    const warm = modelCatalog([modelRow('cursor', mode === 'missing' ? 'composer' : 'grok')]);
+    const warm = modelCatalog([modelRow('kimi', mode === 'missing' ? 'carbon' : 'neon')]);
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
-        relayVersion: mode === 'changed' ? '0.18.0' : PINNED_RELAY_VERSION }));
+        relayVersion: mode === 'changed' ? '0.20.0' : PINNED_RELAY_VERSION }));
     expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
-    if (mode === 'warm') expect(content).toContain('model: grok\nprovider: cursor\n');
+    if (mode === 'warm') expect(content).toContain('model: neon\nprovider: kimi\n');
     else expect(content).toBe(original);
     await revertExternalAgents(reapplyOpts());
     expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${codeShippedDefault}\n`);
@@ -2094,6 +2128,16 @@ describe('reapplyAgentMapping — shipped effort survives', () => {
 // carryAgentOverrides — the converge's frontmatter carry
 // ---------------------------------------------------------------------------
 
+it.each([['grok', undefined], ['cursor:grok-4.5', undefined], ['opus', 'cursor']])(
+  'says that the route of a carried line with model %s and provider %s is removed', (model, provider) => {
+    const source = '---\nname: Code\nmodel: sonnet\n---\n';
+    const line = provider === undefined ? '' : `provider: ${provider}\n`;
+    const warnings: string[] = [];
+    expect(carryAgentOverrides(source, `---\nname: Code\nmodel: ${model}\n${line}---\n`,
+      { agent: 'code', onWarning: message => warnings.push(message) })).toBe(source);
+    expect(warnings).toEqual([expect.stringContaining(`"code" has a model of the removed Cursor route: model "${model}"`)]);
+  });
+
 describe('carryAgentOverrides', () => {
   const shipped = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n\nbody ON\n';
   const variant = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n\nbody OFF\n';
@@ -2106,15 +2150,25 @@ describe('carryAgentOverrides', () => {
 
   it('carries a bare pair unless the running catalog proves a mismatch', () => {
     const source = '---\nmodel: sonnet\n---\nSource.\n';
-    const installed = '---\nmodel: grok\nprovider: cursor\neffort: low\n---\nInstalled.\n';
+    const installed = '---\nmodel: neon\nprovider: kimi\neffort: low\n---\nInstalled.\n';
     const carried = installed.replace('Installed.', 'Source.');
     const warnings: string[] = [];
-    const catalog = modelCatalog([modelRow('cursor', 'grok')]);
+    const catalog = modelCatalog([modelRow('kimi', 'neon')]);
     const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
     expect(carryAgentOverrides(source, installed, { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(carried);
-    expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.18.0' })).toBe(carried);
+    expect(carryAgentOverrides(source, installed.replace('provider: kimi', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.20.0' })).toBe(carried);
     expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
+  });
+
+  it.each([
+    'model: grok\nprovider: cursor', 'model: composer\nprovider: cursor', 'model: cursor:grok-4.7-high\nprovider: cursor',
+    'model: cursor:grok-4.7-high', 'model: grok',
+  ])('does not carry the old Cursor lines %j into a new agent file', lines => {
+    const source = '---\nmodel: sonnet\n---\nSource.\n';
+    const installed = `---\n${lines}\n---\nInstalled.\n`;
+    const catalog = modelCatalog([modelRow('grok', 'grok')]);
+    expect(carryAgentOverrides(source, installed, { catalog, agent: 'code', relayVersion: PINNED_RELAY_VERSION })).toBe(source);
   });
 
   it('returns the source unchanged when the installed copy already holds the shipped values', () => {

@@ -74,7 +74,7 @@ const KNOWLEDGE_STEP = '**Knowledge before the push.**'
 const KNOWLEDGE_CONDITIONS = `${KNOWLEDGE_STEP} Take one worktree at a time: do this step, then its push, then the next worktree. Do this step only when its Final gate is \`PASS\`, \`fork_no_push\` is unset and \`pr_number\` is digits only; if not, skip this step. At Step 3 below, first Read \`{ref_dir}/knowledge-evidence.md\` and follow it; on a failed Read, skip Step 3.`
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const PUSH_STEP = '**Push.** Do not push a worktree when its `fork_no_push` is set, it had no fixes, or its `PUSH_RESULT` is `DEGRADED (knowledge check failed)`: go to **Route after push**. Otherwise:'
-const PUSH_CALL = 'git -C {worktree} push; echo "exit=$?"'
+const PUSH_CALL = 'git -C \'{worktree}\' push; echo "exit=$?"'
 const CI_GATE_OPEN = '<!-- PATTERN: ci-status-gate -->'
 const CI_GATE_CLOSE = '<!-- /PATTERN: ci-status-gate -->'
 const HEAD_NOT_PUSHED = 'If `PUSH_RESULT` is DEGRADED, skip Steps 9b-0 and 9b-3 as `SKIPPED (head not pushed)`.'
@@ -167,7 +167,7 @@ function collectStaleReverifyDefects(md: string, staleVerify = STALE_VERIFY): st
   if (!step.includes('; `{m}` is the `CLAIM appended` line\'s `PASS` count (else 0).')) out.push('m does not count PASS rows only')
   if (!step.includes('--plan {TARGET_DIR_REL}/stale-plan.md --head <head> ')) out.push('the claim call does not pass the stale file as the plan')
   // The relative --evidence and --plan paths resolve only from the worktree.
-  if (!step.includes('cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim')) out.push('the claim call does not run from the worktree')
+  if (!step.includes('cd \'{worktree}\' && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim')) out.push('the claim call does not run from the worktree')
   return out
 }
 
@@ -186,7 +186,7 @@ function collectRefreshDefects(md: string): string[] {
   const runs = parseFences(md).filter(f => f.includes(EVIDENCE_RUN))
   if (runs.length !== 1) out.push(`expected one publish call in /resolve, found ${runs.length}`)
   if (!parseFences(step).some(f => f.includes(EVIDENCE_RUN))) out.push('the refresh call is not in 9b-3')
-  if (!runs.every(f => f.includes('cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish'))) out.push('the refresh call does not run from the worktree')
+  if (!runs.every(f => f.includes('cd \'{worktree}\' && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish'))) out.push('the refresh call does not run from the worktree')
   if (!runs.every(f => f.includes('--evidence "{TARGET_DIR_REL}/evidence.md"'))) out.push('the refresh call does not pass the evidence file')
   const summary = parseFences(md).find(f => f.includes(SUMMARY_SPAWN)) ?? ''
   if (summary.includes('update-pr-evidence')) out.push('the refresh is folded into the 9b-2 spawn')
@@ -208,7 +208,7 @@ function collectReadinessDefects(md: string): string[] {
   if (spawns.length !== 0) out.push(`a Git agent is still spawned for check-merge-readiness (${spawns.length})`)
   const runs = parseFences(phase).filter(f => f.includes(READINESS_RUN))
   if (runs.length !== 1) return [...out, `expected one readiness call in Phase 9c, found ${runs.length}`]
-  if (!runs[0].includes('cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness')) out.push('the readiness call does not run from the worktree')
+  if (!runs[0].includes('cd \'{worktree}\' && node "$HOME/.devflow/scripts/verify-evidence.cjs" readiness')) out.push('the readiness call does not run from the worktree')
   if (!phase.includes('Run this phase only when `REQUIRE_NON_AUTHOR_APPROVAL` is `true`')) out.push('9c is not gated on REQUIRE_NON_AUTHOR_APPROVAL')
   if (!phase.includes('through the Bash tool with `timeout: 180000`')) out.push('the call carries no Bash timeout above the script\'s deadline')
   if (!phase.includes('Never block on this result — report-only.')) out.push('9c may block')

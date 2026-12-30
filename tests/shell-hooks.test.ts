@@ -10,7 +10,7 @@ import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { QUALIFIED_MODEL_ID_RE } from '../src/core/routing-providers.js';
+import { ROUTING_PROVIDERS, QUALIFIED_MODEL_ID_RE } from '../src/core/routing-providers.js';
 import { showRoutingNotices } from '../src/core/routing-notices.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
@@ -3844,9 +3844,16 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
       expect(line).not.toContain('sonnet');
     });
 
-    const qualifiedProbes = ['codex', 'kimi', 'gemini', 'cursor'].flatMap(prefix => [
-      { model: `${prefix}:A0._-${'x'.repeat(123)}`, valid: true },
-      { model: `${prefix}:${'x'.repeat(129)}`, valid: false },
+    const qualifiers = Object.values(ROUTING_PROVIDERS).flatMap(({ qualifier }) => qualifier ?? []);
+
+    it('lists exactly the qualifiers of the provider table', () => {
+      const hook = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-context'), 'utf-8');
+      const arm = /^\s*(\S+)\) _SC_CM=\$\{_SC_CM#\*:\}; _SC_NAME_MAX_LEN=128 ;;$/m.exec(hook);
+      expect(arm?.[1]?.split('|')).toEqual(qualifiers.map(qualifier => `${qualifier}*`));
+    });
+    const qualifiedProbes = qualifiers.flatMap(qualifier => [
+      { model: `${qualifier}A0._-${'x'.repeat(123)}`, valid: true },
+      { model: `${qualifier}${'x'.repeat(129)}`, valid: false },
     ]);
 
     it.each([
@@ -3854,6 +3861,7 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
       { model: 'x'.repeat(64), valid: true },
       { model: 'x'.repeat(65), valid: false },
       { model: 'cursor:opus', valid: true },
+      { model: 'grok:grok-4.7', valid: true },
       { model: 'cursor:', valid: false },
       { model: 'Cursor:composer-2.5', valid: false },
       { model: 'together:example', valid: false },
@@ -4535,7 +4543,7 @@ describe('ensure-proxy behavioral tests', () => {
         }
         fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
           schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
-          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
+          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'kimi', agents: 0 }] },
         }), { mode: 0o600 });
       } else {
         fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
@@ -4565,7 +4573,7 @@ describe('ensure-proxy behavioral tests', () => {
         expect(JSON.parse(result.stdout)).toEqual({
           systemMessage: kind === 'trusted' ? 'Provider notice ready' : [
             'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.',
-            'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+            'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
           ].join(' '),
           hookSpecificOutput: {
             hookEventName: 'SessionStart',
@@ -6956,5 +6964,181 @@ describe('session-start-context archive notice', { timeout: 60_000 }, () => {
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
+  });
+});
+
+// =============================================================================
+// D-GITIGNORE-IGNORED-ALREADY: where Git ignores the .devflow folder already, by any
+// way, neither the hook nor init changes anything. Real git, with no configuration
+// of this machine: a sandbox HOME and its own global config file.
+// =============================================================================
+
+describe('ensure-root-gitignore × ensureDevflowGitignore: a repository that ignores .devflow already (D-GITIGNORE-IGNORED-ALREADY)', () => {
+  const ENSURE_ROOT_IGNORED = path.join(HOOKS_DIR, 'ensure-root-gitignore');
+  const MARKER = '.root-gitignore-configured-v6';
+  const SHARED = ['.devflow/project.json', '.devflow/policy.json'] as const;
+  const writeFakeExecutable = useWarmFakeExecutables();
+
+  let sandbox: string;
+  let repo: string;
+  let env: NodeJS.ProcessEnv;
+
+  const gitIn = (cwd: string, ...args: string[]): string => {
+    const r = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
+    expect(r.status, `git ${args.join(' ')}: ${r.stderr}`).toBe(0);
+    return r.stdout;
+  };
+  const write = (root: string, file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  const read = (file: string): string | null => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+  /** Everything a writer could change to make git ignore the folder, or to claim it did. */
+  const state = (root: string): Record<string, unknown> => ({
+    gitignore: read(path.join(root, '.gitignore')),
+    exclude: read(path.join(repo, '.git', 'info', 'exclude')),
+    marker: fs.existsSync(path.join(root, '.devflow', MARKER)),
+    status: gitIn(root, 'status', '--porcelain'),
+  });
+
+  const runHookWriter = (root: string, extra: NodeJS.ProcessEnv = {}): void => {
+    // A status other than 0 throws. The driver joins stderr to stdout, so any warning shows here.
+    const output = execFileSync('bash', [path.join(sandbox, 'source-hook.sh'), ENSURE_ROOT_IGNORED, root], {
+      cwd: root, env: { ...env, ...extra }, encoding: 'utf8',
+    });
+    expect(output).toBe('');
+  };
+  const WRITERS: ReadonlyArray<readonly [string, (root: string) => Promise<void>]> = [
+    ['the hook', async root => runHookWriter(root)],
+    ['init', root => ensureDevflowGitignore(root, false)],
+  ];
+
+  const WAYS: ReadonlyArray<readonly [string, () => void]> = [
+    ['a `.devflow/` line in .gitignore', () => write(repo, '.gitignore', 'node_modules/\n.devflow/\n')],
+    ['a `.devflow` line in .gitignore', () => write(repo, '.gitignore', '.devflow\n')],
+    ['a `/.devflow/` line in .gitignore', () => write(repo, '.gitignore', '/.devflow/\n')],
+    ['the .git/info/exclude file', () => write(repo, '.git/info/exclude', '.devflow/\n')],
+    ['a global excludes file', () => {
+      write(sandbox, 'excludes', '.devflow/\n');
+      gitIn(repo, 'config', '--global', 'core.excludesFile', path.join(sandbox, 'excludes'));
+    }],
+  ];
+
+  beforeEach(() => {
+    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ignored-')));
+    repo = path.join(sandbox, 'repo');
+    fs.mkdirSync(repo);
+    write(sandbox, '.gitconfig', '[user]\n\tname = t\n\temail = t@example.invalid\n');
+    write(sandbox, 'source-hook.sh', 'set -e\nexec 2>&1\nsource "$1" "$2"\n');
+    env = sandboxEnv(sandbox, {
+      GIT_CONFIG_GLOBAL: path.join(sandbox, '.gitconfig'),
+      XDG_CONFIG_HOME: path.join(sandbox, '.config'),
+    });
+    // init runs in this process, so its git call needs the same isolation.
+    for (const key of ['HOME', 'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) vi.stubEnv(key, env[key]);
+    gitIn(repo, 'init', '-q', '-b', 'main');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  for (const [writer, run] of WRITERS) {
+    for (const [way, ignore] of WAYS) {
+      for (const folder of ['absent', 'present'] as const) {
+        it(`${writer}: ${way}, folder ${folder}: writes no .gitignore, no exclude file and no marker`, async () => {
+          ignore();
+          if (folder === 'present') write(repo, '.devflow/project.json', '{}\n');
+          const before = state(repo);
+
+          await run(repo);
+
+          expect(state(repo)).toEqual(before);
+        });
+      }
+    }
+
+    it(`${writer}: an ignored folder with a force-added file in it is left alone too`, async () => {
+      write(repo, '.gitignore', '.devflow/\n');
+      write(repo, '.devflow/project.json', '{}\n');
+      gitIn(repo, 'add', '-f', '.devflow/project.json');
+      const before = state(repo);
+
+      await run(repo);
+
+      expect(state(repo)).toEqual(before);
+    });
+
+    it(`${writer}: after the user removes the ignore line, the next run installs the block`, async () => {
+      write(repo, '.git/info/exclude', '.devflow/\n');
+      await run(repo);
+      expect(read(path.join(repo, '.gitignore'))).toBeNull();
+
+      write(repo, '.git/info/exclude', '');
+      await run(repo);
+
+      expect(read(path.join(repo, '.gitignore'))).toBe(`${DEVFLOW_GITIGNORE_BLOCK}\n`);
+      expect(fs.existsSync(path.join(repo, '.devflow', MARKER))).toBe(true);
+    });
+
+    it(`${writer}: in a fresh repository, git add takes project.json and policy.json without -f`, async () => {
+      await run(repo);
+      for (const file of SHARED) write(repo, file, '{}\n');
+
+      gitIn(repo, 'add', ...SHARED);
+
+      expect(read(path.join(repo, '.gitignore'))).toBe(`${DEVFLOW_GITIGNORE_BLOCK}\n`);
+    });
+
+    it(`${writer}: a repository with the block still gets the policy.json and project.json lines`, async () => {
+      const old = DEVFLOW_GITIGNORE_BLOCK.split('\n')
+        .filter(l => l !== '!.devflow/policy.json' && l !== '!.devflow/project.json')
+        .join('\n');
+      write(repo, '.gitignore', `${old}\n`);
+      for (const file of SHARED) write(repo, file, '{}\n');
+
+      await run(repo);
+
+      gitIn(repo, 'add', ...SHARED);
+      expect(read(path.join(repo, '.gitignore'))).toBe(`${DEVFLOW_GITIGNORE_BLOCK}\n`);
+    });
+
+    it(`${writer}: a linked worktree reads info/exclude in the common folder`, async () => {
+      gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+      const worktree = path.join(sandbox, 'worktree');
+      gitIn(repo, 'worktree', 'add', '-q', '-b', 'side', worktree);
+      write(repo, '.git/info/exclude', '.devflow/\n');
+      const before = state(worktree);
+
+      await run(worktree);
+
+      expect(state(worktree)).toEqual(before);
+    });
+  }
+
+  it('the hook: when git fails, a `.devflow/` line is upgraded to the block as before', () => {
+    write(repo, '.gitignore', '.devflow/\n');
+
+    runHookWriter(repo, { PATH: `${pathWithFailingGit(sandbox)}${path.delimiter}${env.PATH}` });
+
+    expect(read(path.join(repo, '.gitignore'))).toBe(`\n${DEVFLOW_GITIGNORE_BLOCK}\n`.slice(1));
+  });
+
+  it('the hook: a repository with the block and marker in place runs no git process', () => {
+    runHookWriter(repo);
+    const bin = path.join(sandbox, 'shim-bin');
+    const gitLog = path.join(sandbox, 'git.log');
+    fs.mkdirSync(bin);
+    writeFakeExecutable(path.join(bin, 'git'), `#!/bin/bash\necho "$@" >> "${gitLog}"\nexit 1\n`);
+    const shimmed = { PATH: `${bin}${path.delimiter}${env.PATH}` };
+
+    runHookWriter(repo, shimmed);
+    expect(read(gitLog), 'the fast path forks no git').toBeNull();
+
+    // Non-vacuity: the shim is live — a run without the marker asks git once.
+    fs.rmSync(path.join(repo, '.devflow', MARKER));
+    runHookWriter(repo, shimmed);
+    expect(read(gitLog)?.trim().split('\n')).toHaveLength(1);
   });
 });

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Ensures .devflow/ and all subdirectories exist and the project root .gitignore
-# ignores .devflow/. The capture hooks can source this more than once.
+# Ensures .devflow/ and all subdirectories exist and git ignores the local files
+# under .devflow/ (ensure-root-gitignore). The capture hooks can source this more than once.
 # Returns non-zero, having written nothing, outside a git project, at HOME, or when
 # .devflow is a symbolic link. Also non-zero when it is given no root, when the ledger
 # folder check fails (df_ledger_folder), and when the scaffold folders cannot be made.

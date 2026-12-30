@@ -16,7 +16,7 @@ import {
 import { buildModelChoices, PROVIDER_ORDER, type ModelChoice } from '../../core/model-choices.js';
 import type { EntryProvider, ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { isSavedCursorChoice, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -157,6 +157,11 @@ export function lockedReason(provider: RoutingProviderId, relayOutdated: boolean
   if (activation === 'never') return `${label} is not available. Use the provider key to select another provider.`;
   if (relayOutdated === true) return `${label} models are locked until the relay update.`;
   return `${label} models are locked: devflow offers no ${label} choices${signIn === undefined ? '' : ` (${signIn})`}.`;
+}
+
+/** D-CURSOR-ROUTE-GONE: An unedited row still holds the saved choice of the removed route. */
+export function hasRemovedRoute(row: AgentRow): boolean {
+  return !isDirtyModel(row) && isSavedCursorChoice({ model: row.originalModel, provider: row.originalProvider });
 }
 
 export function effortCycleFor(row: AgentRow, picker: PickerAxes): readonly EffortStop[] {

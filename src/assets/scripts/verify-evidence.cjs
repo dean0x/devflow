@@ -3191,9 +3191,10 @@ function runPublish(io, args, deps) {
  *   What the ladder reads of the EVIDENCE line. Null means the evidence is unknown.
  *
  * @typedef {{ unresolved: number, approximate: boolean, decision: string | null,
- *   ci: string, failing: string, evidence: EvidenceFacts | null, require: string }} ReadinessFacts
+ *   ci: string, failing: string, evidence: EvidenceFacts | null, require: string,
+ *   reviews: string | null }} ReadinessFacts
  *   `decision` is APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, null, or UNRECOGNISED;
- *   `failing` is ci-wait's formatted failing-check names; `require` is `true`, `false`
+ *   `reviews` is what readReviews answers, read only when `decision` is null; `failing` is ci-wait's formatted failing-check names; `require` is `true`, `false`
  *   or `unrecognised`.
  */
 
@@ -3211,18 +3212,20 @@ function readinessVerdict(f) {
   /** @param {string} reason */
   const notReady = reason => ({ status: /** @type {const} */ ('NOT_READY'), reason });
   const ev = f.evidence;
+  const reviews = f.decision === null ? f.reviews : null;
   if (f.unresolved > 0) return notReady('unresolved threads: ' + (f.approximate ? '>' : '') + f.unresolved);
-  if (f.decision === 'CHANGES_REQUESTED') return notReady('changes requested');
+  if (f.decision === 'CHANGES_REQUESTED' || reviews === 'changes requested') return notReady('changes requested');
   if (f.ci === 'FAILING') return notReady('CI failing: ' + f.failing);
   if (f.ci === 'PENDING') return notReady('CI pending');
-  if (f.decision === 'REVIEW_REQUIRED' || f.decision === null) return notReady('no approving review');
+  if (f.decision === 'REVIEW_REQUIRED') return notReady('no approving review');
+  if (f.decision === null && reviews !== 'approved') return notReady(reviews || 'no approving review');
   if (ev === null) return notReady('test-plan evidence unavailable');
   if (f.require === 'true' && ev.approval !== 'yes') return notReady('no non-author approval');
   const verified = ev.verifiedCi + ev.attestedLocal;
   if (ev.total === 0 && !ev.testPlanException) return notReady('no test-plan evidence');
   if (verified < ev.total) return notReady('test plan: ' + verified + '/' + ev.total + ' verified');
   const planHolds = (ev.total >= 1 && verified === ev.total) || (ev.total === 0 && ev.testPlanException);
-  const ready = f.unresolved === 0 && !f.approximate && f.decision === 'APPROVED'
+  const ready = f.unresolved === 0 && !f.approximate && (f.decision === 'APPROVED' || reviews === 'approved')
     && (f.ci === 'PASSING' || f.ci === 'NO_CI') && (ev.approval === 'yes' || f.require === 'false') && planHolds;
   return ready ? { status: 'READY', reason: null } : notReady('status unknown');
 }
@@ -3258,7 +3261,7 @@ function renderReadinessBlock(b) {
 }
 
 /** A NOT_READY reason: the ladder's fixed phrases, with numbers and sanitized check names. */
-const NOT_READY_REASON_RE = /^(?:unresolved threads: >?[0-9]{1,4}|changes requested|CI failing: [A-Za-z0-9 ._()/:+,-]{1,200}|CI pending|no approving review|test-plan evidence unavailable|no non-author approval|no test-plan evidence|test plan: [0-9]{1,3}\/[0-9]{1,3} verified|status unknown)$/;
+const NOT_READY_REASON_RE = /^(?:unresolved threads: >?[0-9]{1,4}|changes requested|CI failing: [A-Za-z0-9 ._()/:+,-]{1,200}|CI pending|no approving review|approval is of an older commit|reviews unknown: (?:gh unavailable|rate limited|gh budget spent|no pr|incomplete answer|more than 100 reviews|head changed)|test-plan evidence unavailable|no non-author approval|no test-plan evidence|test plan: [0-9]{1,3}\/[0-9]{1,3} verified|status unknown)$/;
 const READINESS_THREADS_RE = /^(?:[0-9]{1,4}|>[0-9]{1,4} \(count approximate — PR has more than 100 threads\)|unavailable)$/;
 const READINESS_DECISIONS = Object.freeze(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', 'none', 'unrecognised', 'unavailable']);
 const READINESS_CI = Object.freeze(['PASSING', 'FAILING', 'PENDING', 'NO_CI', 'NO_PR', 'INDETERMINATE', 'unavailable']);
@@ -3385,6 +3388,86 @@ function readThreads(io, pr) {
     if (!resolved) unresolved++;
   }
   return { ok: true, value: { unresolved, approximate: total > THREADS_PAGE } };
+}
+
+/**
+ * D-READINESS-REVIEWS: GitHub gives no `reviewDecision` when the branch requires no
+ * review, an approved PR included, so the reviews themselves decide then. One answer
+ * holds each person's latest approval, change request or dismissal, the head and the
+ * author. A change request by a person who can push wins. An approval counts only when
+ * it is of the current head, its author can push and is not the PR author; a deleted
+ * account never counts. A failed, partial or paged answer, an unknown state, a missing
+ * field and a moved head are each a reason of their own, and none reads `approved`.
+ */
+const REVIEWS_QUERY = 'query($owner: String!, $repo: String!, $pr: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { headRefOid author { login } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { state authorCanPushToRepository commit { oid } author { login } } } } } }';
+const REVIEWS_PAGE = 100;
+const REVIEW_STATES = Object.freeze(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']);
+const REVIEWS_INCOMPLETE = 'reviews unknown: incomplete answer';
+
+/**
+ * @typedef {{ state: string, canPush: boolean, login: string | null, oid: string | null }} LatestReview
+ *   `login` null is a deleted account; `oid` null is a commit GitHub no longer has.
+ */
+
+/**
+ * @param {unknown} node
+ * @returns {LatestReview | null}  null when a field is missing or unknown
+ */
+function parseLatestReview(node) {
+  const n = obj(node);
+  const login = n.author === null ? null : obj(n.author).login;
+  const oid = n.commit === null ? null : obj(n.commit).oid;
+  if (typeof n.state !== 'string' || !REVIEW_STATES.includes(n.state) || typeof n.authorCanPushToRepository !== 'boolean') return null;
+  if (login !== null && (typeof login !== 'string' || login === '')) return null;
+  if (oid !== null && (typeof oid !== 'string' || !SHA40_RE.test(oid))) return null;
+  return { state: n.state, canPush: n.authorCanPushToRepository, login, oid };
+}
+
+/**
+ * @param {unknown} answer  the parsed GraphQL answer
+ * @param {string | null} viewHead  the head read with the review decision
+ * @returns {string}  `approved`, or the NOT_READY reason
+ */
+function judgeReviews(answer, viewHead) {
+  const root = obj(answer);
+  const pull = obj(obj(obj(root.data).repository).pullRequest);
+  const author = obj(pull.author).login;
+  const head = pull.headRefOid;
+  const page = obj(pull.latestOpinionatedReviews);
+  const nodes = page.nodes;
+  const more = obj(page.pageInfo).hasNextPage;
+  if (root.errors !== undefined || typeof author !== 'string' || author === '' || !Array.isArray(nodes) || typeof more !== 'boolean') return REVIEWS_INCOMPLETE;
+  if (typeof head !== 'string' || !SHA40_RE.test(head) || viewHead === null) return REVIEWS_INCOMPLETE;
+  if (more || nodes.length > REVIEWS_PAGE) return 'reviews unknown: more than 100 reviews';
+  if (head !== viewHead) return 'reviews unknown: head changed';
+  let blocked = false;
+  let current = false;
+  let older = false;
+  for (const node of nodes) {
+    const review = parseLatestReview(node);
+    if (review === null) return REVIEWS_INCOMPLETE;
+    if (review.state === 'CHANGES_REQUESTED' && review.canPush) blocked = true;
+    if (review.state !== 'APPROVED' || !review.canPush || review.login === null || review.login.toLowerCase() === author.toLowerCase()) continue;
+    if (review.oid === head) current = true;
+    else older = true;
+  }
+  if (blocked) return 'changes requested';
+  if (current) return 'approved';
+  return older ? 'approval is of an older commit' : 'no approving review';
+}
+
+/**
+ * @param {Io} io
+ * @param {number} pr
+ * @param {string | null} viewHead
+ * @returns {string}  judgeReviews's answer, or why the call gave none
+ */
+function readReviews(io, pr, viewHead) {
+  const r = gh(io, [
+    'api', 'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', 'pr=' + pr, '-f', 'query=' + REVIEWS_QUERY,
+  ], READINESS_MAX_BUFFER);
+  if (!r.ok) return 'reviews unknown: ' + readFailure(r);
+  return judgeReviews(parseJsonOrNull(r.stdout.toString('utf8')), viewHead);
 }
 
 /** CI that could not be established: the ladder reads it as `status unknown`, never READY. */
@@ -3557,6 +3640,7 @@ function readinessPass(io, args, deps) {
   if (!threads.ok) {
     return { outcome: readinessDegraded(args.pr, threads.reason, { decision: decisionText, approval: unreadApproval }), head };
   }
+  const reviews = reviewDecision === null ? readReviews(io, args.pr, head) : null;
   const ciRead = readCi(io, args.pr, view.value.mergeable);
   const fields = readEvidence(io, args.pr, args.evidence, deps);
   const ci = bindCiHead(ciRead, view.value.head, fields === null ? null : fields.head);
@@ -3576,6 +3660,7 @@ function readinessPass(io, args, deps) {
     failing: ci.failing,
     evidence,
     require: args.requireNonAuthor,
+    reviews,
   });
   const block = {
     pr: args.pr,

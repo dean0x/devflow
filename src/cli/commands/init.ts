@@ -47,13 +47,15 @@ import {
 } from '../../targets/claude-code/post-install.js';
 import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafeDelete, type SafeDeleteInfo } from '../../core/safe-delete.js';
-import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
+import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
+import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
+import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
@@ -222,6 +224,30 @@ export function formatSweepSummary(
   return lines;
 }
 
+/** Why one off failed, or its repair where a second run alone fails again. */
+function savedOffCause(error: ExplicitBlockError): string {
+  switch (error) {
+    case 'linked-config':
+    case 'unreadable-config':
+    case 'live-changed':
+    case 'write-failed':
+    case 'lock-lost':
+      return routingConfigWriteMessage(error);
+    case 'invalid-config':
+      return 'In the routing config, make `providers` and each provider block a JSON object.';
+    default:
+      return `Devflow could not update the routing config (${error}).`;
+  }
+}
+
+/** A failed off can leave a provider on, so init starts no routing and says all of it in one line. */
+function savedOffFailureMessage(failed: Extract<SavedOffError, { kind: 'still-on' }>['providers']): string {
+  const names = new Intl.ListFormat('en-GB').format(failed.map(({ id }) => ROUTING_PROVIDERS[id].label));
+  const causes = [...new Set(failed.map(({ error }) => savedOffCause(error)))].join(' ');
+  return `Routing is off for this init, because Devflow could not write the saved off for ${names}. ` +
+    `${causes} Then run \`devflow proxy --enable\`.`;
+}
+
 /**
  * Converge the installed agents onto the saved model and effort assignments, after the file copy
  * wrote the shipped defaults. Per-item failures are non-fatal.
@@ -271,24 +297,8 @@ function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkRe
   return links;
 }
 
-/** The safe-delete block in the user's shell profile, compared with the one this CLI writes. */
-export type SafeDeleteState = 'current' | 'outdated' | 'missing';
-
 /** What this run does to the safe-delete block: decided before the install, carried out after it. */
 export type SafeDeleteAction = 'install' | 'upgrade' | 'skip';
-
-/**
- * Classify the safe-delete installation state based on the installed version
- * in the user's shell profile.
- */
-export function classifySafeDeleteState(
-  installedVersion: number,
-  currentVersion: number,
-): SafeDeleteState {
-  if (installedVersion === currentVersion) return 'current';
-  if (installedVersion > 0) return 'outdated';
-  return 'missing';
-}
 
 /**
  * The project roots init writes per-project files into and migrates (D37): every
@@ -335,52 +345,66 @@ export function formatClaudeignoreStatus(results: readonly { readonly root: stri
 
 /** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
 const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
-  install: 'Safe delete:     installed',
-  upgrade: 'Safe delete:     upgraded',
+  install: 'Safe delete:     will be installed',
+  upgrade: 'Safe delete:     will be upgraded',
   skip: '',
 };
 
 /**
  * What init says about safe-delete once the install has run (D-INIT-REAL-OUTCOME).
  *
- * The outcome comes first: the block this run installed or upgraded, or the
- * current block it found in place. Failing an outcome, the one step left to the
+ * The outcome comes first: each file this run changed or could not change, or the
+ * current blocks it found in place. Failing an outcome, the one step left to the
  * user is installing the platform's trash command, which init cannot do for
  * them. A non-interactive run always takes the Recommended path, which installs
  * or upgrades the block itself, so its outcome is all there is to report.
  *
  * Pure function — returns lines, logs nothing.
  *
- * @param state - The profile's block before this run, or null when no profile was
- *   checked (the trash command is missing, or the shell has no profile init writes).
+ * @param state - The blocks before this run, or null when no profile was checked
+ *   (the trash command is missing, or no shell has a profile init writes).
+ * @param changes - What this run did to each profile; empty when it left them alone.
  */
 export function formatSafeDeleteStatus(input: {
   readonly interactive: boolean;
-  readonly action: SafeDeleteAction;
+  readonly changes: readonly ProfileChange[];
   readonly state: SafeDeleteState | null;
   readonly available: boolean;
-  readonly profilePath: string | null;
+  readonly profilePaths: readonly string[];
   readonly info: SafeDeleteInfo;
 }): SummaryLine[] {
-  const { profilePath, info } = input;
-  if (profilePath !== null) {
-    if (input.action !== 'skip') {
-      const outcome = input.action === 'install' ? 'installed to' : 'upgraded in';
+  const { profilePaths, info } = input;
+  if (profilePaths.length > 0) {
+    const outcomes = input.changes.flatMap((change): SummaryLine[] => {
+      const file = color.dim(change.profilePath);
+      switch (change.kind) {
+        case 'installed': return [{ level: 'success', message: `Safe-delete installed to ${file}` }];
+        case 'upgraded': return [{ level: 'success', message: `Safe-delete upgraded in ${file}` }];
+        case 'failed': return [{ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }];
+        case 'current': return [];
+        default: {
+          const _exhaustive: never = change;
+          return _exhaustive;
+        }
+      }
+    });
+    if (outcomes.every(line => line.level === 'warn') && outcomes.length > 0) return outcomes;
+    if (outcomes.length > 0) {
       return [
-        { level: 'success', message: `Safe-delete ${outcome} ${color.dim(profilePath)}` },
+        ...outcomes,
         { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
-        { level: 'info', message: 'Restart your shell or run: ' + color.cyan(`source ${profilePath}`) },
+        { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' },
         { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
         { level: 'info', message: 'Open shells keep the function until you restart them.' },
       ];
     }
-    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePath)}` }];
+    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePaths.join(' and '))}` }];
   }
   if (input.available || info.installHint === null) return [];
   if (!input.interactive) {
     return [{ level: 'info', message: `Protect against accidental ${color.red('rm -rf')}: ${color.cyan(info.installHint)}` }];
   }
-  if (profilePath === null) return [];
+  if (profilePaths.length === 0) return [];
   return [
     { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
     { level: 'info', message: `Then re-run ${color.cyan('devflow init')} to auto-configure safe-delete.` },
@@ -1602,9 +1626,6 @@ export const initCommand = new Command('init')
     let claudeignoreEnabled = !!gitRoot;
     let discoveredProjects: string[] = [];
     let safeDeleteAction: SafeDeleteAction = 'skip';
-    // The profile's block before this run; null when no profile was checked.
-    let safeDeleteState: SafeDeleteState | null = null;
-    let safeDeleteBlock: string | null = null;
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
     // The final value is written to the manifest and consumed by the dedicated security step.
     let securityMode: SecurityMode = 'user'; // placeholder; overwritten below by resolve
@@ -1682,10 +1703,16 @@ export const initCommand = new Command('init')
 
     // Safe-delete detection (both paths need this)
     const platform = detectPlatform();
-    const shell = detectShell();
     const safeDeleteInfo = getSafeDeleteInfo(platform);
     const safeDeleteAvailable = hasSafeDelete(platform);
-    const profilePath = getProfilePath(shell);
+    const safeDeleteFiles = safeDeleteTargets();
+    const safeDeletePaths = safeDeleteFiles.map(target => target.profilePath);
+    // The blocks before this run; null when no profile was checked.
+    const safeDeleteState: SafeDeleteState | null = safeDeleteAvailable && safeDeletePaths.length > 0
+      ? combineSafeDeleteStates(await Promise.all(safeDeletePaths.map(readSafeDeleteState)))
+      : null;
+    // A profile that has the block shows that the user accepted it, so init completes the rest.
+    if (safeDeleteState === 'outdated') safeDeleteAction = 'upgrade';
 
     if (useRecommended) {
       // ── Recommended path ──
@@ -1758,29 +1785,9 @@ export const initCommand = new Command('init')
       trackerProvider = effectiveFeatures.tracker.provider;
       // enabledFlags is already initialised to seed.flags above.
 
-      // Compute safe-delete block synchronously so we know whether to fetch installed version
-      if (profilePath && safeDeleteAvailable) {
-        const trashCmd = safeDeleteInfo.command;
-        safeDeleteBlock = generateSafeDeleteBlock(shell, process.platform, trashCmd);
-      }
+      discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
 
-      // Run independent I/O in parallel: project discovery + safe-delete version check
-      const needsDiscovery = gitRoot !== null;
-      const needsVersionCheck = safeDeleteBlock && profilePath;
-
-      const [discoveredResult, installedVersionResult] = await Promise.all([
-        needsDiscovery ? discoverRepoRoots(claudeDir, homeDir) : Promise.resolve([] as string[]),
-        needsVersionCheck ? getInstalledVersion(profilePath) : Promise.resolve(0),
-      ]);
-
-      discoveredProjects = discoveredResult;
-
-      if (needsVersionCheck) {
-        safeDeleteState = classifySafeDeleteState(installedVersionResult, SAFE_DELETE_BLOCK_VERSION);
-        if (safeDeleteState === 'current') safeDeleteAction = 'skip';
-        else if (safeDeleteState === 'outdated') safeDeleteAction = 'upgrade';
-        else safeDeleteAction = 'install';
-      }
+      if (safeDeleteState === 'missing') safeDeleteAction = 'install';
 
       // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
       // .claudeignore row comes from what each project the install targets holds.
@@ -2093,33 +2100,20 @@ export const initCommand = new Command('init')
         claudeignoreEnabled = false;
       }
 
-      // Safe-delete detection + prompt (advanced only)
-      if (process.stdin.isTTY && profilePath && safeDeleteAvailable) {
-        const trashCmd = safeDeleteInfo.command;
-        safeDeleteBlock = generateSafeDeleteBlock(shell, process.platform, trashCmd);
+      // Safe-delete prompt (advanced only)
+      if (process.stdin.isTTY && safeDeleteState === 'missing') {
+        clackNote(
+          'Overrides rm to use your system trash CLI instead of permanent\n' +
+          'deletion. Prevents accidental data loss from rm -rf.',
+          'Safe Delete',
+        );
+        const safeDeleteConfirm = await p.confirm({
+          message: `Install safe-delete to ${safeDeletePaths.join(' and ')}? (uses ${safeDeleteInfo.command ?? 'recycle bin'})`,
+          initialValue: true,
+        });
 
-        if (safeDeleteBlock) {
-          const installedVersion = await getInstalledVersion(profilePath);
-          safeDeleteState = classifySafeDeleteState(installedVersion, SAFE_DELETE_BLOCK_VERSION);
-          if (safeDeleteState === 'current') {
-            safeDeleteAction = 'skip';
-          } else if (safeDeleteState === 'outdated') {
-            safeDeleteAction = 'upgrade';
-          } else {
-            clackNote(
-              'Overrides rm to use your system trash CLI instead of permanent\n' +
-              'deletion. Prevents accidental data loss from rm -rf.',
-              'Safe Delete',
-            );
-            const safeDeleteConfirm = await p.confirm({
-              message: `Install safe-delete to ${profilePath}? (uses ${trashCmd ?? 'recycle bin'})`,
-              initialValue: true,
-            });
-
-            if (!p.isCancel(safeDeleteConfirm) && safeDeleteConfirm) {
-              safeDeleteAction = 'install';
-            }
-          }
+        if (!p.isCancel(safeDeleteConfirm) && safeDeleteConfirm) {
+          safeDeleteAction = 'install';
         }
       }
 
@@ -2535,18 +2529,15 @@ export const initCommand = new Command('init')
     }
 
     // Safe-delete execution (decision was captured during prompt phase)
-    if (safeDeleteAction === 'install' && safeDeleteBlock && profilePath) {
-      await installToProfile(profilePath, safeDeleteBlock);
-    } else if (safeDeleteAction === 'upgrade' && safeDeleteBlock && profilePath) {
-      await removeFromProfile(profilePath);
-      await installToProfile(profilePath, safeDeleteBlock);
-    }
+    const safeDeleteChanges = safeDeleteAction === 'skip'
+      ? []
+      : await setUpSafeDelete(safeDeleteFiles, safeDeleteInfo.command);
     logSummaryLines(formatSafeDeleteStatus({
       interactive: process.stdin.isTTY === true,
-      action: safeDeleteAction,
+      changes: safeDeleteChanges,
       state: safeDeleteState,
       available: safeDeleteAvailable,
-      profilePath,
+      profilePaths: safeDeletePaths,
       info: safeDeleteInfo,
     }));
 
@@ -2678,6 +2669,12 @@ export const initCommand = new Command('init')
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
+      // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read, so routing does not start.
+      const savedModes = proxyEnabled ? readOverride(devflowDir) : undefined;
+      if (savedModes?.kind === 'unreadable') {
+        p.log.warn(`${unreadableOverrideMessage(devflowDir, savedModes.reason)} Routing is off for this init.`);
+        proxyEnabled = false;
+      }
       if (proxyEnabled) {
         try {
           await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
@@ -2688,10 +2685,20 @@ export const initCommand = new Command('init')
       }
       if (proxyEnabled) {
         const routing = await writeRoutingConfig(handle, devflowDir, effectivePort);
+        // D-PROVIDER-OFF-KEY: Apply each saved off before preflight and before the enabled state is saved.
+        const offs = routing.ok ? await applySavedOffKeys(handle) : undefined;
         if (!routing.ok) {
-          p.log.warn(routingConfigWriteMessage(routing.error));
+          p.log.warn(`Routing is off for this init. ${routingConfigWriteMessage(routing.error)} Then run \`devflow proxy --enable\`.`);
+          proxyEnabled = false;
+        } else if (offs?.ok === false) {
+          if (offs.error.kind === 'unreadable-settings') {
+            p.log.warn(`${unreadableOverrideMessage(devflowDir, offs.error.reason)} Routing is off for this init.`);
+          } else {
+            p.log.warn(savedOffFailureMessage(offs.error.providers));
+          }
           proxyEnabled = false;
         } else {
+          for (const warning of offs?.value ?? []) p.log.warn(warning);
           const { configPath } = routing.value;
           // Init creates settings.json. Preflight tolerates an absent file on this path.
           const preflight = await runProxyPreflight(

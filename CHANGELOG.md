@@ -21,6 +21,140 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.38.0] - 2026-12-30
+
+Update Devflow, run `devflow init` at once, then start a new Claude Code session. Do not wait with `devflow init` if an agent uses Grok, Composer or a Cursor model: "Removed" below gives the reason.
+
+New: agents can use Grok models through your own Grok Build program.
+
+Gone: Composer and all other Cursor models. Agents set to one of them use their default model until you choose another.
+
+### Added
+- **Grok models through your own Grok Build program**: Devflow offers them in `devflow agents` when `grok` is installed, with no question and no extra step. Install Grok Build 2.0.25 or later in major version 2, start `grok`, and sign in. Devflow does not check the version or the sign-in: the first request shows a problem. The agent conversation and tool results go to SpaceXSI. The route takes no pictures, documents or effort levels. Grok has no automatic return to Claude after a sign-out. To turn it off, run `devflow proxy --provider grok --off`. See [Grok, Antigravity, Devin and GLM](docs/reference/proxy.md#grok-antigravity-devin-and-glm).
+
+### Changed
+- **Routing relay pin: 0.19.0.** Devflow restarts the relay only when its version is not the installed one.
+
+### Removed
+- **BREAKING: Composer and all other Cursor models.** Agents set to one of them use their default model. The saved choice stays on disk, and Devflow shows one notice. Run `devflow init` immediately after the package update: until then, a relay that starts again can send an agent with an old Grok name to Grok Build. To use Grok again, install Grok Build, choose a Grok model in `devflow agents`, and start a new session. A saved off for Cursor does not turn Grok off. See [Removed Cursor route](docs/reference/proxy.md#removed-cursor-route).
+- **The Cursor quota row of the status line**, and the paid mark in the model picker. No provider uses them now.
+
+---
+
+## [3.37.0] - 2026-12-29
+
+If a `/devflow:release` run stops before its end, run the command again: it continues from its saved state. The command now also pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind.
+
+If you use Jira or Linear, `/devflow:code-review` now finds the plan of an issue such as `ACME-142`. You can also give this key to `/devflow:plan`, `/devflow:debug` and `/devflow:implement`, and a finished issue is in the release.
+
+If you use compliance, the control numbers and texts of the frameworks are corrected, and the compliance reviewer runs in every code review.
+
+If you use the session archive, the calls that write lessons now have a daily limit of 150,000 tokens for each project. The archive loses no session text.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Changed
+- **Devflow recognizes the server name `linear-server` by default** — with two connected Linear servers that qualify, Devflow makes no tracker call until you choose one. Run `devflow tracker --servers <one name>`.
+- **`devflow tracker --status` shows the attempts left and does not reset them** — use `devflow tracker --set <provider>` to get new attempts.
+- **A merge can move a Linear issue** — if you connect Linear to GitHub, a merge of a pull request with `Closes` can move the issue to the merge status of the team. It is **Done** by default. Each team can change it.
+- **The compliance reviewer runs in every code review** — while compliance is on, each `/devflow:code-review` starts it, also for docs, tests and lockfiles, at every gate level. Before, it started only when a change looked like regulated code. The cost is one more Review agent for each review. Run `devflow init`.
+- **The review comment names the reviewed commit** — the full commit ID is under the heading. The resolution comment does not change.
+- **Only you can start `/devflow:release`** — Claude does not start it by itself. The question before the release names the push, and the pull request when your release ships by one.
+- **The release commit includes the release config** — it holds the version files, the changelog, `.release/RELEASE-FLOW.md` and `.release/.gitignore`, and never the progress file. The clean-tree check ignores the files in `.release/`.
+- **A release that ships by a pull request stops there** — `/devflow:release` pushes a `chore/release-vX.Y.Z` branch and opens the pull request. Merge it, then run the command again to tag the merge commit. Under the `required` evidence policy, it collects the evidence again at that commit.
+- **The session archive has a daily token limit** — it is now `@dean0x/archive` 0.2.3 (from 0.2.2). The calls that write lessons get 150,000 tokens for each project and UTC day, in addition to the limit of ten calls in 24 hours. A call that does not fit waits for the next UTC day. The archive loses no session text. The check uses an estimate, so a larger call can go over the limit. `devflow archive --status` shows the use and any wait for a daily limit. To use the new version, run `devflow init` after you update Devflow.
+
+### Fixed
+- **A first release no longer stops at its own `.release/` folder** — the new folder made the tree look dirty.
+- **A refused push stops the release before the tag** — no tag and no GitHub release are made. Nothing is forced. The advice fits the reason that git gives: merge the remote branch, ship by pull request, or repair another cause. If you rebased, the command asks you to confirm the release commit.
+- **A pre-release version stops at once** — `/devflow:release 1.5.0-beta.1` changes nothing and says that pre-releases are not supported. Before, it stopped only at the tag.
+- **A learned clean-tree check does not stop a release** — the command uses its own check, which ignores the files in `.release/`.
+- **Resume no longer fails at a tag that exists** — a tag on the release commit is kept. A tag on another commit stops the release, and no tag is moved or deleted.
+- **No second GitHub release** — a release that exists is not edited. If a workflow makes the release, the command waits about 8 minutes for it and creates none. The command names each part of its notes that the release does not hold.
+- **A release that does not appear is not reported as done** — the command keeps its progress and says to run it again when the workflow ends.
+- **An interrupted release resumes from its saved state** — it uses the saved version, does not repeat finished phases, and can run the release commit step again. It checks the saved values before it uses them, and ignores a progress file that Git tracks.
+- **Control numbers and texts of the compliance frameworks** — several were wrong or unclear. Run `devflow init` to get the new texts.
+  - HIPAA: the 6 years apply to required HIPAA documentation, not to all records. State law sets the period for medical records. PHI in logs is §164.502(b). Encryption is §164.312(a)(2)(iv) and (e)(2)(ii).
+  - SOC 2: removal of access is CC6.2 and CC6.3, not CC6.5. Incident response is CC7.4. Change gates include CC8.1. Retention is C1.2.
+  - PCI DSS: a stored full card number is permitted only if it is unreadable and has a stated business need. CVV, PIN and track data are not kept after authorization. Configuration is Req 1/2, and hard-coded credentials are Req 8.6.2.
+  - SOX: there is no fixed number of years for the company. The 7 years bind the auditor. To destroy records is a crime when there is intent to impede an investigation.
+  - ISO 27001: secure development is A.8.25 to A.8.29, not A.14.2. Configuration is A.8.9. Test data is A.8.33.
+  - GDPR: audit trails are Art. 32 and Art. 5(2). The sources list now cites NIST SSDF PW.1 and OWASP ASVS V13 and V15, and says which numbers come from secondary sources.
+- **HIPAA and the Devflow relay** — the CLI reference now says that Anthropic's HIPAA configuration does not apply to a session with a custom base URL, and the relay sets one.
+- **`/devflow:resolve` sees an approval on a branch that requires no review** — before, it said `no approving review`. An approval now counts when it is of the current head, from a person who can push who is not the PR author. A change request from a person who can push blocks. An approval of an older commit does not count, and the report says so.
+- **Your `.gitignore` stays as it is when Git ignores `.devflow/` already** — the session start and `devflow init` then change no ignore file. This applies to a `.devflow/` line, `.git/info/exclude` and a global excludes file. There, use `git add -f` to share `.devflow/project.json`, `policy.json`, `conventions.md` or a knowledge base. An old `.devflow/` line is no longer replaced by the block of Devflow. Remove the line to get the block.
+- **With compliance on, `/devflow:resolve` keeps some postponed findings out of a public GitHub backlog issue.** They stay in `resolution-summary.md`, and the final report counts them. A private or internal repository, or the `full` publication setting, adds them as before.
+- **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` take a Jira or Linear key as you know it**, such as `ACME-142`. Before, `/devflow:plan ACME-142` read the key as a description and could create a second issue, and `/devflow:implement #ACME-142` was refused. With `/devflow:plan` or `/devflow:debug`, start with `#ACME-142` if a description follows the key.
+- **`/devflow:code-review` finds the plan of a Jira or Linear issue**, such as `ACME-142`, as it does for a GitHub issue number. It takes the key from the branch name or from `Closes ACME-142` in the pull request description.
+- **`/devflow:plan`, `/devflow:debug` and `/devflow:implement` tell you when they read a Jira or Linear key as text** because the tracker settings are not usable. Before, they gave no message.
+- **A finished Jira or Linear issue is now in the release.** Before, its pull request always got `Refs`, which does not count as finished. Now finished work gets `Closes` and partial work gets `Refs`. For the key `GH`, finished work also gets `Refs` and does not count as finished, because GitHub reads `GH-142` as its own issue 142. `/devflow:implement` also puts this line in one commit, because a release on Jira or Linear reads commit messages. A squash merge that keeps only the pull request title loses the line. The [CLI reference](docs/cli-reference.md#release-trace-on-jira-and-linear) names the GitHub settings that keep it.
+
+---
+
+## [3.36.1] - 2026-12-28
+
+Safe-delete now also protects your Claude Code sessions when your login shell is not zsh or bash, and when your `~/.bashrc` stops early, as on Debian and Ubuntu. Before, `rm` in such a session deleted files for good.
+
+If you have safe-delete, the next `devflow init` updates it and asks you nothing about it. It puts the `rm` function at the start of the file that Claude Code reads, `~/.zshrc` or `~/.bashrc`. If an older function is in that file, init moves it. The other text in the file stays the same. To see the result, run `devflow safe-delete --status`.
+
+If you do not have safe-delete, init offers it as before. It needs a trash command: `trash` on macOS, `trash-put` on Linux.
+
+If a report of a review, a bug analysis or a research run is cut off, Devflow now keeps its text and gives you the path. Before, the text could be lost.
+
+`devflow proxy --status` now names the log that has your requests. If `devflow proxy --enable` cannot start the proxy, `proxy.log` now has the reason.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Fixed
+
+- **Devflow keeps a review report when only its finding labels are wrong.** Before, `/devflow:code-review` and `/devflow:bug-analysis` refused a report with a wrong order or count of its finding labels, and its findings were not in the summary. Now the report is saved, its findings are in the summary, and the summary marks it with `(format fault)`.
+- **Devflow keeps the text of a report that is cut off.** When `/devflow:code-review`, `/devflow:bug-analysis` or `/devflow:research` gets a report that is not complete, it saves the text that it can read in the folder of that run, as `{name}.md.cut`. The reply gives you the path, and the summary says that findings can be missing. Devflow does not use this text as a report, so run the command again to get a complete one. `/devflow:resolve` also names these files. If Devflow cannot save the file, it leaves the text where it is, and tells you if a new run deletes it.
+- **Safe-delete now works in Claude Code when your login shell is not zsh or bash** ([#975](https://github.com/dean0x/devflow/issues/975)). Claude Code runs its commands in zsh or bash. With fish, or with PowerShell on macOS and Linux, Devflow set up only that shell, and `rm` in a Claude Code session deleted files for good. With another login shell, Devflow set up nothing. Now `devflow init` and `devflow safe-delete --enable` also set up the file that Claude Code reads: `~/.zshrc` or `~/.bashrc`. If you installed safe-delete before, the next `devflow init` adds this part.
+- **Safe-delete now works with a startup file that stops early** ([#975](https://github.com/dean0x/devflow/issues/975)). On Debian and Ubuntu, the usual `~/.bashrc` stops at its first lines in a Claude Code session, so the `rm` function at its end had no effect there. The function is now at the start of `~/.bashrc` and `~/.zshrc`. The next `devflow init` moves it. It thus also applies to `rm` lines in that file, and to other shells that read the file.
+- **Safe-delete does not stop at a file that it cannot change** ([#975](https://github.com/dean0x/devflow/issues/975)). Init and `safe-delete --enable` name the file, keep its text and continue. An alias for `rm` in the file no longer breaks the function. A link in place of a startup file stays a link.
+- **After a failed proxy start, `proxy.log` holds the reason**. On macOS and Linux, `devflow proxy --enable` sent you to `proxy.log`, but wrote nothing there. Now it writes the reason and the output of the relay launcher to that file. If it cannot write the file, the message gives the reason. A failed automatic update of the relay writes its reason there too.
+
+### Changed
+
+- **`devflow proxy --status` names both logs** ([#502](https://github.com/dean0x/devflow/issues/502)). It showed only `proxy.log`, but the relay writes its request lines to `relay.log`. Status now shows the path of each log and says what is in it.
+- **`devflow safe-delete --status` shows each startup file** ([#975](https://github.com/dean0x/devflow/issues/975)). It says if your terminal and your Claude Code sessions have the function. The new state `partly installed` means that one of them does not. `--disable` and the uninstall now remove the function from every startup file that has it.
+
+---
+
+## [3.36.0] - 2026-12-27
+
+You can now select Antigravity, Devin and GLM models for your agents. With routing on, Devflow offers Antigravity when its program is installed, Devin when you are also signed in, and GLM when its key is in the macOS Keychain. If you have none of these, you see nothing new. `devflow proxy --provider <id> --off` now tells you when the relay does not take the change.
+
+When a plan changes something that another service uses, it now says what the change means for that service. With knowledge on, `/devflow:implement` corrects wrong saved knowledge that the plan found. `/devflow:resolve` can push, wait for CI and check the evidence in a checkout folder with a space in its name.
+
+After you update Devflow, run `devflow init`, then start a new Claude Code session.
+
+### Added
+
+- **A plan says what a change means for other services** ([#972](https://github.com/dean0x/devflow/issues/972)). If a step changes or removes an API, event, shared schema or config that another service uses, `/devflow:plan` names the users. It says if old and new work together, what to deploy first and how to go back. If it does not know the users, the plan says that they were not checked. It searches no other repository.
+- **Wrong saved knowledge that a plan finds is now corrected** ([#972](https://github.com/dean0x/devflow/issues/972)). `/devflow:plan` lists in the plan file the saved feature knowledge that it found wrong. With knowledge on, `/devflow:implement` checks these claims against the code and corrects the knowledge file, for one knowledge base in each run. The list holds no claim about a security or data-loss rule, and a claim never weakens such a rule. The report shows the claims that it did not check, and the number of lines that it could not use. Start `/devflow:implement` from the plan file. A comment on the issue can hold the plan text with the claims, but `/devflow:implement` takes no claim from an issue.
+- **Antigravity, Devin and GLM models for your agents** ([#969](https://github.com/dean0x/devflow/issues/969)). Devflow offers Antigravity when its program is installed. It offers Devin when its program is installed and signed in, and GLM when a key is in the macOS Keychain. Pick the models in `devflow agents`. If you have none of these, you see nothing new. Antigravity needs `agy` 1.6.1 or later from its own installer. Devin needs Devin CLI 3000.17.27 or later. Devflow does not check these versions or the Antigravity sign-in: the first request shows a problem. These three are experimental and have no automatic return to Claude after a sign-out. See [Antigravity, Devin and GLM](docs/reference/proxy.md#antigravity-devin-and-glm).
+- **`devflow proxy --provider` takes `agy`, `devin` and `zai`** ([#969](https://github.com/dean0x/devflow/issues/969)). For Antigravity and Devin, `--off` writes `enabled: false` into the routing config and keeps your other settings. For GLM, `--off` removes the block. `--on` and `--auto` remove `enabled: false`. To turn Antigravity or Devin off, use `--off`: the removal of the block does not turn the route off.
+
+### Changed
+
+- **A direct request with an `agy:` or `devin:` model name now works** ([#969](https://github.com/dean0x/devflow/issues/969)). With routing on, you need only a supported version of that CLI and its sign-in, with no setup in Devflow. Thus a program that you are signed in to can get the request text. To stop this, run `devflow proxy --provider agy --off` or `devflow proxy --provider devin --off`.
+- **`devflow proxy --provider <id> --off` fails when the relay does not take the change** ([#969](https://github.com/dean0x/devflow/issues/969)). A running relay that refuses the routing config keeps its last one. `--off` now says that the provider is still on, names the file and exits 1. Before, it reported success. For Kimi and Cursor, `--off` removes the block, but the relay can still accept a direct request. For Codex, `--off` does not remove the relay route.
+- **Enable and init do not start routing when they cannot read the saved provider settings** ([#969](https://github.com/dean0x/devflow/issues/969)). `devflow proxy --enable` exits 1 and writes nothing. `devflow init` warns and turns routing off, also if it was on. The message names the file and the cause. Repair `~/.devflow/proxy-providers.json`, then run `devflow proxy --enable`. If you delete the file, you clear each saved off.
+- **The Devflow proxy moves to relay 0.18.0** ([#969](https://github.com/dean0x/devflow/issues/969)).
+
+### Fixed
+
+- **The CI wait of `/devflow:implement`, and the push, the CI wait and the evidence steps of `/devflow:resolve`, work in a checkout folder with a space or a shell character in its name** ([#972](https://github.com/dean0x/devflow/issues/972)). In such a folder, Devflow still saves no feature knowledge. A `'` in the name still stops `/devflow:resolve`.
+- **A refresh of saved feature knowledge keeps each security and data-loss rule** ([#972](https://github.com/dean0x/devflow/issues/972)). If the code does not agree with such a rule, the rule stays and the report names the difference.
+
+### Upgrade notes
+
+- If you removed the `agy` or `devin` block from the routing config to turn a route off, the route is on now. A `devin` block with no `enabled` key is also on now. To turn the route off, run `devflow proxy --provider <id> --off`.
+- An older Devflow cannot read the new saved modes. If you set `agy`, `devin` or `zai` to on or off, clear that mode before a downgrade: run `devflow proxy --disable`, then `devflow proxy --provider <id> --auto` for each of these. Then follow [Go back to an older Devflow version](docs/reference/proxy.md#go-back-to-an-older-devflow-version).
+
+---
+
 ## [3.35.0] - 2026-12-26
 
 You now wait for the tests on GitHub one time, not two, when a run also saves feature knowledge. A fix from `/devflow:debug` gets a full test run, and the last message tells you what was checked and where the fix is. `/devflow:resolve` names the findings that it did not fix, with the reason for each.
@@ -3072,7 +3206,11 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.35.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.38.0...HEAD
+[3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
+[3.37.0]: https://github.com/dean0x/devflow/compare/v3.36.1...v3.37.0
+[3.36.1]: https://github.com/dean0x/devflow/compare/v3.36.0...v3.36.1
+[3.36.0]: https://github.com/dean0x/devflow/compare/v3.35.0...v3.36.0
 [3.35.0]: https://github.com/dean0x/devflow/compare/v3.34.1...v3.35.0
 [3.34.1]: https://github.com/dean0x/devflow/compare/v3.34.0...v3.34.1
 [3.34.0]: https://github.com/dean0x/devflow/compare/v3.33.0...v3.34.0

@@ -3,56 +3,84 @@ import * as p from '@clack/prompts';
 import { clackNote } from './prompt-io.js';
 import color from 'picocolors';
 import {
+  allProfilePaths,
   detectPlatform,
-  detectShell,
-  getProfilePath,
   getSafeDeleteInfo,
   hasSafeDelete,
+  safeDeleteTargets,
+  type SafeDeleteTarget,
 } from '../../core/safe-delete.js';
 import {
-  generateSafeDeleteBlock,
-  installToProfile,
-  removeFromProfile,
-  getInstalledVersion,
+  combineSafeDeleteStates,
+  readSafeDeleteState,
+  removeSafeDelete,
+  setUpSafeDelete,
   SAFE_DELETE_BLOCK_VERSION,
+  type SafeDeleteState,
 } from '../../core/safe-delete-install.js';
 
 /**
- * Tri-state status for the safe-delete block in the user's shell profile.
+ * Status of the safe-delete block over all startup files that need it.
  *
- * - 'installed' — block present at the current SAFE_DELETE_BLOCK_VERSION
- * - 'outdated'  — block present but at an older version (upgrade available)
- * - 'absent'    — block not installed
- * - 'unknown'   — could not determine (unsupported platform or $SHELL unset)
+ * - 'installed' — every file has the block at the current SAFE_DELETE_BLOCK_VERSION
+ * - 'partial'   — some files have the block and some do not
+ * - 'outdated'  — every file has the block, and one or more are at an older version
+ * - 'absent'    — no file has the block
+ * - 'unknown'   — no shell with a known startup file was found, or no file can be read
  */
-export type SafeDeleteStatus = 'installed' | 'outdated' | 'absent' | 'unknown';
+export type SafeDeleteStatus = 'installed' | 'partial' | 'outdated' | 'absent' | 'unknown';
 
-/**
- * Determine the current safe-delete install status and resolved profile path.
- * Returns { status, profilePath } — profilePath may be null on unsupported platforms.
- *
- * Wrapped in try/catch so callers never crash regardless of environment.
- */
-export async function getSafeDeleteStatus(): Promise<{ status: SafeDeleteStatus; profilePath: string | null }> {
-  try {
-    const shell = detectShell();
-    const profilePath = getProfilePath(shell);
+export interface SafeDeleteProfileStatus extends SafeDeleteTarget {
+  readonly state: SafeDeleteState;
+}
 
-    if (shell === 'unknown' || profilePath === null) {
-      return { status: 'unknown', profilePath: null };
-    }
+/** Read the safe-delete block of the user's own shell and of the shell that Claude Code uses. */
+export async function getSafeDeleteStatus(): Promise<{
+  status: SafeDeleteStatus;
+  profiles: SafeDeleteProfileStatus[];
+}> {
+  const profiles = await Promise.all(safeDeleteTargets().map(
+    async target => ({ ...target, state: await readSafeDeleteState(target.profilePath) }),
+  ));
+  return { status: overallStatus(profiles.map(profile => profile.state)), profiles };
+}
 
-    const version = await getInstalledVersion(profilePath);
-    if (version === 0) {
-      return { status: 'absent', profilePath };
-    }
-    if (version < SAFE_DELETE_BLOCK_VERSION) {
-      return { status: 'outdated', profilePath };
-    }
-    return { status: 'installed', profilePath };
-  } catch {
-    return { status: 'unknown', profilePath: null };
-  }
+function overallStatus(states: readonly SafeDeleteState[]): SafeDeleteStatus {
+  if (states.every(state => state === 'unreadable')) return 'unknown';
+  const combined = combineSafeDeleteStates(states);
+  if (combined === 'current') return 'installed';
+  if (combined === 'missing') return 'absent';
+  return states.includes('missing') || states.includes('unreadable') ? 'partial' : 'outdated';
+}
+
+const STATUS_LABEL: Readonly<Record<SafeDeleteStatus, string>> = {
+  installed: color.green('installed'),
+  partial: color.yellow('partly installed'),
+  outdated: color.yellow('outdated (upgrade available)'),
+  absent: color.dim('absent'),
+  unknown: color.dim('unknown'),
+};
+
+const STATE_LABEL: Readonly<Record<SafeDeleteState, string>> = {
+  current: 'installed',
+  outdated: 'outdated',
+  missing: 'absent',
+  unreadable: 'cannot read the file',
+};
+
+function readerOf(target: SafeDeleteTarget): string {
+  if (!target.claudeCode) return `Your terminal (${target.shell})`;
+  return target.terminal
+    ? `Your terminal and Claude Code sessions (${target.shell})`
+    : `Claude Code sessions (${target.shell})`;
+}
+
+/** Say it when no startup file can carry the function into a Claude Code session. */
+function warnIfClaudeCodeIsNotCovered(targets: readonly SafeDeleteTarget[]): void {
+  if (targets.some(target => target.claudeCode)) return;
+  p.log.warn(process.platform === 'win32'
+    ? 'Claude Code sessions: not covered. On Windows, safe-delete works only in your own PowerShell terminal.'
+    : 'Claude Code sessions: not covered. No zsh or bash was found.');
 }
 
 interface SafeDeleteOptions {
@@ -80,49 +108,26 @@ export const safeDeleteCommand = new Command('safe-delete')
     }
 
     if (options.status) {
-      // --status → tri-state report
-      const { status, profilePath } = await getSafeDeleteStatus();
+      const { status, profiles } = await getSafeDeleteStatus();
 
-      let statusLabel: string;
-      switch (status) {
-        case 'installed':
-          statusLabel = color.green('installed');
-          break;
-        case 'outdated':
-          statusLabel = color.yellow('outdated (upgrade available)');
-          break;
-        case 'absent':
-          statusLabel = color.dim('absent');
-          break;
-        case 'unknown':
-          statusLabel = color.dim('unknown');
-          break;
-        default: {
-          const _exhaustive: never = status;
-          statusLabel = color.dim(_exhaustive);
-        }
+      p.log.info(`Safe-delete: ${STATUS_LABEL[status]}`);
+      for (const profile of profiles) {
+        p.log.info(`${readerOf(profile)}: ${STATE_LABEL[profile.state]} ${color.dim(profile.profilePath)}`);
       }
+      warnIfClaudeCodeIsNotCovered(profiles);
 
-      p.log.info(`Safe-delete: ${statusLabel}`);
-      if (profilePath) {
-        p.log.info(`Profile: ${color.dim(profilePath)}`);
-      } else {
-        p.log.info(`Profile: ${color.dim('unknown (unsupported platform or $SHELL not set)')}`);
-      }
-
-      if (status === 'outdated') {
-        p.log.info(color.dim('Run devflow safe-delete --enable to upgrade to the current version'));
+      if (status === 'outdated' || status === 'partial') {
+        p.log.info(color.dim('Run devflow safe-delete --enable to complete the setup'));
       }
       return;
     }
 
     if (options.enable) {
       const platform = detectPlatform();
-      const shell = detectShell();
-      const profilePath = getProfilePath(shell);
+      const targets = safeDeleteTargets();
 
-      if (shell === 'unknown' || profilePath === null) {
-        p.log.warn('Cannot determine shell profile path — $SHELL not set or platform not supported');
+      if (targets.length === 0) {
+        p.log.warn('Cannot find a shell that safe-delete supports');
         p.log.info(color.dim('Set $SHELL and retry, or add the safe-delete function manually'));
         return;
       }
@@ -136,50 +141,49 @@ export const safeDeleteCommand = new Command('safe-delete')
         return;
       }
 
-      const info = getSafeDeleteInfo(platform);
-      const block = generateSafeDeleteBlock(shell, process.platform, info.command);
-      if (!block) {
-        p.log.warn(`Shell '${shell}' is not supported for safe-delete`);
-        return;
+      const changes = await setUpSafeDelete(targets, getSafeDeleteInfo(platform).command);
+      for (const change of changes) {
+        const file = color.dim(change.profilePath);
+        switch (change.kind) {
+          case 'installed':
+            p.log.success(`Safe-delete installed in ${file}`);
+            break;
+          case 'upgraded':
+            p.log.success(`Safe-delete upgraded to v${SAFE_DELETE_BLOCK_VERSION} in ${file}`);
+            break;
+          case 'current':
+            p.log.info(`Safe-delete already installed at the current version in ${file} — no change`);
+            break;
+          case 'failed':
+            p.log.error(`Could not change ${file}: ${change.reason}`);
+            break;
+          default: {
+            const _exhaustive: never = change;
+            return _exhaustive;
+          }
+        }
       }
+      warnIfClaudeCodeIsNotCovered(targets);
 
-      // Upgrade-in-place if an outdated block exists; idempotent if already current
-      const installedVersion = await getInstalledVersion(profilePath);
-      if (installedVersion === SAFE_DELETE_BLOCK_VERSION) {
-        p.log.info('Safe-delete already installed at the current version — no change');
-        return;
+      if (changes.some(change => change.kind === 'failed')) process.exitCode = 1;
+      if (changes.some(change => change.kind === 'installed' || change.kind === 'upgraded')) {
+        p.log.info(color.dim('Restart your shell, and start a new Claude Code session'));
       }
-
-      if (installedVersion > 0) {
-        // Outdated block — remove then reinstall (upgrade in place, no duplicate)
-        await removeFromProfile(profilePath);
-        await installToProfile(profilePath, block);
-        p.log.success(`Safe-delete upgraded to v${SAFE_DELETE_BLOCK_VERSION} in ${color.dim(profilePath)}`);
-      } else {
-        // Not installed — append
-        await installToProfile(profilePath, block);
-        p.log.success(`Safe-delete installed in ${color.dim(profilePath)}`);
-      }
-
-      p.log.info(color.dim('Restart your shell or run: source ' + profilePath));
       return;
     }
 
     if (options.disable) {
-      const shell = detectShell();
-      const profilePath = getProfilePath(shell);
-
-      if (shell === 'unknown' || profilePath === null) {
-        p.log.warn('Cannot determine shell profile path — $SHELL not set or platform not supported');
-        return;
+      const removals = await removeSafeDelete(allProfilePaths());
+      for (const removal of removals) {
+        const file = color.dim(removal.profilePath);
+        if (removal.kind === 'removed') {
+          p.log.success(`Safe-delete removed from ${file}`);
+        } else {
+          p.log.error(`Could not change ${file}: ${removal.reason}`);
+          process.exitCode = 1;
+        }
       }
-
-      const removed = await removeFromProfile(profilePath);
-      if (removed) {
-        p.log.success(`Safe-delete removed from ${color.dim(profilePath)}`);
-      } else {
-        p.log.info('Safe-delete is not installed — nothing to remove');
-      }
+      if (removals.length === 0) p.log.info('Safe-delete is not installed — nothing to remove');
       return;
     }
   });

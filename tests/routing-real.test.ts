@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRoutingTable, MODEL_REGISTRY, resolveModel } from 'subswitch/dist/models.js';
 import { decideRoute } from 'subswitch/dist/router.js';
 import { loadConfig } from 'subswitch/dist/config.js';
-import { checkDevinConfigSource } from 'subswitch/dist/devin-config-source.js';
 import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
 import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
@@ -17,11 +16,11 @@ import { buildModelChoices } from '../src/core/model-choices.js';
 import { parseModelsJson } from '../src/core/model-discovery.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { realDeps } from '../src/core/relay-upgrade.js';
-import { HOST, freeLoopbackPort, installFakeCursor, spawnPinnedRelay, stopRelay, waitForPinnedRelay } from './fixtures/pinned-relay.js';
+import { HOST, freeLoopbackPort, spawnPinnedRelay, stopRelay, waitForPinnedRelay } from './fixtures/pinned-relay.js';
 
 const { table } = buildRoutingTable(MODEL_REGISTRY, {
-  codex: {}, kimi: {}, gemini: {}, cursor: {}, together: {}, zai: {}, ollama: {}, devin: {},
-}, { cursorFamilies: true });
+  codex: {}, kimi: {}, gemini: {}, cursor: {}, grok: {}, together: {}, zai: {}, ollama: {}, devin: {},
+}, { bareNames: true });
 
 describe('pinned relay model routing', () => {
   it('routes every selectable catalog line to its declared provider', () => {
@@ -35,9 +34,12 @@ describe('pinned relay model routing', () => {
       provider: 'codex', name: 'astra', modelLine: 'astra', targetId: 'gpt-6.3-astra', kind: 'family',
     }));
     expect(buildPickerAxes(catalog, new Set(['codex'])).models.get('codex')).toContain('astra');
-    expect(choices.filter(({ provider }) => provider === 'cursor').map(({ modelLine }) => modelLine))
-      .toEqual(['composer', 'grok']);
-    expect(choices).toHaveLength(8);
+    expect(choices.some(({ provider }) => provider === 'cursor')).toBe(false);
+    expect(choices.filter(({ provider }) => provider === 'grok').map(({ modelLine }) => modelLine))
+      .toEqual(['grok', 'grok:grok-4.7', 'grok:grok-4.6', 'grok:grok-4.5']);
+    const count = (id: string) => choices.filter(({ provider }) => provider === id).length;
+    expect(['agy', 'devin', 'zai'].map(count)).toEqual([3, 7, 2]);
+    expect(choices).toHaveLength(22);
     expect(choices.some(({ provider }) => provider === 'gemini')).toBe(false);
     for (const { provider, modelLine } of choices) {
       expect(decideRoute('POST', '/v1/messages', resolveModel(table, modelLine)))
@@ -50,7 +52,9 @@ describe('pinned relay model routing', () => {
     ['codex:sol', 'codex'],
     ['kimi-for-coding', 'kimi'],
     ['kimi:kimi-for-coding', 'kimi'],
-    ['grok', 'cursor'],
+    ['grok', 'grok'],
+    ['grok:grok', 'grok'],
+    ['cursor:grok-4.7', 'grok'],
   ])('accepts %s without a rewrite and lets the relay select %s', (line, provider) => {
     const route = decideRoute('POST', '/v1/messages', resolveModel(table, line));
     expect(route).toMatchObject({ kind: 'provider', provider, endpoint: 'messages' });
@@ -71,7 +75,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
   const load = (configPath: string, config: object) => loadConfig({
-    configPath, env: {}, readFile: () => JSON.stringify(config), checkDevinSource: checkDevinConfigSource,
+    configPath, env: {}, readFile: () => JSON.stringify(config),
   });
 
   async function checkUpdate(configPath: string, config: object) {
@@ -84,7 +88,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each([
     ['an empty config', {}],
-    ['a Devin block in a permitted place', { providers: { devin: {} } }],
+    ['a Devin block', { providers: { devin: {} } }],
   ])('accepts %s', async (_name, config) => {
     const configPath = join(home, 'proxy-routing.json');
     expect(load(configPath, config)).toMatchObject({ ok: true });
@@ -132,19 +136,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   ])('accepts %s, as the relay does', async (_name, config) => {
     expect(await checkUpdate(join(home, 'proxy-routing.json'), config)).toBe(true);
   });
-
-  it('reports a Devin block in a repository as refused, not as a check that could not run', async () => {
-    const repo = join(home, 'repo');
-    await mkdir(join(repo, '.git'), { recursive: true });
-    const configPath = join(repo, 'proxy-routing.json');
-    const config = { providers: { devin: {} } };
-    expect(load(configPath, config)).toMatchObject({
-      ok: false, error: { reason: 'schema', message: expect.stringContaining('the file is in a repository') },
-    });
-    expect(await checkUpdate(configPath, config)).toBe(false);
-    // The same place is good for a config with no Devin block.
-    expect(await checkUpdate(configPath, {})).toBe(true);
-  });
 });
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('pinned relay HTTP delivery', () => {
@@ -152,16 +143,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   let relay: ChildProcess | undefined;
   let upstream: Server | undefined;
   let port: number;
-  let calls: string;
   let log: string;
 
   beforeEach(async () => {
     // Use a physical path. The relay refuses sign-in paths through links.
     home = await realpath(await mkdtemp(join(tmpdir(), 'devflow-routing-real-')));
     const configPath = join(home, 'proxy-routing.json');
-    calls = join(home, 'cursor-calls');
-    await writeFile(calls, '', { mode: 0o600 });
-    await installFakeCursor(home, calls);
     // Plain HTTP stays on loopback and carries only test data.
     upstream = createServer((_req, res) => { res.end('fake Claude reply'); });
     await once(upstream.listen(0, HOST), 'listening');
@@ -169,7 +156,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     assert(address !== null && typeof address !== 'string');
     port = await freeLoopbackPort();
     await writeFile(configPath, JSON.stringify({
-      port, providers: { kimi: {}, gemini: {}, cursor: { allowPaidModels: true } },
+      port, providers: { kimi: {}, gemini: {}, cursor: {} },
       anthropic: { baseUrl: `http://${HOST}:${address.port}` },
     }), { mode: 0o600 });
     log = '';
@@ -203,9 +190,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return { status: result.status, body: await result.text() };
   }
 
-  async function cursorModels(): Promise<string[]> {
-    return (await readFile(calls, 'utf8')).split('\n').filter(call => call && call !== 'mcp' && call !== 'status');
-  }
 
   it('routes bare Codex and Kimi names (TP-72)', async () => {
     // The relay counts tokens locally. Its request log proves which handler ran without any provider sign-in.
@@ -217,7 +201,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       expect(JSON.parse(result.body)).toMatchObject({ input_tokens: expect.any(Number) });
       await vi.waitFor(() => expect(log).toContain(`route=${route} `), { timeout: 2000 });
     }
-    expect(await cursorModels()).toEqual([]);
   }, 26000);
 
   it.each(['neon', 'carbon', 'gemini:carbon'])('refuses the Gemini name %s with the removed route reply (TP-4)', async model => {
@@ -228,30 +211,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         type: 'error', error: { type: 'invalid_request_error', message: expect.stringContaining('The Gemini route was removed.') },
       });
     }
-    expect(await cursorModels()).toEqual([]);
   }, 15000);
 
-  it('delivers bare grok to Cursor and opus to Claude, but refuses cursor:opus without a model call (TP-72)', async () => {
-    const grok = await request('grok');
-    expect(grok.status, grok.body).toBe(200);
-    expect(grok.body).toContain('fake reply');
-
-    const opus = await request('opus');
-    expect(opus).toEqual({ status: 200, body: 'fake Claude reply' });
-    expect(await cursorModels()).toEqual(['grok-4.7-high']);
-
-    // The pinned relay requires a version or CLI ID for Cursor Opus, even with paid models on.
-    const refused = await request('cursor:opus');
-    expect(refused.status, refused.body).toBe(400);
-    expect(refused.body).toContain('select a specific version or CLI ID');
-    expect(await cursorModels()).toEqual(['grok-4.7-high']);
+  it.each(['composer', 'cursor:composer'])('refuses the Cursor name %s with the removed route reply', async model => {
+    for (const count of [false, true]) {
+      const result = await request(model, { count });
+      expect(result.status, result.body).toBe(400);
+      expect(JSON.parse(result.body)).toMatchObject({
+        type: 'error', error: { type: 'invalid_request_error', message: expect.stringContaining('removed') },
+      });
+    }
   }, 15000);
 
-  it('logs unsupported grok effort and uses the default without an error (TP-105)', async () => {
-    const result = await request('grok', { effort: 'max' });
-    expect(result.status, result.body).toBe(200);
-    expect(result.body).toContain('fake reply');
-    expect(await cursorModels()).toEqual(['grok-4.7-high']);
-    await vi.waitFor(() => expect(log).toMatch(/unsupported_effort_dropped.*provider=cursor.*effort=max/), { timeout: 2000 });
+  it('delivers opus to Claude', async () => {
+    expect(await request('opus')).toEqual({ status: 200, body: 'fake Claude reply' });
   }, 10000);
 });

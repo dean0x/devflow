@@ -183,6 +183,18 @@ export async function realHttpGet(url: string, timeoutMs: number): Promise<Resul
   });
 }
 
+export type LiveRouteState = 'on' | 'off';
+
+/** The health reply gives a live state for a route that is on with no block (Antigravity, Devin). */
+export function liveRouteState(health: Readonly<Record<string, unknown>> | undefined, id: string): LiveRouteState | undefined {
+  const rows: unknown = health?.providers;
+  if (!Array.isArray(rows)) return undefined;
+  const row: unknown = rows.find((entry: unknown) =>
+    entry !== null && typeof entry === 'object' && 'id' in entry && entry.id === id);
+  const state = row !== null && typeof row === 'object' && 'state' in row ? row.state : undefined;
+  return state === 'on' || state === 'off' ? state : undefined;
+}
+
 /** @D-ENABLE-IDENTITY-PROOF Only a refused TCP connect proves that a port is free. */
 export async function verifyRelayIdentity(
   port: number,

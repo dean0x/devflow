@@ -107,7 +107,7 @@ function holdProbe(version = '0.14.0', pid = 123): identity.RelayProbe {
 
 const pictureNotice = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
 const geminiNotice = 'External model routing no longer offers Gemini. Agents set to Gemini use their default model. To choose another model, run devflow agents, then start a new session.';
-const fixedClaims = ['codex-pictures-v1', 'gemini-removed-v1'];
+const fixedClaims = ['codex-pictures-v1', 'gemini-removed-v1', 'cursor-removed-v1'];
 
 function seedRoutingClaims(dir = devflowDir): void {
   for (const name of fixedClaims) mkdirSync(join(dir, '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
@@ -258,12 +258,94 @@ it('shows the restart line when a busy update lock prevents refresh', async () =
   expect(spawnRefresh).not.toHaveBeenCalled();
 });
 
+describe('reset of files that name the removed Cursor route at session start', () => {
+  const old = '---\nname: Code\nmodel: grok\n---\n';
+  const shipped = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n';
+  const install = (claudeDir: string, name = 'code') => {
+    const folder = join(claudeDir, 'agents', 'devflow');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${name}.md`), old);
+    return join(folder, `${name}.md`);
+  };
+  let claudeDir: string;
+  beforeEach(() => {
+    seedRoutingClaims();
+    claudeDir = join(devflowDir, 'client');
+  });
+
+  it('resets an old file before the refresh launch while no relay runs', async () => {
+    const file = install(claudeDir);
+    const atLaunch: string[] = [];
+    spawnRefresh.mockImplementationOnce(() => {
+      atLaunch.push(readFileSync(file, 'utf8'));
+      return Object.assign(new EventEmitter(), { unref });
+    });
+    expect(await runSessionStart({ ...deps(), claudeDir })).toBe(0);
+    expect(atLaunch).toEqual([shipped]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('resets an old file while the refresh is throttled', async () => {
+    const file = install(claudeDir);
+    await publish(Date.now(), null);
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(spawnRefresh).not.toHaveBeenCalled();
+    expect(readFileSync(file, 'utf8')).toBe(shipped);
+  });
+
+  it.each([['', false], ['relative/client', false], [undefined, false], ['', true]])(
+    'uses the default folder with the argument %j (CLAUDE_CONFIG_DIR set: %s)', async (argument, configured) => {
+      const home = join(devflowDir, 'home');
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      vi.stubEnv('CLAUDE_CONFIG_DIR', configured ? claudeDir : '');
+      const file = install(configured ? claudeDir : join(home, '.claude'));
+      await runSessionStart({ ...deps(), claudeDir: argument });
+      expect(readFileSync(file, 'utf8')).toBe(shipped);
+    });
+
+  it.each([['a running relay', () => holdProbe(PINNED_RELAY_VERSION)], ['another program', () => ({ ok: false, error: 'foreign' } as const)]])(
+    'takes no lock and changes no file with %s on the port', async (_name, probe) => {
+      const file = install(claudeDir);
+      vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(probe());
+      const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
+      await runSessionStart({ ...deps(), claudeDir });
+      expect(takeLock).not.toHaveBeenCalled();
+      expect(readFileSync(file, 'utf8')).toBe(old);
+    });
+
+  it('goes on without a wait or a line when the update lock is busy', async () => {
+    const file = install(claudeDir);
+    const held = await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), claudeDir }));
+    expect(held).toEqual({ ok: true, value: 0 });
+    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('writes one line and still launches the refresh when the reset fails', async () => {
+    install(claudeDir, 'no-default');
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining('no-default.md names the removed Cursor route.'));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
+  it.each(['the lock fails', 'the lock throws'])('writes one line and still launches the refresh when %s', async fault => {
+    install(claudeDir);
+    const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
+    if (fault === 'the lock fails') takeLock.mockResolvedValueOnce({ ok: false, error: 'lock-io' });
+    else takeLock.mockRejectedValueOnce(new Error('lock'));
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining('Cannot reset the agent files'));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+});
+
 describe('cold swap at session start', () => {
   const waits = 'The relay update waits for an idle moment.';
-  const installedRelay = (version = '0.17.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+  const installedRelay = (version = '0.19.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
     value: { binPath: '/fixture', npxWarning: false, version } });
   const saveAttempt = (state: string, at: number, reason?: string) => writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE),
-    JSON.stringify({ pair: { running: '0.14.0', installed: '0.17.0' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
+    JSON.stringify({ pair: { running: '0.14.0', installed: '0.19.0' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
   beforeEach(() => {
     seedRoutingClaims();
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
@@ -741,13 +823,13 @@ describe('held-agent state at session start', () => {
     if (kind === 'hint') attempt('failed', '0.14.0', 'lsof-unavailable');
     else mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     await publish(kind === 'hint' ? at : at - 61_000, { occurrence: occurrence(at - 61_000), items: Array.from({ length: 8 },
-      () => ({ kind: 'written-back', provider: 'cursor', agents: 999 })) });
+      () => ({ kind: 'written-back', provider: 'kimi', agents: 999 })) });
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
     const held = kind === 'hint'
       ? `\nThe relay update failed: Devflow cannot count the open requests. ${notice('999 or more')}`
       : `\n${notice('999 or more')}`;
-    const providerLine = 'Cursor: The saved model is active for 999 agents. To turn it off, run devflow proxy --provider cursor --off.';
+    const providerLine = 'Kimi: The saved model is active for 999 agents. To turn it off, run devflow proxy --provider kimi --off.';
     const providerNotice = `\n${Array.from({ length: 8 }, () => providerLine).join('\n')}`;
     const lines = print.mock.calls.flat();
     expect(lines).toEqual([pictureNotice, `\n${geminiNotice}`, ...(kind === 'hint' ? [held, providerNotice] : [providerNotice, held])]);
@@ -832,7 +914,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   const id = occurrence(now);
   const print = vi.fn();
   await publish(now, { occurrence: id, items: [
-    { kind: 'turned-on', provider: 'cursor', agents: 0 },
+    { kind: 'turned-on', provider: 'kimi', agents: 0 },
     { kind: 'written-back', provider: 'codex', agents: 1 },
     { kind: 'fell-back', provider: 'kimi', agents: 2 },
   ] });
@@ -841,7 +923,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   await runSessionStart({ ...deps(), print });
 
   expect(print).toHaveBeenCalledExactlyOnceWith([
-    'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+    'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
     'Codex: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider codex --off.',
     'Kimi: 2 agents use their default model. Kimi is turned off.',
   ].join('\n'));
@@ -907,7 +989,7 @@ it('claims the notice and preserves installed state byte for byte at refresh lau
   await publish(at, fallBack(id));
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
   vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
-    value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
+    value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
   const { claudeDir, snapshot } = seedInstalledFiles(at);
   const before = snapshot();
   const print = vi.fn();
@@ -1148,9 +1230,9 @@ describe('refresh after init', () => {
 
     it('starts nothing for an old relay that the record already covers', async () => {
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
       writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), JSON.stringify({
-        pair: { running: '0.14.0', installed: '0.17.0' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
+        pair: { running: '0.14.0', installed: '0.19.0' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
       }), { mode: 0o600 });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
@@ -1161,7 +1243,7 @@ describe('refresh after init', () => {
         enabled: true, port: 49123, binPath: '/fixture', configPath: '/elsewhere/proxy-routing.json',
       }));
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
-      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.19.0' } });
       expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });

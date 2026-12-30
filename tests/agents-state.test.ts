@@ -35,8 +35,8 @@ const CODEX_ONLY = new Set(['codex'] as const);
 const PROVIDER_CATALOG = modelCatalog([
   modelRow('gemini', 'gemini-pro'), modelRow('codex', 'sol', { resolvedId: 'gpt-sol' }),
   modelRow('kimi', 'kimi', { resolvedId: 'kimi-latest' }),
-  modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' }),
-  modelRow('cursor', 'composer', { bareName: null, modelLine: 'cursor:composer' }),
+  modelRow('devin', 'auto', { bareName: null, modelLine: 'devin:auto' }),
+  modelRow('devin', 'composer', { bareName: null, modelLine: 'devin:composer' }),
 ]);
 
 
@@ -155,10 +155,10 @@ describe('buildRow', () => {
 
   it('keeps the exact stored model and provider on an effort edit', () => {
     const row = buildRow({ name: 'code', shippedDefault: 'sonnet', proxyEnabled: true, installed: true, inRegistry: true,
-      savedModel: 'cursor:cursor-grok-4.6-high', savedProvider: 'cursor', savedPair: { kind: 'agreed', provider: 'cursor' } });
+      savedModel: 'devin:grok-4.6-high', savedProvider: 'devin', savedPair: { kind: 'agreed', provider: 'devin' } });
     const state = makeState({ rows: [row], cursor: 0, activeField: 'effort' });
     const after = reduce(state, 'right').state.rows[0];
-    expect(persistedModelFor(after)).toBe('cursor:cursor-grok-4.6-high');
+    expect(persistedModelFor(after)).toBe('devin:grok-4.6-high');
     expect(isDirtyModel(after)).toBe(false);
     expect(after.configuredEffort).toBe('low');
   });
@@ -168,12 +168,12 @@ describe('provider cycle', () => {
   const CYCLE_CATALOG = modelCatalog([
     modelRow('codex', 'sol'), modelRow('codex', 'terra'), modelRow('kimi', 'kimi'), modelRow('kimi', 'kimi-fast'),
     modelRow('gemini', 'neon'), modelRow('gemini', 'carbon'),
-    modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' }),
-    modelRow('cursor', 'composer', { bareName: null, modelLine: 'cursor:composer' }),
+    modelRow('devin', 'auto', { bareName: null, modelLine: 'devin:auto' }),
+    modelRow('devin', 'composer', { bareName: null, modelLine: 'devin:composer' }),
   ]);
-  const picker = buildPickerAxes(CYCLE_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
+  const picker = buildPickerAxes(CYCLE_CATALOG, new Set(['codex', 'kimi', 'gemini', 'devin']));
   // Each saved model is not the first model of its provider, so a return must restore it.
-  const SAVED = { claude: 'sonnet', codex: 'terra', kimi: 'kimi-fast', cursor: 'cursor:composer' } as const;
+  const SAVED = { claude: 'sonnet', codex: 'terra', kimi: 'kimi-fast', devin: 'devin:composer' } as const;
   type Start = keyof typeof SAVED;
 
   function savedRow(start: Start): AgentRow {
@@ -182,7 +182,7 @@ describe('provider cycle', () => {
   }
 
   it('offers selectable providers in table order', () => {
-    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'cursor']);
+    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'devin']);
   });
 
   it('keeps a saved Gemini row visible and lets the provider key move it', () => {
@@ -193,8 +193,8 @@ describe('provider cycle', () => {
     expect(persistedProviderFor(row)).toBe('gemini');
     expect(lockedProviderFor(row, picker)).toBe('gemini');
     const moved = reduce(state, 'right').state.rows[0];
-    expect(persistedProviderFor(moved)).toBe('cursor');
-    expect(persistedModelFor(moved)).toBe('cursor:auto');
+    expect(persistedProviderFor(moved)).toBe('devin');
+    expect(persistedModelFor(moved)).toBe('devin:auto');
   });
 
   it.each(Object.keys(SAVED) as Start[])('cycles right and left through every provider from %s', start => {
@@ -303,30 +303,30 @@ describe('provider cycle', () => {
 
 describe('picker axes', () => {
   it('groups selectable families in provider order and skips an empty provider', () => {
-    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'cursor', 'together']));
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'devin', 'together']));
     expect([...picker.models]).toEqual([
       ['claude', ['default', 'haiku', 'sonnet', 'opus', 'fable']],
-      ['codex', ['sol']], ['kimi', ['kimi']], ['cursor', ['cursor:auto', 'cursor:composer']],
+      ['codex', ['sol']], ['kimi', ['kimi']], ['devin', ['devin:auto', 'devin:composer']],
     ]);
-    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'cursor']);
+    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'devin']);
   });
 
   it('wraps left from Claude to the last offered provider and its first model', () => {
-    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'cursor']));
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'devin']));
     const rows = [makeRow({ configuredModel: 'sonnet', originalModel: 'sonnet' })];
     const state = makeState({ picker, rows, cursor: 0, activeField: 'provider' });
 
     expect(reduce(state, 'left').state.rows[0]).toMatchObject({
-      configuredProvider: 'cursor',
-      configuredModel: 'cursor:auto',
+      configuredProvider: 'devin',
+      configuredModel: 'devin:auto',
     });
   });
 
   it('wraps right from the last offered provider to Claude Haiku', () => {
-    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'cursor']));
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'devin']));
     const rows = [makeRow({
-      configuredProvider: 'cursor', originalProvider: 'cursor',
-      configuredModel: 'cursor:composer', originalModel: 'cursor:composer',
+      configuredProvider: 'devin', originalProvider: 'devin',
+      configuredModel: 'devin:composer', originalModel: 'devin:composer',
     })];
     const state = makeState({ picker, rows, cursor: 0, activeField: 'provider' });
 
@@ -650,10 +650,10 @@ describe('effort cycle', () => {
 
 describe('d — reset to default', () => {
   it('clears a dormant selection only when the user requests default', () => {
-    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'cursor:opus', savedProvider: 'cursor',
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'devin:opus', savedProvider: 'devin',
       proxyEnabled: false, installed: true, inRegistry: true });
     const state = makeState({ rows: [row], cursor: 0, activeField: 'provider', proxyEnabled: false });
-    expect(persistedModelFor(row)).toBe('cursor:opus');
+    expect(persistedModelFor(row)).toBe('devin:opus');
     expect(persistedModelFor(reduce(state, 'd').state.rows[0])).toBe('default');
   });
 
@@ -808,12 +808,12 @@ describe('viewport scrolling', () => {
 describe('T6: rowState', () => {
   it.each(['signed-out', 'stored-off'] as const)('shows a saved model as inactive for a %s provider', cause => {
     const now = Date.now();
-    const view = buildProviderView(true, cause === 'stored-off' ? { kind: 'valid', map: { cursor: 'off' } } : { kind: 'absent' },
-      new Set(['cursor']), { kind: 'reader', snapshot: { kind: 'valid', value: {
+    const view = buildProviderView(true, cause === 'stored-off' ? { kind: 'valid', map: { devin: 'off' } } : { kind: 'absent' },
+      new Set(['devin']), { kind: 'reader', snapshot: { kind: 'valid', value: {
         schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
-        providers: [{ id: 'cursor', state: cause === 'signed-out' ? 'signed_out' : 'signed_in', expiresAt: null, renewable: false, active: true }],
+        providers: [{ id: 'devin', state: cause === 'signed-out' ? 'signed_out' : 'signed_in', expiresAt: null, renewable: false, active: true }],
       } } }, now);
-    const row = makeRow({ configuredModel: 'cursor:composer' });
+    const row = makeRow({ configuredModel: 'devin:composer' });
     const providerUsable = (model: string) => {
       const id = providerOfName(PROVIDER_CATALOG, model);
       return id === null || view.usable.has(id);

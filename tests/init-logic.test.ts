@@ -2730,18 +2730,19 @@ describe('formatClaudeignoreStatus', () => {
 describe('formatSafeDeleteStatus', () => {
   const profilePath = '/home/u/.bashrc';
   const info = { command: 'trash', installHint: 'brew install trash-cli' };
-  const base = { interactive: false, action: 'skip', state: null, available: true, profilePath, info } as const;
+  const base = { interactive: false, changes: [], state: null, available: true, profilePaths: [profilePath], info } as const;
+  const target = { shell: 'bash', profilePath, terminal: true, claudeCode: true } as const;
   const effect = { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' };
   const undo = { level: 'info', message: 'To remove the rm function, run: npx devflow-kit safe-delete --disable' };
   const restartAfterUndo = { level: 'info', message: 'Open shells keep the function until you restart them.' };
-  const restart = { level: 'info', message: expect.stringContaining(`source ${profilePath}`) };
+  const restart = { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' };
 
   it('shows safe-delete status once after the profile write and before init can stop on a busy manifest', async () => {
     const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
     const statusCall = 'logSummaryLines(formatSafeDeleteStatus(';
     const status = source.indexOf(statusCall);
     expect(status).toBe(source.lastIndexOf(statusCall));
-    expect(status).toBeGreaterThan(source.lastIndexOf('await installToProfile(profilePath, safeDeleteBlock)'));
+    expect(status).toBeGreaterThan(source.lastIndexOf('await setUpSafeDelete('));
     expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') {"));
   });
   // The lines as the terminal shows them. picocolors colours the profile path
@@ -2752,7 +2753,7 @@ describe('formatSafeDeleteStatus', () => {
 
   it('reports the block this run installed, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, action: 'install', state: 'missing' })), String(interactive)).toEqual([
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'installed' }], state: 'missing' })), String(interactive)).toEqual([
         { level: 'success', message: expect.stringContaining(`Safe-delete installed to ${profilePath}`) },
         effect,
         restart,
@@ -2764,7 +2765,7 @@ describe('formatSafeDeleteStatus', () => {
 
   it('reports the block this run upgraded, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, action: 'upgrade', state: 'outdated' })), String(interactive)).toEqual([
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'upgraded' }], state: 'outdated' })), String(interactive)).toEqual([
         { level: 'success', message: expect.stringContaining(`Safe-delete upgraded in ${profilePath}`) },
         effect,
         restart,
@@ -2772,6 +2773,21 @@ describe('formatSafeDeleteStatus', () => {
         restartAfterUndo,
       ]);
     }
+  });
+
+  it('names each file, and the file it could not change', () => {
+    const fish = { shell: 'fish', profilePath: '/home/u/rm.fish', terminal: true, claudeCode: false } as const;
+    const failed = { ...target, kind: 'failed', reason: 'EACCES: permission denied' } as const;
+    const warning = { level: 'warn', message: `Safe-delete: could not change ${profilePath}: EACCES: permission denied` };
+    expect(visible(formatSafeDeleteStatus({ ...base, changes: [{ ...fish, kind: 'installed' }, failed], state: 'missing' }))).toEqual([
+      { level: 'success', message: 'Safe-delete installed to /home/u/rm.fish' },
+      warning,
+      effect,
+      restart,
+      undo,
+      restartAfterUndo,
+    ]);
+    expect(visible(formatSafeDeleteStatus({ ...base, changes: [failed], state: 'missing' }))).toEqual([warning]);
   });
 
   it('a re-init over the current block says it is already configured, and nothing else', () => {
@@ -2784,8 +2800,8 @@ describe('formatSafeDeleteStatus', () => {
 
   it('says nothing after the user declined the prompt, or when the shell has no profile init can write', () => {
     expect(formatSafeDeleteStatus({ ...base, interactive: true, state: 'missing' })).toEqual([]);
-    expect(formatSafeDeleteStatus({ ...base, profilePath: null })).toEqual([]);
-    expect(formatSafeDeleteStatus({ ...base, interactive: true, profilePath: null })).toEqual([]);
+    expect(formatSafeDeleteStatus({ ...base, profilePaths: [] })).toEqual([]);
+    expect(formatSafeDeleteStatus({ ...base, interactive: true, profilePaths: [] })).toEqual([]);
   });
 
   it('without the trash command, points at installing it: re-run init when interactive, the install hint when not', () => {
@@ -2797,8 +2813,8 @@ describe('formatSafeDeleteStatus', () => {
     expect(formatSafeDeleteStatus(missing)).toEqual([
       { level: 'info', message: expect.stringContaining('brew install trash-cli') },
     ]);
-    expect(formatSafeDeleteStatus({ ...missing, profilePath: null })).toHaveLength(1);
-    expect(formatSafeDeleteStatus({ ...missing, interactive: true, profilePath: null })).toEqual([]);
+    expect(formatSafeDeleteStatus({ ...missing, profilePaths: [] })).toHaveLength(1);
+    expect(formatSafeDeleteStatus({ ...missing, interactive: true, profilePaths: [] })).toEqual([]);
     expect(formatSafeDeleteStatus({ ...missing, info: { command: null, installHint: null } })).toEqual([]);
   });
 });

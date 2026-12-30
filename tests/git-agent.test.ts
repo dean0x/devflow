@@ -562,7 +562,8 @@ function collectOpsNamingReference(text: string, refName: string): string[] {
 /**
  * Named collector: every site in the corpus that carries the `gh repo view`
  * visibility probe, labelled `git.md:<op>` / `git.md:(cross-cutting)` for the
- * agent and by basename for a generated reference.
+ * agent, `tracker/{provider}/{file}` for a tracker reference (every provider
+ * has the same basenames) and by basename for any other generated reference.
  */
 function collectGhRepoViewSites(corpus: CorpusEntry[]): string[] {
   const PROBE = 'gh repo view';
@@ -576,10 +577,16 @@ function collectGhRepoViewSites(corpus: CorpusEntry[]): string[] {
         if (opSlice(entry.content, op).includes(PROBE)) sites.push(`git.md:${op}`);
       }
     } else if (entry.content.includes(PROBE)) {
-      sites.push(path.basename(entry.path));
+      sites.push(siteLabel(entry.path));
     }
   }
   return sites.sort();
+}
+
+/** The label of a generated reference in the `gh repo view` site list. */
+function siteLabel(filePath: string): string {
+  const tracker = /(?:^|[\\/])(tracker[\\/][^\\/]+[\\/][^\\/]+)$/.exec(filePath)?.[1];
+  return tracker === undefined ? path.basename(filePath) : tracker.split(path.sep).join('/');
 }
 
 // ── P2-S4 cross-cutting detector scan (GAP-03) ──────────────────────────────
@@ -2289,34 +2296,30 @@ describe('git agent — static content guards', () => {
     ).toEqual(['post-fake-summary', 'post-resolution-summary', 'post-review-summary']);
   });
 
-  it('D10 [DR-20](ii): `gh repo view` appears only in publication-gate.md and the two summary ops\' own mechanics', () => {
+  it('D10 [DR-20](ii): `gh repo view` appears only in publication-gate.md, the two summary ops\' mechanics and the GitHub backlog filter', () => {
     const EXPECTED_SITES = [
       'post-resolution-summary.md',
       'post-review-summary.md',
       'publication-gate.md',
+      'tracker/github/manage-debt.md',
     ];
 
-    // The collector labels a generated reference by BASENAME, so the expected set
-    // is only readable while each of those three names belongs to exactly one file.
-    // Scoped to the three, deliberately: `ensure-pr-ready.md` legitimately exists
-    // in four trees (`pr/` plus one per provider), so a corpus-wide distinctness
-    // claim would be false — and asserting a false thing to protect a true one is
-    // how a guard acquires a exception list. What must hold is that THESE labels
-    // name one file each; if a provider ever grew a `post-review-summary.md`, this
-    // arm fails and the collector gets a path-relative label rather than the
-    // expected set quietly meaning two files.
+    // A label must name exactly one file, or the expected set would quietly mean
+    // two. `manage-debt.md` exists once per provider, so only its path-relative
+    // label is in the set: a probe in the Jira or Linear one is reported.
     for (const name of EXPECTED_SITES) {
-      const carriers = cachedSinkCorpus().filter(e => path.basename(e.path) === name);
+      const carriers = cachedSinkCorpus().filter(e => siteLabel(e.path) === name);
       expect(
         carriers.map(e => e.path),
-        `"${name}" must name exactly one file for the basename label to be unambiguous`,
+        `"${name}" must name exactly one file for the label to be unambiguous`,
       ).toHaveLength(1);
     }
 
     expect(
       collectGhRepoViewSites(cachedSinkCorpus()),
-      'D10 scope violation: the visibility probe escaped the publication gate and the two summary ' +
-      'operations\' own mechanics — every other site is an op deciding publication for itself',
+      'D10 scope violation: the visibility probe escaped the publication gate, the two summary ' +
+      'operations\' mechanics and the GitHub backlog filter — every other site is an op deciding ' +
+      'publication for itself',
     ).toEqual(EXPECTED_SITES);
   });
 
@@ -2328,7 +2331,15 @@ describe('git agent — static content guards', () => {
     expect(
       collectGhRepoViewSites(seeded),
       'the collector must see a probe site outside the allowed set — otherwise (ii) is inert',
-    ).toContain('setup-task.md');
+    ).toContain('tracker/github/setup-task.md');
+  });
+
+  it('D10 [DR-20](ii) known-bad probe: a probe in a Jira manage-debt reference is reported', () => {
+    const seeded: CorpusEntry[] = [
+      ...cachedSinkCorpus(),
+      { path: '/synthetic/tracker/jira/manage-debt.md', content: "gh repo view --json visibility\n" },
+    ];
+    expect(collectGhRepoViewSites(seeded)).toContain('tracker/jira/manage-debt.md');
   });
 
   // ── Guard 7: D11 comment-sink scrub ─────────────────────────────────────

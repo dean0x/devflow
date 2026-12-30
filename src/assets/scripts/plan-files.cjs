@@ -78,11 +78,14 @@
 // A report claim arms private copies for its session. `store` silently accepts hook JSON on stdin
 // and keeps the first report text for each agent. A different reply cancels the copy.
 // `collect` requires a real run folder under the git toplevel, or under the cwd outside git.
-// It permits only single-link regular files with a preparatory, report or staging name of the family.
+// It permits only single-link regular files with a preparatory, report, staging or cut name of the family.
 // Each pair stands alone: an unknown, repeated or malformed name gets its own refusal, and the call
 // still saves the other reports. A call permits up to 42 pairs.
 // Each final name must be absent. A source copy requires an absent staging name. An @written
-// pair requires a regular, single-link staging file. A refusal keeps those staging bytes.
+// pair requires a regular, single-link staging file. A refusal keeps readable source bytes
+// as {name}.md.cut, or leaves the source in place if it cannot save that file. Without
+// @written, a refusal leaves a standing stage in place and names it. KEPT warns if the next
+// run can delete the named source copy.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
 // It saves through the end line. It drops blank lines and platform trailers with no note.
@@ -274,6 +277,7 @@ const LOCATE_ANSWER_RE = /^[^\x00-\x1f\x7f]+: (?:ok|needs a check \([a-z0-9 ,]+\
 const MAX_LOCATIONS = 1000;
 const LINE_COUNT_MAX_BUFFER = 4 * 1024 * 1024;
 const STAGING_EXT = '.md.part';
+const CUT_EXT = '.md.cut';
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.(?:copy|claim-(-?[0-9]{1,16}))-[0-9a-f]{24}\.tmp)$/;
 const MAX_COLLECT_PAIRS = 2 * REPORT_NAMES.reviews.length;
@@ -281,7 +285,7 @@ const COLLECT_NAMES = new Set(Object.values(REPORT_NAMES).flat());
 /** Stands for a typed name that is not safe to print. */
 const INVALID_NAME = '(invalid name)';
 const REFUSED_NAME_ANSWER = 'not saved (check failed)';
-const COLLECT_ANSWER_RE = /^(?:saved|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
+const COLLECT_ANSWER_RE = /^(?:saved(?: \(format fault\))?|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
 const MAX_COPY_ENTRIES = 1000;
 const COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_STORE_BYTES = 16 * 1024 * 1024;
@@ -879,6 +883,7 @@ function reportFileSet(family) {
   for (const name of REPORT_NAMES[family]) {
     allowed.add(name + '.md');
     allowed.add(name + STAGING_EXT);
+    allowed.add(name + CUT_EXT);
   }
   return allowed;
 }
@@ -950,16 +955,7 @@ function collectReports(exec, cwd, args, context) {
       continue;
     }
     const copy = folder !== null && id !== null ? path.join(folder.dir, id + '.md') : null;
-    let answer;
-    try {
-      answer = collectOne(dir, family, name, value === '@written', copy, uid, mark);
-    } catch (_) {
-      answer = collectRefusal(name, 'check failed', 'the report could not be checked');
-    }
-    if (copy !== null && answer !== 'no copy') {
-      try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
-    }
-    lines.push(name + ': ' + answer);
+    lines.push(name + ': ' + collectOne(dir, family, name, value === '@written', copy, uid, mark));
   }
   return { code: EXIT_CODES.OK, line: lines.join('\n') };
 }
@@ -978,21 +974,80 @@ function collectRefusal(name, reason, detail) {
 function collectOne(dir, family, name, written, copy, uid, mark) {
   const stage = path.join(dir, name + STAGING_EXT);
   const final = path.join(dir, name + '.md');
-  if (standingAt(final) !== 'absent' || standingAt(stage) !== (written ? 'file' : 'absent')) {
-    return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
-  }
   const source = written ? stage : copy;
-  if (source === null) return 'no copy';
-  let mode = 0o666 & ~process.umask();
+  let checked;
+  let answer;
+  try {
+    if (standingAt(final) !== 'absent' || standingAt(stage) !== (written ? 'file' : 'absent')) {
+      answer = collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
+    } else {
+      if (source === null) return 'no copy';
+      checked = readReportSource(source, written, uid);
+      const { read, linked, mode } = checked;
+      if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
+      answer = read.kind === 'ok'
+        ? collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode, mark)
+        : collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
+    }
+  } catch (_) {
+    answer = collectRefusal(name, 'check failed', 'the report could not be checked');
+  }
+  if (answer.startsWith('not saved')) {
+    if (source !== null) keepRefusedReport(name, source, path.join(dir, name + CUT_EXT), written, uid, checked);
+    if (!written && hasReportText(stage, true, uid)) printKept(name, stage);
+  } else if (copy !== null && answer !== 'no copy') {
+    try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
+  }
+  return answer;
+}
+
+/** @param {fs.Stats} stat @param {boolean} written @param {number | undefined} uid */
+function ownsReportSource(stat, written, uid) {
+  return written ? stat.nlink === 1 && (uid === undefined || stat.uid === uid) : uid !== undefined && isPrivateCopy(stat, uid);
+}
+
+/** @param {string} source @param {boolean} written @param {number | undefined} uid */
+function hasReportText(source, written, uid) {
+  try {
+    const stat = fs.lstatSync(source);
+    return stat.isFile() && stat.size > 0 && ownsReportSource(stat, written, uid);
+  } catch (_) {
+    return false;
+  }
+}
+
+/** @param {string} name @param {string} kept @param {string} [note] */
+function printKept(name, kept, note = '') {
+  process.stderr.write(`plan-files: KEPT ${name}: ${JSON.stringify(kept).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}${note}\n`);
+}
+
+/** @param {string} source @param {boolean} written @param {number | undefined} uid */
+function readReportSource(source, written, uid) {
+  let mode = written ? 0 : 0o666 & ~process.umask();
   let linked = false;
   const read = projectConfig.readBoundedRegularFile(source, MAX_STORE_BYTES, false, stat => {
     linked = stat.nlink > 1;
     if (written) mode = stat.mode & 0o777;
-    return written ? stat.nlink === 1 && (uid === undefined || stat.uid === uid) : isPrivateCopy(stat, uid);
+    return ownsReportSource(stat, written, uid);
   });
-  if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
-  if (read.kind !== 'ok') return collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
-  return collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode, mark);
+  return { read, linked, mode };
+}
+
+/**
+ * @param {string} name @param {string} source @param {string} cut
+ * @param {boolean} written @param {number | undefined} uid @param {ReturnType<typeof readReportSource> | undefined} checked
+ */
+function keepRefusedReport(name, source, cut, written, uid, checked) {
+  if (!hasReportText(source, written, uid)) return;
+  let kept = source;
+  try {
+    const { read, mode } = checked ?? readReportSource(source, written, uid);
+    if (read.kind === 'ok' && read.bytes.length > 0) {
+      publishCleanReport(source, cut, read.bytes, mode, true);
+      kept = cut;
+    }
+  } catch (_) { /* keep the source if publication fails */ }
+  printKept(name, kept, !written && kept === source ? ' (temporary copy; a new run deletes it)' : '');
 }
 
 /**
@@ -1382,10 +1437,11 @@ function splitReport(bytes, endLine) {
   return /** @type {const} */ ({ ok: true, body: clean.subarray(0, cleanEnd), end, framed });
 }
 
-/** @param {Buffer} bytes @param {ReportFormat} format */
-function isCompleteReport(bytes, format) {
+/** @param {Buffer} bytes @param {ReportFormat} format @returns {'valid' | 'invalid' | 'format fault'} */
+function reportState(bytes, format) {
   const opening = reportOpening(bytes, format);
-  if (!opening.valid) return false;
+  if (!opening.valid) return 'invalid';
+  let ordered = true;
   let fence = '';
   let body = false;
   let anchors = 0;
@@ -1394,13 +1450,16 @@ function isCompleteReport(bytes, format) {
     const { line, next } = reportRow(bytes, pos);
     pos = next;
     if (format.anchored && REPORT_CONFIDENCE_RE.test(line)) confidence++;
-    if (line === format.end) return pos === bytes.length && body && fence === '' && anchors === confidence;
+    if (line === format.end) {
+      if (pos !== bytes.length || !body || fence !== '') return 'invalid';
+      return ordered && anchors === confidence ? 'valid' : 'format fault';
+    }
     if (line.trim() !== '') body = true;
     const anchor = format.anchored && fence === '' ? REPORT_ANCHOR_RE.exec(line) : null;
-    if (anchor !== null && anchor[1] !== String(++anchors)) return false;
+    if (anchor !== null && anchor[1] !== String(++anchors)) ordered = false;
     fence = reportFenceAfter(fence, line);
   }
-  return false;
+  return 'invalid';
 }
 
 /**
@@ -1568,7 +1627,8 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   if (!opening.valid) return collectRefusal(name, 'no start line', 'the report start line or trust tier is invalid');
   const split = splitReport(bytes, format.end);
   if (!split.ok && split.missingEnd) return collectRefusal(name, 'no end line', 'the report end line is absent or inside a fence');
-  if (!split.ok || !isCompleteReport(split.body, format)) {
+  const state = split.ok ? reportState(split.body, format) : 'invalid';
+  if (!split.ok || state === 'invalid') {
     return collectRefusal(name, 'check failed', 'the report format is invalid');
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
@@ -1585,30 +1645,37 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   for (const note of [title.note, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
   }
+  if (state === 'format fault') {
+    process.stderr.write(`plan-files: NOTE ${name}: check finding labels and the Confidence count\n`);
+    return 'saved (format fault)';
+  }
   return 'saved';
 }
 
 /**
- * Keep the staging bytes until a complete file has its final name. Place the temporary
- * file outside the run folder so it never enters the run's closed set.
+ * Keep the source until the prepared file has its final name. Put the temp file
+ * outside the run folder so it never enters the run's closed set.
  * @param {string | null} target
  * @param {string} final
  * @param {Buffer} bytes
  * @param {number} mode
+ * @param {boolean} [exclusive]
  */
-function publishCleanReport(target, final, bytes, mode) {
+function publishCleanReport(target, final, bytes, mode, exclusive = false) {
   const tempDir = fs.mkdtempSync(path.join(path.dirname(path.dirname(final)), '.report-'));
   const temp = path.join(tempDir, 'body');
   try {
     fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
     fs.chmodSync(temp, mode);
-    fs.renameSync(temp, final);
-    if (target !== null) {
-      try { fs.unlinkSync(target); } catch (_) { /* the final file is complete */ }
-    }
+    // Use an exclusive copy for cuts. Node cleans up an unfinished copy on error.
+    if (exclusive) fs.copyFileSync(temp, final, fs.constants.COPYFILE_EXCL);
+    else fs.renameSync(temp, final);
   } finally {
     try { fs.unlinkSync(temp); } catch (_) { /* a rename can consume the temp name */ }
     try { fs.rmdirSync(tempDir); } catch (_) { /* cleanup does not decide publication */ }
+  }
+  if (target !== null) {
+    try { fs.unlinkSync(target); } catch (_) { /* the final file is complete */ }
   }
 }
 

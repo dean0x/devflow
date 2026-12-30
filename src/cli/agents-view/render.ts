@@ -17,6 +17,7 @@ import {
   unsavedCount,
   choiceFor,
   effortCycleFor,
+  hasRemovedRoute,
   lockedProviderFor,
   lockedReason,
   persistedModelFor,
@@ -26,6 +27,7 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
+import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, RELAY_HOLD_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -70,10 +72,20 @@ export function computeViewportHeight(termRows: number, hintRows: number): numbe
 }
 
 const COL_AGENT = 12;
+/** The narrowest PROVIDER column. */
 const COL_PROVIDER = 9;
+/** A focused cell adds two arrows and the unsaved mark to its value. */
+const FOCUSED_CELL_EXTRA = 3;
 const COL_MODEL = 21;
 const COL_EFFORT = 22;
 const COL_STATE = 14;
+
+/** The column widens only for a long name that this frame can show: a saved one or an offered one. */
+function providerColumnWidth({ picker, rows }: AgentsViewState): number {
+  const shown = [...picker.providers, ...rows.map(persistedProviderFor)];
+  return Math.max(COL_PROVIDER, ...shown.map(id =>
+    id === undefined || id === 'claude' ? 0 : ROUTING_PROVIDERS[id].label.length + FOCUSED_CELL_EXTRA));
+}
 
 // ---------------------------------------------------------------------------
 // Name formatter — TUI only
@@ -137,16 +149,24 @@ function renderCell(value: string, dirty: boolean, cursor: boolean, focused: boo
 
 function modelValue(row: AgentRow, view: AgentsViewState, width: number): string {
   const model = persistedModelFor(row);
-  const mismatch = !isDirtyModel(row) && row.savedPair?.kind === 'mismatch';
+  const removed = hasRemovedRoute(row);
+  const mismatch = removed || (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch');
   if (model === 'default' && !mismatch) return `default ${dim(`(${sanitizeCell(row.shippedDefault)})`)}`;
   const choice = choiceFor(row, view.picker);
   const name = sanitizeCell(choice?.name ?? model);
   let mark = '';
-  if (mismatch) mark = ' (mismatch)';
+  if (removed) mark = ' (removed)';
+  else if (mismatch) mark = ' (mismatch)';
   else if (lockedProviderFor(row, view.picker) !== undefined) mark = ' (locked)';
-  else if (choice?.billing === 'paid-only') mark = ' (paid)';
   if (mark.length >= width) return name;
   return truncateVisible(name, width - mark.length) + dim(mark);
+}
+
+/** Why the model field of the row cannot keep or change its model, if there is a reason. */
+function modelFieldReason(row: AgentRow, view: AgentsViewState, signIn: ProviderSignInLabel | undefined): string | undefined {
+  if (hasRemovedRoute(row)) return 'The Cursor route is removed. Use the provider key to select another provider.';
+  const locked = lockedProviderFor(row, view.picker);
+  return locked === undefined ? undefined : lockedReason(locked, view.relayOutdated, signIn);
 }
 
 /** Two styled lines for the cursor row. A lock reason wins the second line; a locked key press shows it in yellow. */
@@ -158,15 +178,16 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns:
   const line = model === 'default' ? `default (${sanitizeCell(row.shippedDefault)})` : sanitizeCell(model);
   const fit = (text: string) => truncateVisible(text, columns);
   const modelLine = dim(fit(`  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`));
-  const locked = lockedProviderFor(row, view.picker);
-  if (locked !== undefined) {
-    const reason = fit(`  ${lockedReason(locked, view.relayOutdated, signIn)}`);
+  const cause = modelFieldReason(row, view, signIn);
+  if (cause !== undefined) {
+    const reason = fit(`  ${cause}`);
     return [modelLine, view.lockedPress === true ? yellow(reason) : dim(reason)];
   }
-  return [modelLine, dim(fit(choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : ''))];
+  return [modelLine, ''];
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
+  if (hasRemovedRoute(row)) return undefined;
   if (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven')) return undefined;
   const provider = persistedProviderFor(row);
   return provider === undefined ? undefined : view.providerSignIn?.(provider);
@@ -234,11 +255,15 @@ export function renderFrame(
   const viewportHeight = Math.max(MIN_VIEWPORT, state.viewportHeight);
 
   // Column widths — shrink gracefully at narrow terminals.
-  const totalContent = 2 + COL_AGENT + COL_PROVIDER + COL_MODEL + COL_EFFORT + COL_STATE;
+  const providerColumn = providerColumnWidth(state);
+  const fullWidth = 2 + COL_AGENT + providerColumn + COL_MODEL + COL_EFFORT + COL_STATE;
+  // The model column gives up the space of a wider provider column first, so no other column shrinks for it.
+  const modelColumn = COL_MODEL - Math.min(providerColumn - COL_PROVIDER, Math.max(0, fullWidth - dims.cols));
+  const totalContent = fullWidth - COL_MODEL + modelColumn;
   const scale = Math.min(1, dims.cols / Math.max(totalContent, 1));
   const agentW = Math.max(6, Math.floor(COL_AGENT * scale));
-  const providerW = Math.max(4, Math.floor(COL_PROVIDER * scale));
-  const modelW = Math.max(8, Math.floor(COL_MODEL * scale));
+  const providerW = Math.max(4, Math.floor(providerColumn * scale));
+  const modelW = Math.max(8, Math.floor(modelColumn * scale));
   const effortW = Math.max(7, Math.floor(COL_EFFORT * scale));
   const stateW = Math.max(5, Math.floor(COL_STATE * scale));
 

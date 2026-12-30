@@ -139,23 +139,29 @@ const COPY_GIT_OVERRIDE = 'copy-git-override-to-track-v1';
 
 type TrackModelCopy = { kind: 'skip' | 'warn' } | { kind: 'copy'; provider?: RoutingProviderId };
 
+/** A subscription route of a provider that Devflow offers. */
+function isSubscriptionRoute(provider: RoutingProviderId): boolean {
+  const policy = ROUTING_PROVIDERS[provider];
+  return policy.activation !== 'never' && 'billing' in policy && policy.billing === 'subscription';
+}
+
 /** Copy only Claude or subscription routes. Pin a bare legacy name to its fresh catalog owner. */
 function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflowDir: string): TrackModelCopy {
   const pair = checkModelLinePair(entry);
   if (pair.kind === 'mismatch') return { kind: 'skip' };
   if (pair.kind === 'claude') return { kind: 'copy' };
   if ('provider' in pair) {
-    const policy = ROUTING_PROVIDERS[pair.provider];
-    if (!('billing' in policy) || policy.billing !== 'subscription') return { kind: 'warn' };
+    if (!isSubscriptionRoute(pair.provider)) return { kind: 'skip' };
     return { kind: 'copy', provider: entry.provider === undefined ? undefined : pair.provider };
   }
   const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
   const row = catalog.known && catalog.source === 'cache' ? catalog.bareLines.get(entry.model) : undefined;
-  return row?.billing === 'subscription' ? { kind: 'copy', provider: row.provider } : { kind: 'warn' };
+  if (row === undefined) return { kind: 'warn' };
+  return isSubscriptionRoute(row.provider) ? { kind: 'copy', provider: row.provider } : { kind: 'skip' };
 }
 
 /**
- * D-PAID: A model that can incur charges needs an explicit choice for Track.
+ * D-TRACK-COPY: Copy a model only if Devflow can confirm its subscription route.
  *
  * A failure that can pass leaves the migration pending for the next init: a busy, unverified or
  * unusable update lock, an unwritable folder, a read error, invalid JSON, a failed write or a lost lock.
@@ -195,7 +201,7 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
     if (typeof model === 'string' && isValidAgentModelName(model)) {
       const decision = trackModelCopyPolicy({ model, provider }, devflowDir);
       if (decision.kind === 'warn') {
-        warnings.push(`Did not copy the Git model override \`${model}\` to Track because it can incur charges. ` +
+        warnings.push(`Did not copy the Git model override \`${model}\` to Track because Devflow cannot confirm its subscription route. ` +
           `To set it, run \`devflow agents --set track --model ${model}\`.`);
       } else if (decision.kind === 'copy') {
         track.model = model;
@@ -299,7 +305,7 @@ export const MIGRATIONS: readonly AnyMigration[] = [
   },
   {
     id: COPY_GIT_OVERRIDE,
-    description: 'Copy Git model and effort overrides to Track without copying paid models',
+    description: 'Copy Git model and effort overrides to Track, with models on subscription routes only',
     scope: 'global',
     run: copyGitOverrideToTrack,
   },

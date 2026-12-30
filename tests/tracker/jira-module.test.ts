@@ -432,6 +432,12 @@ const MODULE_DEFINES: readonly ModuleDefine[] = [
       'in a file provider-scope scans and no provider owns. Owned by the two tool-call providers ' +
       'on purpose: github renders `#{n}` and needs no fallback, because its section is never read.',
   },
+  {
+    name: 'pr_link_finished',
+    providers: ['jira', 'linear'],
+    bodyShape: /^\{\{common\.finished_issue_link\("\{(?:KEY|REF)\}-\{n\}"\)\}\}$/,
+    why: 'Both issue operations use the shared closing word with the provider key form.',
+  },
 ];
 
 /** The registered non-operation define names. */
@@ -1332,6 +1338,17 @@ describe('jira module: the clauses AC-3.3, AC-3.11 and §14.3 fix here', () => {
       ).toBe(true);
     }
   });
+});
+
+it.each(['fetch-issue', 'fetch-issues-batch'] as const)('%s uses keys, not a search for text or numbers', op => {
+  const prompt = readGenerated(jiraRel(op));
+  expect(prompt).toContain('Strip one leading `#`');
+  expect(prompt).not.toMatch(/search and select first open match|parse `ISSUE_REFS` into a list of issue numbers/);
+});
+
+it('strips only one # before the Jira key gate in prepare-task-issue', () => {
+  const prompt = readGenerated(jiraRel('prepare-task-issue'));
+  expect(prompt).toMatch(/Strip one leading `#`\. Shape-gate it against `\^\[A-Z\]\[A-Z0-9_\]\{1,9\}-\[1-9\]\[0-9\]\{0,8\}\$`[^\n]*Refuse invalid input before any issue lookup/);
 });
 
 describe('jira module: the settings SITE outranks the conventions file (AC-42, TP-47)', () => {

@@ -32,6 +32,7 @@ import * as os from 'os'
 import * as path from 'path'
 
 import { RELEASE_TRACE_SCRIPT } from './seam.js'
+import { commit as commitFixture, fixtureGit } from '../fixtures/release-git.js'
 import { scopedEnv } from '../evidence-policy/scripted-shim.js'
 import { installScripts } from '../../src/targets/claude-code/installer.js'
 
@@ -107,69 +108,29 @@ const SHA_C = 'c'.repeat(40)
 
 let tmp: string
 let home: string
-let msgSeq = 0
+let git: ReturnType<typeof fixtureGit>
 
 beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-release-trace-'))
   home = path.join(tmp, 'home')
   fs.mkdirSync(home, { recursive: true })
+  git = fixtureGit(home)
 })
 
 afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
-/** Run real git in a fixture repository; throws (a setup failure) on non-zero. */
-function git(repo: string, args: readonly string[], extra: Readonly<Record<string, string>> = {}, input?: string): string {
-  const r = spawnSync('git', [...args], {
-    cwd: repo,
-    env: scopedEnv(home, extra),
-    encoding: 'utf8',
-    input,
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    timeout: 20_000,
-  })
-  if (r.status !== 0) throw new Error(`fixture: git ${args.join(' ')} failed (${r.status}): ${r.stderr}`)
-  return r.stdout
-}
-
 /** A fresh repository with one root commit on `main`. */
 function newRepo(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(tmp, `${prefix}-`))
   git(dir, ['init', '-q', '-b', 'main'])
-  fs.writeFileSync(path.join(dir, 'README'), 'root\n')
-  git(dir, ['add', '-A'])
-  git(dir, ['commit', '-q', '-m', 'init'])
+  commit(dir, { subject: 'init', files: { README: 'root\n' } })
   return dir
 }
 
-interface CommitSpec {
-  readonly subject: string
-  readonly body?: string
-  readonly files?: Readonly<Record<string, string>>
-  readonly mv?: readonly [string, string]
-  readonly author?: { readonly name: string; readonly email: string }
-  readonly allowEmpty?: boolean
-}
-
-/** Commit exactly `spec` (verbatim message, so `#`-lines and control bytes survive); returns the SHA. */
-function commit(repo: string, spec: CommitSpec): string {
-  for (const [rel, content] of Object.entries(spec.files ?? {})) {
-    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
-    fs.writeFileSync(path.join(repo, rel), content)
-  }
-  if (spec.mv !== undefined) {
-    fs.mkdirSync(path.dirname(path.join(repo, spec.mv[1])), { recursive: true })
-    git(repo, ['mv', spec.mv[0], spec.mv[1]])
-  }
-  git(repo, ['add', '-A'])
-  const msgFile = path.join(tmp, `msg-${msgSeq++}.txt`)
-  fs.writeFileSync(msgFile, `${spec.subject}${spec.body === undefined ? '' : `\n\n${spec.body}`}\n`)
-  const author: Readonly<Record<string, string>> = spec.author === undefined
-    ? {}
-    : { GIT_AUTHOR_NAME: spec.author.name, GIT_AUTHOR_EMAIL: spec.author.email }
-  git(repo, ['commit', '-q', '--cleanup=verbatim', '-F', msgFile, ...(spec.allowEmpty ? ['--allow-empty'] : [])], author)
-  return git(repo, ['rev-parse', 'HEAD']).trim()
+function commit(repo: string, spec: Parameters<typeof commitFixture>[2]): string {
+  return commitFixture(git, repo, spec)
 }
 
 interface Run { stdout: string; stderr: string; status: number | null }

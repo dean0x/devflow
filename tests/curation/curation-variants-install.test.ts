@@ -507,7 +507,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   /** An agent file: frontmatter with the given model and effort (null: no effort line), then the variant body. */
   const agentText = (variant: 'ON' | 'OFF', model = 'sonnet', effort: string | null = 'high'): string =>
     `---\nname: Code\nmodel: ${model}\n${effort === null ? '' : `effort: ${effort}\n`}---\n\nbody ${variant}\n`;
-  const routedAgentText = (variant: 'ON' | 'OFF') => agentText(variant, 'grok\nprovider: cursor', 'low');
+  const routedAgentText = (variant: 'ON' | 'OFF') => agentText(variant, 'grok\nprovider: grok', 'low');
   const relayVersion = PINNED_RELAY_VERSION;
   const relayProof = { ok: true, value: { version: relayVersion, relayClass: 'capable' } } as const;
   const catalogTtlMs = 24 * 60 * 60 * 1000;
@@ -529,11 +529,11 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
     ['no listener', 0, false, true],
     ['the proxy off at reapply', catalogTtlMs + 1, true, false],
   ] as const)('carries the installed pair before reapply with %s', async (_case, age, listener, proxyEnabled) => {
-    await seedCarryCatalog('cursor', age);
+    await seedCarryCatalog('grok', age);
     vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(listener ? relayProof : { ok: false, error: 'absent' });
     await write(installedAgent('code'), routedAgentText('ON'));
     expect(await saveAgentMapping(devflowDir, { version: 1, agents: {
-      code: { model: 'grok', provider: 'cursor', effort: 'low' },
+      code: { model: 'grok', provider: 'grok', effort: 'low' },
     } })).toEqual({ ok: true, value: undefined });
 
     expect((await converge(false)).agentsRewritten).toEqual(['code.md']);
@@ -551,7 +551,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
     expect(await read(installedAgent('code'))).toBe(proxyEnabled ? routedAgentText('OFF') : agentText('OFF'));
   });
 
-  it.each([['cursor', true], ['gemini', false]] as const)(
+  it.each([['grok', true], ['gemini', false]] as const)(
     'uses the exact catalog when %s owns the installed bare model', async (owner, keepsPair) => {
       await seedCarryCatalog(owner);
       vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(relayProof);
@@ -567,13 +567,13 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   it.each([['unproven', false, true], ['agreed', true, true], ['mismatch', true, false]] as const)(
     'preserves the Track MCP stamp when its installed pair is %s', async (kind, listener, keepsPair) => {
       const shipped = '---\nname: Track\nmodel: haiku\neffort: medium\ntools: ["Bash", "Read", "Write", "ToolSearch"]\n---\n';
-      const routed = shipped.replace('model: haiku\neffort: medium', 'model: grok\nprovider: cursor\neffort: low');
+      const routed = shipped.replace('model: haiku\neffort: medium', 'model: grok\nprovider: grok\neffort: low');
       const stamp = (text: string) => text.replace('"ToolSearch"]', '"ToolSearch", "mcp__linear"]');
       await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts: {
         'agents/track': { compliance: true, curation: false, tdd: false, design: false },
       } }));
       await write(path.join(variantOffDir('compliance-off', 'agents', pkg), 'track.md'), shipped + 'OFF\n');
-      await seedCarryCatalog(kind === 'agreed' ? 'cursor' : 'gemini');
+      await seedCarryCatalog(kind === 'agreed' ? 'grok' : 'gemini');
       vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(listener ? relayProof : { ok: false, error: 'absent' });
       await write(installedAgent('track'), stamp(routed) + 'ON\n');
 
@@ -682,7 +682,7 @@ describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)'
   });
 
   it('refuses an oversized source before it carries the installed pair', async () => {
-    const installed = '---\nmodel: cursor:grok\nprovider: cursor\n---\n';
+    const installed = '---\nmodel: grok:grok\nprovider: grok\n---\n';
     await write(installedAgent('code'), installed);
     await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'x'.repeat(1024 * 1024 + 1));
     expect((await converge(true)).converged).toBe(false);

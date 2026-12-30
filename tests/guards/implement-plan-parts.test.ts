@@ -77,7 +77,7 @@ describe.each(builds)('$label keeps plan and evidence boundaries', ({ text }) =>
 
   it('passes the plan intent without pasting its text', () => {
     expect(text).toContain('PLAN_SECTIONS: Overview, Subtask Breakdown')
-    expect(text).toContain('which names Overview, Patterns to Follow')
+    expect(text).toContain('Name Overview, Patterns to Follow, Known limits, and step and criterion numbers. Pass no section text.')
     expect(text).toContain('the text above the first `##` heading')
     const harden = parseFences(text).filter(fence => isAgentBlock(fence, 'Harden'))
     expect(harden).toHaveLength(1)

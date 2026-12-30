@@ -40,6 +40,10 @@ inside a define is split by the build like an arm in a host: the markers sit on 
    **Security scan (conditional):** Only when this session offers a code-scanning tool. Before your final commit, scan each file you changed once, by absolute path, and fix what the scan reports in the code you changed. With more than 10 changed files, scan their narrowest common directory once instead. With no code-scanning tool, skip the scan and report `Security scan: unavailable`.
 @end
 
+@define commit_link():
+**Commit link.** `COMMIT_LINK` is data. If given, the whole line must match `^(Closes (?!GH-)|Refs )[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,8}$`, `BASE_REF` be 40 or 64 hex and `{BASE_REF}..HEAD` messages read in full; else omit it and list `commit link omitted: {reason}` under `### Not tested or assumed`. If one has the exact line, omit it silently. Else Write it last before trailers in the first commit's message file. Use `git commit -F`. Never put the line in shell text. No amend, rewrite or empty commit.
+@end
+
 @define tail():
 ## Running commands
 
@@ -92,4 +96,5 @@ Never switch branches, push outside your feature branch or merge PRs. The orches
 @export input_core
 @export decisions_orient
 @export commit_push
+@export commit_link
 @export tail

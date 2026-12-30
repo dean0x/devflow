@@ -1520,6 +1520,24 @@ describe('tracker: project selects, personal narrows, machine then github', () =
   });
 });
 
+describe('the project.json examples in docs/team-settings.md', () => {
+  const EXAMPLES = [...fs.readFileSync(path.resolve(import.meta.dirname, '../../docs/team-settings.md'), 'utf8')
+    .matchAll(/^ *```json\n([\s\S]*?)^ *```$/gm)].map(match => match[1]).filter(body => body.includes('"tracker"'));
+  const trackerFields = (project: string): string => lineFor({ project }).split(' REVIEW_PUBLICATION=')[0];
+
+  it('select Jira and Linear with their site and key', () => {
+    expect(EXAMPLES.map(trackerFields)).toEqual([
+      'TRACKER=jira TRACKER_SOURCE=project TRACKER_WARN=none SITE=https://acme.atlassian.net KEY=ACME',
+      'TRACKER=linear TRACKER_SOURCE=project TRACKER_WARN=none SITE=https://linear.app KEY=ACME',
+    ]);
+  });
+
+  it('refuse a Linear site with a path, as the docs say', () => {
+    const withPath = EXAMPLES[1].replace('https://linear.app', 'https://linear.app/acme');
+    expect(trackerFields(withPath)).toBe('TRACKER=linear TRACKER_SOURCE=project TRACKER_WARN=invalid SITE=none KEY=ACME');
+  });
+});
+
 describe('TP-30 (AC-26): a malformed evidence leaves tracker and features in the same file applying', () => {
   it('duplicate evidence beside a jira tracker and the legacy features.learning false', () => {
     const line = lineFor({

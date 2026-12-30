@@ -200,7 +200,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
 
     launcher = spawn(process.execPath, ['bootstrap.mjs', String(port), install], { cwd: install, env, detached: true });
     await track(launcher).exited();
-    expect(JSON.parse(await readFile(join(devflow, 'proxy-routing.json'), 'utf8')).providers).toEqual({ kimi: {}, cursor: {} });
+    expect(JSON.parse(await readFile(join(devflow, 'proxy-routing.json'), 'utf8')).providers).toEqual({ kimi: {}, grok: {} });
 
     const open = (pidName: 'picker-1.pid' | 'picker-2.pid') => {
       pidFile = join(home, pidName);
@@ -224,24 +224,24 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     terminal.key(right);
     await terminal.wait(/‹Kimi●›[\s●]*kimi-k2\.6/);
     terminal.key(right);
-    await terminal.wait(/‹Cursor●›[\s●]*opus/);
+    await terminal.wait(/‹Grok●›[\s●]*grok/);
     terminal.key('\r');
     await terminal.exited();
-    expect(await readFile(agentFile, 'utf8')).toMatch(/^model: cursor:opus\nprovider: cursor$/m);
+    expect(await readFile(agentFile, 'utf8')).toMatch(/^model: grok\nprovider: grok$/m);
 
     terminal = open('picker-2.pid');
     await selectTrack(terminal);
-    await terminal.wait(/‹Cursor›\s+opus/);
+    await terminal.wait(/‹\s*Grok\s*›\s+grok/);
     terminal.reset();
     terminal.key('\t' + right);
-    await terminal.wait(/grok \(paid\)/);
+    await terminal.wait(/Model line: grok:grok-4\.7/);
     terminal.key(right);
-    await terminal.wait(/Model line: cursor:carbon/);
+    await terminal.wait(/Model line: grok:grok-4\.6/);
     terminal.reset();
     terminal.key('\x1b[D');
-    await terminal.wait(/Model line: grok/);
+    await terminal.wait(/Model line: grok:grok-4\.7/);
     terminal.key('\r');
     await terminal.exited();
-    expect(await readFile(agentFile, 'utf8')).toMatch(/^model: grok\nprovider: cursor$/m);
+    expect(await readFile(agentFile, 'utf8')).toMatch(/^model: grok:grok-4\.7\nprovider: grok$/m);
   }, 60_000,
 );

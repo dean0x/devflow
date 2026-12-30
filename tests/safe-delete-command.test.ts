@@ -50,12 +50,36 @@ describe('getSafeDeleteStatus', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns unknown when $SHELL is unset', async () => {
+  it('returns unknown when no shell has a startup file that devflow knows', async () => {
     vi.stubEnv('SHELL', '');
     vi.stubEnv('PSModulePath', '');
-    const { status, profilePath } = await getSafeDeleteStatus();
-    expect(status).toBe('unknown');
-    expect(profilePath).toBeNull();
+    // Claude Code on Windows uses no startup file that can hold the function.
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    expect(await getSafeDeleteStatus()).toEqual({ status: 'unknown', profiles: [] });
+  });
+
+  it('reads the files of a fish user apart, and is partial while only one has the block', async () => {
+    const tmpDir = makeTmpDir();
+    try {
+      vi.stubEnv('HOME', tmpDir);
+      vi.stubEnv('SHELL', '/usr/bin/fish');
+      vi.stubEnv('CLAUDE_CODE_SHELL', '/bin/bash');
+      vi.stubEnv('PSModulePath', '');
+      const fishFile = path.join(tmpDir, '.config', 'fish', 'functions', 'rm.fish');
+      await installToProfile(fishFile, generateSafeDeleteBlock('fish', 'darwin', 'trash')!);
+
+      const partial = await getSafeDeleteStatus();
+      expect(partial.status).toBe('partial');
+      expect(partial.profiles).toEqual([
+        { shell: 'fish', profilePath: fishFile, terminal: true, claudeCode: false, state: 'current' },
+        { shell: 'bash', profilePath: path.join(tmpDir, '.bashrc'), terminal: false, claudeCode: true, state: 'missing' },
+      ]);
+
+      await installToProfile(path.join(tmpDir, '.bashrc'), generateSafeDeleteBlock('bash', 'darwin', 'trash')!);
+      expect((await getSafeDeleteStatus()).status).toBe('installed');
+    } finally {
+      await cleanup(tmpDir);
+    }
   });
 
   it('returns absent when profile has no block installed', async () => {
@@ -244,7 +268,7 @@ describe('disable (removeFromProfile)', () => {
   });
 });
 
-// ─── $SHELL unset → status unknown ───────────────────────────────────────────
+// ─── $SHELL unset ────────────────────────────────────────────────────────────
 
 describe('$SHELL unset handling', () => {
   beforeEach(() => {
@@ -263,13 +287,5 @@ describe('$SHELL unset handling', () => {
 
   it('getProfilePath returns null for unknown shell', () => {
     expect(getProfilePath('unknown')).toBeNull();
-  });
-
-  it('getSafeDeleteStatus returns unknown when SHELL unset', async () => {
-    vi.stubEnv('SHELL', '');
-    vi.stubEnv('PSModulePath', '');
-    const { status, profilePath } = await getSafeDeleteStatus();
-    expect(status).toBe('unknown');
-    expect(profilePath).toBeNull();
   });
 });

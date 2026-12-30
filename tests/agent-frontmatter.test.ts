@@ -133,7 +133,7 @@ describe(`rewriteAgentFrontmatter — all ${AGENT_NAMES.length} real agent files
 // ---------------------------------------------------------------------------
 
 describe('agent model and provider lines', () => {
-  it.each([['grok', 'cursor'], ['sol', 'codex'], ['cursor:opus', 'cursor']])('writes %s with provider %s', (model, provider) => {
+  it.each([['grok', 'grok'], ['sol', 'codex'], ['devin:opus', 'devin']])('writes %s with provider %s', (model, provider) => {
     const input = '---\r\nmodel: sonnet\r\n\r\nname: Code\r\n---\r\nprovider: body\r\n';
     const written = input.replace('model: sonnet', `model: ${model}\r\nprovider: ${provider}`);
     expect(rewriteAgentFrontmatter(input, { model, provider, effort: null })).toEqual({
@@ -146,15 +146,15 @@ describe('agent model and provider lines', () => {
 
   it.each(['\n', '\r\n'])('rejects duplicate provider values and replaces only top-level lines (%j)', eol => {
     const input = ['---', 'provider: kimi', 'model: grok', 'description: |', '  provider: body', '',
-      'provider: cursor', 'provider: cursor', '---', 'provider: body'].join(eol);
-    const expected = ['---', 'model: grok', 'provider: cursor', 'description: |', '  provider: body', '',
+      'provider: grok', 'provider: grok', '---', 'provider: body'].join(eol);
+    const expected = ['---', 'model: grok', 'provider: grok', 'description: |', '  provider: body', '',
       '---', 'provider: body'].join(eol);
     expect(readFrontmatterProvider(input)).toEqual({ ok: true, value: '' });
-    expect(rewriteAgentFrontmatter(input, { model: 'grok', provider: 'cursor', effort: null }))
+    expect(rewriteAgentFrontmatter(input, { model: 'grok', provider: 'grok', effort: null }))
       .toEqual({ ok: true, value: { content: expected, changed: true } });
-    const spaced = expected.replace('provider: cursor', 'provider:\tcursor  ');
-    expect(readFrontmatterProvider(spaced)).toEqual({ ok: true, value: 'cursor' });
-    expect(rewriteAgentFrontmatter(spaced, { model: 'grok', provider: 'cursor', effort: null }))
+    const spaced = expected.replace('provider: grok', 'provider:\tgrok  ');
+    expect(readFrontmatterProvider(spaced)).toEqual({ ok: true, value: 'grok' });
+    expect(rewriteAgentFrontmatter(spaced, { model: 'grok', provider: 'grok', effort: null }))
       .toEqual({ ok: true, value: { content: spaced, changed: false } });
   });
 

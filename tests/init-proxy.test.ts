@@ -37,6 +37,7 @@ import {
   readProxyState,
   writeProxyState,
   buildProxyState,
+  buildRoutingConfigJson,
   DEFAULT_PROXY_PORT,
 } from '../src/core/proxy-state.js';
 
@@ -177,7 +178,7 @@ describe('init routing configuration', () => {
     }
   });
 
-  it('keeps fallback members byte for byte and asks no Gemini question in a terminal', async () => {
+  it('keeps fallback members byte for byte, asks no Gemini question in a terminal and names no unused provider', async () => {
     const listener = createServer(socket => socket.once('data', () => {
       socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
     }));
@@ -220,6 +221,8 @@ describe('init routing configuration', () => {
       expect(saved).toContain(fallbacks);
       expect(saved).toContain(hints);
       expect(result.stdout + result.stderr).not.toMatch(/Gemini.*(?:terms|consent)|Unexpected prompt/i);
+      // This user has none of these providers: init asks, warns and says nothing about them.
+      expect(result.stdout + result.stderr).not.toMatch(/\b(?:Antigravity|Devin|GLM)\b/);
       await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(fs.lstat(path.join(home, 'unexpected-relay-command'))).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
@@ -302,6 +305,148 @@ describe('init routing configuration', () => {
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
   });
 
+  /**
+   * Run init with saved offs for agy and devin. A preload records each replaced
+   * config and proxy state file, in order, and can refuse the write of an off key.
+   */
+  async function initWithSavedOff(options: {
+    config?: string; refuseOff?: true; spoilSaved?: true; saved?: string; linked?: string; reset?: true;
+  }) {
+    const probe = createServer();
+    await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+    const address = probe.address();
+    if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+    const routing = path.join(machineDir, 'proxy-routing.json');
+    const state = path.join(machineDir, 'proxy.json');
+    const events = path.join(home, 'events');
+    const hook = path.join(home, 'record-writes.cjs');
+    await fs.writeFile(state, JSON.stringify({ enabled: true, port: address.port }), { mode: 0o600 });
+    const settings = {};
+    addProxyHooks(settings, machineDir);
+    await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), address.port));
+    await fs.writeFile(path.join(machineDir, 'proxy-providers.json'),
+      options.saved ?? '{"version":1,"providers":{"agy":"off","devin":"off"}}', { mode: 0o600 });
+    if (options.config !== undefined) await fs.writeFile(routing, options.config);
+    if (options.linked !== undefined) {
+      // Init accepts a link only if its bytes equal the config that it would write.
+      const target = path.join(home, 'linked-routing.json');
+      await fs.writeFile(target, buildRoutingConfigJson(address.port, options.linked, { preserveFallbackMembers: true }));
+      await fs.symlink(target, routing);
+    }
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const rename = fs.promises.rename;
+      fs.promises.rename = async (from, to) => {
+        if (to !== ${JSON.stringify(routing)} && to !== ${JSON.stringify(state)}) return rename(from, to);
+        const next = JSON.parse(fs.readFileSync(from, 'utf8'));
+        const isConfig = to === ${JSON.stringify(routing)};
+        const off = JSON.stringify(next.providers?.devin?.enabled) === 'false';
+        if (isConfig && off && ${JSON.stringify(options.refuseOff === true)}) throw new Error('fixture write failure');
+        await rename(from, to);
+        // The saved modes pass the first check of init, then cannot be read.
+        if (isConfig && ${JSON.stringify(options.spoilSaved === true)}) {
+          fs.writeFileSync(${JSON.stringify(path.join(machineDir, 'proxy-providers.json'))}, '{');
+        }
+        const event = isConfig ? 'config ' + JSON.stringify(next.providers ?? {}) : 'state enabled=' + next.enabled;
+        fs.appendFileSync(${JSON.stringify(events)}, event + '\\n');
+      };
+    `);
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--require', hook, requireBuiltCli(), 'init',
+      // Init refuses --reset with --plugin.
+      '--recommended', ...(options.reset ? ['--reset'] : ['--plugin', 'implement']), '--proxy', '--no-hud',
+      '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home) });
+    return { text: stdout + stderr, events: (await fs.readFile(events, 'utf8')).trim().split('\n'), routing };
+  }
+
+  it.each([['invalid', '{'], ['of another version', '{"version":2,"providers":{}}']])(
+    'leaves routing off, and finishes, if the saved provider settings are %s', async (_name, saved) => {
+      const source = '{"port":5021}';
+      const { text, events, routing } = await initWithSavedOff({ config: source, saved });
+      const file = path.join(machineDir, 'proxy-providers.json');
+      expect(unwrapped(text).split(unreadableLine(file))).toHaveLength(2);
+      expect(events).toEqual(['state enabled=false']);
+      expect(await fs.readFile(routing, 'utf8')).toBe(source);
+      expect(await fs.readFile(file, 'utf8')).toBe(saved);
+      expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+    });
+
+  it('leaves routing off if the saved provider settings cannot be read when it applies the offs', async () => {
+    const { text, events } = await initWithSavedOff({ config: '{"port":5021}', spoilSaved: true });
+    expect(unwrapped(text).split(unreadableLine(path.join(machineDir, 'proxy-providers.json')))).toHaveLength(2);
+    expect(events).not.toContain('state enabled=true');
+    expect(events).toContain('state enabled=false');
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
+
+  it('keeps routing on with a linked config that already says off', async () => {
+    const { text, events } = await initWithSavedOff({ linked: '{"providers":{"agy":{"enabled":false},"devin":{"enabled":false}}}' });
+    expect(text).not.toContain('still on');
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  /** The output with no line wraps. */
+  const unwrapped = (text: string) => text.replace(/[\s│]+/g, '');
+
+  const unreadableLine = (file: string) => unwrapped('Devflow starts no routing while it cannot read the saved provider settings in ' +
+    `${file} (cause: invalid). Repair the file: it must be your own regular file with mode 600 and valid JSON. ` +
+    'Then run devflow proxy --enable. If you delete the file, you clear each saved off. Routing is off for this init.');
+
+  const offEvent = 'config {"agy":{"enabled":false},"devin":{"enabled":false}}';
+
+  it.each([['an existing', '{"port":5021}'], ['a new', undefined]])(
+    'writes each saved off into %s config before it saves the enabled proxy state', async (_name, config) => {
+      const { events, routing } = await initWithSavedOff({ config });
+      expect(events.indexOf(offEvent)).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf(offEvent)).toBeLessThan(events.indexOf('state enabled=true'));
+      expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual({ agy: { enabled: false }, devin: { enabled: false } });
+    });
+
+  it.each([
+    ['the write fails', { config: '{"port":5021,"providers":{"agy":{"enabled":false}}}', refuseOff: true as const },
+      'Devin', 'Cannot write the routing config.'],
+    ['the config is a link', { linked: '{"providers":{}}' },
+      'Antigravity and Devin', 'Replace the routing-config link with a regular file.'],
+    ['a provider block is not an object', { config: '{"port":5021,"providers":{"agy":null}}' },
+      'Antigravity', 'In the routing config, make `providers` and each provider block a JSON object.'],
+  ])('says in one line that routing is off, and finishes, if %s for a saved off', async (_name, setup, providers, cause) => {
+    const { text, events } = await initWithSavedOff(setup);
+    expect(unwrapped(text)).toContain(unwrapped(
+      `Routing is off for this init, because Devflow could not write the saved off for ${providers}. ` +
+      `${cause} Then run \`devflow proxy --enable\`.`));
+    expect(events).not.toContain('state enabled=true');
+    expect(events).toContain('state enabled=false');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
+
+  it('keeps each off that the config holds, and routing on, through a reset', async () => {
+    const offs = { agy: { enabled: false }, devin: { enabled: false } };
+    const { events, routing } = await initWithSavedOff({ config: JSON.stringify({ providers: offs }), reset: true });
+    await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual(offs);
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('deletes saved provider settings that it cannot read, and starts routing, on a reset', async () => {
+    const { events } = await initWithSavedOff({ config: '{"port":5021}', saved: '{', reset: true });
+    await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(events).toContain('state enabled=true');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('warns that a user rule keeps a saved GLM off from effect, and keeps routing on', async () => {
+    const config = JSON.stringify({ providers: { zai: {} }, modelRedirects: { opus: { target: 'zai:glm' } } });
+    const { text, events, routing } = await initWithSavedOff({ config, saved: '{"version":1,"providers":{"zai":"off"}}' });
+    expect(unwrapped(text)).toContain(unwrapped(
+      'Your routing rule opus uses GLM. Remove or disable that rule, then run the command again.'));
+    expect(events).toContain('state enabled=true');
+    expect(JSON.parse(await fs.readFile(routing, 'utf8')).providers).toEqual({ zai: {} });
+  });
+
   it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
     const config = path.join(machineDir, 'proxy-routing.json');
     const target = path.join(home, 'target');
@@ -322,13 +467,16 @@ describe('init routing configuration', () => {
     ], { cwd: home, env: sandboxEnv(home) });
 
     const text = stdout + stderr;
+    /** A config that init cannot write is one line: the state, the cause and, one time, the next command. */
+    const offLine = (cause: string) => `Routing is off for this init. ${cause} Then run \`devflow proxy --enable\`.`;
     const warning = {
-      link: 'Replace the routing-config link with a regular file.',
-      'wrong root': 'Cannot parse the routing config.',
-      'non-file': 'Cannot read the routing config.',
+      link: offLine('Replace the routing-config link with a regular file.'),
+      'wrong root': offLine('Cannot parse the routing config. No change was made.'),
+      'non-file': offLine('Cannot read the routing config. No change was made.'),
       'no log folder': 'Cannot create the proxy log folder.',
     }[kind];
-    expect(text).toContain(warning);
+    expect(unwrapped(text).split(unwrapped(warning))).toHaveLength(2);
+    expect(unwrapped(text).split(unwrapped('devflow proxy --enable'))).toHaveLength(kind === 'no log folder' ? 1 : 2);
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
     const settings = await fs.readFile(settingsPath, 'utf8');
     expect(settings).not.toContain('ensure-proxy');

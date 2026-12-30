@@ -7,6 +7,9 @@ import {
   isAlreadyInstalled,
   installToProfile,
   removeFromProfile,
+  readSafeDeleteState,
+  removeSafeDelete,
+  setUpSafeDelete,
   getInstalledVersion,
   SAFE_DELETE_BLOCK_VERSION,
 } from '../src/core/safe-delete-install.js';
@@ -17,8 +20,8 @@ describe('generateSafeDeleteBlock', () => {
     expect(block).not.toBeNull();
     expect(block).toContain('# >>> Devflow safe-delete >>>');
     expect(block).toContain('# <<< Devflow safe-delete <<<');
-    expect(block).toContain('rm() {');
-    expect(block).toContain('command() {');
+    expect(block).toContain('function rm {');
+    expect(block).toContain('function command {');
     expect(block).toContain('[ -e "$f" ] || [ -L "$f" ]');
     expect(block).toContain('existing+=("$f")');
     expect(block).toContain('trash "${existing[@]}"');
@@ -197,6 +200,117 @@ describe('installToProfile', () => {
     await installToProfile(filePath, '# block');
     const content = await fs.readFile(filePath, 'utf-8');
     expect(content).toBe('# block\n');
+  });
+});
+
+describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
+  let dir: string;
+  const target = (shell: 'zsh' | 'bash', profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
+  const isRoot = process.getuid?.() === 0;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'safe-delete-setup-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each(['zsh', 'bash'] as const)('%s: sets up once, and a removal gives back the same bytes', async shell => {
+    const file = path.join(dir, 'rc');
+    const original = Buffer.from([35, 32, 233, 10, 97, 61, 49, 10]);
+    await fs.writeFile(file, original);
+
+    expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'installed' }]);
+    const installed = await fs.readFile(file);
+    expect(installed.includes(original)).toBe(true);
+    expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'current' }]);
+    expect(await fs.readFile(file)).toEqual(installed);
+
+    expect(await removeSafeDelete([file])).toEqual([{ kind: 'removed', profilePath: file }]);
+    expect(await fs.readFile(file)).toEqual(original);
+  });
+
+  it.each(['zsh', 'bash'] as const)('moves an older %s block to the start of the file, and leaves one block', async shell => {
+    const file = path.join(dir, 'rc');
+    await fs.writeFile(file, 'return\n\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(`${generateSafeDeleteBlock(shell, process.platform, 'trash')}\n\nreturn\n`);
+  });
+
+  it('creates a file that does not exist, and a removal deletes it', async () => {
+    const file = path.join(dir, 'new', '.zshrc');
+    expect(await setUpSafeDelete([target('zsh', file)], 'trash')).toMatchObject([{ kind: 'installed' }]);
+    await removeSafeDelete([file]);
+    await expect(fs.access(file)).rejects.toThrow();
+  });
+
+  it.each(['zsh', 'bash'] as const)('%s: keeps a link, and changes the file behind it', async shell => {
+    const real = path.join(dir, 'dotfiles-rc');
+    const link = path.join(dir, 'rc');
+    await fs.writeFile(real, 'a=1\n');
+    await fs.symlink(real, link);
+
+    await setUpSafeDelete([target(shell, link)], 'trash');
+    expect(await fs.readFile(real, 'utf-8')).toContain('# >>> Devflow safe-delete >>>');
+    await removeSafeDelete([link]);
+    expect(await fs.readlink(link)).toBe(real);
+    expect(await fs.readFile(real, 'utf-8')).toBe('a=1\n');
+  });
+
+  it('keeps a link to a file that holds only the block, and empties that file', async () => {
+    const real = path.join(dir, 'dotfiles-rc');
+    const link = path.join(dir, 'rc');
+    // The link has no file behind it until the setup writes one.
+    await fs.symlink(real, link);
+    expect(await setUpSafeDelete([target('zsh', link)], 'trash')).toMatchObject([{ kind: 'installed' }]);
+    expect(await removeSafeDelete([link])).toMatchObject([{ kind: 'removed' }]);
+    expect(await fs.readlink(link)).toBe(real);
+    expect(await fs.readFile(real, 'utf-8')).toBe('');
+  });
+
+  it.skipIf(isRoot).each(['zsh', 'bash'] as const)('%s: changes no byte of a file it cannot write or cannot read, and goes on', async shell => {
+    const readOnly = path.join(dir, 'read-only');
+    const writeOnly = path.join(dir, 'write-only');
+    const good = path.join(dir, 'good');
+    await fs.writeFile(readOnly, 'a=1\n', { mode: 0o444 });
+    await fs.writeFile(writeOnly, 'b=2\n', { mode: 0o200 });
+
+    const changes = await setUpSafeDelete([readOnly, writeOnly, good].map(file => target(shell, file)), 'trash');
+    expect(changes).toMatchObject([
+      { kind: 'failed', reason: expect.stringContaining('EACCES') },
+      { kind: 'failed', reason: expect.stringContaining('EACCES') },
+      { kind: 'installed' },
+    ]);
+    await fs.chmod(writeOnly, 0o600);
+    expect(await fs.readFile(readOnly, 'utf-8')).toBe('a=1\n');
+    expect(await fs.readFile(writeOnly, 'utf-8')).toBe('b=2\n');
+  });
+
+  it.skipIf(isRoot)('reports a block it cannot remove, and keeps the file', async () => {
+    const file = path.join(dir, 'rc');
+    await setUpSafeDelete([target('zsh', file)], 'trash');
+    await fs.appendFile(file, 'a=1\n');
+    await fs.chmod(file, 0o444);
+    const before = await fs.readFile(file, 'utf-8');
+    expect(await removeSafeDelete([file])).toMatchObject([{ kind: 'failed', reason: expect.stringContaining('EACCES') }]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
+  });
+
+  it.skipIf(isRoot)('says that it cannot read a file, not that the block is absent', async () => {
+    const file = path.join(dir, 'rc');
+    await setUpSafeDelete([target('zsh', file)], 'trash');
+    await fs.chmod(file, 0o000);
+    expect(await readSafeDeleteState(file)).toBe('unreadable');
+    expect(await removeSafeDelete([file])).toMatchObject([{ kind: 'failed', reason: expect.stringContaining('EACCES') }]);
+  });
+
+  it.each([2, SAFE_DELETE_BLOCK_VERSION])('leaves a version %i block with no end line alone, and says so', async version => {
+    const file = path.join(dir, 'rc');
+    const broken = `# >>> Devflow safe-delete >>>\n# v${version}\nrm() { :; }\n`;
+    await fs.writeFile(file, broken);
+    expect(await setUpSafeDelete([target('zsh', file)], 'trash')).toMatchObject([{ kind: 'failed', reason: expect.stringContaining('no end line') }]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(broken);
   });
 });
 

@@ -81,6 +81,7 @@ import {
   gitAgentSinkCorpus,
   walkFiles,
   collectBackslashBraceLeaks,
+  compiledBuilds,
   type EmittedFile,
 } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
@@ -1768,6 +1769,15 @@ describe('Phase F traceability — release.md evidence (Step 2.9)', () => {
   });
 });
 
+describe('only the user can start /release', () => {
+  it('every build of release.md keeps disable-model-invocation: true in its frontmatter', () => {
+    for (const { label, text } of compiledBuilds('commands', 'release')) {
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      expect(frontmatter.split('\n'), label).toContain('disable-model-invocation: true');
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // §19  Phase C publication gate wiring — _publication.mds partial (11th partial)
 //      code-review.md, resolve.md and (since #363) implement.md must expand the
@@ -1862,7 +1872,30 @@ describe('publication_gate adoption in compiled host commands (Phase C)', () => 
     expect(collectPublicationNoteProblems('resolve', ''), 'an empty host must be reported').toEqual(reported);
   });
 
-  it('every REVIEW_PUBLICATION: line in every compiled command is inside a Git-agent spawn block (spawn-scoped guard)', async () => {
+  /**
+   * Named collector: the fences that pass REVIEW_PUBLICATION to anything but a Git spawn or the Track
+   * manage-debt spawn, the two places that decide what reaches the code host.
+   */
+  function collectStrayPublicationFences(basename: string, content: string): string[] {
+    return (content.match(/```[^\n]*\n[\s\S]*?```/g) ?? [])
+      .filter(block => /^REVIEW_PUBLICATION:/m.test(block))
+      .filter(block => {
+        const isGit = /Agent\(subagent_type="Git"/.test(block) || /agentType:\s*"Git"/.test(block);
+        const isDebt = /Agent\(subagent_type="Track"\)/.test(block) && block.includes('"OPERATION: manage-debt\n');
+        return !isGit && !isDebt;
+      })
+      .map(block => `${basename}.md: ${block.split('\n')[1]}`);
+  }
+
+  it('known-bad probe: REVIEW_PUBLICATION in a Code spawn or another Track spawn is reported', () => {
+    const fence = (agent: string, op: string): string =>
+      `\`\`\`\nAgent(subagent_type="${agent}"):\n"OPERATION: ${op}\nREVIEW_PUBLICATION: {REVIEW_PUBLICATION}"\n\`\`\``;
+    expect(collectStrayPublicationFences('x', fence('Code', 'manage-debt'))).toHaveLength(1);
+    expect(collectStrayPublicationFences('x', fence('Track', 'fetch-issue'))).toHaveLength(1);
+    expect(collectStrayPublicationFences('x', fence('Track', 'manage-debt'))).toEqual([]);
+  });
+
+  it('every REVIEW_PUBLICATION: line in every compiled command is inside a Git spawn or the Track manage-debt spawn (spawn-scoped guard)', async () => {
     let scanned = 0;
     for (const basename of COMMAND_HOSTS) {
       const outputPath = path.join(BUILT_COMMANDS, `${basename}.md`);
@@ -1874,24 +1907,11 @@ describe('publication_gate adoption in compiled host commands (Phase C)', () => 
       }
       scanned++;
 
-      const fencePattern = /```[^\n]*\n([\s\S]*?)```/g;
-      let match;
-      const violations: string[] = [];
-
-      while ((match = fencePattern.exec(content)) !== null) {
-        const block = match[0];
-        if (!/^REVIEW_PUBLICATION:/m.test(block)) continue;
-        const hasGit =
-          /Agent\(subagent_type="Git"/.test(block) ||
-          /agentType:\s*"Git"/.test(block);
-        if (!hasGit) {
-          violations.push(`${basename}.md: fence at offset ${match.index}`);
-        }
-      }
+      const violations = collectStrayPublicationFences(basename, content);
 
       expect(
         violations,
-        `REVIEW_PUBLICATION: line found in non-Git spawn block(s): ${violations.join(', ')}`,
+        `REVIEW_PUBLICATION: line found in a spawn block that publishes nothing: ${violations.join(', ')}`,
       ).toHaveLength(0);
     }
     expect(scanned, 'scanned zero dist commands — guard is vacuous').toBeGreaterThan(0);
@@ -2058,17 +2078,12 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
   }> = [
     {
       name: 'issue_ref_grammar',
-      // The second arm of the two-armed GitHub foreign-shape rule (AC-2.9). The
-      // first arm (a well-shaped ref renders `#{n}`) is worthless on its own:
-      // a one-armed grammar silently drops everything it does not recognise.
-      // The phrase pins where adjudication actually happens — in the fetching
-      // operation's Output block — so a host cannot re-assert a producer-side
-      // rejection no operation performs.
-      requiredPhrase: 'no producer-side grammar check',
+      // Commands select candidates. Track validates them.
+      requiredPhrase: 'Track validates each token and reports the result in Output.',
       // The Note opens on its condition ("under `github`,"). A trailing
       // parenthesis could attach to "decides" instead, so the condition leads.
       notePhrase: 'Note: under `github`, only the Track agent decides if a bare digit run is a reference',
-      minBytes: 600,
+      minBytes: 350,
       holdsNote: body => body.includes('\nNote:'),
       noteForm: 'a "Note:" paragraph of its own',
     },
@@ -2142,8 +2157,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       bullets.issueId,
       bullets.prLink,
       bullets.content,
-      'Never re-derive one issue value from another',
-      'never infer one from a `TRACEABILITY: DEGRADED ({reason})` status line',
+      'Do not derive a value from another value or from the status line.',
     ];
   }
 
@@ -2443,6 +2457,7 @@ describe('gh issue scope guard — no gh issue calls outside Git spawn fences (A
     'code-review.md',  // code-review.mds:76-78
     'bug-analysis.md', // bug-analysis.mds:43-45
     'resolve.md',      // resolve.mds:63
+    'release.md',      // Resume after a release pull request reads whether it merged
   ]);
 
   it('no dist command contains gh issue invocations or descriptive mentions outside a Git spawn fence', async () => {

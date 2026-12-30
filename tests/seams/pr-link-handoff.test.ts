@@ -4,6 +4,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { EVIDENCE_RENDER_GATE, ROOT, buildCommittedTree, cleanupCommittedTree, collectCodeSpawnSites, collectOrderViolations, ensurePrReadyReference, gitOperationReferenceCorpus, JUDGE_BY_READING, NAME_FILE_REMOVAL, PR_ONLY_KEYS, requireDistFile, resolveVariantOffSource, walkFiles, WRITE_FAILURE } from '../helpers.js'
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
+import { collectPasteArms, TRACKER_FINISH_WORD } from '../fixtures/tracker-rules.js'
 
 /** The generated `devflow:git` reference tree — the providers' own mechanics. */
 const REFS_DIR = compiledSkillRefsDir()
@@ -99,21 +100,6 @@ describe('ensure-pr-ready — ### Handoff Values consumer', () => {
 /** The providers whose `ISSUE_PR_LINK` ensure-pr-ready may be handed. Named, not discovered. */
 const PASTE_PROVIDERS = ['github', 'jira', 'linear'] as const
 
-/**
- * Named collector: the per-provider paste arms, as the prompt's table spells them.
- *
- * A row is `| `provider` | `^…$` |`. Returned as a Map so a missing provider is a
- * missing KEY — reported by name — rather than an arm silently defaulting to
- * whichever row happened to parse.
- */
-function collectPasteArms(source: string): Map<string, string> {
-  const arms = new Map<string, string>()
-  for (const m of source.matchAll(/^\s*\|\s*`([a-z]+)`\s*\|\s*`(\^[^`]+\$)`\s*\|/gm)) {
-    arms.set(m[1], m[2])
-  }
-  return arms
-}
-
 /** Every payload, with the providers whose arm must ACCEPT it. Absent ⇒ every arm rejects. */
 const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: readonly string[] }> = [
   { label: 'a github link line', value: 'Closes #12', accepts: ['github'] },
@@ -129,6 +115,8 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
   // but each row is still held to its OWN provider's grammar below, so the two
   // shapes that part them, one each way, stay pinned.
   { label: 'a plain uppercase key', value: 'Refs PROJ-12', accepts: ['jira', 'linear'] },
+  { label: 'a closing key', value: `${TRACKER_FINISH_WORD} PROJ-12`, accepts: ['jira', 'linear'] },
+  { label: 'a closing key with a second line', value: `${TRACKER_FINISH_WORD} PROJ-12\nmore`, accepts: [] },
   { label: 'a three-letter key', value: 'Refs ENG-12', accepts: ['jira', 'linear'] },
   { label: 'an underscored key (jira only)', value: 'Refs A_B-1', accepts: ['jira'] },
   { label: 'a single-character key (linear only)', value: 'Refs A-1', accepts: ['linear'] },
@@ -153,6 +141,18 @@ const PASTE_PAYLOADS: ReadonlyArray<{ label: string; value: string; accepts: rea
   { label: 'an over-long line (74 ch, past every arm\'s bounded key and number)',
     value: `Refs A${'B'.repeat(10)}-${'1'.repeat(57)}`, accepts: [] },
 ]
+
+describe('Jira and Linear Handoff Values carry a closing link', () => {
+  it.each([
+    ['jira', '{KEY}-{n}'],
+    ['linear', '{REF}-{n}'],
+  ] as const)('%s fetch and prepare return a closing link for the issue key', (provider, key) => {
+    for (const op of ['fetch-issue', 'prepare-task-issue']) {
+      const text = fs.readFileSync(path.join(REFS_DIR, 'tracker', provider, `${op}.md`), 'utf8')
+      expect(text.split('\n').some(line => line.includes(`\`${TRACKER_FINISH_WORD} ${key}\``)), op).toBe(true)
+    }
+  })
+})
 
 describe('ensure-pr-ready — the paste gate, one row per tracker grammar', () => {
   it('states an anchored arm for every provider, and no arm for anything else', () => {
@@ -308,13 +308,13 @@ describe('ensure-pr-ready — the paste gate, one row per tracker grammar', () =
 
       const arm = arms.get(provider)
       expect(arm, `no paste arm for ${provider}`).toBeDefined()
-      // The arm is the grammar with the rendered verb spliced in after `^`.
+      // The arm is the grammar with the rendered verbs spliced in after `^`; the closing one refuses a `GH` key.
       expect(
         arm,
         `${provider}: the paste gate admits a shape its own mechanics do not state. The gate is a ` +
         `SINK check, not a second authority — widen the provider's grammar or narrow the gate, ` +
         `never let the two drift.\n  gate:      ${arm}\n  mechanics: ${grammars[0]}`,
-      ).toBe(grammars[0].replace('^', '^Refs '))
+      ).toBe(grammars[0].replace('^', `^(${TRACKER_FINISH_WORD} (?!GH-)|Refs )`))
     }
   })
 
@@ -973,8 +973,8 @@ describe('/implement writes no link line of its own in any build (D-LINK-VERBATI
 
 /** The capture bullet of ISSUE_PR_LINK, with its partial-PR rule: condition, then swap. */
 const PARTIAL_PR_CAPTURE =
-  '- `ISSUE_PR_LINK`: the `- **PR link line**:` line under `### Handoff Values`. For a partial PR that the input or plan ' +
-  'identifies as not the last, an exact `Closes #{n}` becomes `Refs #{n}`.\n'
+  '- `ISSUE_PR_LINK`: the `- **PR link line**:` line under `### Handoff Values`. ' +
+  'If the input or plan marks a partial PR, replace only the closing word with `Refs` in an exact tracker link line.\n'
 
 /** Named collector: how a built /implement fails to capture the link with the partial-PR rule. */
 function collectPartialPrRuleDefects(source: string): string[] {
@@ -1014,15 +1014,15 @@ describe('/implement partial-PR rule — Closes by default, Refs for one part of
     expect(arm.test('Refs #102'), 'partial path: an earlier PR links the issue and leaves it open').toBe(true)
     expect(arm.test('Part of #102'), 'only one non-closing form is admitted').toBe(false)
     expect(PR_READY, 'the gate says which PR takes which form')
-      .toContain('A caller passes `Refs #{n}` for a PR that is one part of the issue; the last PR keeps `Closes #{n}`.')
+      .toContain('For any tracker, use `Refs` for partial work. Keep the closing line for the last PR.')
     expect(step4bOf(PR_READY), 'step 4b accepts both forms as given')
-      .toContain('Keep `Closes #{n}` or `Refs #{n}` as given.')
+      .toContain('Keep the admitted closing or partial link as given.')
   })
 
   it('known-bad probes: an unconditional swap, a lost rule and a rule moved past Phase 9 are each reported', () => {
     const real = requireDistFile('implement.md')
     const unconditional = real.replace(
-      'For a partial PR that the input or plan identifies as not the last, an exact', 'An exact')
+      'If the input or plan marks a partial PR, replace', 'Replace')
     expect(unconditional, 'the condition seed must land').not.toBe(real)
     expect(collectPartialPrRuleDefects(unconditional))
       .toEqual(['the rule-bearing ISSUE_PR_LINK capture appears 0 times, expected once'])
@@ -1039,6 +1039,89 @@ describe('/implement partial-PR rule — Closes by default, Refs for one part of
     const spawn = collectEnsurePrReadySpawns('implement.md', real)
     expect(spawn, 'one Phase 9 spawn').toHaveLength(1)
     expect(spawn[0].block).toContain('ISSUE_PR_LINK: {ISSUE_PR_LINK captured in Phase 1, or (none)}')
+  })
+})
+
+describe('the first implementation commit can keep the PR link', () => {
+  it('passes the commit input to the first Code spawn of each strategy only', () => {
+    const text = requireDistFile('implement.md')
+    const sites = collectCodeSpawnSites('implement.md', text)
+      .filter(site => site.payload.includes('OPERATION: implement'))
+    expect(sites.map(site => site.payload.includes('{COMMIT_LINK_FIELDS}'))).toEqual([true, true, false, true, false])
+    const rule = text.split('\n').find(line => line.startsWith('For Jira or Linear only, set `COMMIT_LINK_FIELDS`'))
+    expect(rule).toContain('`ISSUE_PR_LINK` verbatim')
+    expect(rule).toContain('`BASE_REF:`')
+    expect(rule).toContain('On GitHub, or with no link line, omit the `{COMMIT_LINK_FIELDS}` line.')
+    expect(text).not.toContain('LINK_GATE')
+  })
+
+  /** The whole-line pattern the Code agent states for `COMMIT_LINK`. */
+  function commitLinkPattern(agent: string): RegExp {
+    const source = agent.match(/the whole line must match `(\^[^`]+\$)`, `BASE_REF`/)?.[1]
+    if (source === undefined) throw new Error('the Code agent states no whole-line pattern for COMMIT_LINK')
+    return new RegExp(source)
+  }
+
+  it('the Code agent pattern admits every line a jira or linear gate row admits, and no unsafe line', () => {
+    const pattern = commitLinkPattern(fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8'))
+    const arms = collectPasteArms(PR_READY)
+    // The longest key and number each row takes, and the shortest.
+    const keys = ['A-1', 'AB-1', 'A_B-1', 'PROJ-12', `A${'B'.repeat(9)}-${'9'.repeat(9)}`, `A${'_'.repeat(9)}-1`]
+    const samples = [
+      ...PASTE_PAYLOADS.map(payload => payload.value),
+      ...['Closes', 'Refs'].flatMap(word => keys.map(key => `${word} ${key}`)),
+    ]
+    for (const provider of ['jira', 'linear']) {
+      const arm = arms.get(provider)
+      expect(arm, `no paste arm for ${provider}`).toBeDefined()
+      const admitted = samples.filter(sample => new RegExp(arm ?? '(?!)').test(sample))
+      expect(admitted.length, `${provider} row admits no sample`).toBeGreaterThan(5)
+      expect(admitted.filter(line => !pattern.test(line)), provider).toEqual([])
+    }
+    const refused = [
+      'Fixes PROJ-12', 'Part of PROJ-12', 'closes PROJ-12', 'PROJ-12',
+      'Closes PROJ-12\nmore', 'Refs PROJ-12\n', '\nRefs PROJ-12',
+      'Closes PROJ-12 now', 'Refs PROJ-12, PROJ-13', 'Refs PROJ-12 ', ' Refs PROJ-12',
+      'Closes #12', 'Refs #12', 'Closes proj-12', 'Closes PROJ-0',
+    ]
+    expect(refused.filter(line => pattern.test(line))).toEqual([])
+  })
+
+  it('no jira, linear or Code agent pattern closes a `GH` key, and each still links it with Refs', () => {
+    const arms = collectPasteArms(PR_READY)
+    const patterns: ReadonlyArray<readonly [string, RegExp]> = [
+      ...['jira', 'linear'].map(provider => [provider, new RegExp(arms.get(provider) ?? '(?!)')] as const),
+      ['code', commitLinkPattern(fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8'))],
+    ]
+    for (const [name, pattern] of patterns) {
+      expect(['Closes GH-1', 'Closes GH-142'].filter(line => pattern.test(line)), name).toEqual([])
+      const accepted = ['Refs GH-1', 'Refs GH-142', 'Closes GHX-1', 'Closes AGH-1']
+      expect(accepted.filter(line => !pattern.test(line)), name).toEqual([])
+    }
+  })
+
+  /** The checks before the Code agent writes the link: what it reports and what stays silent. */
+  const COMMIT_LINK_CHECKS = '`BASE_REF` be 40 or 64 hex and `{BASE_REF}..HEAD` messages read in full; ' +
+    'else omit it and list `commit link omitted: {reason}` under `### Not tested or assumed`. ' +
+    'If one has the exact line, omit it silently.'
+
+  it('states the pattern itself, skips an exact prior line and writes the link as data', () => {
+    const code = fs.readFileSync(path.join(ROOT, 'dist', 'agents', 'code.md'), 'utf8')
+    const rule = code.split('\n').find(line => line.includes('**Commit link.**'))
+    expect(rule ?? '').toContain('If given, the whole line must match')
+    expect(rule).toContain(COMMIT_LINK_CHECKS)
+    expect(rule).not.toContain('LINK_GATE')
+    expect(rule).toContain('`{BASE_REF}..HEAD`')
+    expect(rule).toContain('has the exact line')
+    expect(rule).toContain('last before trailers')
+    expect(rule).toContain('Write')
+    expect(rule).toContain('`git commit -F`')
+    expect(rule).toContain('Never put the line in shell text')
+    expect(rule).toContain('No amend, rewrite or empty commit')
+    for (const agent of ['fix']) {
+      const text = fs.readFileSync(path.join(ROOT, 'dist', 'agents', `${agent}.md`), 'utf8')
+      expect(text).not.toContain('**Commit link.**')
+    }
   })
 })
 
@@ -1132,7 +1215,10 @@ const REVIEW_CALLERS: readonly string[] = ['code-review.md', 'bug-analysis.md']
 const IMPLEMENT_CALLER = 'implement.md'
 
 /** The deployed commands that spawn ensure-pr-ready. Named, and cross-checked against discovery. */
-const ENSURE_PR_READY_CALLERS: readonly string[] = [...REVIEW_CALLERS, IMPLEMENT_CALLER]
+const PLAN_CALLERS: readonly string[] = [...REVIEW_CALLERS, IMPLEMENT_CALLER]
+
+/** Every caller: those with a test-plan block, and /release, whose pull request has none and passes `(none)`. */
+const ENSURE_PR_READY_CALLERS: readonly string[] = [...PLAN_CALLERS, 'release.md']
 
 const ENSURE_PR_READY_OP = 'OPERATION: ensure-pr-ready'
 
@@ -1239,6 +1325,7 @@ describe('PR_TEST_PLAN_BLOCK forwarding — every ensure-pr-ready spawn carries 
     // …and /implement's Phase 9 (#448) dropped from the named set is the drift this arm caught.
     expect(collectCallerDrift(corpus, REVIEW_CALLERS)).toEqual([
       `${IMPLEMENT_CALLER}: spawns ensure-pr-ready but is not a named caller`,
+      'release.md: spawns ensure-pr-ready but is not a named caller',
     ])
   }, 20_000) // pays for the memoised committed-tree build.
 
@@ -1254,7 +1341,7 @@ describe('PR_TEST_PLAN_BLOCK forwarding — every ensure-pr-ready spawn carries 
     ).toEqual([])
     for (const p of payloads) {
       expect(p.block, `${p.file}:${p.line}: the key must carry the rendered value or (none)`)
-        .toContain('PR_TEST_PLAN_BLOCK: {PR_TEST_PLAN_BLOCK verbatim, or (none)}')
+        .toContain(PLAN_CALLERS.includes(p.file) ? 'PR_TEST_PLAN_BLOCK: {PR_TEST_PLAN_BLOCK verbatim, or (none)}' : '`PR_TEST_PLAN_BLOCK: (none)`')
     }
   }, 20_000)
 

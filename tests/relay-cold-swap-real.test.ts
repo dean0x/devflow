@@ -174,7 +174,7 @@ describe.skipIf(!supported)('the cold swap start with the detach launcher', () =
       "if (args[0] === '--version') { console.log('0.15.1'); process.exit(0); }",
       `if (args[0] === 'serve' && args.includes('--detach')) {`,
       "  fs.writeFileSync(process.env.SUBSWITCH_CONFIG + '.out', JSON.stringify({ args, cwd: process.cwd(), home: process.env.HOME ?? null }));",
-      `  console.log(4242); process.exit(${exitCode});`,
+      `  console.log(4242); console.error('subswitch: port_in_use'); process.exitCode = ${exitCode}; return;`,
       '}',
       'process.exit(1);',
     ].join('\n'));
@@ -190,8 +190,9 @@ describe.skipIf(!supported)('the cold swap start with the detach launcher', () =
     expect(realpathSync(out.cwd)).toBe(root);
   }, TEST_TIMEOUT_MS);
 
-  it('reports a failed start when the launcher exits with an error', async () => {
+  it('reports a failed start when the launcher exits with an error, and writes the reason to the proxy log', async () => {
     const configPath = join(root, 'proxy-routing.json');
     expect(await startColdSwapRelay(root, { port: 4555, binPath: launcher(3), configPath, version: '0.15.1' })).toEqual({ ok: false });
+    expect(readFileSync(join(root, 'logs', 'proxy.log'), 'utf8')).toBe('[relay upgrade] relay start failed: launcher exit 3: subswitch: port_in_use\n');
   }, TEST_TIMEOUT_MS);
 });

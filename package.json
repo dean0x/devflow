@@ -1,6 +1,6 @@
 {
   "name": "devflow-kit",
-  "version": "3.35.0",
+  "version": "3.38.0",
   "description": "A meta-harness for Claude Code — turns a single coding agent into an engineering team: orchestration, parallel review and curated decisions",
   "type": "module",
   "bin": {
@@ -67,7 +67,7 @@
     "@dean0x/tokenmeter": "0.9.0",
     "commander": "^15.1.0",
     "picocolors": "^1.1.1",
-    "subswitch": "0.17.0"
+    "subswitch": "0.19.0"
   },
   "devDependencies": {
     "@mdscript/mds": "0.9.0",
@@ -79,6 +79,6 @@
     "yaml": "2.9.1"
   },
   "optionalDependencies": {
-    "@dean0x/archive": "0.2.2"
+    "@dean0x/archive": "0.2.3"
   }
 }

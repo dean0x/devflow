@@ -17,6 +17,20 @@
 # Everything else under .devflow/ stays local. A user opts back out of the first two
 # by re-adding `.devflow/features/` or `.devflow/conventions.md` to their own .gitignore.
 #
+# D-GITIGNORE-IGNORED-ALREADY: where git ignores the folder .devflow itself, by any
+# way (a .gitignore line, .git/info/exclude, a global excludes file), nothing is
+# written: no .gitignore, no exclude file and no marker, so a run after the ignore
+# line goes installs the block. The user decided what git sees, and a changed
+# .gitignore would be a change nobody asked for. Such a repository shares a file
+# under .devflow/ only with `git add -f`. The block itself ignores `.devflow/*`, never
+# the folder, so a repository that has it still gets its missing lines. git is asked
+# only past the fast path, with `check-ignore -q --no-index .devflow`: --no-index,
+# because a force-added file under the folder would otherwise answer "not ignored";
+# no last slash, because `.devflow/` matches the block's own `.devflow/*`; and with
+# the folder present, because a `.devflow/` line matches no folder that is absent.
+# Exit 0 means ignored; every other exit (1, or git missing or refusing) goes on. The
+# TS twin asks the same question the same way (isDevflowFolderIgnored).
+#
 # Re-including files under an ignored tree requires un-ignoring each level with a
 # `dir/*` + `!dir/keep` pair: a bare `.devflow/` excludes the directory outright,
 # so git never descends and later negations are dead. Hence the multi-line block.
@@ -193,6 +207,11 @@ fi
 # The marker lives under .devflow/, so the directory must exist before we touch it.
 # (ensure-devflow-init creates it earlier; session-start-context may reach here first.)
 mkdir -p "$_ERG_DEVFLOW_DIR" 2>/dev/null || return 1
+
+# D-GITIGNORE-IGNORED-ALREADY (above).
+if git -C "$1" check-ignore -q --no-index .devflow >/dev/null 2>&1; then
+  return 0
+fi
 
 # The carve-out block, built once. _ERG_BLOCK_NO_CI is the block a project that owns
 # its own .claudeignore entry receives; _ERG_BLOCK is that plus the final line.

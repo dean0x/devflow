@@ -174,7 +174,7 @@ describe('devflow agents (in process, temp HOME)', () => {
             await put('external-models-v2', modelPayload([
         modelRow('codex', 'sol', { resolvedId: 'gpt-test' }), modelRow('codex', 'gpt-test', { family: null, picker: false }),
         modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }), modelRow('gemini', 'gemini-test'),
-        modelRow('cursor', 'cursor-test'),
+        modelRow('grok', 'grok-test'),
       ]));
       await put('claude-models-v2', {
         kind: 'models', schemaVersion: 3, client: 'claude-code', models: { claude: [primary, 'claude-opus-5-5'] },
@@ -212,7 +212,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       ['repeated target', ['--fallback', 'sol,sol'], 'only once'],
       ['alias and ID', ['--fallback', 'sol,gpt-test'], 'only once'],
       ['duplicate routed target', ['--fallback', 'sol,codex:sol'], 'only once'],
-      ['Cursor', ['--fallback', 'cursor-test'], 'cannot use Cursor as a fallback. Available providers: Codex, Kimi.'],
+      ['Grok', ['--fallback', 'grok-test'], 'cannot use Grok as a fallback. Available providers: Codex, Kimi.'],
       ['bare Gemini', ['--fallback', 'gemini-test'], 'Fallback model gemini-test is not available.'],
       ['qualified Gemini', ['--fallback', 'gemini:gemini-test'], 'Gemini is not available.'],
       ['Together', ['--fallback', 'together-test'], 'is not available.'],
@@ -241,7 +241,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       },
     );
 
-    it.each(['gemini-test', 'cursor-test', 'together-test'])('saves %s without a provider check on cold catalogs', async target => {
+    it.each(['gemini-test', 'grok-test', 'together-test'])('saves %s without a provider check on cold catalogs', async target => {
       const result = await run('--set', 'code', '--model', primary, '--fallback', target);
       expect(result.exitCode).toBeUndefined();
       expect(result.out).toContain('Fallback catalog unavailable.');
@@ -458,47 +458,78 @@ describe('devflow agents (in process, temp HOME)', () => {
     const savedMapping = '{"version":1,"agents":{"code":{"model":"sonnet"}}}\n';
     const routingFile = (): string => path.join(devflowDir, 'proxy-routing.json');
 
-    async function seedCatalog(cursor: readonly string[] = ['paid-test', 'free-test'], age = 0): Promise<void> {
+    async function seedCatalog(devin: readonly string[] = ['free-test']): Promise<void> {
       const cacheDir = modelCacheDir(devflowDir);
       await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
       const data = JSON.stringify(modelPayload([
         modelRow('codex', 'gpt-test'), modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }), modelRow('gemini', 'gemini-test'),
-        ...cursor.map(id => modelRow('cursor', id, { bareName: null, modelLine: `cursor:${id}`, billing: id === 'free-test' ? 'included' : 'paid-only' })),
+        ...devin.map(id => modelRow('devin', id, { bareName: null, modelLine: `devin:${id}` })),
       ]));
       await fs.writeFile(path.join(cacheDir, 'external-models-v2-test.json'), JSON.stringify({
-        data, timestamp: Date.now() - age, ttl: MAX_TTL_MS,
+        data, timestamp: Date.now(), ttl: MAX_TTL_MS,
       }));
     }
 
+
     it.each([
-      ['with fresh paid billing', ['paid-test'], 0, 'paid-test', true],
-      ['with fresh included billing', ['free-test'], 0, 'free-test', false],
-      ['with stale paid billing', ['paid-test'], MAX_TTL_MS + 1, 'paid-test', false],
-    ] as const)('saves a Cursor selection %s with the correct billing mark', async (_label, rows, age, id, marked) => {
-      await seedCatalog(rows, age);
-      const routing = '{"providers":{"cursor":{"allowPaidModels":false}}}\n';
-      await fs.writeFile(routingFile(), routing);
-      const model = `cursor:${id}`;
-      const result = await run('--set', 'code', '--model', model);
-
-      expect(result.exitCode).toBeUndefined();
-      expect(result.out.split('This Cursor model can incur charges.')).toHaveLength(marked ? 2 : 1);
-      expect(result.out.split('allowPaidModels: true')).toHaveLength(marked ? 2 : 1);
-      expect(result.out).not.toMatch(/--allow-paid|subswitch/i);
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model, provider: 'cursor' } } });
-      expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
-    });
-
-    it('shows the paid note for an exact routable Cursor line outside the picker', async () => {
+      ['agy', 'agy:hydrogen', 'installed'],
+      ['zai', 'zai:glm', 'signed_in'],
+    ])('asks for no sign-in command when %s has none', async (id, model, state) => {
       const dir = modelCacheDir(devflowDir);
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-      const data = JSON.stringify(modelPayload([modelRow('cursor', 'custom', { picker: false, billing: undefined })]));
+      const data = JSON.stringify(modelPayload([modelRow(id, model.slice(id.length + 1), { bareName: null, modelLine: model })]));
       await fs.writeFile(path.join(dir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
-      const result = await run('--set', 'code', '--model', 'custom');
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":false}');
+      await fs.writeFile(routingFile(), JSON.stringify({ providers: { [id]: {} } }), { mode: 0o600 });
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id, state, active: false, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+
+      const result = await run('--set', 'code', '--model', model);
+
       expect(result.exitCode, result.out).toBeUndefined();
-      expect(result.out).toContain('allowPaidModels: true');
-      expect(await readMapping()).toMatchObject({ agents: { code: { model: 'custom', provider: 'cursor' } } });
+      expect(result.out).toContain('inactive until you run devflow proxy --enable');
+      expect(result.out).not.toMatch(/run null|sign-in is required/);
     });
+
+    async function seedDevin(configured: boolean, state: 'signed_in' | null): Promise<void> {
+      const dir = modelCacheDir(devflowDir);
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const data = JSON.stringify(modelPayload([modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus' })]));
+      await fs.writeFile(path.join(dir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":false}');
+      await fs.writeFile(routingFile(), JSON.stringify({ providers: configured ? { devin: {} } : {} }), { mode: 0o600 });
+      if (state === null) return;
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id: 'devin', state, active: false, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+    }
+
+    it.each([
+      ['the qualified name', ['--model', 'devin:opus']],
+      ['the provider and the model', ['--provider', 'devin', '--model', 'opus']],
+    ])('saves a proven Devin model from %s, with no sign-in warning', async (_name, args) => {
+      await seedDevin(true, 'signed_in');
+
+      const result = await run('--set', 'code', ...args);
+
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'devin:opus', provider: 'devin' } } });
+      expect(result.out).not.toMatch(/sign-in is required|devin auth login/);
+    });
+
+    it('names the Devin line, not a missing block, when the command names Devin without proof', async () => {
+      await seedDevin(false, null);
+
+      const result = await run('--set', 'code', '--model', 'devin:opus');
+
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(result.out).toContain('Devin: sign-in status unavailable.');
+      expect(result.out).not.toContain('has no routing block');
+    });
+
 
     it('restores the shipped model for an unproved Codex pair without a catalog', async () => {
       const agent = path.join(installDir, 'code.md');
@@ -589,7 +620,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       } else {
         await Promise.all(Array.from({ length: 128 }, (_, i) => fs.writeFile(path.join(cache, `other-${i}`), '')));
       }
-      const result = await run('--set', 'code', '--model', 'cursor:outside');
+      const result = await run('--set', 'code', '--model', 'devin:outside');
       expect(result.exitCode).toBe(1);
       expect(result.out).toContain('open `devflow agents`');
       expect(spawn).not.toHaveBeenCalled();
@@ -601,7 +632,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       const agentPath = path.join(installDir, 'code.md');
       const content = '---\nname: Code\nmodel: sonnet\n---\n';
       await fs.writeFile(agentPath, content);
-      const args = ['--set', 'code', '--model', 'cursor:paid-test'];
+      const args = ['--set', 'code', '--model', 'devin:free-test'];
       const first = await run(...args);
       const saved = await fs.readFile(mappingFile, 'utf-8');
       await fs.writeFile(agentPath, content);
@@ -662,19 +693,18 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
-    it('saves a free Cursor id and reads the routing config once without changing it', async () => {
+    it('saves a Devin id and reads the routing config once without changing it', async () => {
       await seedCatalog();
-      const routing = '{ "providers": { "cursor": {} } }\n';
+      const routing = '{ "providers": { "devin": {} } }\n';
       await fs.writeFile(routingFile(), routing);
       const open = vi.spyOn(fs, 'open');
 
-      const result = await run('--set', 'code', '--model', 'cursor:free-test');
+      const result = await run('--set', 'code', '--model', 'devin:free-test');
 
       expect(result.exitCode).toBeUndefined();
       expect(result.out).toContain('External model saved');
-      expect(result.out).toContain('Cursor: sign-in status unavailable.');
-      expect(result.out).not.toContain('Cursor is not turned on');
-      expect(result.out).not.toContain('allowPaidModels');
+      expect(result.out).toContain('Devin: sign-in status unavailable.');
+      expect(result.out).not.toContain('Devin is not turned on');
       expect(open.mock.calls.filter(([filePath]) => filePath === routingFile())).toHaveLength(1);
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
@@ -683,7 +713,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       ['k-test', 'Kimi', 'k-test'],
       ['codex:gpt-test', 'Codex', 'gpt-test'],
       ['kimi:k-test', 'Kimi', 'k-test'],
-      ['cursor:free-test', 'Cursor', 'cursor:free-test'],
+      ['devin:free-test', 'Devin', 'devin:free-test'],
     ])('saves %s before provider setup and prints the sign-in status', async (input, label, model) => {
       await seedCatalog();
 
@@ -691,7 +721,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       expect(result.exitCode).toBeUndefined();
       expect(result.out).toContain(`${label}: sign-in status unavailable.`);
-      expect(result.out).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
+      expect(result.out).not.toMatch(/proxy-routing\.json|proxy --disable, then/);
       expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model, provider: label.toLowerCase() } } });
     });
@@ -710,8 +740,8 @@ describe('devflow agents (in process, temp HOME)', () => {
       const result = await run('--set', 'code', '--model', model, ...flags);
 
       expect(result.exitCode).toBe(1);
-      expect(result.out).toContain('Valid providers: claude, codex, kimi, cursor.');
-      expect(result.out).not.toMatch(/sign.in|\bagy\b/i);
+      expect(result.out).toContain('Valid providers: claude, codex, kimi, grok, agy, devin, zai.');
+      expect(result.out).not.toMatch(/sign.in/i);
       expect(await fs.readFile(mappingFile, 'utf8')).toBe(savedMapping);
       expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
       expect(await fs.readFile(agent, 'utf8')).toBe(content);
@@ -719,28 +749,28 @@ describe('devflow agents (in process, temp HOME)', () => {
     });
 
     it.each([
-      ['cursor', 'opus', 'cursor:opus', 'cursor'],
-      ['cursor', 'grok', 'grok', 'cursor'],
+      ['devin', 'opus', 'devin:opus', 'devin'],
+      ['grok', 'grok', 'grok', 'grok'],
       ['codex', 'sol', 'sol', 'codex'],
-      ['cursor', 'carbon', 'cursor:carbon', 'cursor'],
+      ['devin', 'carbon', 'devin:carbon', 'devin'],
       ['codex', 'codex:astra', 'astra', 'codex'],
       [null, 'carbon', 'carbon', 'kimi'],
-      [null, 'cursor:carbon', 'cursor:carbon', 'cursor'],
+      [null, 'devin:carbon', 'devin:carbon', 'devin'],
     ] as const)('writes provider %s and input %s as a pair in both stores', async (provider, input, model, owner) => {
       const catalogDir = modelCacheDir(devflowDir);
       await fs.mkdir(catalogDir, { recursive: true, mode: 0o700 });
       const data = JSON.stringify(modelPayload([
-        modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus', resolvedId: 'claude-opus-test' }),
-        modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'kimi-carbon' }),
+        modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus', resolvedId: 'claude-opus-test' }),
+        modelRow('devin', 'carbon', { bareName: null, modelLine: 'devin:carbon', resolvedId: 'kimi-carbon' }),
         modelRow('kimi', 'carbon', { resolvedId: 'kimi-carbon' }), modelRow('codex', 'astra'),
-        modelRow('cursor', 'grok'), modelRow('codex', 'sol'),
+        modelRow('grok', 'grok'), modelRow('codex', 'sol'),
       ]));
       await fs.writeFile(path.join(catalogDir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');
-      await fs.writeFile(routingFile(), '{"providers":{"cursor":{},"kimi":{}}}', { mode: 0o600 });
+      await fs.writeFile(routingFile(), '{"providers":{"devin":{},"grok":{},"kimi":{}}}', { mode: 0o600 });
       await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
         schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-        providers: [{ id: owner, state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+        providers: [{ id: owner, state: owner === 'grok' ? 'installed' : 'signed_in', active: true, expiresAt: null, renewable: false }],
       }), { mode: 0o600 });
       identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', version: PINNED_RELAY_VERSION, nonce: 'a'.repeat(32) } });
       const agent = path.join(installDir, 'code.md');
@@ -769,11 +799,11 @@ describe('devflow agents (in process, temp HOME)', () => {
       },
     );
 
-    it('checks the normalized Cursor Opus line before the fallback primary', async () => {
+    it('checks the normalized Devin Opus line before the fallback primary', async () => {
       await seedCatalog(['opus']);
       const before = '{"version":1,"agents":{"code":{"model":"sonnet","fallback":["gpt-test"]}}}\n';
       await fs.writeFile(mappingFile, before);
-      const result = await run('--set', 'code', '--provider', 'cursor', '--model', 'opus');
+      const result = await run('--set', 'code', '--provider', 'devin', '--model', 'opus');
       expect(result.exitCode).toBe(1);
       expect(result.out).toContain('clear the fallback');
       expect(await fs.readFile(mappingFile, 'utf-8')).toBe(before);
@@ -782,7 +812,7 @@ describe('devflow agents (in process, temp HOME)', () => {
     it.each([
       ['together:test', 'Unknown model provider'],
       ['other:test', 'Unknown model provider'],
-      ['cursor:two:parts', 'Invalid qualified model id'],
+      ['devin:two:parts', 'Invalid qualified model id'],
     ])('rejects %s and keeps the mapping bytes', async (model, hint) => {
       await fs.writeFile(mappingFile, savedMapping);
 

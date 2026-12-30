@@ -120,11 +120,11 @@ Assess how certain you are that each finding is a real issue:
 | 90-100% | Certain | Clearly a bug, vulnerability, or violation — no ambiguity |
 | 80-89% | High | Very likely an issue, but minor chance of false positive |
 | 60-79% | Medium | Plausible issue, but depends on context you may not fully see |
-| < 60% | Low | Possible concern, but likely a matter of style or interpretation |
+| < 60% | Low | Possible concern, likely style or interpretation |
 
 ## Consolidation Rules
 
-1. **Group similar issues** — If 3+ instances of the same pattern appear, report 1 finding that lists all locations
+1. **Group similar issues** — Report 3+ instances of one pattern as 1 finding that lists all locations
 2. **Skip stylistic preferences** — Do not flag formatting, naming style, or code organization choices unless they violate explicit project conventions found in CLAUDE.md, .editorconfig, or linter configs
 3. **Skip pre-existing issues** — Report an issue in lines you did NOT change only if it is CRITICAL (security vulnerabilities, data loss risks)
 4. **Skip speculative asks** — In every focus, do not ask for caching, retries, idempotency or compensation unless the diff shows a concrete case (an external call, a stated or measured hot path, a repeated delivery). A missing bound on an existing loop, retry or cache stays a finding. A partial write that can lose data, a trust boundary and a fail-closed path need no case.
@@ -140,7 +140,7 @@ If `PRIOR_RESOLUTIONS` is provided (not `(none)`):
 4. Parse the No Effect table — do not re-raise unless the code changed or you can name a case with a wrong result.
 5. Parse the Fix Separately and Deferred to Tech Debt tables — do not re-raise a row whose Tracked cell names an issue, unless the code there changed since then or it is a security finding. `local`, or a value that starts with `(pending`, names no issue: report that row again if it fits your focus and the fault is still in the code, also when the diff does not touch it.
 6. Always verify against current code — do NOT blindly trust PRIOR_RESOLUTIONS.
-7. If PRIOR_RESOLUTIONS cannot be parsed: proceed without cross-cycle awareness, note in report.
+7. If PRIOR_RESOLUTIONS cannot be parsed, go on without cross-cycle awareness and note it.
 
 ## Issue Categories
 
@@ -148,7 +148,7 @@ Use the three categories of `devflow:review-methodology`: **Blocking** (lines yo
 
 ## Output
 
-Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
+Number all findings and Suggestions from 1 in body order. Check the order before you reply. Use one title line per finding. Put only extra locations below a group title.
 Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.
 
 ```markdown

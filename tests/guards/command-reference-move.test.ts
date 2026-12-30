@@ -182,9 +182,9 @@ export function collectReadSiteDefects(name: string, paragraph: string, host: st
 describe('AC-406: every read path exists, is read, and resolves the config directory first', () => {
   it('each path a command names is a file of the skill, and each file is named by a command', () => {
     const files = referenceFiles()
-    expect(files, 'the reference directory is empty, so this guard proves nothing').toEqual(['code-review-levels.md', 'implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md', 'knowledge-evidence.md', 'plan-levels.md', 'resolve-levels.md'])
+    expect(files, 'the reference directory is empty, so this guard proves nothing').toEqual(['code-review-levels.md', 'implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md', 'knowledge-evidence.md', 'plan-levels.md', 'release-resume.md', 'resolve-levels.md'])
     const named = new Map(commandSources().map(s => [s.name, namedReferences(s.content)] as const).filter(([, refs]) => refs.length > 0))
-    expect([...named.keys()], 'only a host reads a reference, never a shared partial').toEqual(['code-review', 'implement', 'plan', 'resolve'])
+    expect([...named.keys()], 'only a host reads a reference, never a shared partial').toEqual(['code-review', 'implement', 'plan', 'release', 'resolve'])
     const all = [...new Set([...named.values()].flat())].sort()
     expect(all.filter(f => !existsSync(agentReferencePath(`${REFERENCE_DIR}/${f}`))), 'a named path with no file').toEqual([])
     expect(files.filter(f => !all.includes(f)), 'a reference no command reads').toEqual([])
