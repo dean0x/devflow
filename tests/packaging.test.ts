@@ -40,15 +40,11 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   DIST_COMMAND_FILES,
-  CURATION_OFF_FILES,
-  CURATION_VARIANT_HOSTS,
   COMPLIANCE_OFF_FILES,
   COMPLIANCE_VARIANT_HOSTS,
   DESIGN_OFF_TREES,
   TDD_OFF_FILES,
-  CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
-  CURATION_COMPLIANCE_TDD_OFF_FILES,
   MDS_COMMAND_HOSTS,
   MDS_GENERATOR_HOSTS,
   MDS_REFERENCE_MODULES,
@@ -62,13 +58,9 @@ import {
   installedReferenceManifest,
 } from '../src/core/mds-variants.js';
 import {
-  CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR,
-  BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
   COMPLIANCE_TDD_OFF_OUTPUT_DIR,
-  CURATION_OFF_OUTPUT_DIR,
-  CURATION_TDD_OFF_OUTPUT_DIR,
-  LEGACY_OFF_OUTPUT_DIR,
+  RETIRED_OFF_OUTPUT_DIRS,
   TDD_OFF_OUTPUT_DIR,
   VARIANT_MANIFEST_REL_PATH,
 } from '../src/core/curation-variants.js';
@@ -617,76 +609,51 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       .sort();
   }
 
-  it('tarball carries exactly the manifest\'s curation-off variants (dist/curation-off/)', () => {
-    const files = getPackFiles();
-    expect(
-      files.length,
-      'npm pack --dry-run produced no files — run `npm run build` first (guard cannot verify)',
-    ).toBeGreaterThan(0);
-    // Set equality against the roster, so it holds at every step: an arm added
-    // without a row, or a row left after its arm is gone, moves the tarball off it.
-    expect(
-      collectOffTreeFiles(files, CURATION_OFF_OUTPUT_DIR),
-      'Tarball dist/curation-off/*.md set does not match CURATION_VARIANT_HOSTS in ' +
-      'tests/fixtures/mds-manifest.ts. A curation-off machine installs these files; one missing ' +
-      'ships the curation-on prompt there.',
-    ).toEqual([...CURATION_OFF_FILES].sort());
-  });
-
   /**
-   * Named collector: the entries a file list carries under the retired off tree.
+   * Named collector: the entries a file list carries under a retired off tree.
    * Used by the live assertion AND its probe, so the probe cannot pass against a
    * re-implementation of the filter.
    */
   function collectRetiredOffTreeFiles(files: readonly string[]): string[] {
-    return files.filter(f => f.startsWith(`${LEGACY_OFF_OUTPUT_DIR}/`)).sort();
+    return files.filter(f => RETIRED_OFF_OUTPUT_DIRS.some(dir => f.startsWith(`${dir}/`))).sort();
   }
 
-  it('tarball carries no entry of the retired off tree', () => {
+  it('tarball carries no entry of a retired off tree', () => {
     const files = getPackFiles();
     expect(
       files.length,
       'npm pack --dry-run produced no files — run `npm run build` first (guard cannot verify)',
     ).toBeGreaterThan(0);
-    // The build removes LEGACY_OFF_OUTPUT_DIR whole, so a checkout that built before the
-    // rename ships nothing from it. Nothing reads it, and an old prompt there is dead weight.
+    // The build removes each retired tree whole, so a checkout that built before the
+    // axis was removed ships nothing from it. Nothing reads it, and an old prompt there is dead weight.
     expect(
       collectRetiredOffTreeFiles(files),
-      `Tarball carries entries under ${LEGACY_OFF_OUTPUT_DIR}/. Run \`npm run build:mds\`: the build removes that folder.`,
+      `Tarball carries entries under one of ${RETIRED_OFF_OUTPUT_DIRS.join(', ')}. Run \`npm run build:mds\`: the build removes those folders.`,
     ).toEqual([]);
   });
 
   it('known-bad probe: the retired-tree collector reports its entries and ignores the current off tree', () => {
     const seeded = [
-      `${LEGACY_OFF_OUTPUT_DIR}/commands/x.md`,
-      `${LEGACY_OFF_OUTPUT_DIR}/agents/y.md`,
-      'dist/curation-off/commands/x.md',
+      'dist/learning-off/commands/x.md',
+      'dist/curation-off/agents/y.md',
+      'dist/compliance-off/commands/x.md',
       'dist/commands/x.md',
     ];
     expect(collectRetiredOffTreeFiles(seeded)).toEqual([
-      `${LEGACY_OFF_OUTPUT_DIR}/agents/y.md`,
-      `${LEGACY_OFF_OUTPUT_DIR}/commands/x.md`,
+      'dist/curation-off/agents/y.md',
+      'dist/learning-off/commands/x.md',
     ]);
   });
 
-  it('known-bad probe: the collector reports a stray and a nested curation-off file, and ignores other dist files', () => {
+  it('known-bad probe: the collector reports a stray and a nested tdd-off file, and ignores other dist files', () => {
     const seeded = [
-      'dist/curation-off/commands/x.md',
-      'dist/curation-off/agents/y.md',
-      'dist/curation-off/agents/notes.txt',
+      'dist/tdd-off/commands/x.md',
+      'dist/tdd-off/agents/y.md',
+      'dist/tdd-off/agents/notes.txt',
       'dist/commands/x.md',
     ];
-    expect(collectOffTreeFiles(seeded, CURATION_OFF_OUTPUT_DIR)).toEqual(['agents/y.md', 'commands/x.md']);
+    expect(collectOffTreeFiles(seeded, TDD_OFF_OUTPUT_DIR)).toEqual(['agents/y.md', 'commands/x.md']);
   });
-
-  /**
-   * The both-off roster: a host has a both-off variant when it carries an arm on
-   * each axis, so the roster is the hosts in both rosters, relative to
-   * dist/curation-compliance-off/.
-   */
-  const BOTH_OFF_FILES: readonly string[] = COMPLIANCE_VARIANT_HOSTS
-    .filter(h => CURATION_VARIANT_HOSTS.includes(h))
-    .map(h => `${h}.md`);
 
   it('tarball carries exactly the roster\'s compliance-off variants (dist/compliance-off/)', () => {
     const files = getPackFiles();
@@ -716,20 +683,7 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     ).toEqual([...installedReferenceManifest({ compliance: false })].sort());
   });
 
-  it('tarball carries exactly the roster\'s both-off variants (dist/curation-compliance-off/)', () => {
-    const files = getPackFiles();
-    expect(
-      files.length,
-      'npm pack --dry-run produced no files — run `npm run build` first (guard cannot verify)',
-    ).toBeGreaterThan(0);
-    expect(
-      collectOffTreeFiles(files, BOTH_OFF_OUTPUT_DIR),
-      'Tarball dist/curation-compliance-off/*.md set does not match the hosts that carry both a ' +
-      'curation arm and a compliance arm. A machine with both axes off installs these files.',
-    ).toEqual([...BOTH_OFF_FILES].sort());
-  });
-
-  it('tarball carries exactly the roster\'s tdd-off variants in all four tdd trees', () => {
+  it('tarball carries exactly the roster\'s tdd-off variants in both tdd trees', () => {
     const files = getPackFiles();
     expect(
       files.length,
@@ -741,18 +695,10 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       collectOffTreeFiles(files, TDD_OFF_OUTPUT_DIR),
       'Tarball dist/tdd-off/*.md set does not match TDD_VARIANT_HOSTS in tests/fixtures/mds-manifest.ts.',
     ).toEqual([...TDD_OFF_FILES].sort());
-    expect(
-      collectOffTreeFiles(files, CURATION_TDD_OFF_OUTPUT_DIR),
-      'Tarball dist/curation-tdd-off/*.md set does not match the hosts that carry both a curation arm and a tdd arm.',
-    ).toEqual([...CURATION_TDD_OFF_FILES].sort());
     expect(collectOffTreeFiles(files, COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual([...COMPLIANCE_TDD_OFF_FILES].sort());
-    expect(collectOffTreeFiles(files, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual([...CURATION_COMPLIANCE_TDD_OFF_FILES].sort());
     expect(TDD_OFF_FILES, 'the roster is empty: the comparison is vacuous').toContain('agents/code.md');
     expect(TDD_OFF_FILES).toContain('agents/triage.md');
-    expect(CURATION_TDD_OFF_FILES).toContain('agents/code.md');
-    expect(CURATION_TDD_OFF_FILES).toContain('agents/triage.md');
     expect(COMPLIANCE_TDD_OFF_FILES, 'Triage is the host with a compliance arm and a tdd arm').toEqual(['agents/triage.md']);
-    expect(CURATION_COMPLIANCE_TDD_OFF_FILES).toEqual(['agents/triage.md']);
   });
 
   it('tarball carries exactly the design-off prompts', () => {
@@ -765,20 +711,16 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     expect(designPrompts.sort()).toEqual(DESIGN_OFF_TREES.flatMap(([tree, hosts]) => hosts.map(host => `${tree}/${host}.md`)).sort());
   });
 
-  it('known-bad probe: the collector keeps the tdd trees apart from the curation and compliance trees', () => {
+  it('known-bad probe: the collector keeps the tdd trees apart from the compliance trees', () => {
     const seeded = [
       'dist/tdd-off/agents/code.md',
-      'dist/curation-tdd-off/agents/code.md',
-      'dist/curation-off/agents/code.md',
+      'dist/compliance-off/agents/code.md',
       'dist/compliance-tdd-off/commands/x.md',
-      'dist/curation-compliance-tdd-off/commands/y.md',
       'dist/tdd-off/agents/notes.txt',
     ];
     expect(collectOffTreeFiles(seeded, TDD_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
-    expect(collectOffTreeFiles(seeded, CURATION_TDD_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
-    expect(collectOffTreeFiles(seeded, CURATION_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
+    expect(collectOffTreeFiles(seeded, COMPLIANCE_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
     expect(collectOffTreeFiles(seeded, COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual(['commands/x.md']);
-    expect(collectOffTreeFiles(seeded, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual(['commands/y.md']);
   });
 
   it('tarball carries the variant manifest the installer reads (dist/variant-axes.json)', () => {
@@ -800,13 +742,13 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     const seeded = [
       'dist/compliance-off/commands/x.md',
       'dist/compliance-off/agents/notes.txt',
-      'dist/curation-compliance-off/agents/y.md',
-      'dist/curation-off/commands/z.md',
+      'dist/compliance-tdd-off/agents/y.md',
+      'dist/tdd-off/commands/z.md',
       'dist/commands/x.md',
     ];
     expect(collectOffTreeFiles(seeded, COMPLIANCE_OFF_OUTPUT_DIR)).toEqual(['commands/x.md']);
-    expect(collectOffTreeFiles(seeded, BOTH_OFF_OUTPUT_DIR)).toEqual(['agents/y.md']);
-    expect(collectOffTreeFiles(seeded, CURATION_OFF_OUTPUT_DIR)).toEqual(['commands/z.md']);
+    expect(collectOffTreeFiles(seeded, COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual(['agents/y.md']);
+    expect(collectOffTreeFiles(seeded, TDD_OFF_OUTPUT_DIR)).toEqual(['commands/z.md']);
   });
 
   /**
@@ -864,16 +806,10 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     ).toEqual([]);
 
     const wanted = [
-      `${CURATION_OFF_OUTPUT_DIR}/commands/x.md`,
-      `${CURATION_OFF_OUTPUT_DIR}/agents/y.md`,
       `${COMPLIANCE_OFF_OUTPUT_DIR}/commands/x.md`,
       `${COMPLIANCE_OFF_OUTPUT_DIR}/agents/y.md`,
-      `${BOTH_OFF_OUTPUT_DIR}/commands/x.md`,
-      `${BOTH_OFF_OUTPUT_DIR}/agents/y.md`,
       `${TDD_OFF_OUTPUT_DIR}/agents/y.md`,
-      `${CURATION_TDD_OFF_OUTPUT_DIR}/agents/y.md`,
       `${COMPLIANCE_TDD_OFF_OUTPUT_DIR}/commands/x.md`,
-      `${CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR}/commands/x.md`,
       VARIANT_MANIFEST_REL_PATH,
     ];
     // Controls: the scratch pack must apply the patterns. A map file under a tree and a

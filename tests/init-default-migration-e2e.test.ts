@@ -101,12 +101,10 @@ describe('init defaults and saved choices', () => {
 
     await expectDefaultSwitches();
     expect(existsSync(agentFile('refactor'))).toBe(false);
-    expect(existsSync(agentFile('curate'))).toBe(false);
-    expect(existsSync(path.join(claudeDir(), 'skills', 'devflow:apply-decisions'))).toBe(false);
     await expectNoAmbientHooks();
-    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'debug.md'));
-    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'debug.md'));
-    expect(installed.equals(await built('curation-off'))).toBe(true);
+    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'plan.md'));
+    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'plan.md'));
+    expect(installed.equals(await built('compliance-off'))).toBe(true);
     expect(installed.equals(await built(''))).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
@@ -136,7 +134,7 @@ describe('init defaults and saved choices', () => {
     });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('keeps every saved switch and the Curate artifacts on re-init', async () => {
+  it('keeps every saved switch on re-init', async () => {
     runInit(repo, ...ALL_ON_FLAGS);
     expect(runCli(repo, 'design', '--enable')).toMatchObject({ status: 0 });
     const prior = await readJson(manifestFile());
@@ -152,7 +150,6 @@ describe('init defaults and saved choices', () => {
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
     });
-    expect(existsSync(agentFile('curate'))).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
   it('keeps the legacy memory value, HUD off and TDD off without a default-change note for them', async () => {
