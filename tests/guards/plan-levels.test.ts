@@ -933,21 +933,16 @@ export function collectDepthTextDefects(body: string): string[] {
 // ---------------------------------------------------------------------------
 
 const VARIANTS: ReadonlyArray<{ label: string; body: string }> = (() => {
-  const off = resolveCurationOffSource('commands', 'plan')
-  if (off === null) throw new Error('dist/curation-off/commands/plan.md is absent: run `npm run build:mds`')
   return [
-    { label: 'curation on', body: requireDistFile('plan.md') },
-    { label: 'curation off', body: off },
+    { label: 'installed', body: requireDistFile('plan.md') },
   ]
 })()
 
-/** The four builds of the command: the two curation builds, and the two builds with compliance off. */
+/** The two builds of the command: the installed one, and the one with compliance off. */
 const DEPTH_BUILDS: ReadonlyArray<{ label: string; body: string }> = (() => {
   const complianceOff = resolveVariantOffSource('compliance-off', 'commands', 'plan')
-  const bothOff = resolveVariantOffSource('both-off', 'commands', 'plan')
   if (complianceOff === null) throw new Error('dist/compliance-off/commands/plan.md is absent: run `npm run build:mds`')
-  if (bothOff === null) throw new Error('dist/curation-compliance-off/commands/plan.md is absent: run `npm run build:mds`')
-  return [...VARIANTS, { label: 'compliance off', body: complianceOff }, { label: 'curation and compliance off', body: bothOff }]
+  return [...VARIANTS, { label: 'compliance off', body: complianceOff }]
 })()
 const ON = VARIANTS[0].body
 const REF = readAgentReference('commands/plan-levels.md')
@@ -973,7 +968,7 @@ describe('the corpus is real', () => {
     expect(GATE_LEVELS.filter(level => level !== 'full')).toEqual(['standard', 'lean'])
     expect(SCENARIOS.length, 'one or several issues, compliance, research').toBe(8)
     expect(SMALL_SCENARIOS.length, 'one issue only, compliance, research').toBe(4)
-    expect(DEPTH_BUILDS.map(build => build.label), 'the four builds of the command').toEqual(['curation on', 'curation off', 'compliance off', 'curation and compliance off'])
+    expect(DEPTH_BUILDS.map(build => build.label), 'the two builds of the command').toEqual(['installed', 'compliance off'])
     expect(ROSTER_FORM_B, 'the roster names the agents the command spawns').toEqual(expect.arrayContaining(['Track', 'Skim', 'Explore', 'Synthesize', 'Design', 'Architect', 'Plan']))
     expect(BUILT_IN_SPAWN_TYPES, 'devflow ships an agent for every type the command spawns').toEqual([])
     expect(ALLOWED).toContain('Plan')
@@ -1224,9 +1219,9 @@ describe('the level reference holds the decided rows, substitutes and rules (AC-
   })
 })
 
-it('uses the same saved-path lines in both /research builds and the /plan Research rule', () => {
+it('uses the same saved-path lines in the /research build and the /plan Research rule', () => {
   const builds = compiledBuilds('commands', 'research')
-  expect(builds).toHaveLength(2)
+  expect(builds).toHaveLength(1)
   const rule = parsePlanLevelRef(REF).rules.get('Research')
   for (const [prefix, path] of [[RESEARCH_SUMMARY_SAVED, '{path}'], [RESEARCH_REPORT_SAVED, '{same dir}/codebase.md']]) {
     expect(rule).toContain(`\`${prefix} ${path}\``)
@@ -1425,11 +1420,11 @@ describe('the command carries the gate-level block, outside the curation arms (A
     expect(isPinned(defects(seed(ON, `<that directory>/${LEVEL_REFERENCE_PATH}`, `$HOME/.claude/${LEVEL_REFERENCE_PATH}`)))).toBe(true)
     expect(defects(seed(ON, readParagraph, readParagraph.replace(LEVEL_REFERENCE_PATH, 'skills/devflow:agent-references/references/commands/other.md'))))
       .toContain('the block has no read paragraph for the level reference')
-    const P2 = '**Produces:** SKIM_CONTEXT, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, GATE_LEVEL'
+    const P2 = '**Produces:** SKIM_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES, GATE_LEVEL'
     const R3 = '**Requires:** SKIM_CONTEXT, GATE_LEVEL'
     expect(ON, 'the data-flow lines are in the compiled command').toContain(P2)
     expect(ON).toContain(R3)
-    expect(defects(seed(ON, P2, '**Produces:** SKIM_CONTEXT, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES'))).toContain('Phase 2 Produces does not list GATE_LEVEL')
+    expect(defects(seed(ON, P2, '**Produces:** SKIM_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES'))).toContain('Phase 2 Produces does not list GATE_LEVEL')
     expect(defects(seed(ON, R3, '**Requires:** SKIM_CONTEXT'))).toContain('Phase 3 Requires does not list GATE_LEVEL')
     expect(defects(seed(ON, '**Gate level.**', '**Level.**'))).toEqual(['no gate-level block between "**Gate level.**" and "#### Phase 3:"'])
     const inArm = seed(seed(SOURCE, '**Gate level.**', '<!-- curation:on -->\n**Gate level.**'), '#### Phase 3: Explore Requirements', '<!-- curation:end -->\n#### Phase 3: Explore Requirements')

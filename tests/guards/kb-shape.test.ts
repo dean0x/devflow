@@ -35,7 +35,6 @@ const agentBody = (): string => resolveAgentSource('knowledge').content
 
 /** Byte ceilings (numeric-floors.json): every Knowledge spawn loads the body and the skill, on every turn. */
 const KNOWLEDGE_BODY_MAX_BYTES = 8_501
-const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_118
 const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580
 
 /** The `knowledge_writeback` prompt as the implement command compiles it. */
@@ -265,8 +264,7 @@ export function collectRefreshGuardDefects(agent: string): string[] {
 
 describe('a refresh keeps a guard rule that the code breaks', () => {
   const builds = [
-    ['curation on', agentBody()],
-    ['curation off', resolveCurationOffSource('agents', 'knowledge') ?? ''],
+    ['knowledge', agentBody()],
   ] as const
   const defect = ['the Orient step does not keep a guard rule that the code breaks']
 
@@ -313,8 +311,7 @@ export function collectNewKbBranchDefects(skill: string, newKb: string): string[
 
 describe('the Knowledge body and skill sit under their ceilings, and the create branch reads its reference (#722)', () => {
   const builds = [
-    ['curation on', agentBody(), KNOWLEDGE_BODY_MAX_BYTES],
-    ['curation off', resolveCurationOffSource('agents', 'knowledge') ?? '', KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES],
+    ['knowledge', agentBody(), KNOWLEDGE_BODY_MAX_BYTES],
     ['feature-knowledge SKILL.md', SKILL, FEATURE_KNOWLEDGE_SKILL_MAX_BYTES],
   ] as const
 
@@ -329,7 +326,7 @@ describe('the Knowledge body and skill sit under their ceilings, and the create 
     expect(collectNewKbBranchDefects(SKILL, NEW_KB)).toEqual([])
   })
 
-  it.each(builds.slice(0, 2))('%s requires a successful check before Phase 1 and the write', (_label, text) => {
+  it.each(builds.slice(0, 1))('%s requires a successful check before Phase 1 and the write', (_label, text) => {
     const check = text.indexOf('## Knowledge Check')
     const protocol = text.indexOf('## Direct Write Protocol')
     expect(check).toBeGreaterThan(0)

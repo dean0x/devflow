@@ -4,7 +4,7 @@
  * `Design` runs the gap analysis and `Architect` writes implementation plans and reviews them
  * for design anti-patterns. The two hosts share one partial, as the Code variants do.
  *
- *   - Each variant, in both curation builds, preloads exactly its own mode skill: Design preloads
+ *   - Each variant, preloads exactly its own mode skill: Design preloads
  *     gap-analysis and not design-review; Architect preloads design-review and not gap-analysis.
  *   - /plan spawns Design in the Phase 5 fences and Architect in the Phase 12 fence, with no
  *     `Mode:` line, in every build of the command.
@@ -36,20 +36,17 @@ interface Build {
   readonly content: string
 }
 
-/** Both curation builds of an agent variant. */
+/** The compiled build of an agent variant. */
 function agentBuilds(slug: string): Build[] {
-  const off = resolveCurationOffSource('agents', slug)
-  if (off === null) throw new Error(`dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`)
   return [
-    { label: `${slug} (curation on)`, content: resolveAgentSource(slug).content },
-    { label: `${slug} (curation off)`, content: off },
+    { label: slug, content: resolveAgentSource(slug).content },
   ]
 }
 
-/** Every build of a command that the build writes: curation on, then each off variant that exists. */
+/** Every build of a command that the build writes: all on, then each off variant that exists. */
 function commandBuilds(name: string): Build[] {
   const out: Build[] = [{ label: `${name} (all on)`, content: requireDistFile(`${name}.md`) }]
-  for (const key of ['curation-off', 'compliance-off', 'both-off'] as const) {
+  for (const key of ['compliance-off'] as const) {
     const off = resolveVariantOffSource(key, 'commands', name)
     if (off !== null) out.push({ label: `${name} (${key})`, content: off })
   }
@@ -90,11 +87,11 @@ export function collectPlanSpawnDefects(label: string, content: string): string[
   return out
 }
 
-describe('each Design variant preloads exactly its own mode skill, in both curation builds', () => {
-  it('reads both builds of both variants, each with its own name', () => {
+describe('each Design variant preloads exactly its own mode skill', () => {
+  it('reads both variants, each with its own name', () => {
     for (const [slug, name] of VARIANTS) {
       const builds = agentBuilds(slug)
-      expect(builds).toHaveLength(2)
+      expect(builds).toHaveLength(1)
       for (const b of builds) {
         expect(b.content.length, `${b.label}: the body is empty`).toBeGreaterThan(2_000)
         expect(b.content, `${b.label}: frontmatter name`).toMatch(new RegExp(`^name: ${name}$`, 'm'))
@@ -116,7 +113,7 @@ describe('each Design variant preloads exactly its own mode skill, in both curat
       'design: does not preload gap-analysis',
       'design: preloads design-review, the mode skill of the other variant',
     ])
-    const architect = agentBuilds('architect')[1].content
+    const architect = agentBuilds('architect')[0].content
     const lost = architect.replace('  - devflow:design-review\n', '')
     expect(lost, 'the seed must land').not.toBe(architect)
     expect(collectModePreloadDefects('architect', lost, 'design-review')).toEqual(['architect: does not preload design-review'])
@@ -127,7 +124,7 @@ describe('each Design variant preloads exactly its own mode skill, in both curat
 describe('/plan spawns Design in Phase 5 and Architect in Phase 12, with no Mode line', () => {
   it('reads all four builds of the command, each with both phases', () => {
     const builds = commandBuilds('plan')
-    expect(builds.map(b => b.label)).toEqual(['plan (all on)', 'plan (curation-off)', 'plan (compliance-off)', 'plan (both-off)'])
+    expect(builds.map(b => b.label)).toEqual(['plan (all on)', 'plan (compliance-off)'])
     for (const b of builds) {
       expect(phaseSection(b.content, 5), `${b.label}: Phase 5`).toContain('Agent(subagent_type=')
       expect(phaseSection(b.content, 12), `${b.label}: Phase 12`).toContain('Agent(subagent_type=')
@@ -189,9 +186,9 @@ export function collectPlanWritingDefects(label: string, content: string, writes
 }
 
 describe('Architect writes plans and reads gap-analysis by install path; Design carries no plan-writing text', () => {
-  it('reads both builds of both variants', () => {
-    expect(agentBuilds('architect').map(b => b.label)).toEqual(['architect (curation on)', 'architect (curation off)'])
-    expect(agentBuilds('design').map(b => b.label)).toEqual(['design (curation on)', 'design (curation off)'])
+  it('reads both variants', () => {
+    expect(agentBuilds('architect').map(b => b.label)).toEqual(['architect'])
+    expect(agentBuilds('design').map(b => b.label)).toEqual(['design'])
   })
 
   it.each(agentBuilds('architect'))('$label reads gap-analysis and lists open questions in the plan', ({ label, content }) => {

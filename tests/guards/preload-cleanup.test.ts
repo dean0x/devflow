@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { parseFrontmatterSkills, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { parseFrontmatterSkills, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource } from '../helpers.js'
 
 /** Skills each agent no longer preloads, in unprefixed form. */
 const DROPPED: ReadonlyArray<readonly [string, string]> = [
@@ -32,10 +32,10 @@ const DROPPED: ReadonlyArray<readonly [string, string]> = [
 
 /** The preloads each of the four agents keeps after the cleanup, in file order. */
 const KEPT: Readonly<Record<string, readonly string[]>> = {
-  knowledge: ['feature-knowledge', 'apply-decisions', 'worktree-support'],
+  knowledge: ['feature-knowledge', 'worktree-support'],
   setup: ['git'],
   synthesize: ['worktree-support'],
-  triage: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+  triage: ['worktree-support', 'apply-feature-knowledge'],
 }
 
 /** Named collector: preloads an agent still declares that the cleanup removed. */
@@ -79,8 +79,8 @@ export function collectSynthesizeCategoryDefects(body: string): string[] {
 }
 
 describe('agents drop the preloads their bodies never read (D-PRELOAD-CLEANUP)', () => {
-  it.each(Object.keys(KEPT))('%s keeps exactly its remaining preload, in both curation variants', (agent) => {
-    const variants = [resolveAgentSource(agent).content, resolveCurationOffSource('agents', agent) ?? resolveAgentSource(agent).content]
+  it.each(Object.keys(KEPT))('%s keeps exactly its remaining preload', (agent) => {
+    const variants = [resolveAgentSource(agent).content]
     for (const content of variants) {
       expect(collectRestoredPreloads(agent, content)).toEqual([])
       const declared = parseFrontmatterSkills(content)
@@ -89,7 +89,7 @@ describe('agents drop the preloads their bodies never read (D-PRELOAD-CLEANUP)',
     }
   })
 
-  it('the curation-on variants keep every preload the cleanup left, in order', () => {
+  it('the agents keep every preload the cleanup left, in order', () => {
     for (const [agent, kept] of Object.entries(KEPT)) {
       expect(parseFrontmatterSkills(resolveAgentSource(agent).content), agent).toEqual(kept)
     }
@@ -107,12 +107,9 @@ describe('agents drop the preloads their bodies never read (D-PRELOAD-CLEANUP)',
 })
 
 describe('Triage states the security rule inline (D-TRIAGE-SECURITY-INLINE, AC-503)', () => {
-  it('both curation variants carry the definition and the live-secret rule within the byte ceiling', () => {
+  it('the agent carries the definition and the live-secret rule within the byte ceiling', () => {
     const on = resolveAgentSource('triage').content
-    const off = resolveCurationOffSource('agents', 'triage')
-    expect(off, 'triage has a curation-off variant').not.toBeNull()
     expect(collectTriageSecurityDefects(on)).toEqual([])
-    expect(collectTriageSecurityDefects(off ?? '')).toEqual([])
   })
 
   it('the paragraph sits inside the Security Gate step, before the FALSE_POSITIVE verdict', () => {
@@ -158,10 +155,9 @@ describe('Synthesize carries the review categories inline (D-PRELOAD-CLEANUP)', 
 })
 
 describe('Knowledge still says to verify what it keeps (D-PRELOAD-CLEANUP)', () => {
-  it('both variants tell it to check an EXISTING_KB assertion against current code and to trust the code', () => {
+  it('the agent is told to check an EXISTING_KB assertion against current code and to trust the code', () => {
     const on = resolveAgentSource('knowledge').content
-    const off = resolveCurationOffSource('agents', 'knowledge') ?? ''
-    for (const body of [on, off]) {
+    for (const body of [on]) {
       expect(body).toContain('EXISTING_KB is a snapshot: keep an assertion only after checking it against current code, and trust the code where they differ')
       expect(body).not.toContain('devflow:apply-feature-knowledge')
     }

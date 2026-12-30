@@ -44,17 +44,14 @@ interface Doc {
 }
 
 const IMPLEMENT_ON = 'dist/commands/implement.md'
-const IMPLEMENT_OFF = 'dist/curation-off/commands/implement.md'
-const IMPLEMENT_LABELS: readonly string[] = [IMPLEMENT_ON, IMPLEMENT_OFF]
+const IMPLEMENT_LABELS: readonly string[] = [IMPLEMENT_ON]
 const REVALIDATE_LABEL = 'reference commands/implement-revalidate.md'
 
-/** Every compiled command, in both builds. A missing build is an error, never a skip. */
+/** Every compiled command. A missing build is an error, never a skip. */
 function commandDocs(): Doc[] {
   const docs: Doc[] = []
   for (const file of requireDistFiles()) {
     docs.push({ label: `dist/commands/${file}`, text: requireDistFile(file) })
-    const off = resolveCurationOffSource('commands', file.replace(/\.md$/, ''))
-    if (off !== null) docs.push({ label: `dist/curation-off/commands/${file}`, text: off })
   }
   return docs
 }
@@ -324,10 +321,9 @@ function dataFlowLines(section: string | null, kind: 'Produces' | 'Requires'): s
 }
 
 /**
- * The Phase 1 `Produces` lines the `/implement` source holds: one per curation arm and compliance arm pair, so
- * two curation arms with a compliance on and a compliance off arm each. A built file holds one.
+ * The Phase 1 `Produces` lines the `/implement` source holds: one per compliance arm. A built file holds one.
  */
-const IMPLEMENT_SOURCE_PRODUCES = 4
+const IMPLEMENT_SOURCE_PRODUCES = 2
 
 /** Named collector: how a copy of `/implement` fails to list `GATE_LEVEL` in the data flow, once per Phase 1 `Produces` line it holds (`arms` of them). */
 export function collectDataFlowDefects(doc: Doc, arms: number): string[] {
@@ -345,7 +341,7 @@ export function collectDataFlowDefects(doc: Doc, arms: number): string[] {
   return out
 }
 
-/** The text with `GATE_LEVEL` dropped from the n-th Phase 1 Produces line (one line per curation arm). */
+/** The text with `GATE_LEVEL` dropped from the n-th Phase 1 Produces line (one line per compliance arm). */
 function dropFromArm(text: string, n: number): string {
   let seen = 0
   const next = text.replace(/^(\*\*Produces:\*\* TASK_ID[^\n]*), GATE_LEVEL$/gm, (whole: string, kept: string) => (seen++ === n ? kept : whole))
@@ -354,13 +350,13 @@ function dropFromArm(text: string, n: number): string {
 }
 
 describe('only the implement Phase 6 Validate fence carries the level and the base lines', () => {
-  it('the corpus is real: implement spawns Validate twice per build, resolve and the others at least once', () => {
+  it('the corpus is real: implement spawns Validate twice, resolve and the others at least once', () => {
     for (const label of IMPLEMENT_LABELS) {
       const doc = COMMANDS.find(d => d.label === label)
       expect(collectValidateSpawns(doc?.text ?? '').length, label).toBe(2)
     }
     for (const base of ['resolve', 'self-review', 'release']) {
-      for (const label of [`dist/commands/${base}.md`, `dist/curation-off/commands/${base}.md`]) {
+      for (const label of [`dist/commands/${base}.md`]) {
         const doc = COMMANDS.find(d => d.label === label)
         expect(doc, `${label} is read`).toBeDefined()
         expect(collectValidateSpawns(doc?.text ?? '').length, label).toBeGreaterThanOrEqual(1)
@@ -368,17 +364,17 @@ describe('only the implement Phase 6 Validate fence carries the level and the ba
     }
     expect(SPAWN_CORPUS.some(d => d.label === REVALIDATE_LABEL), 'the re-validation reference is read').toBe(true)
     expect(SPAWN_CORPUS.some(d => d.label === 'agent validate'), 'the Validate agent is read').toBe(true)
-    expect(SPAWN_CORPUS.length, 'commands in both builds, agents and references').toBeGreaterThan(50)
+    expect(SPAWN_CORPUS.length, 'commands, agents and references').toBeGreaterThan(40)
   })
 
   it('the level line of another agent is not a Validate spawn: it does not fail the guard', () => {
     const review = SPAWN_CORPUS.filter(d => /(^|\/)code-review\.md$/.test(d.label))
-    expect(review.length, 'code-review in both builds').toBe(2)
+    expect(review.length, 'code-review').toBe(1)
     for (const doc of review) expect(LEVEL_LINE.test(doc.text), `${doc.label} passes GATE_LEVEL to its own agents`).toBe(true)
     expect(collectSpawnSiteDefects(SPAWN_CORPUS)).toEqual([])
   })
 
-  it('the data flow lists GATE_LEVEL in both Phase 1 arms, both builds and Phase 6', () => {
+  it('the data flow lists GATE_LEVEL in both Phase 1 arms, the build and Phase 6', () => {
     expect(collectDataFlowDefects(IMPLEMENT_SOURCE, IMPLEMENT_SOURCE_PRODUCES)).toEqual([])
     for (const doc of BUILDS) expect(collectDataFlowDefects(doc, 1)).toEqual([])
   })
@@ -404,7 +400,7 @@ describe('only the implement Phase 6 Validate fence carries the level and the ba
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, noSite)), label).toContain(`${label}: Phase 6 has no Validate spawn`)
     }
     for (const base of ['resolve', 'self-review', 'release']) {
-      for (const label of [`dist/commands/${base}.md`, `dist/curation-off/commands/${base}.md`]) {
+      for (const label of [`dist/commands/${base}.md`]) {
         const addBase = (text: string): string => {
           const spawn = collectValidateSpawns(text)[0] ?? ''
           return seed(text, spawn, spawn.endsWith('```') ? `${spawn.slice(0, -3)}${PHASE6_BASE}\n\`\`\`` : `${spawn}\n${PHASE6_BASE}`)
@@ -414,7 +410,7 @@ describe('only the implement Phase 6 Validate fence carries the level and the ba
       }
     }
     const resolveLabels = SPAWN_CORPUS.map(d => d.label).filter(l => /resolve\.md$/.test(l))
-    expect(resolveLabels.length, 'resolve in both builds').toBe(2)
+    expect(resolveLabels.length, 'resolve').toBe(1)
     for (const label of resolveLabels) {
       const addLevel = (text: string): string => seed(text, 'VALIDATION_SCOPE: full\n', `VALIDATION_SCOPE: full\n${PHASE6_LEVEL}\n`)
       expect(collectSpawnSiteDefects(withDoc(SPAWN_CORPUS, label, addLevel)), label)

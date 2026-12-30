@@ -152,7 +152,7 @@ it('pays for the converted index in every compiled load variant', () => {
 
   for (const name of LOAD_HOSTS) {
     const builds = compiledBuilds('commands', name)
-    expect(builds.length).toBeGreaterThan(1)
+    expect(builds.length).toBeGreaterThanOrEqual(1)
     for (const { label, text } of builds) {
       const span = spanOf(text)
       expect(span.length, label).toBeGreaterThan(0)
@@ -324,7 +324,7 @@ function reportsSkip(text: string): boolean {
 it('exempts unchanged index lines and reports a check or migration skip in every write-back variant', () => {
   for (const name of WRITEBACK_HOSTS) {
     const builds = compiledBuilds('commands', name)
-    expect(builds.length).toBeGreaterThan(1)
+    expect(builds.length).toBeGreaterThanOrEqual(1)
     for (const { label, text } of builds) {
       const heading = /^(?:### Feature Knowledge Write-Back \(Conditional\)|\*\*Feature Knowledge Write-Back \(Conditional\)\.\*\*)$/m.exec(text)
       expect(heading, `${label}: no write-back section`).not.toBeNull()
@@ -370,7 +370,7 @@ describe('the load text delivers a block per KB (D-KB-DELIVERY-TIERS, D-KB-LEGAC
   it('every emitted variant has the same delivery contract and names no Grep tool', () => {
     for (const name of LOAD_HOSTS) {
       const builds = compiledBuilds('commands', name)
-      expect(builds.map(({ key }) => key), name).toContain('curation-off')
+      expect(builds.map(({ key }) => key), name).toContain('on')
       expect(builds.flatMap(({ label, text }) => collectLoadDefects(label, text))).toEqual([])
     }
   })
@@ -546,9 +546,6 @@ describe('each spawn names the variable of its recipient tier (D-KB-DELIVERY-TIE
     const total = commands.reduce((sum, [, text]) => sum + collectFkSites(text).length, 0)
     expect(total, 'the table covers every site').toBe(Object.values(TIER_TABLE).reduce((sum, rows) => sum + rows.length, 0))
     for (const name of Object.keys(TIER_TABLE)) {
-      const off = resolveCurationOffSource('commands', name)
-      expect(off, `${name} has a curation-off variant`).not.toBeNull()
-      expect(collectTierDefects(`curation-off/${name}`, off ?? '', TIER_TABLE[name])).toEqual([])
     }
   })
 
@@ -598,18 +595,18 @@ export function collectProducesDefects(file: string, text: string): string[] {
 }
 
 describe('every Produces line that lists FEATURE_KNOWLEDGE also lists FEATURE_KNOWLEDGE_RULES (D-KB-DELIVERY-TIERS)', () => {
-  it('holds in the eight load hosts, in both variants', () => {
+  it('holds in the eight load hosts', () => {
     let lines = 0
     const defects: string[] = []
     for (const name of LOAD_HOSTS) {
-      const variants: Array<readonly [string, string | null]> = [[name, requireDistFile(`${name}.md`)], [`curation-off/${name}`, resolveCurationOffSource('commands', name)]]
+      const variants: Array<readonly [string, string | null]> = [[name, requireDistFile(`${name}.md`)]]
       for (const [label, text] of variants) {
         if (text === null) continue
         lines += text.split('\n').filter(l => l.startsWith('**Produces:**') && /\bFEATURE_KNOWLEDGE\b/.test(l)).length
         defects.push(...collectProducesDefects(label, text))
       }
     }
-    expect(lines, 'nothing scanned').toBeGreaterThanOrEqual(16)
+    expect(lines, 'nothing scanned').toBeGreaterThanOrEqual(8)
     expect(defects).toEqual([])
   })
 
@@ -674,8 +671,7 @@ describe('each recipient is told the form it receives (D-KB-DELIVERY-TIERS)', ()
     const collectPointerDefects = (label: string, bullet: string | null): string[] =>
       bullet === null ? [`${label}: no FEATURE_KNOWLEDGE Input bullet`] : bullet.includes(pointer) ? [] : [`${label}: the bullet does not name the consumer skill`]
     const builds: ReadonlyArray<readonly [string, string | null]> = [
-      ['debug (curation on)', resolveAgentSource('debug').content],
-      ['debug (curation off)', resolveCurationOffSource('agents', 'debug')],
+      ['debug', resolveAgentSource('debug').content],
     ]
     for (const [label, body] of builds) {
       expect(body, `${label}: the build is read`).not.toBeNull()
@@ -759,8 +755,7 @@ describe('Validate, Git and Test take no input, and explore, debug and the hooks
     // Debug loads no feature knowledge, so its one Code spawn has no variable to name. The tier collector
     // reads `{variable}` sites only, and the literal is what keeps debug out of the table.
     for (const [variant, text] of [
-      ['curation-on', requireDistFile('debug.md')],
-      ['curation-off', resolveCurationOffSource('commands', 'debug') ?? ''],
+      ['installed', requireDistFile('debug.md')],
     ] as const) {
       const sites = collectCodeSpawnSites('debug.md', text, 'Code')
       expect(sites, `${variant}: debug spawns Code once`).toHaveLength(1)
@@ -789,7 +784,7 @@ describe('release loads by block delivery and spawns nothing that takes it (D-KB
     expect(source).not.toContain('Load feature knowledge:')
     const release = requireDistFile('release.md')
     expect(collectLoadDefects('release', release)).toEqual([])
-    expect(release).toMatch(/\*\*Produces:\*\* DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES/)
+    expect(release).toMatch(/\*\*Produces:\*\* FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES/)
     expect(collectFkSites(release)).toEqual([])
     expect(release).not.toMatch(/FEATURE_KNOWLEDGE(?:_RULES)?:\s*\{/)
   })

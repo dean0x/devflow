@@ -9,15 +9,14 @@
  *
  * This file reads the COMPILED agent files a session loads, in every variant key:
  *
- *   Code    curation on and off, each with tdd on and off (`dist/agents/`, `dist/curation-off/agents/`,
- *           `dist/tdd-off/agents/`, `dist/curation-tdd-off/agents/`);
- *   Harden  curation on and off (`dist/agents/`, `dist/curation-off/agents/`).
+ *   Code    tdd on and off (`dist/agents/`, `dist/tdd-off/agents/`);
+ *   Harden  one build (`dist/agents/`).
  *
  * Every arm runs through a named collector, and each known-bad probe feeds the same collector a
  * body with one part removed, so a collector that stopped seeing a defect fails its own probe instead
  * of passing vacuously.
  *
- * /implement passes them in its four builds (on, curation off, compliance off, both off): one Phase 2
+ * /implement passes them in its two builds (on, compliance off): one Phase 2
  * sentence puts the plan's Patterns to Follow, Known limits and the criteria that phase serves into each phase
  * or subtask `EXECUTION_PLAN`: the criteria its Serves cell names, any criterion no cell names and each
  * criterion that states a trust-boundary, security, data-loss or fail-closed property, or all criteria when the
@@ -43,7 +42,6 @@ import {
   readAgentReference,
   requireDistFile,
   resolveAgentSource,
-  resolveCurationOffSource,
   resolveVariantOffSource,
 } from '../helpers.js'
 
@@ -70,17 +68,14 @@ function required(label: string, text: string | null): string {
 
 function codeBuilds(): Build[] {
   return [
-    { label: 'code (curation on, tdd on)', text: resolveAgentSource('code').content },
-    { label: 'code (curation off, tdd on)', text: required('dist/curation-off/agents/code.md', resolveCurationOffSource('agents', 'code')) },
-    { label: 'code (curation on, tdd off)', text: required('dist/tdd-off/agents/code.md', resolveVariantOffSource('tdd-off', 'agents', 'code')) },
-    { label: 'code (curation off, tdd off)', text: required('dist/curation-tdd-off/agents/code.md', resolveVariantOffSource('curation-tdd-off', 'agents', 'code')) },
+    { label: 'code (tdd on)', text: resolveAgentSource('code').content },
+    { label: 'code (tdd off)', text: required('dist/tdd-off/agents/code.md', resolveVariantOffSource('tdd-off', 'agents', 'code')) },
   ]
 }
 
 function hardenBuilds(): Build[] {
   return [
-    { label: 'harden (curation on)', text: resolveAgentSource('harden').content },
-    { label: 'harden (curation off)', text: required('dist/curation-off/agents/harden.md', resolveCurationOffSource('agents', 'harden')) },
+    { label: 'harden', text: resolveAgentSource('harden').content },
   ]
 }
 
@@ -145,9 +140,7 @@ const HARDEN_SPAWN_LINES = [
 function implementBuilds(): Build[] {
   return [
     { label: 'implement (on)', text: requireDistFile('implement.md') },
-    { label: 'implement (curation off)', text: required('dist/curation-off/commands/implement.md', resolveCurationOffSource('commands', 'implement')) },
     { label: 'implement (compliance off)', text: required('compliance-off implement', resolveVariantOffSource('compliance-off', 'commands', 'implement')) },
-    { label: 'implement (both off)', text: required('both-off implement', resolveVariantOffSource('both-off', 'commands', 'implement')) },
   ]
 }
 
@@ -311,9 +304,7 @@ const PLANNING_SERVES_COLUMN = '| Steps | Serves |'
 function planBuilds(): Build[] {
   return [
     { label: 'plan (on)', text: requireDistFile('plan.md') },
-    { label: 'plan (curation off)', text: required('dist/curation-off/commands/plan.md', resolveCurationOffSource('commands', 'plan')) },
     { label: 'plan (compliance off)', text: required('compliance-off plan', resolveVariantOffSource('compliance-off', 'commands', 'plan')) },
-    { label: 'plan (both off)', text: required('both-off plan', resolveVariantOffSource('both-off', 'commands', 'plan')) },
   ]
 }
 

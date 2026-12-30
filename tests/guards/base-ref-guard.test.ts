@@ -101,17 +101,15 @@ const ALLOWED_SET_PARTS: readonly string[] = ['ASCII letters, digits and `._/+@,
 // The corpus
 // ---------------------------------------------------------------------------
 
-type Arm = 'on' | 'off'
 
 interface Prompt {
   /** `commands/<name>.md`, `agents/<name>.md`, `git-ops/<op>.md` or `references/<name>.md`. */
   readonly file: string
-  readonly arm: Arm
   readonly text: string
 }
 
-function seeded(file: string, text: string, arm: Arm = 'on'): Prompt {
-  return { file, arm, text }
+function seeded(file: string, text: string): Prompt {
+  return { file, text }
 }
 
 /** Every prompt the guard reads, built from the current `dist/` (and the hand-authored reference). */
@@ -119,13 +117,9 @@ function builtPrompts(): Prompt[] {
   const prompts: Prompt[] = []
   for (const name of requireDistFiles()) {
     prompts.push(seeded(`commands/${name}`, requireDistFile(name)))
-    const off = resolveCurationOffSource('commands', name.replace(/\.md$/, ''))
-    if (off !== null) prompts.push(seeded(`commands/${name}`, off, 'off'))
   }
   for (const [name, source] of resolveAllAgents()) {
     prompts.push(seeded(`agents/${name}.md`, source.content))
-    const off = resolveCurationOffSource('agents', name)
-    if (off !== null) prompts.push(seeded(`agents/${name}.md`, off, 'off'))
   }
   for (const entry of gitOperationReferenceCorpus('github')) {
     prompts.push(seeded(`git-ops/${path.basename(entry.path)}`, entry.content))
@@ -290,7 +284,6 @@ type Rule = typeof RULES[number]
 interface Finding {
   readonly rule: Rule
   readonly file: string
-  readonly arm: Arm
   readonly anchor: string
   readonly detail: string
 }
@@ -301,7 +294,7 @@ interface Unmet {
 }
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
-const describeFinding = (f: Finding): string => `${f.file} [${f.arm}] ${f.rule} :: ${f.anchor} -- ${f.detail}`
+const describeFinding = (f: Finding): string => `${f.file} ${f.rule} :: ${f.anchor} -- ${f.detail}`
 
 // ---------------------------------------------------------------------------
 // Deferred scope: kept outside the name-site collectors
@@ -354,11 +347,11 @@ function collectNameSites(p: Prompt, includeDeferred = false): Finding[] {
   for (const line of sourceLines(p.text)) {
     for (const span of commandSpans(line)) {
       if (!hasName(span)) continue
-      found.push({ rule: 'shell-name', file: p.file, arm: p.arm, anchor: squash(span), detail: 'a base name reaches a shell line; a command takes it only from the name file' })
+      found.push({ rule: 'shell-name', file: p.file, anchor: squash(span), detail: 'a base name reaches a shell line; a command takes it only from the name file' })
     }
     for (const copy of findNameClassCopies(line.text)) {
       if (copy === STRICT) continue
-      found.push({ rule: 'strict-copy', file: p.file, arm: p.arm, anchor: `copy ${copy.slice(0, 60)}`, detail: 'a copy of the class differs from STRICT_NAME_RE.source' })
+      found.push({ rule: 'strict-copy', file: p.file, anchor: `copy ${copy.slice(0, 60)}`, detail: 'a copy of the class differs from STRICT_NAME_RE.source' })
     }
   }
   return found
@@ -740,7 +733,7 @@ function appliesTo(r: Requirement, file: string): boolean {
 
 function collectRequirements(p: Prompt): Finding[] {
   return REQUIREMENTS.filter(r => appliesTo(r, p.file)).flatMap(r =>
-    r.check(p).map(u => ({ rule: r.rule, file: p.file, arm: p.arm, anchor: u.anchor, detail: u.detail })))
+    r.check(p).map(u => ({ rule: r.rule, file: p.file, anchor: u.anchor, detail: u.detail })))
 }
 
 function allFindings(prompts: readonly Prompt[]): Finding[] {
@@ -760,14 +753,13 @@ describe('the corpus the guard reads', () => {
     expect(collectStaleOutputs(), 'dist/ is older than its sources, run `npm run build:mds`').toEqual([])
   })
 
-  it('holds both curation variants of the commands and the review agent, the Git ops and the re-validation reference', () => {
+  it('holds the commands, the review agent, the Git ops and the re-validation reference', () => {
     expect(prompts.length).toBeGreaterThanOrEqual(MIN_COMPILED_PROMPTS)
-    const have = (file: string, arm: Arm): boolean => prompts.some(p => p.file === file && p.arm === arm)
+    const have = (file: string): boolean => prompts.some(p => p.file === file)
     for (const file of ['commands/implement.md', 'commands/code-review.md', 'commands/bug-analysis.md', 'agents/review.md']) {
-      expect(have(file, 'on'), `${file} curation-on`).toBe(true)
-      expect(have(file, 'off'), `${file} curation-off`).toBe(true)
+      expect(have(file), file).toBe(true)
     }
-    for (const file of Object.keys(CHECKED_SOURCES)) expect(have(file, 'on'), file).toBe(true)
+    for (const file of Object.keys(CHECKED_SOURCES)) expect(have(file), file).toBe(true)
   })
 
   it('every file a rule names is in the corpus, so no rule passes by reading nothing', () => {
@@ -931,7 +923,7 @@ describe('known-bad probes: each collector reports the seeded bad text and passe
   describe('sink-exit: each sink states its own stop fact, and its own empty-list fact when it states the rule', () => {
     for (const sink of SINKS) {
       it(`${sink.anchor} (${sink.file}): dropping its stop clause or its empty-list clause is reported, and an exit= echo does not stand in`, () => {
-        const built = prompts.find(p => p.file === sink.file && p.arm === 'on')
+        const built = prompts.find(p => p.file === sink.file)
         const region = built === undefined ? null : sink.region(built.text)
         expect(region, 'the sink text was not found in the built prompt').not.toBeNull()
         const text = region ?? ''
@@ -1027,7 +1019,7 @@ describe('known-bad probes: each collector reports the seeded bad text and passe
     for (const p of holders) {
       expect(fileRemovalFindings(p), p.file).toEqual([])
       const flagged = { ...p, text: p.text.replace(/rm -- /g, 'rm -f ') }
-      expect(fileRemovalFindings(flagged), `${p.file} [${p.arm}]: one finding per removal span`).toHaveLength(removalSpans(p).length)
+      expect(fileRemovalFindings(flagged), `${p.file}: one finding per removal span`).toHaveLength(removalSpans(p).length)
     }
   })
 

@@ -1,6 +1,6 @@
 /**
  * Size ceilings of the Plan path group (#714): the Design and Architect agent bodies (#733) in
- * both curation builds, the mode skill that each preloads, and the Explore and Plan agent bodies. A spawn reads
+ * the mode skill that each preloads, and the Explore and Plan agent bodies. A spawn reads
  * these bytes again in every turn, so each ceiling holds the size that the lean cut reached. The /plan
  * command builds keep their ceilings in command-size.test.ts. Each row is registered in
  * `tests/fixtures/numeric-floors.json`; lowered, never raised. The exceptions are #752, which restored
@@ -14,16 +14,12 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
-import { ROOT, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, resolveAgentSource } from '../helpers.js'
 
-/** The Design agent body of the curation-on build, dist/agents/design.md, in bytes. */
+/** The compiled Design agent body, dist/agents/design.md, in bytes. */
 const DESIGN_BODY_MAX_BYTES = 3_618
-/** The Design agent body of the curation-off build, dist/curation-off/agents/design.md, in bytes. */
-const DESIGN_BODY_CURATION_OFF_MAX_BYTES = 3_052
-/** The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. */
+/** The compiled Architect agent body, dist/agents/architect.md, in bytes. */
 const ARCHITECT_BODY_MAX_BYTES = 3_847
-/** The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281
 /** The Explore agent body (hand-authored, one build), in bytes. */
 const EXPLORE_BODY_MAX_BYTES = 2_768
 /** The Plan agent body (hand-authored, one build), in bytes. */
@@ -41,18 +37,10 @@ function collectSizeDefects(label: string, text: string, ceiling: number): strin
   return bytes > ceiling ? [`${label} is ${bytes} bytes, ceiling ${ceiling}`] : []
 }
 
-function curationOffBody(name: string): string {
-  const off = resolveCurationOffSource('agents', name)
-  if (off === null) throw new Error(`dist/curation-off/agents/${name}.md is absent: run \`npm run build:mds\``)
-  return off
-}
-
 function agentBuilds(): ReadonlyArray<readonly [string, string, number]> {
   return [
-    ['design.md (curation on)', resolveAgentSource('design').content, DESIGN_BODY_MAX_BYTES],
-    ['design.md (curation off)', curationOffBody('design'), DESIGN_BODY_CURATION_OFF_MAX_BYTES],
-    ['architect.md (curation on)', resolveAgentSource('architect').content, ARCHITECT_BODY_MAX_BYTES],
-    ['architect.md (curation off)', curationOffBody('architect'), ARCHITECT_BODY_CURATION_OFF_MAX_BYTES],
+    ['design.md', resolveAgentSource('design').content, DESIGN_BODY_MAX_BYTES],
+    ['architect.md', resolveAgentSource('architect').content, ARCHITECT_BODY_MAX_BYTES],
     ['explore.md', resolveAgentSource('explore').content, EXPLORE_BODY_MAX_BYTES],
     ['plan.md', resolveAgentSource('plan').content, PLAN_BODY_MAX_BYTES],
   ]

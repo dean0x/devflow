@@ -31,7 +31,7 @@ import * as path from 'path'
 
 import {
   CODE_AGENT_TYPES, CODE_MODES, CODE_OPERATIONS, codeSlugOf, collectCodeSpawnSites,
-  requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource,
+  requireDistFile, requireDistFiles, resolveAgentSource, resolveVariantOffSource,
 } from '../helpers.js'
 import type { CodeSpawnSite } from '../helpers.js'
 
@@ -352,12 +352,10 @@ export function collectAlignmentFixDefects(body: string): string[] {
   return out
 }
 
-describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluate and no attempt count, in both builds of the Fix agent (#483)', () => {
+describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluate and no attempt count, in the build of the Fix agent (#483)', () => {
   const slug = codeSlugOf('Fix')
   const builds = (): ReadonlyArray<readonly [label: string, text: string]> => {
-    const off = resolveCurationOffSource('agents', slug)
-    expect(off, `dist/curation-off/agents/${slug}.md is absent — run \`npm run build:mds\` first`).not.toBeNull()
-    return [[`dist/agents/${slug}.md`, resolveAgentSource(slug).content], [`dist/curation-off/agents/${slug}.md`, off!]]
+    return [[`dist/agents/${slug}.md`, resolveAgentSource(slug).content]]
   }
 
   it('each build holds exactly the two Protocol lines', () => {
@@ -396,7 +394,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // variant is held under its ceiling, registered in tests/fixtures/numeric-floors.json as `code-body-max`,
 // `fix-body-max`: a value moves either way, and its entry there gives the old value, the new
 // value and the reason. Each ceiling counts the whole compiled file, frontmatter included. Only Code has TDD arms,
-// so its two tdd-off builds hold their own ceilings, `code-body-tdd-off-max` and `code-body-curation-tdd-off-max`.
+// so its tdd-off build holds its own ceiling, `code-body-tdd-off-max`.
 
 /** The compiled Code agent body, in bytes. Registered as `code-body-max`. */
 const CODE_BODY_MAX_BYTES = 10_710
@@ -412,13 +410,9 @@ const BODY_CEILINGS: Readonly<Record<string, number>> = {
 /** The compiled Code agent body of the tdd-off build, dist/tdd-off/agents/code.md, in bytes. Registered as `code-body-tdd-off-max`. */
 const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580
 
-/** The compiled Code agent body of the curation-tdd-off build, dist/curation-tdd-off/agents/code.md, in bytes. Registered as `code-body-curation-tdd-off-max`. */
-const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_228
-
-/** Each tdd-off build of the Code agent and the ceiling it is held under. Fix has no TDD arm. */
-const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off' | 'curation-tdd-off', ceiling: number]> = [
+/** The tdd-off build of the Code agent and the ceiling it is held under. Fix has no TDD arm. */
+const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off', ceiling: number]> = [
   ['tdd-off', CODE_BODY_TDD_OFF_MAX_BYTES],
-  ['curation-tdd-off', CODE_BODY_CURATION_TDD_OFF_MAX_BYTES],
 ]
 
 /** Phrases that belong to opening a PR, none of which a Code body may carry. */
@@ -480,16 +474,6 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     for (const agentType of CODE_AGENT_TYPES) {
       expect(Buffer.byteLength(body(agentType)), `${agentType}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
       expect(collectCodeBodyDefects(body(agentType), BODY_CEILINGS[agentType]), agentType).toEqual([])
-    }
-  })
-
-  it('each curation-off body holds the same rules under the same ceiling', () => {
-    for (const agentType of CODE_AGENT_TYPES) {
-      const slug = codeSlugOf(agentType)
-      const off = resolveCurationOffSource('agents', slug)
-      expect(off, `dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`).not.toBeNull()
-      expect(Buffer.byteLength(off!), `${agentType}: the curation-off body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-      expect(collectCodeBodyDefects(off!, BODY_CEILINGS[agentType]), `${agentType} (curation off)`).toEqual([])
     }
   })
 

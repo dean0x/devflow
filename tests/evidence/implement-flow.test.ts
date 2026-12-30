@@ -717,8 +717,6 @@ function implementMdOfKey(key: ImplementKey): string {
 
 /** The curation-off build of /implement: it states the same fresh-base text as the curation-on build. */
 function implementMdOff(): string {
-  const off = resolveCurationOffSource('commands', 'implement')
-  if (off === null) throw new Error('dist/curation-off/commands/implement.md is absent: run `npm run build:mds`')
   return off
 }
 

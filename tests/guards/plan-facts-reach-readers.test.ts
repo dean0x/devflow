@@ -37,9 +37,9 @@ import { ROOT, requireDistFile, resolveAgentSource, resolveCurationOffSource, re
 
 const readSrc = (...parts: string[]): string => readFileSync(path.join(ROOT, 'src', 'assets', ...parts), 'utf-8')
 
-const OFF_KEYS = ['curation-off', 'compliance-off', 'both-off'] as const
+const OFF_KEYS = ['compliance-off'] as const
 
-/** The four builds of a command: curation and compliance on, then each switch off. */
+/** The two builds of a command: all on, then compliance off. */
 function commandBuilds(name: string): ReadonlyArray<readonly [string, string]> {
   const builds: Array<readonly [string, string]> = [[`${name} (on)`, requireDistFile(`${name}.md`)]]
   for (const key of OFF_KEYS) {
@@ -283,12 +283,10 @@ export function collectCodeFallbackDefects(label: string, code: string): string[
 
 describe('Code, Harden and the quality gates say what to test when no acceptance criteria are given', () => {
   const harden = [
-    ['harden (curation on)', resolveAgentSource('harden').content],
-    ['harden (curation off)', resolveCurationOffSource('agents', 'harden') ?? ''],
+    ['harden', resolveAgentSource('harden').content],
   ] as const
   const code = [
-    ['code (curation on)', resolveAgentSource('code').content],
-    ['code (curation off)', resolveCurationOffSource('agents', 'code') ?? ''],
+    ['code', resolveAgentSource('code').content],
   ] as const
   const gates = readSrc('skills', 'quality-gates', 'SKILL.md')
 

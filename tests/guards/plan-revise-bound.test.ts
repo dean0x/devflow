@@ -32,11 +32,8 @@ interface Build {
 }
 
 function builds(): Build[] {
-  const off = resolveCurationOffSource('commands', 'plan')
-  if (off === null) throw new Error('dist/curation-off/commands/plan.md is absent — run `npm run build` first')
   return [
-    { label: 'curation-on', content: requireDistFile('plan.md') },
-    { label: 'curation-off', content: off },
+    { label: 'installed', content: requireDistFile('plan.md') },
   ]
 }
 
@@ -73,7 +70,7 @@ export function collectReviseBoundDefects(content: string): string[] {
   return out
 }
 
-for (const kind of ['curation-on', 'curation-off'] as const) {
+for (const kind of ['installed'] as const) {
   describe(`AC-201: /plan Revise is bounded at 2 (${kind} build)`, () => {
     const build = builds().find(b => b.label === kind)!
 
@@ -107,12 +104,3 @@ for (const kind of ['curation-on', 'curation-off'] as const) {
   })
 
 }
-
-describe('both builds carry the same bound', () => {
-  it('the Gate 2 menu and the Error Handling rule are byte-identical across the curation builds', () => {
-    const [on, off] = builds()
-    expect(gate2Menu(on.content)).toBe(gate2Menu(off.content))
-    expect(errorHandlingRule(on.content)).toBe(errorHandlingRule(off.content))
-    expect(gate2Menu(on.content), 'the corpus is empty').not.toBe('')
-  })
-})

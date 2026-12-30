@@ -43,12 +43,12 @@ import { existsSync, readFileSync } from 'fs'
 import * as path from 'path'
 
 import {
-  ROOT, collectCodeSpawnSites, countOf, readAgentReference, requireDistFile, requireDistFiles, resolveAllAgents, resolveCurationOffSource, resolveVariantOffSource, sectionBetween,
+  ROOT, collectCodeSpawnSites, countOf, readAgentReference, requireDistFile, requireDistFiles, resolveAllAgents, resolveVariantOffSource, sectionBetween,
 } from '../helpers.js'
 import type { CodeSpawnSite } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
-import { COMPLIANCE_VARIANT_HOSTS, CURATION_VARIANT_HOSTS } from '../fixtures/mds-manifest.js'
+import { COMPLIANCE_VARIANT_HOSTS } from '../fixtures/mds-manifest.js'
 
 // ── Independent oracles: the directive lines as the commands must render them ─────────────────────────
 
@@ -253,20 +253,8 @@ const readSkillFile = (rel: string): string | null => {
 const codeSites = (): CodeSpawnSite[] => requireDistFiles().flatMap(f => collectCodeSpawnSites(f, requireDistFile(f)))
 const spawnHosts = (): Array<readonly [string, string]> => Object.keys(CODE_SPAWN_FLOORS).map(f => [f, requireDistFile(f)] as const)
 
-/**
- * The curation-off variant of a compiled command (D-LEARNING-VARIANTS): a curation-off machine installs it in
- * place of `dist/commands/<file>`, and its curation-off arms are text the curation-on sweep never reads.
- */
-const curationOffCommand = (file: string): string => {
-  const text = resolveCurationOffSource('commands', file.replace(/\.md$/, ''))
-  if (text === null) throw new Error(`dist/curation-off/commands/${file} is absent — run \`npm run build\` first`)
-  return text
-}
-const offSpawnHosts = (): Array<readonly [string, string]> =>
-  Object.keys(CODE_SPAWN_FLOORS).map(f => [f, curationOffCommand(f)] as const)
-
-/** The two variants a compliance-off machine can install: curation on (compliance-off) and curation off (both-off). */
-const COMPLIANCE_OFF_KEYS: readonly OffVariantKey[] = ['compliance-off', 'both-off']
+/** The variant a compliance-off machine can install. */
+const COMPLIANCE_OFF_KEYS: readonly OffVariantKey[] = ['compliance-off']
 
 /**
  * One compiled variant of a command on the compliance roster (#648). A host on the roster has this file, so an absent
@@ -283,13 +271,11 @@ const complianceCommandNames = (): string[] =>
   COMPLIANCE_VARIANT_HOSTS.filter(h => h.startsWith('commands/')).map(h => h.slice('commands/'.length))
 
 /**
- * The Code-spawning hosts of the roster, in one compliance-off variant, keyed by the file name the floors use. A host
- * with a curation arm has both variants; one without has the compliance-off file only.
+ * The Code-spawning hosts of the roster, in one compliance-off variant, keyed by the file name the floors use.
  */
 const complianceOffSpawnHosts = (key: OffVariantKey): Array<readonly [string, string]> =>
   complianceCommandNames()
     .filter(name => `${name}.md` in CODE_SPAWN_FLOORS)
-    .filter(name => key === 'compliance-off' || CURATION_VARIANT_HOSTS.includes(`commands/${name}`))
     .map(name => [`${name}.md`, complianceOffCommand(key, name)] as const)
 
 /**
@@ -336,32 +322,18 @@ describe('AC-308: no Code-family body carries the compliance skill; each spawn s
   })
 
   it('a pass-through host never gates its own flow on the lens (the directive is its only use of it)', () => {
-    for (const [host, text] of [...spawnHosts(), ...offSpawnHosts()]) {
+    for (const [host, text] of spawnHosts()) {
       expect(text, `${host}: a pass-through host never gates on COMPLIANCE_ACTIVE`).not.toContain('COMPLIANCE_ACTIVE')
     }
   })
 
-  it('the curation-off variants pass the directive at every site and set it behind the lens, like the curation-on ones', () => {
-    const hosts = offSpawnHosts()
-    const sites = hosts.flatMap(([f, t]) => collectCodeSpawnSites(f, t))
-    for (const [host, floor] of Object.entries(CODE_SPAWN_FLOORS)) {
-      const n = sites.filter(s => s.file === host).length
-      expect(n, `${host} (curation off): ${n} Code-family spawn site(s), floor ${floor}`).toBeGreaterThanOrEqual(floor)
-    }
-    expect(collectUndirectedSites(sites)).toEqual([])
-    expect(collectRawLensSites(sites)).toEqual([])
-    expect(collectUngatedHosts(hosts)).toEqual([])
-  })
-
-  it('known-bad probe: a curation-off-only arm that drops the directive or keeps the raw lens is reported', () => {
-    // Each anchor lives in a curation-off arm alone, so only the curation-off sweep can see it change.
+  it('known-bad probe: a CI-fix line that drops the directive or keeps the raw lens is reported', () => {
     const probes: Array<[string, string, string]> = [
       ['implement.md', '`COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`', '`COMPLIANCE_FRAMEWORKS`, `CI_FAILURES` and `PUSH: false`'],
     ]
     for (const [host, anchor, stale] of probes) {
-      expect(requireDistFile(host), `${host}: the anchor must be curation-off only`).not.toContain(anchor)
-      const real = curationOffCommand(host)
-      expect(real, `${host}: the curation-off anchor must exist`).toContain(anchor)
+      const real = requireDistFile(host)
+      expect(real, `${host}: the anchor must exist`).toContain(anchor)
       const seeded = collectCodeSpawnSites(host, real.replace(anchor, stale))
       expect(collectUndirectedSites(seeded), `${host}: the stale arm drops the directive`).toHaveLength(1)
       expect(collectRawLensSites(seeded), `${host}: the stale arm hands over the raw lens`).toHaveLength(1)
@@ -375,9 +347,6 @@ describe('AC-308: no Code-family body carries the compliance skill; each spawn s
       expect(source, `${slug}: the agent is not in the registry`).toBeDefined()
       expect(source!.content.length, `${slug}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
       expect(collectAgentBodyDefects(slug, source!.content), `${slug} (curation on)`).toEqual([])
-      const off = resolveCurationOffSource('agents', slug)
-      expect(off, `dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`).not.toBeNull()
-      expect(collectAgentBodyDefects(slug, off!), `${slug} (curation off)`).toEqual([])
     }
   })
 
@@ -461,20 +430,19 @@ describe('AC-308 and AC-17: the compliance-off command builds keep the injection
 
   it('known-bad probe: a compliance-off site that drops the directive or hands over the raw lens is reported', () => {
     const [file, text] = complianceOffSpawnHosts('compliance-off').find(([f]) => f === 'implement.md')!
-    const anchor = '`COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`'
-    expect(text, 'implement.md (compliance off) keeps its curation-on CI-fix line').toContain(anchor)
-    const seeded = collectCodeSpawnSites(file, text.replace(anchor, '`COMPLIANCE_FRAMEWORKS`, `CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`'))
+    const anchor = '`COMPLIANCE_DIRECTIVE` (when it is not empty), `CI_FAILURES` and `PUSH: false`'
+    expect(text, 'implement.md (compliance off) keeps its CI-fix line').toContain(anchor)
+    const seeded = collectCodeSpawnSites(file, text.replace(anchor, '`COMPLIANCE_FRAMEWORKS`, `CI_FAILURES` and `PUSH: false`'))
     expect(collectUndirectedSites(seeded)).toHaveLength(1)
     expect(collectRawLensSites(seeded)).toHaveLength(1)
   })
 
-  it('every lens text block of a rostered command is byte-identical across its four variants (AC-17)', () => {
+  it('every lens text block of a rostered command is byte-identical across its variants (AC-17)', () => {
     let total = 0
     for (const name of complianceCommandNames()) {
       const on = collectLensBlocks(requireDistFile(`${name}.md`))
       total += on.length
       const variants: Array<readonly [string, string]> = [
-        ['curation-off', curationOffCommand(`${name}.md`)],
         ...COMPLIANCE_OFF_KEYS.map(key => [key, complianceOffCommand(key, name)] as const),
       ]
       for (const [label, text] of variants) expect(collectLensBlocks(text), `${name}: the ${label} variant`).toEqual(on)
@@ -513,17 +481,12 @@ describe('AC-309: no Review or Design body or preload carries compliance-only te
       expect(collectAgentBodyDefects(slug, source.content), `${slug} (curation on)`).toEqual([])
     }
     for (const slug of STRICT_SLUGS) {
-      const off = resolveCurationOffSource('agents', slug)
-      expect(off, `dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`).not.toBeNull()
-      expect(collectAgentBodyDefects(slug, off!), `${slug} (curation off)`).toEqual([])
     }
   })
 
-  it('the /code-review Review spawn and the /plan Design spawn each inject the compliance focus directive, curation on or off', () => {
+  it('the /code-review Review spawn and the /plan Design spawn each inject the compliance focus directive', () => {
     expect(collectFocusSpawnDefects('code-review.md', requireDistFile('code-review.md'), 'Review')).toEqual([])
     expect(collectFocusSpawnDefects('plan.md', requireDistFile('plan.md'), 'Design')).toEqual([])
-    expect(collectFocusSpawnDefects('code-review.md', curationOffCommand('code-review.md'), 'Review'), 'curation off').toEqual([])
-    expect(collectFocusSpawnDefects('plan.md', curationOffCommand('plan.md'), 'Design'), 'curation off').toEqual([])
   })
 
   it('gap-analysis keeps its Iron Law and six sections in the preload; the compliance patterns live in a reference', () => {
@@ -596,7 +559,6 @@ describe('AC-308: the re-validation path sets the lens and the directive by poin
   }
   const builds = (): Array<readonly [string, string]> => [
     ['dist/commands/implement.md', requireDistFile('implement.md')],
-    ['dist/curation-off/commands/implement.md', curationOffCommand('implement.md')],
     ...COMPLIANCE_OFF_KEYS.map(key => [variantOffRelPath(key, 'commands', 'implement.md'), complianceOffCommand(key, 'implement')] as const),
   ]
   /** The build with the directive line of its qa-fix fence dropped. The fence is found by its own unique text: the directive line repeats in every Fix fence. */

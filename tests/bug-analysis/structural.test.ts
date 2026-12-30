@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { describe, it, expect } from 'vitest';
-import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, compiledBuilds, sandboxEnv, EVIDENCE_RENDER_GATE, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
+import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, compiledBuilds, sandboxEnv, EVIDENCE_RENDER_GATE, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
 
 const content = loadFile('dist/commands/bug-analysis.md');
 const agentContent = resolveAgentSource('debug').content;
@@ -137,7 +137,6 @@ describe('bug-analysis.md — phase ordering and annotations', () => {
     expect(phase5).toContain('DIFF_RANGE');
     expect(phase5).toContain('ANALYSIS_DIR');
     expect(phase5).toContain('STATIC_FINDINGS');
-    expect(phase5).toContain('DECISIONS_CONTEXT');
     // The word, not the prefix: FEATURE_KNOWLEDGE_RULES also contains the literal, and Debug takes the full form.
     expect(phase5).toMatch(/\bFEATURE_KNOWLEDGE\b/);
   });
@@ -250,13 +249,6 @@ describe('bug-analysis.md — DIFF_RANGE starts at the fresh base that ensure-pr
 
   it('Return, Extract, DIFF_RANGE, the exit rule, the stop row and the freshness line', () => {
     expect(collectAnalysisFreshBaseDefects(content)).toEqual([]);
-  });
-
-  it('the curation-off build states the same parts', () => {
-    const off = resolveCurationOffSource('commands', 'bug-analysis');
-    expect(off, 'dist/curation-off/commands/bug-analysis.md is absent: run `npm run build:mds`').not.toBeNull();
-    expect(off, 'the curation-off build is the curation-on build, so this proves nothing').not.toBe(content);
-    expect(collectAnalysisFreshBaseDefects(off ?? '')).toEqual([]);
   });
 
   it('known-bad probes: each lost or weakened part is reported', () => {
@@ -1198,8 +1190,7 @@ function runSemgrepFence(
 }
 
 describe('bug-analysis.md — static analysis never reads as clean when it did not run or did not finish (#649)', () => {
-  const off = resolveCurationOffSource('commands', 'bug-analysis');
-  const builds: Array<[string, string | null]> = [['curation-on', content], ['curation-off', off]];
+  const builds: Array<[string, string | null]> = [['installed', content]];
   const phase2Of = (body: string): string => extractSection(body, '### Phase 2:', '### Phase 3:');
   const onPhase2 = (collect: (phase2: string) => string[]): Collector => body => collect(phase2Of(body));
   const noBound = onPhase2(collectNoBoundDefects);
@@ -2107,8 +2098,7 @@ function collectSecurityOnlyFindingsDefects(phase5: string): string[] {
 }
 
 describe('bug-analysis.md — Debug agent spawning', () => {
-  const off = resolveCurationOffSource('commands', 'bug-analysis');
-  const builds: Array<[string, string | null]> = [['curation-on', content], ['curation-off', off]];
+  const builds: Array<[string, string | null]> = [['installed', content]];
   const phase5Of = (body: string | null): string => extractSection(body ?? '', '### Phase 5:', '### Phase 6:');
 
   it('Phase 5 spawns Debug agents in a single message (parallel, not background)', () => {
@@ -2138,11 +2128,6 @@ describe('bug-analysis.md — Debug agent spawning', () => {
     expect(collectSecurityOnlyFindingsDefects('')).toEqual(['0 Debug spawn fences, expected 1']);
   });
 
-  it('Phase 5 passes DECISIONS_CONTEXT to Debug agents', () => {
-    const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
-    expect(phase5).toContain('DECISIONS_CONTEXT');
-  });
-
   it('Phase 5 passes FEATURE_KNOWLEDGE to Debug agents (the full form, rules and heading index)', () => {
     const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
     expect(phase5).toContain('FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}');
@@ -2166,10 +2151,6 @@ describe('bug-analysis.md — Debug agent spawning', () => {
     expect(phase4).toMatch(/\.tsx|\.jsx|\.html|\.css/);
   });
 
-  it('instructs agents to follow devflow:apply-decisions', () => {
-    const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
-    expect(phase5).toContain('devflow:apply-decisions');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2431,7 +2412,7 @@ describe('debug.md — output format section headers', () => {
 describe('debug.md — pattern skills load on demand', () => {
   const frontmatter = agentContent.slice(0, agentContent.indexOf('\n---\n', 1) + 1);
   const body = agentContent.slice(agentContent.indexOf('\n---\n', 1) + 5);
-  const focusAreas = extractSection(body, '## Focus Areas', '## Apply Decisions');
+  const focusAreas = extractSection(body, '## Focus Areas', '## Bug-Hunting Methodology');
   const PATTERN_SKILLS = ['security', 'reliability', 'regression', 'consistency', 'complexity'];
 
   it('frontmatter preloads none of the five pattern skills', () => {

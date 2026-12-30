@@ -70,7 +70,7 @@
  * THE CORPUS is the installed prompt surface by class, each with a sentinel and a
  * floor so a class that went missing fails by name: compiled commands, every
  * agent as installed (dist-first), the compiled git references, the hand-authored
- * skills and rules, the curation-off, compliance-off and curation-and-compliance-off
+ * skills and rules, the compliance-off
  * builds of commands and agents, and the compaction directive of the session-start hook.
  *
  * THE COMPILED CLASSES MUST BE CURRENT, WITHIN THE LIMITS OF THE CHECK. The first test
@@ -287,14 +287,13 @@ const rel = (abs: string): string => path.relative(ROOT, abs).split(path.sep).jo
 const agentFile = (name: string): string => rel(resolveAgentSource(name).path)
 
 const SYNTHESIZE_FILE = agentFile('synthesize')
-const CURATE_FILE = agentFile('curate')
 const VALIDATE_FILE = agentFile('validate')
 const TRIAGE_FILE = agentFile('triage')
 const ARCHITECT_FILE = agentFile('architect')
 const TRACK_FILE = agentFile('track')
 const SETUP_FILE = agentFile('setup')
 const GIT_BUILDS = ['dist/agents/git.md', 'dist/compliance-off/agents/git.md'] as const
-const HARDEN_BUILDS = ['dist/agents/harden.md', 'dist/curation-off/agents/harden.md'] as const
+const HARDEN_BUILDS = ['dist/agents/harden.md'] as const
 
 const GIT_REFERENCE_ROOT = 'skills/devflow:git/references'
 const STUB_DETECTION = 'skills/devflow:quality-gates/references/stub-detection.md'
@@ -340,13 +339,7 @@ export const SITE_ROWS: SiteRows = {
   'dist/commands/implement.md': 1,
   'dist/commands/resolve.md': 1,
   'dist/commands/release.md': 1,
-  'dist/curation-off/commands/code-review.md': 1,
-  'dist/curation-off/commands/plan.md': 2,
-  'dist/curation-off/commands/implement.md': 1,
-  'dist/curation-off/commands/resolve.md': 1,
-  'dist/curation-off/commands/release.md': 1,
   [SYNTHESIZE_FILE]: 1,
-  [CURATE_FILE]: 2,
   [VALIDATE_FILE]: 1,
   [TRIAGE_FILE]: 1,
   [ARCHITECT_FILE]: 1,
@@ -355,9 +348,6 @@ export const SITE_ROWS: SiteRows = {
   [GIT_BUILDS[0]]: 1,
   [GIT_BUILDS[1]]: 1,
   [HARDEN_BUILDS[0]]: 1,
-  [HARDEN_BUILDS[1]]: 1,
-  'dist/curation-off/agents/architect.md': 1,
-  'dist/curation-off/agents/triage.md': 1,
   'dist/compliance-off/agents/track.md': 1,
   'dist/compliance-off/agents/triage.md': 1,
   'dist/compliance-off/commands/code-review.md': 1,
@@ -365,12 +355,6 @@ export const SITE_ROWS: SiteRows = {
   'dist/compliance-off/commands/plan.md': 2,
   'dist/compliance-off/commands/resolve.md': 1,
   'dist/compliance-off/commands/release.md': 1,
-  'dist/curation-compliance-off/agents/triage.md': 1,
-  'dist/curation-compliance-off/commands/code-review.md': 1,
-  'dist/curation-compliance-off/commands/implement.md': 1,
-  'dist/curation-compliance-off/commands/plan.md': 2,
-  'dist/curation-compliance-off/commands/resolve.md': 1,
-  'dist/curation-compliance-off/commands/release.md': 1,
   'src/assets/skills/feature-knowledge/SKILL.md': 1,
 }
 
@@ -527,16 +511,13 @@ function promptSurface(): CorpusClass[] {
   const agents = [...resolveAllAgents().values()].map(a => ({ name: rel(a.path), content: a.content }))
   // LOWERED 14 -> 10 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the four
   // dynamic command hosts left the roster, so the counted files are removed and no coverage is lost. Old value 14.
-  // Curation-off files: 22 -> 21. The roster has one fewer Code-family agent.
   return [
     { label: 'commands', files: commands, sentinel: 'dist/commands/code-review.md', floor: 10 },
     { label: 'agents', files: agents, sentinel: 'dist/agents/git.md', floor: getAllAgentNames().length },
     { label: 'references', files: readTree('dist/skills'), sentinel: 'dist/skills/git/references/publication-gate.md', floor: 20 },
     { label: 'skills', files: readTree('src/assets/skills'), sentinel: 'src/assets/skills/worktree-support/SKILL.md', floor: 30 },
     { label: 'rules', files: readTree('src/assets/rules'), sentinel: 'src/assets/rules/security.md', floor: 4 },
-    { label: 'curation-off', files: readTree('dist/curation-off'), sentinel: 'dist/curation-off/commands/code-review.md', floor: 21 },
     { label: 'compliance-off', files: readTree('dist/compliance-off'), sentinel: 'dist/compliance-off/commands/implement.md', floor: 4 },
-    { label: 'curation-compliance-off', files: readTree('dist/curation-compliance-off'), sentinel: 'dist/curation-compliance-off/commands/implement.md', floor: 3 },
     { label: 'compaction directive', files: [{ name: COMPACTION_ENTRY, content: compactDirectiveText() }], sentinel: COMPACTION_ENTRY, floor: 1 },
   ]
 }
@@ -696,9 +677,6 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     expect(review).toContain('A language focus is spawned only when its file-type condition above fires AND its name appears in that stamped line.')
     expect(review.split('\n').filter(line => line.startsWith('Installed language focuses: '))).toHaveLength(1)
     expect(collectCodeReviewDirReadDefects(review)).toEqual([])
-    const off = resolveCurationOffSource('commands', 'code-review')
-    expect(off, 'dist/curation-off/commands/code-review.md is absent: run `npm run build:mds`').not.toBeNull()
-    expect(collectCodeReviewDirReadDefects(off as string)).toEqual([])
 
     // The installed copy, into injected temp directories (never the real home): a selection with
     // devflow-typescript installs a code-review whose stamp lists typescript.
@@ -770,15 +748,12 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
   })
 
   it("/plan's directory reads are the levels reference in the gate-level block and the compliance reference, each through the sanctioned line", () => {
-    // Both builds, with every count taken from the measurement of the compiled command: two sanctioned lines,
+    // Every count is taken from the measurement of the compiled command: two sanctioned lines,
     // two CLAUDE_CONFIG_DIR names and two skills paths, and no {claude_dir} placeholder.
     const plan = requireDistFile('plan.md')
     expect(collectPlanDirReadDefects(plan)).toEqual([])
-    const off = resolveCurationOffSource('commands', 'plan')
-    expect(off, 'dist/curation-off/commands/plan.md is absent: run `npm run build:mds`').not.toBeNull()
-    expect(collectPlanDirReadDefects(off as string)).toEqual([])
     // Non-vacuity: the compiled command holds the levels path and the compliance path the collector expects.
-    for (const body of [plan, off as string]) {
+    for (const body of [plan]) {
       expect(body).toContain(PLAN_LEVEL_REFERENCE_PATH)
       expect(body).toContain(PLAN_COMPLIANCE_REFERENCE_PATH)
     }
@@ -813,13 +788,11 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     expect(collectPlanDirReadDefects(`${plan}\nRead {claude_dir}/x.`)).toEqual(['a {claude_dir} placeholder'])
   })
 
-  it('/implement resolves the Claude directory once, in the paragraph that binds {ref_dir}, and every read goes through {ref_dir}, in all four builds', () => {
+  it('/implement resolves the Claude directory once, in the paragraph that binds {ref_dir}, and every read goes through {ref_dir}, in both builds', () => {
     // Each build has one site row. The four read sites (three with compliance off) use that root.
     const builds: ReadonlyArray<readonly [string, readonly string[]]> = [
       ['dist/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_ON],
-      ['dist/curation-off/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_ON],
       ['dist/compliance-off/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_OFF],
-      ['dist/curation-compliance-off/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_OFF],
     ]
     for (const [name, reads] of builds) {
       const body = corpusFile(name).content
@@ -1039,6 +1012,6 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     const withLine = corpusFile(WITH_LINE)
     const drifted = { name: withLine.name, content: withLine.content.replace(SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION.replace('/*)', '?*)')) }
     expect(collectSiteRowDefects([drifted], { [WITH_LINE]: 1 })).toEqual([`${WITH_LINE}: 0 sanctioned lines, expected 1`])
-    expect(collectSiteRowDefects(wholeCorpus().filter(f => f.name !== CURATE_FILE))).toEqual([`${CURATE_FILE}: a site row names a file that is not in the corpus`])
+    expect(collectSiteRowDefects(wholeCorpus().filter(f => f.name !== TRIAGE_FILE))).toEqual([`${TRIAGE_FILE}: a site row names a file that is not in the corpus`])
   })
 })
