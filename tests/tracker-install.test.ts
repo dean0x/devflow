@@ -115,7 +115,7 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
     expect(installed).toContain('mcp__linear');
   });
 
-  it.each([['cursor', true], ['gemini', false]] as const)(
+  it.each([['grok', true], ['gemini', false]] as const)(
     'uses the exact catalog when %s owns the installed Setup model', async (owner, keepsPair) => {
       const devflowDir = path.join(tempHome, '.devflow');
       const relayVersion = PINNED_RELAY_VERSION;
@@ -125,7 +125,7 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
       vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true, value: { version: relayVersion, relayClass: 'capable' } });
       await convergeTrackerArtifacts({ claudeDir, warn });
       const shipped = await fs.readFile(agentFile(), 'utf8');
-      await fs.writeFile(agentFile(), shipped.replace(/^model: sonnet$/m, 'model: grok\nprovider: cursor'));
+      await fs.writeFile(agentFile(), shipped.replace(/^model: sonnet$/m, 'model: grok\nprovider: grok'));
 
       const result = await convergeTrackerArtifacts({ devflowDir, claudeDir, warn, servers: ['linear'] });
 
@@ -134,7 +134,7 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
       expect(installed).toContain('mcp__linear');
       const [frontmatter] = installed.split('\n---\n', 1);
       expect(frontmatter?.match(/^(model|provider): .+$/gm)).toEqual(keepsPair
-        ? ['model: grok', 'provider: cursor'] : ['model: sonnet']);
+        ? ['model: grok', 'provider: grok'] : ['model: sonnet']);
       expect(warnings).toEqual(keepsPair ? [] : [expect.stringContaining('mismatch for "setup"')]);
     },
   );

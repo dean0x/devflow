@@ -13,6 +13,7 @@ import { runAgentsTui } from '../src/cli/agents-view/terminal.js';
 import {
   renderFrame,
   buildPickerAxes,
+  buildRow,
   computeViewportHeight,
   formatAgentName,
   FIXED_ROWS,
@@ -95,6 +96,26 @@ describe('renderFrame — structure', () => {
     expect(text).toContain('custom');
     expect(text).not.toMatch(/unavailable|signed in/);
   });
+  it.each([true, false])('says that the route of a saved Cursor row is removed (proxy on: %s)', proxyEnabled => {
+    const saved = (savedModel: string | undefined, savedProvider: 'cursor' | undefined, savedPair: AgentRow['savedPair']) => buildRow({
+      name: 'code', shippedDefault: 'sonnet', shippedEffort: undefined, savedModel, savedProvider, savedPair,
+      savedEffort: undefined, proxyEnabled, installed: true, inRegistry: true });
+    const rows = [
+      saved('grok', 'cursor', { kind: 'mismatch' }), saved('grok', undefined, { kind: 'mismatch' }),
+      saved('cursor:grok-4.5', undefined, { kind: 'agreed', provider: 'cursor' }), saved(undefined, 'cursor', { kind: 'mismatch' }),
+    ];
+    const frame = renderStripped(makeState({ rows, cursor: 0, activeField: 'provider', proxyEnabled, providerSignIn: () => 'sign-in unknown' }));
+    expect(frame.filter(line => line.includes(' (removed)'))).toHaveLength(4);
+    expect(frame.join('\n')).toContain('The Cursor route is removed. Use the provider key to select another provider.');
+    expect(frame.join('\n')).not.toMatch(/mismatch|sign-in unknown/);
+    expect(frame.every(line => line.length <= 80)).toBe(true);
+  });
+
+  it('removes the mark when the user selects another provider', () => {
+    const rows = [makeRow({ originalModel: 'grok', originalProvider: 'cursor', savedPair: { kind: 'mismatch' }, configuredModel: 'sonnet' })];
+    expect(renderStripped(makeState({ rows, cursor: 0 })).join('\n')).not.toMatch(/removed/);
+  });
+
   it('returns an array of strings', () => {
     const lines = renderFrame(makeState(), { rows: 24, cols: 80 });
     expect(Array.isArray(lines)).toBe(true);
@@ -371,9 +392,9 @@ describe('proxy-off with dormant row', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider hint and labels', () => {
-  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi']), {
+  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi', 'devin']), {
     kimi: { mode: 'off', evidence: { kind: 'problem' } },
-    cursor: { mode: 'auto', evidence: { kind: 'not_checked' } },
+    devin: { mode: 'auto', evidence: { kind: 'not_checked' } },
   });
 
   it('prints each provider hint line under the footer', () => {
@@ -381,7 +402,7 @@ describe('provider hint and labels', () => {
 
     expect(lines.slice(-2)).toEqual([
       '  Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
-      '  Cursor: sign-in status unavailable.',
+      '  Devin: sign-in status unavailable.',
     ]);
     expect(lines.join('\n')).not.toMatch(/Gemini|agy/);
   });
@@ -404,30 +425,16 @@ describe('provider hint and labels', () => {
     expect(computeViewportHeight(10, OFF_HINT.length)).toBe(1);
   });
 
-  it('shows the Cursor family in the table and the exact routed line and ID in the hint', () => {
-    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus', resolvedId: 'claude-opus-test', billing: 'included' })]);
-    const row = makeRow({ configuredModel: 'cursor:opus', originalModel: 'cursor:opus', configuredProvider: 'cursor', originalProvider: 'cursor' });
-    const frame = renderStripped(makeState({ rows: [row], cursor: 0, activeField: 'effort', picker: buildPickerAxes(catalog, new Set(['cursor'])) }));
+  it('shows the Devin family in the table and the exact routed line and ID in the hint', () => {
+    const catalog = modelCatalog([modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus', resolvedId: 'claude-opus-test' })]);
+    const row = makeRow({ configuredModel: 'devin:opus', originalModel: 'devin:opus', configuredProvider: 'devin', originalProvider: 'devin' });
+    const frame = renderStripped(makeState({ rows: [row], cursor: 0, activeField: 'effort', picker: buildPickerAxes(catalog, new Set(['devin'])) }));
     const line = frame.find(line => line.includes('Code')) ?? '';
-    expect(line.slice(14, 23).trim()).toBe('Cursor');
+    expect(line.slice(14, 23).trim()).toBe('Devin');
     expect(line.slice(23, 44).trim()).toBe('opus');
-    expect(frame.join('\n')).toContain('Model line: cursor:opus · ID: claude-opus-test');
+    expect(frame.join('\n')).toContain('Model line: devin:opus · ID: claude-opus-test');
   });
 
-  it('shows the relay price gate only in the selected paid row hint', () => {
-    const model = 'cursor:opus';
-    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: model,
-      resolvedId: 'claude-opus-test', billing: 'paid-only' })]);
-    const paid = makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' });
-    const state = makeState({ rows: [paid, makeRow({ name: 'debug' })], cursor: 0,
-      picker: buildPickerAxes(catalog, new Set(['cursor'])) });
-    const notice = 'The relay refuses it until you set allowPaidModels: true in the Cursor block.';
-    const frame = renderStripped(state);
-    const hint = frame.findIndex(line => line.includes('Model line: cursor:opus · ID: claude-opus-test'));
-    expect(frame[hint + 1]?.trim()).toBe(notice);
-    expect(frame.filter(line => line.includes('allowPaidModels'))).toHaveLength(1);
-    expect(renderStripped({ ...state, cursor: 1 }).join('\n')).not.toContain('allowPaidModels');
-  });
 
   it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows %s for a saved provider', stateLabel => {
     const lines = renderStripped(makeState({
@@ -448,7 +455,7 @@ describe('provider hint and labels', () => {
   });
 
   it('keeps the held command pair whole at startup and on resize', async () => {
-    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.18.0 or newer).';
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.19.0 or newer).';
     const reason = 'The relay update failed: the new relay did not start.';
     const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
     const held = [count, 'This step affects all Claude Code sessions on this computer.',
@@ -486,7 +493,6 @@ describe('provider hint and labels', () => {
         expect(footer).toEqual([reason, ...(full ? [...held, first, second] : [count]),
           'Codex: sign-in status unknown.', 'Devflow shows Codex models after a check confirms sign-in: codex login.',
           'Kimi: sign-in status unknown.', 'Devflow shows Kimi models after a check confirms sign-in: kimi login.',
-          'Cursor: sign-in status unknown.', 'Devflow shows Cursor models after a check confirms sign-in: agent login.',
           warning]);
       }
     } finally {
@@ -932,32 +938,8 @@ describe('STATE column (Fix 3)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-describe('billing mark', () => {
-  it.each([
-    ['included', 'opus'],
-    ['included-quota', 'opus'],
-    ['subscription', 'opus'],
-    ['paid-only', 'opus (paid)'],
-    [undefined, 'opus (paid)'],
-  ])('shows the correct mark for Cursor Opus with billing %s', (billing, label) => {
-    const model = 'cursor:opus';
-    const catalog = modelCatalog([modelRow('cursor', 'opus', {
-      bareName: null, modelLine: model, resolvedId: 'claude-opus-test', billing, verified: false,
-    })]);
-    const enabled = new Set(['cursor'] as const);
-    const frame = renderStripped(makeState({
-      rows: [makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' })], cursor: 0, activeField: 'effort',
-      picker: buildPickerAxes(catalog, enabled),
-    }));
-    expect(frame.find(line => line.includes('Code'))?.slice(23, 44).trim()).toBe(label);
-  });
-});
-
 describe('saved model outside the picker', () => {
-  it('renders a saved Cursor name bare when there is no catalog', () => {
+  it('marks a saved Cursor name as removed when there is no catalog', () => {
     const model = 'cursor:paid';
     const state = makeState({
       rows: [makeRow({ configuredModel: model, originalModel: model })],
@@ -967,7 +949,7 @@ describe('saved model outside the picker', () => {
 
     const frame = renderStripped(state);
     const rowLine = frame.find(line => line.includes('Code'));
-    expect(rowLine).toMatch(/cursor:paid\s+‹/);
+    expect(rowLine).toMatch(/cursor:paid \(removed\)\s*‹/);
     expect(frame.join('\n')).not.toMatch(/subswitch/i);
   });
 

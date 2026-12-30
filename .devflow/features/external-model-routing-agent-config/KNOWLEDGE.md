@@ -38,7 +38,7 @@ updated: 2026-12-27
 - **KB-INV-11** The only post-build edit to a `tools:` line is `stampAgentTools`, kept apart from `rewriteAgentFrontmatter` (KB-AP-7), and it edits whole-server entries (`mcp__<server>`) alone: a tool-level entry (`mcp__<server>__<tool>`) is never stamped, replaced or removed, so `devflow agents` and the proxy reapply a mapping without touching tool policy.
 
 - **KB-AP-13** Use `parseQualifiedModel` in `routing-providers.ts` for all qualifiers. `session-start-context` has the only other copy of the grammar. `tests/shell-hooks.test.ts` checks the two copies against each other. Change both copies together.
-- **KB-AP-14** Never hide a model or refuse a save because of price. Only a catalog-billed provider (Cursor) takes billing from its row; a missing or unknown value counts as paid-only. Do not read the hidden `--allow-paid` option.
+- **KB-AP-14** Never hide a model or refuse a save because of price. Do not read the hidden `--allow-paid` option.
 - **KB-INV-12** `ROUTING_PROVIDERS` owns the provider policy. The schema 4 `modelLine` is the relay's exact model line, validated and never built from parts or from a family name. The provider value names the provider. Every qualifier in the table stays readable, also for a provider with activation `never` (Gemini), because saved data still holds it. A readable qualifier does not permit new use: `buildModelChoices` and `--set` refuse that provider.
 - **KB-INV-13** New use needs `on` or `auto` mode, fresh proof (the `evidence` column; a program proof never means signed in), and a capable relay. Picker offers do not authorize promotion. A sign-in change alone leaves installed routes in place. `providerOfEntry` excludes mismatched and unproven pairs from promotion, fallbacks, and route counts. A mismatch uses the shipped default. An unproven pair leaves the file unchanged while the proxy is on, and a curation converge carries it unchanged.
 - **KB-INV-14** `--set`, `--reset` and the TUI save run inside `withAgentUpdate`: lock first, then read the mapping, view and cache, then save and apply with `reapplyAgentMappingLocked` on the same inputs.
@@ -63,7 +63,6 @@ updated: 2026-12-27
 
 - **Grammar.** `parseQualifiedModel` accepts `gemini:` only to read saved models, because Devflow no longer offers Gemini. A provider with no qualifier in the table (Together) is unknown. An ID must pass `QUALIFIED_MODEL_ID_RE`, which keeps the name a plain YAML scalar. Agent rows accept bare and qualified names. Worker rows use bare names.
 - **Pair check.** `checkModelLinePair` classifies a saved model and provider before any catalog lookup: `claude`, `legacy` (external bare line, no provider), `agreed`, `bare` (the stored provider needs catalog proof) or `mismatch`.
-- **Billing is advisory** (KB-AP-14). `--set` prints the paid note only for a catalog read from a fresh cache, so a stale price never warns or blocks.
 - **`--set` flow** (`normalizeSetModel`). A Claude name or `default` needs no catalog. For an external choice, a bare name must match the exact line of a routable row, and a qualified or provider-scoped name resolves against the picker rows of that provider. Save only the row's `modelLine` and provider, and `providerOfEntry` must then say `agreed`. A cold cache refuses. For a refused external model, with the proxy on and no cached list for the running relay, the command releases the lock, discovers once and tries once more.
 - **Warnings** from `buildSetWarnings` cover only an `agreed` pair. No warning blocks a save.
 
@@ -180,7 +179,7 @@ A core leaf whose only runtime import is `external-models.ts`. It gives `--list`
 
 `discoverExternalModels` (async) runs the relay's `models` command on a cache miss. `getExternalModelsCached` (sync) starts no process. Both degrade to `{ known: false }` (KB-AP-12). `discoverClaudeModels` and `getClaudeModelsCached` use the same machinery for the Claude ids that validate a fallback. That reply has no version order, so the parser gives each family the ID with the highest version. A Claude discovery never falls back to another relay version's entry. The sync Claude reader without a version takes the newest entry.
 
-**Catalog (`parseModelsJson`).** Schema 4, client `claude-code`. A row is kept only when its provider is catalog-admitted, its routed name is a qualifier of that provider for its family or resolved ID, and a bare line is a non-Claude name equal to `modelLine`. A Claude-named row survives only as a qualified family of a provider that allows it (Cursor). A row whose `modelLine` or picker name is claimed twice, or is another provider's resolved ID, is dropped. Zero rows is a parse failure. The index keeps `bareLines` apart from `families` (KB-INV-20). `buildModelChoices` never shows a retired, unroutable or `never`-provider row, in `picker` or `routable` scope.
+**Catalog (`parseModelsJson`).** Schema 4, client `claude-code`. A row is kept only when its provider is catalog-admitted, its routed name is a qualifier of that provider for its family or resolved ID, and a bare line is a non-Claude name equal to `modelLine`. A Claude-named row survives only as a qualified family of a provider that allows it (Devin). A row whose `modelLine` or picker name is claimed twice, or is another provider's resolved ID, is dropped. Zero rows is a parse failure. The index keeps `bareLines` apart from `families` (KB-INV-20). `buildModelChoices` never shows a retired, unroutable or `never`-provider row, in `picker` or `routable` scope.
 
 **Flow.** Resolve the installed binary with `resolveProxyBin()`, not `proxy.json.binPath`. Prepare the private cache folders, then return a fresh hit. On a miss, run the command in that folder, check the folders again, then parse, write and prune. On failure, use a valid cached copy. Time and output size bound the command (`SPAWN_TIMEOUT_MS`, `SIGKILL_GRACE_MS`, `STDOUT_CAP`).
 
@@ -195,7 +194,7 @@ A core leaf whose only runtime import is `external-models.ts`. It gives `--list`
 - **Prune** keeps `CACHE_PRUNE_KEEP` entries per prefix, so one catalog never evicts another.
 - **Log hygiene**: runtime strings reach the log only through `appendDiscoveryLog`, which replaces control characters and caps each message.
 
-**Who reads what.** `--list`, `--set` and `proxy --status` read the cache for the proved listener version. Of these, only `--set` can start discovery (D-SET-FILLS-LIST). See [Known limits](../../../docs/reference/proxy.md#known-limits) for the flags and billing fields of the pinned release.
+**Who reads what.** `--list`, `--set` and `proxy --status` read the cache for the proved listener version. Of these, only `--set` can start discovery (D-SET-FILLS-LIST).
 
 ## Anti-Patterns
 

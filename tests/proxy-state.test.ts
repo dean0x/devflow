@@ -189,7 +189,7 @@ it('reads each route collision set from the routing file', async () => {
 describe('hot routing config', () => {
   const file = () => path.join(tmpDir, 'proxy-routing.json');
   const existing = '{ "port": 5021, "providers": { "cursor": { "allowPaidModels" : false } }, "limits": { "maxBodyBytes" : 10 }, "other": 1e999 }';
-  const change = { addBlocks: ['kimi', 'cursor'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
+  const change = { addBlocks: ['kimi', 'zai'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
 
   async function run<T>(work: (handle: import('../src/core/proxy-update-lock.js').ProxyUpdateLock) => Promise<T>) {
     const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, work);
@@ -214,7 +214,7 @@ describe('hot routing config', () => {
     expect(text).toContain('"cursor": { "allowPaidModels" : false }');
     expect(text).toContain('"limits": { "maxBodyBytes" : 10 }');
     expect(text).toContain('"other": 1e999');
-    expect(JSON.parse(text)).toMatchObject({ port: 5021, providers: { kimi: {}, cursor: { allowPaidModels: false } }, authFallbacks: change.authFallbacks });
+    expect(JSON.parse(text)).toMatchObject({ port: 5021, providers: { kimi: {}, zai: {}, cursor: { allowPaidModels: false } }, authFallbacks: change.authFallbacks });
     expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
   });
 
@@ -229,12 +229,12 @@ describe('hot routing config', () => {
     });
     const text = await fs.readFile(file(), 'utf8');
     expect(text).toContain(gemini);
-    expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, cursor: {} });
+    expect(JSON.parse(text).providers).toEqual({ gemini: { custom: { z: 1, a: 2 } }, kimi: {}, zai: {} });
   });
 
   it('accepts one added block for each provider that needs one, and refuses one more', async () => {
     await fs.writeFile(file(), '{"port":5021}');
-    const addBlocks = ['kimi', 'cursor', 'agy', 'devin', 'zai'] as const;
+    const addBlocks = ['kimi', 'grok', 'agy', 'devin', 'zai'] as const;
     const stage = (ids: typeof change.addBlocks | readonly OptInProviderId[]) => run(handle =>
       proxyState.writeRoutingConfigHot(handle, { ...change, addBlocks: ids, authFallbacks: {} }, proxyState.readRoutingBase(handle.devflowDir)));
     expect(await stage([...addBlocks, 'kimi'])).toEqual({ ok: false, error: 'invalid-hot-change' });
@@ -242,7 +242,7 @@ describe('hot routing config', () => {
   });
 
   it.each([
-    { port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { addBlocks: ['gemini'] },
+    { port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { addBlocks: ['gemini'] }, { addBlocks: ['cursor'] },
     ...['change', 'Run `devflow proxy --provider {id} --on`.', 'Devflow enables this provider after a check confirms sign-in.']
       .map(notEnabled => ({ hints: { notEnabled } })),
   ])('rejects a change outside the hot set: %j', async extra => {
@@ -292,19 +292,19 @@ describe('hot routing config', () => {
     await fs.writeFile(file(), JSON.stringify({ hints }), { mode: 0o600 });
     const result = await run(async handle => {
       const base = proxyState.readRoutingBase(tmpDir);
-      const staged = await proxyState.writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks: {}, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
+      const staged = await proxyState.writeRoutingConfigHot(handle, { addBlocks: ['zai'], authFallbacks: {}, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
       if (!staged.ok || staged.value.kind === 'unchanged') return false;
       return (await proxyState.commitCandidate(handle, staged.value, base, () => true)).ok;
     });
     expect(result).toBe(true);
-    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { zai: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
   });
 
-  it.each(['enable', 'refresh'] as const)('commits an empty Cursor block from signed-in evidence on %s', async phase => {
+  it.each(['enable', 'refresh'] as const)('commits an empty GLM block from signed-in evidence on %s', async phase => {
     const port = 49_152;
     const binPath = '/fixture/relay.js';
     const doctor = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: PINNED_RELAY_VERSION,
-      providers: [{ id: 'cursor', state: 'signed_in', renewable: false, expiresAt: null }] })), 0);
+      providers: [{ id: 'zai', state: 'signed_in', renewable: false, expiresAt: null }] })), 0);
     if (!doctor.ok) throw new Error('Invalid doctor fixture');
     await fs.writeFile(file(), JSON.stringify({ port }));
     expect((await proxyState.writeProxyState(tmpDir, proxyState.buildProxyState({
@@ -321,7 +321,7 @@ describe('hot routing config', () => {
 
     expect(result).toBe('ok');
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
-      port, providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED },
+      port, providers: { zai: {} }, hints: { notEnabled: HINT_NOT_ENABLED },
     });
   });
 
@@ -416,7 +416,7 @@ describe('hot routing config', () => {
   it('refuses explicit provider removal after the base file changes', async () => {
     // Report the changed file before any conflict from the stale user rule.
     await fs.writeFile(file(), JSON.stringify({ providers: { kimi: {} }, modelRedirects: { opus: kimiRule } }));
-    const replacement = '{ "providers": { "kimi": {}, "cursor": {} }, "modelRedirects": {} }\n';
+    const replacement = '{ "providers": { "kimi": {}, "zai": {} }, "modelRedirects": {} }\n';
     const incoming = path.join(tmpDir, 'incoming');
     const result = await run(async handle => {
       const base = proxyState.readRoutingBase(tmpDir);
@@ -430,22 +430,22 @@ describe('hot routing config', () => {
   });
 
   it('removes only the explicit block and matching owned keys without a doctor', async () => {
-    await fs.writeFile(file(), '{ "port": 5021, "providers": { "cursor": {}, "kimi": {} }, "authFallbacks": { "cursor:owned": {"claudeModel":"opus"}, "cursor:edited": {"claudeModel":"haiku"}, "cursor:user": {"claudeModel":"sonnet"} } }');
-    const owned = { 'cursor:owned': { claudeModel: 'opus' }, 'cursor:edited': { claudeModel: 'opus' } } as const;
+    await fs.writeFile(file(), '{ "port": 5021, "providers": { "kimi": {}, "zai": {} }, "authFallbacks": { "kimi:owned": {"claudeModel":"opus"}, "kimi:edited": {"claudeModel":"haiku"}, "kimi:user": {"claudeModel":"sonnet"} } }');
+    const owned = { 'kimi:owned': { claudeModel: 'opus' }, 'kimi:edited': { claudeModel: 'opus' } } as const;
     const outcome = await run(async handle => {
       expect(await claimOwned(handle, owned)).toMatchObject({ ok: true });
-      return proxyState.applyExplicitBlockChange(handle, { remove: 'cursor' }, proxyState.readRoutingBase(handle.devflowDir));
+      return proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, proxyState.readRoutingBase(handle.devflowDir));
     });
     expect(outcome).toEqual({ ok: true, value: { kind: 'removed' } });
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
-      port: 5021, providers: { kimi: {} }, authFallbacks: { 'cursor:edited': { claudeModel: 'haiku' }, 'cursor:user': { claudeModel: 'sonnet' } },
+      port: 5021, providers: { zai: {} }, authFallbacks: { 'kimi:edited': { claudeModel: 'haiku' }, 'kimi:user': { claudeModel: 'sonnet' } },
     });
     expect(readOwned(tmpDir)).toEqual({ kind: 'valid', map: {} });
   });
 
   it('restores ownership when the explicit removal cannot replace the live config', async () => {
-    const owned = { 'cursor:owned': { claudeModel: 'opus' } } as const;
-    const base = JSON.stringify({ port: 5021, providers: { cursor: {} }, authFallbacks: owned });
+    const owned = { 'kimi:owned': { claudeModel: 'opus' } } as const;
+    const base = JSON.stringify({ port: 5021, providers: { kimi: {} }, authFallbacks: owned });
     await fs.writeFile(file(), base);
     await run(async handle => expect(await claimOwned(handle, owned)).toMatchObject({ ok: true }));
     const rename = fs.rename;
@@ -456,7 +456,7 @@ describe('hot routing config', () => {
       throw new Error('inert fixture');
     });
     try {
-      expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'cursor' }, proxyState.readRoutingBase(tmpDir))))
+      expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, proxyState.readRoutingBase(tmpDir))))
         .toEqual({ ok: false, error: 'write-failed' });
     } finally { io.mockRestore(); }
 
@@ -552,14 +552,14 @@ describe('readRoutingProviders', () => {
   it('adds only admitted provider blocks and leaves the config bytes intact', async () => {
     const content = JSON.stringify({
       providers: {
-        cursor: { allowPaidModels: true }, kimi: {}, gemini: {}, codex: false,
+        cursor: { allowPaidModels: true }, kimi: {}, grok: {}, gemini: {}, codex: false,
         anthropic: {}, together: {}, Cursor: {}, unknown: {},
       },
     });
     await fs.writeFile(routingConfig(), content);
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-      enabled: new Set(['codex', 'cursor', 'kimi']),
+      enabled: new Set(['codex', 'grok', 'kimi']),
       turnedOff: new Set(),
     });
     expect(await fs.readFile(routingConfig(), 'utf-8')).toBe(content);
@@ -568,7 +568,7 @@ describe('readRoutingProviders', () => {
   it.each([
     ['null', null], ['an array', []], ['a boolean', false], ['a string', 'enabled'],
   ] as const)('ignores a provider block with %s', async (_label, value) => {
-    await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor: value, kimi: {} } }));
+    await fs.writeFile(routingConfig(), JSON.stringify({ providers: { devin: value, kimi: {} } }));
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
       enabled: new Set(['codex', 'kimi']),
@@ -576,12 +576,12 @@ describe('readRoutingProviders', () => {
     });
   });
 
-  it.each([{}, { allowPaidModels: false }, { allowPaidModels: 'true' }])(
-    'finds the Cursor block regardless of its contents: %j', async (cursor) => {
-      await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
+  it.each([{}, { custom: false }, { enabled: 'false' }])(
+    'finds the GLM block regardless of its contents: %j', async (zai) => {
+      await fs.writeFile(routingConfig(), JSON.stringify({ providers: { zai } }));
 
       expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-        enabled: new Set(['codex', 'cursor']),
+        enabled: new Set(['codex', 'zai']),
         turnedOff: new Set(),
       });
     },
@@ -853,7 +853,7 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
       port: 4141,
       anthropic: { connectTimeoutMs: 30_000, maxUpstreamSockets: 64 },
       limits: { maxBufferedBodyBytes: 10_485_760 },
-      providers: { cursor: {} },
+      providers: { zai: {} },
     };
     const existing = JSON.stringify({
       ...legacy,
@@ -1389,10 +1389,10 @@ describe('provider off key', () => {
   it.each(['agy', 'devin', 'zai'])('reads a %s block with enabled false as off', async id => {
     await fs.writeFile(file(), `{"providers":{"${id}":{"enabled":false},"kimi":{"enabled":false},"cursor":{"enabled":false}}}`);
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-      enabled: new Set(['codex', 'kimi', 'cursor']), turnedOff: new Set([id]),
+      enabled: new Set(['codex', 'kimi']), turnedOff: new Set([id]),
     });
     expect(proxyState.inspectRoutingBase(proxyState.readRoutingBase(tmpDir))).toMatchObject({ ok: true, value: {
-      enabled: new Set(['codex', 'kimi', 'cursor']), turnedOff: new Set([id]),
+      enabled: new Set(['codex', 'kimi']), turnedOff: new Set([id]),
     } });
   });
 });

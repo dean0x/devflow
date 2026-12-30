@@ -117,12 +117,12 @@ describe('render', () => {
         schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
         providers: [
           { id: 'codex', active: true, state: 'signed_in', expiresAt: null, renewable: false },
-          { id: 'cursor', active: true, state: 'signed_out', expiresAt: null, renewable: false },
+          { id: 'kimi', active: true, state: 'signed_out', expiresAt: null, renewable: false },
         ],
       } },
     }));
     const line = stripAnsi(output).split('\n').find(entry => entry.includes('Context'));
-    expect(line).toMatch(/ · Providers: Cursor signed out$/);
+    expect(line).toMatch(/ · Providers: Kimi signed out$/);
   });
 
   it('uses dot separator between components', async () => {
@@ -358,7 +358,6 @@ describe('provider quota lines', () => {
     const lines = (await render({
       ...base,
       providerLimits: [
-        { id: 'cursor', observedAt: now, windows: [{ kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false }] },
         { id: 'kimi', observedAt: now, windows: [{ kind: 'month', pool: 'main', usedPercent: 50, resetsAt, limited: false }] },
         { id: 'gemini', observedAt: now, windows: [{ kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt, limited: false }] },
       ],
@@ -370,12 +369,11 @@ describe('provider quota lines', () => {
       '\x1b[2m · \x1b[0m\x1b[2m7d \x1b[0m\x1b[32m███\x1b[0m\x1b[2m░░░░░\x1b[0m \x1b[32m40%\x1b[0m\x1b[2m (3d 12h)\x1b[0m' +
       '\x1b[2m · \x1b[0m\x1b[2mCodex \x1b[0m\x1b[2m7d \x1b[0m\x1b[32m█\x1b[0m\x1b[2m░░░░░░░\x1b[0m \x1b[32m12%\x1b[0m\x1b[2m (1d)\x1b[0m',
     );
-    expect(lines.slice(2, 5).map(stripAnsi)).toEqual([
+    expect(lines.slice(2, 4).map(stripAnsi)).toEqual([
       'Gemini 5h ██░░░░░░ 25% (1h)',
       'Kimi 1mo ████░░░░ 50% (1h)',
-      'Cursor 7d ██░░░░░░ 25% (1h)',
     ]);
-    expect([lines[0], lines[1], ...lines.slice(5)]).toEqual(baseline);
+    expect([lines[0], lines[1], ...lines.slice(4)]).toEqual(baseline);
   });
 
   it('adds no line when there are no provider limits', async () => {

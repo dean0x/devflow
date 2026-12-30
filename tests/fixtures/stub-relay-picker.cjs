@@ -26,17 +26,17 @@ switch (argv.join(' ')) {
     reply({ kind: 'models', schemaVersion: 4, client: 'claude-code', subswitchVersion: version, families: [
       model('kimi', 'kimi-k2.6', 'kimi-fixture'),
       model('gemini', 'carbon', 'gemini-fixture'),
-      model('cursor', 'opus', 'cursor-opus-fixture', 'cursor:opus', null, 'included'),
-      model('cursor', 'grok', 'cursor-grok-fixture', 'grok', 'grok', 'paid-only'),
-      model('cursor', 'carbon', 'cursor-carbon-fixture', 'cursor:carbon', null, 'included-quota'),
+      model('grok', 'grok', 'grok-4.7', 'grok', 'grok', 'unknown'),
+      model('grok', 'grok-4.7', 'grok-4.7', 'grok:grok-4.7', null, 'unknown'),
+      model('grok', 'grok-4.6', 'grok-4.6', 'grok:grok-4.6', null, 'unknown'),
     ] });
     break;
   case 'models --json --schema-version 3 --client claude-code':
     reply({ kind: 'models', schemaVersion: 3, client: 'claude-code', models: { codex: [], claude: [] } });
     break;
   case 'doctor --json':
-    reply({ schema: 1, version, providers: ['kimi', 'cursor'].map(id => ({
-      id, state: 'signed_in', expiresAt: null, renewable: false,
+    reply({ schema: 1, version, providers: [['kimi', 'signed_in'], ['grok', 'not_checked']].map(([id, state]) => ({
+      id, state, expiresAt: null, renewable: false, ...(id === 'grok' ? { program: 'found' } : {}),
     })) });
     break;
   default: {

@@ -10,14 +10,15 @@ External model routing is off by default. In the init wizard, only Advanced offe
 
 1. If you want to use Codex, run `codex login`.
 2. If you want to use Kimi, run `kimi login`.
-3. If you want to use Cursor, run `agent login`. If `agent` is missing, install the Cursor CLI first.
+3. If you want to use Grok, install Grok Build, start `grok`, and sign in.
 4. If you want to use Antigravity, sign in to the Antigravity CLI.
 5. If you want to use Devin, run `devin auth login`.
-6. If you want to use GLM, store your key. See [Antigravity, Devin and GLM](#antigravity-devin-and-glm).
+6. If you want to use GLM, store your key. See [Grok, Antigravity, Devin and GLM](#grok-antigravity-devin-and-glm).
 
 Sign in to the provider and turn on the proxy. In `auto` mode, you do not need a provider switch or a config edit.
 On enable or refresh, Devflow adds each missing provider block when a supported check proves that you can use the provider. Codex needs no block.
 The relay no longer has a Gemini route, so Devflow does not offer Gemini. See [Removed Gemini route](#removed-gemini-route).
+The relay no longer has a Cursor route, so Devflow does not offer Composer or a Cursor model. See [Removed Cursor route](#removed-cursor-route).
 
 New provider use needs a fresh, valid check result and a relay at the pinned version or later. If a relay runs, Devflow must verify its identity. If no relay runs, the saved start path must match the installed relay.
 
@@ -28,7 +29,7 @@ A signed-out, expired, unknown, unchecked, stale, or invalid result does not per
 An automatic activation can send code to the provider if an agent already has a saved model for it.
 A sign-in change does not remove a block or change an installed agent route or its enabled named fallback rule.
 
-Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. The IDs are `codex`, `kimi`, `cursor`, `agy`, `devin`, and `zai`.
+Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. The IDs are `codex`, `kimi`, `grok`, `agy`, `devin`, and `zai`.
 
 | Mode | Effect |
 |---|---|
@@ -36,11 +37,11 @@ Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. Th
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
 | `--auto` | Clear the saved mode. Use check results for future additions. Keep any existing block. |
 
-For `agy`, `devin`, and `zai`, these commands change the routing config in more cases. See [Off, on, and auto](#off-on-and-auto).
+For `grok`, `agy`, `devin`, and `zai`, these commands change the routing config in more cases. See [Off, on, and auto](#off-on-and-auto).
 
-When the proxy is on, `--off` removes the Kimi or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it applies the removal at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal. If the relay refuses the config, `--off` says that the provider is still on and exits with code 1.
+When the proxy is on, `--off` removes the Kimi provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it applies the removal at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal. If the relay refuses the config, `--off` says that the provider is still on and exits with code 1.
 
-Without the block, the relay can still accept a direct request for Kimi or Cursor while you are signed in. Such a request can come from your own agent or from an open session.
+Without the block, the relay can still accept a direct request for Kimi while you are signed in. Such a request can come from your own agent or from an open session.
 
 Codex has no block to remove. Its `--off` changes Devflow agent choices and retires matching Devflow rules, but it does not remove the relay's Codex route. Devflow keeps saved agent choices and reports the number of rules it turned off, if any.
 
@@ -54,7 +55,7 @@ Each route sends data to its vendor:
 
 - For Codex, OpenAI receives the agent conversation, tool results, and pictures. This includes pictures from earlier turns.
 - For Kimi, Moonshot AI receives the agent conversation, tool results, and pictures.
-- For Cursor, Cursor receives the agent conversation and tool results. The route refuses pictures.
+- For Grok, SpaceXSI receives the agent conversation and tool results. The route refuses pictures.
 - For Antigravity, Google receives the agent conversation and tool results. The route refuses pictures.
 - For Devin, Cognition receives the agent conversation and tool results. The route refuses pictures.
 - For GLM, Z.ai receives the agent conversation, tool results, and pictures.
@@ -63,17 +64,22 @@ Each fallback provider that the relay tries receives the full request with its p
 
 To stop pictures to OpenAI for Devflow agents and fallbacks, run `devflow proxy --provider codex --off`. Then start a new session. This command also stops all other Codex use by these agents. It does not change your own agents and rules. No setting stops only the pictures.
 
-### Antigravity, Devin and GLM
+<a id="antigravity-devin-and-glm"></a>
 
-These three providers are experimental. Devflow offers one only when its check gives this proof:
+### Grok, Antigravity, Devin and GLM
+
+These four providers are experimental. Devflow offers one only when its check gives this proof:
 
 | Provider | ID | Proof | Sign-in or key |
 |---|---|---|---|
+| Grok | `grok` | The program is installed. | Start `grok` and sign in. |
 | Antigravity | `agy` | The program is installed. | Sign in to the Antigravity CLI. |
 | Devin | `devin` | The program is installed and signed in. | Run `devin auth login`. |
 | GLM | `zai` | A key is in the macOS Keychain. | See [GLM key](#glm-key). |
 
-Devflow does not check the Antigravity sign-in. The first request shows if it is missing.
+Devflow does not check the Grok or Antigravity sign-in. The first request shows if it is missing.
+
+Grok needs Grok Build 2.0.25 or later in major version 2. The route takes no pictures, documents or effort levels. Grok keeps its chats in `~/.grok/sessions`.
 
 These providers give no session-start notice. Status and setup show one only if it has its proof, a routing block, or a saved mode, or if your command names it.
 
@@ -85,13 +91,13 @@ Devflow gives its relay only a few environment variables. It does not pass `XDG_
 
 GLM needs your own key in the macOS Keychain, so Devflow offers GLM only on macOS. A key in an environment variable does not reach the Devflow relay.
 
-To store a Z.ai Coding Plan key, run `npx subswitch@0.18.0 login zai` in a terminal. The plan terms do not name this kind of relay, so Z.ai can restrict your plan benefits or ban your account. The command shows this risk and asks you to accept it. It also writes a config file of its own, which Devflow does not read.
+To store a Z.ai Coding Plan key, run `npx subswitch@0.19.0 login zai` in a terminal. The plan terms do not name this kind of relay, so Z.ai can restrict your plan benefits or ban your account. The command shows this risk and asks you to accept it. It also writes a config file of its own, which Devflow does not read.
 
 With routing on, Devflow finds the key when you start a new session. To check at once, run `devflow proxy --refresh-state`. A relay that runs keeps the key that it read. After you change the key, run `devflow proxy --disable`, then `devflow proxy --enable`.
 
 #### Off, on, and auto
 
-| Command | Antigravity and Devin | GLM |
+| Command | Grok, Antigravity and Devin | GLM |
 |---|---|---|
 | `--off` | Write `enabled: false` into the provider block, and add the block if necessary. Keep your other settings. | Remove the block with its settings. |
 | `--on` or `--auto` | Remove `enabled: false`. Remove the block if it is then empty. | The same. |
@@ -100,15 +106,15 @@ These commands change `~/.devflow/proxy-routing.json` also while routing is off,
 
 After `--off`, the relay refuses new requests for that provider, also direct requests. A program that already runs can stay for a short time.
 
-A running relay that refuses a changed config keeps its last one. An unknown key is one cause. If the relay refuses the config, or still reports Antigravity or Devin as on, `--off` says that the provider is still on and exits with code 1. It keeps the saved mode. Repair the file that it names, then run the command again. `devflow proxy --status` and `devflow proxy --provider <id>` also say when a running relay reports Antigravity or Devin as on against an off.
+A running relay that refuses a changed config keeps its last one. An unknown key is one cause. If the relay refuses the config, or still reports Grok, Antigravity or Devin as on, `--off` says that the provider is still on and exits with code 1. It keeps the saved mode. Repair the file that it names, then run the command again. `devflow proxy --status` and `devflow proxy --provider <id>` also say when a running relay reports Grok, Antigravity or Devin as on against an off.
 
-To turn Antigravity or Devin off, use `--off`. The removal of its block does not turn the route off.
+To turn Grok, Antigravity or Devin off, use `--off`. The removal of its block does not turn the route off.
 
-An `enabled: false` that you write by hand stays in auto mode. `--on` or `--auto` removes it. If the config loses a saved off for Antigravity or Devin, a refresh writes it again. Until then, status says that the provider is still on in the relay. Status says the same if a GLM block stays after a saved off. A refresh does not remove that block, so run `--off` again.
+An `enabled: false` that you write by hand stays in auto mode. `--on` or `--auto` removes it. If the config loses a saved off for Grok, Antigravity or Devin, a refresh writes it again. Until then, status says that the provider is still on in the relay. Status says the same if a GLM block stays after a saved off. A refresh does not remove that block, so run `--off` again.
 
 `devflow init --reset` clears the saved modes, but it keeps a provider off that the routing config says is off. `devflow proxy --provider <id> --on` turns that provider on.
 
-With no block, Antigravity and Devin are on in the relay. While you are signed in to their CLIs, the relay accepts a direct request for an `agy:` or `devin:` model. Such a request can come from your own agent or from an open session. Thus a program that you are signed in to can get the request text.
+With no block, Grok, Antigravity and Devin are on in the relay. While you are signed in to their CLIs, the relay accepts a direct request for a `grok:`, `agy:` or `devin:` model. Such a request can come from your own agent or from an open session. Thus a program that you are signed in to can get the request text.
 
 ### Removed Gemini route
 
@@ -121,18 +127,19 @@ With no block, Antigravity and Devin are on in the relay. While you are signed i
 
 The HUD can still show Gemini quotas. They do not depend on the route.
 
-### Cursor models and charges
+### Removed Cursor route
 
-Models with `included`, `included-quota`, or `subscription` billing are on by default and have no mark. The picker marks only `paid-only` choices as paid. For Cursor, a missing `billing` value counts as `paid-only`.
-
-`devflow agents --set` shows a note if a fresh catalog marks the exact Cursor model line as paid. Price does not hide a choice or prevent a save. The relay decides whether to accept the request.
-
-Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models. To permit them, set `allowPaidModels: true` in that block. Devflow keeps your setting.
-
-### Known limits
-
-- The pinned relay (0.18.0) reports `included` for Cursor `composer` and `grok`. The picker shows no paid mark for these models.
-- On 0.18.0, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
+- Agents set to Composer or a Cursor model use their default model. The saved choice stays on disk, but Devflow does not use it. `devflow agents --list` shows it as `(route removed)`.
+- Devflow resets the installed agent files that name the old route before it updates the relay. If a reset fails, the old relay stays, `~/.devflow/logs/proxy.log` gives the reason, and `devflow proxy --enable` stops with a message.
+- Run `devflow init` immediately after you update the package. Until then, a relay that starts after a computer restart can read an old Grok name as Grok Build. This can occur when Devflow cannot verify the Node.js path, for example with Node.js from Homebrew.
+- Start a new session after the update. An open session can keep the old model name, and the new relay reads an old Grok name as Grok Build.
+- Devflow resets only its own agents. If your own agent file says `model: grok`, its requests go to Grok Build. Change that file if you do not want this.
+- To use Grok, install Grok Build, start `grok`, and sign in. Run `devflow agents` and choose a Grok model. Then start a new session.
+- Devflow does not move a saved Cursor choice to Grok by itself, because the requests go to another company.
+- The relay refuses Composer and each other Cursor model name. It sends a bare `grok` or a saved Cursor name for Grok to Grok Build.
+- A saved off for Cursor does not turn Grok off. To turn Grok off, run `devflow proxy --provider grok --off`.
+- Devflow keeps an old `providers.cursor` block. The relay accepts the block, but it has no effect.
+- A Cursor model cannot be a fallback, and Grok cannot be one. Use Codex or Kimi. A refresh removes the Cursor entries that Devflow added to `authFallbacks`. It keeps your own entries.
 
 ### State and checks
 
@@ -167,7 +174,7 @@ To see what happened to a request, read the relay log. This needs `logLevel` at 
 
 ### Routing config updates
 
-A supported refresh can add provider blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It changes an existing provider block only to write back a saved off for Antigravity or Devin. A block goes away only through `--off`, through enable or init with a saved off mode, or, for an empty Antigravity, Devin, or GLM block, through `--on` or `--auto`. Only the full setup in enable or init can write the routing port.
+A supported refresh can add provider blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It changes an existing provider block only to write back a saved off for Grok, Antigravity, or Devin. A block goes away only through `--off`, through enable or init with a saved off mode, or, for an empty Grok, Antigravity, Devin, or GLM block, through `--on` or `--auto`. Only the full setup in enable or init can write the routing port.
 
 Devflow checks a proposed config before it replaces the live file. The check must still give proof for each new block and confirm sign-in for each fallback target. The standard setup hint says that Devflow adds a provider only if it supports it and a check passes. A refresh replaces the older Devflow hints. Devflow keeps your own hint. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
 
@@ -182,8 +189,7 @@ An accepted reload applies to new requests. Requests in progress keep the config
 | `providers.codex.aliases` | Change Codex aliases for Claude Code. |
 | `providers.kimi` | Change provider settings. Set `enabled: false` in the block to turn the route off. Without the block, the relay still accepts direct requests, but not Kimi fallback rules. |
 | `providers.together` | Change Together settings. A direct request needs this block. Remove it to turn off direct requests and Together entries in `authFallbacks`. A redirect rule that names a Together target still works. |
-| `providers.cursor.enabled`, `providers.cursor.aliases`, `providers.cursor.allowPaidModels`, `providers.cursor.maxRunOutputTokens` | Set `enabled: false` to turn the Cursor route off. Change its aliases, paid model policy, or output token limit. Without the block, the relay still accepts direct requests, but it refuses paid models. |
-| `providers.agy.enabled`, `providers.devin.enabled` | Set `enabled: false` to turn the Antigravity or Devin route off. |
+| `providers.grok.enabled`, `providers.agy.enabled`, `providers.devin.enabled` | Set `enabled: false` to turn the Grok, Antigravity, or Devin route off. |
 | `providers.zai` | Add or remove the block to turn GLM on or off. |
 | `limits.maxBufferedBodyBytes` | Change the request buffer limit for Claude Code. |
 
@@ -193,7 +199,7 @@ After the relay first starts Grok, Antigravity, or Devin, restart the relay to a
 
 ### Agent model lines
 
-The picker offers family names per provider. If a model has no family, the picker uses its ID. Only rows that the relay marks as selectable and routable appear. To pin a specific version, use a manual alias in the relay config. Devflow keeps a saved alias outside the catalog as-is, without a paid mark, and does not offer it as a choice.
+The picker offers family names per provider. If a model has no family, the picker uses its ID. Only rows that the relay marks as selectable and routable appear. To pin a specific version, use a manual alias in the relay config. Devflow keeps a saved alias outside the catalog as-is and does not offer it as a choice.
 
 When the proxy is on, the picker reads the current model list and sign-in state and checks the relay at open. This can update the catalog cache, but it does not change saved choices, sign-in state, or routing config.
 
@@ -203,13 +209,12 @@ For a new external choice, the mapping and agent file hold `model: <modelLine>` 
 
 | Choice | Model line | Provider value |
 |---|---|---|
-| Cursor / Grok | `grok` | `cursor` |
+| Grok / Grok | `grok` | `grok` |
+| Grok / one version | `grok:grok-4.6` | `grok` |
 | Claude / Opus | `opus` | None |
-| Cursor / Opus, if the relay marks the row as selectable | `cursor:opus` | `cursor` |
 | Codex / Astra | `astra` | `codex` |
-| Cursor copy of Astra, Carbon, or Neon, if selectable | `cursor:astra`, `cursor:carbon`, or `cursor:neon` | `cursor` |
 
-A shared bare name goes to its native provider. The relay gives the copy on the Grok route a qualified line. The same qualified form lets that route use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.18.0.
+A shared bare name goes to its native provider. The relay gives each other provider a qualified line for that name. The same qualified form lets a provider use a Claude family without a change to the bare Claude name.
 
 A qualified model line must agree with its provider value. A bare external pair needs a fresh catalog for the current relay version. If a pair disagrees, Devflow uses the shipped default. If the catalog cannot prove it, Devflow leaves the agent file unchanged while the proxy is on. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
 
@@ -223,7 +228,7 @@ If a Sonnet agent and an Opus agent share one external model, its entry names Op
 Agent saves and resets do not update these entries. Run a supported refresh to update them.
 
 If the sign-in is absent or has expired, the relay returns an error. The error names the provider and its sign-in command. The relay does not switch providers.
-A final 401 from Codex or Kimi can switch to the Claude model in a matching `authFallbacks` entry. The relay does not switch on a Cursor failure or a 403.
+A final 401 from Codex or Kimi can switch to the Claude model in a matching `authFallbacks` entry. The relay does not switch on a Grok failure or a 403.
 
 ### Named fallback rules
 
@@ -289,6 +294,7 @@ When routing is on, Devflow can show these notices at session start, at enable, 
 
 - The picture notice says that Codex models and fallbacks send pictures to OpenAI. It can appear even if no refresh starts. It gives the command that stops this for Devflow agents and fallbacks.
 - The Gemini notice says that Devflow no longer offers Gemini. It appears only if a saved choice names Gemini as its provider or model prefix. At session start, the provider check entry shows this notice.
+- The Cursor notice says that Devflow no longer offers Cursor or Composer. It appears only if a saved agent choice, a saved provider mode (on or off), an `authFallbacks` entry, or a Cursor block that says off names the old route.
 
 Devflow shows each notice one time. If Devflow cannot record that it showed a notice, it shows the notice again. When routing and the Codex route are on, `devflow proxy --status` always shows the picture disclosure. Status does not claim a notice.
 
@@ -337,18 +343,18 @@ If session start launches an automatic relay update, it omits the notice. An act
 | Case | Session start and `devflow agents` footer | Status line |
 |---|---|---|
 | The live relay holds agents, and the installed version meets the requirement | The held count, the versions, the warning and both commands. | The full row if it fits the measured width. Otherwise, the compact row. |
-| The live relay holds agents, and the installed version is absent, invalid, or too old | `External agents held: 2 (relay 0.14.0; need 0.18.0 or newer).` | `2 held: 0.14.0; need 0.18.0 or newer.` at every width. |
+| The live relay holds agents, and the installed version is absent, invalid, or too old | `External agents held: 2 (relay 0.14.0; need 0.19.0 or newer).` | `2 held: 0.14.0; need 0.19.0 or newer.` at every width. |
 | No agents are held | No held-agent text. The usual relay update notices still apply. | No held-agents row. |
 
 If Devflow cannot confirm the live version, it shows `older relay` instead of the version. If the count is at least 999, Devflow shows `999 or more`.
 
 Here is the full notice at session start. The footer puts the same text on separate rows. If the footer has too little space, it shows only the count line from the notice.
 
-> External agents held: 2 (relay 0.14.0; need 0.18.0 or newer). This step affects all Claude Code sessions on this computer. Replies in progress stop. New requests fail until the second command succeeds. If devflow did not start the relay, stop it first. Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
+> External agents held: 2 (relay 0.14.0; need 0.19.0 or newer). This step affects all Claude Code sessions on this computer. Replies in progress stop. New requests fail until the second command succeeds. If devflow did not start the relay, stop it first. Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
 
 If Devflow has a reason for a failed swap, the notice and footer put `The relay update failed: <reason>.` before the held text.
 
-- Full status-line row: `2 held: 0.14.0; need 0.18.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.`
+- Full status-line row: `2 held: 0.14.0; need 0.19.0 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.`
 - Compact status-line row: `2 held: see devflow agents.`
 
 Devflow hides the row if the proxy is off or the record is more than six hours old. The row also requires a live process with a PID that matches `proxy.pid`. A change to the model choices can take until the next session start to appear in the row.

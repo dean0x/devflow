@@ -119,16 +119,12 @@ const CLAUDE_FAMILY_ID_RE = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})*)(?:-\d{8})?$
 // Public types
 // ---------------------------------------------------------------------------
 
-const BILLING = ['subscription', 'included', 'included-quota', 'paid-only'] as const;
-export type ModelBilling = typeof BILLING[number];
-
 export interface ExternalModel {
   readonly provider: RoutingProviderId;
   readonly family: string | null;
   readonly resolvedId: string;
   readonly modelLine: string;
   readonly routedName: string;
-  readonly billing: ModelBilling;
   readonly efforts: readonly EffortLevel[];
   readonly contextWindow: number | null;
   readonly picker: boolean;
@@ -296,11 +292,10 @@ function parseExternalRow(raw: unknown): ExternalModel | null {
   if (isClaudeModelName(name) && !(family !== null && CLAUDE_MODEL_FAMILIES.has(family)
       && 'claudeFamilies' in policy && policy.claudeFamilies === 'qualified' && bareName === null)) return null;
 
-  const { billing, contextWindow } = raw;
+  const { contextWindow } = raw;
   const efforts: readonly unknown[] = Array.isArray(raw.efforts) ? raw.efforts : [];
   return {
     provider, family, resolvedId, modelLine, routedName, picker, routable, retired,
-    billing: policy.billing === 'catalog' ? BILLING.find(value => value === billing) ?? 'paid-only' : policy.billing,
     contextWindow: typeof contextWindow === 'number' && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? contextWindow : null,
     efforts: EFFORT_LEVELS.filter(effort => efforts.includes(effort)),
   };

@@ -10,7 +10,7 @@ const row = (id: ProviderStateRow['id'], state: ProviderStateRow['state'], extra
   ({ id, state, active: true, expiresAt: null, renewable: false, ...extra });
 const fresh: ProviderState = {
   schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null,
-  providers: [row('codex', 'signed_in'), row('kimi', 'signed_out'), row('gemini', 'expired'), row('cursor', 'unknown')],
+  providers: [row('codex', 'signed_in'), row('kimi', 'signed_out'), row('gemini', 'expired'), row('grok', 'unknown')],
 };
 
 function show(snapshot?: ProviderState, terminalWidth = 120): Promise<string> {
@@ -29,15 +29,15 @@ it('hides the segment without a valid enabled snapshot', async () => {
 
 it('shows only active providers with distinct marks for problem and unknown states', async () => {
   const output = await show({ ...fresh, providers: [...fresh.providers, row('together', 'signed_in', { active: false })] });
-  expect(stripAnsi(output)).toBe('Providers: Codex, Kimi signed out, Gemini expired, Cursor ?');
+  expect(stripAnsi(output)).toBe('Providers: Codex, Kimi signed out, Gemini expired, Grok ?');
   expect(output).toContain(red('Kimi signed out'));
   expect(output).toContain(red('Gemini expired'));
   expect(output).toContain(dim('?'));
 });
 
 it('shows unavailable apart from unknown', async () => {
-  const output = await show({ ...fresh, providers: [row('kimi', 'not_checked'), row('cursor', 'unknown')] });
-  expect(stripAnsi(output)).toBe('Providers: Kimi unavailable, Cursor ?');
+  const output = await show({ ...fresh, providers: [row('kimi', 'not_checked'), row('grok', 'unknown')] });
+  expect(stripAnsi(output)).toBe('Providers: Kimi unavailable, Grok ?');
   expect(output).toContain(dim('unavailable'));
 });
 

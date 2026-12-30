@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { asksForCursorRoute, checkModelLinePair, isSavedCursorChoice, namesCursorRoute, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
@@ -1028,6 +1028,10 @@ export async function readAgentCarryCatalog(devflowDir: string): Promise<AgentCa
 function pairWarning(agent: string, entry: ModelLineEntry): string {
   const describe = (value: unknown) => typeof value === 'string' ? JSON.stringify(value.slice(0, 160))
     : value === undefined ? '(absent)' : '(invalid value)';
+  if (isSavedCursorChoice(entry)) {
+    return `agent-models: ${describe(agent)} has a model of the removed Cursor route: model ${describe(entry.model)}, ` +
+      `provider ${describe(entry.provider)}. The agent uses its default model.`;
+  }
   return `agent-models: model/provider mismatch for ${describe(agent)}: model ${describe(entry.model)}, provider ${describe(entry.provider)}.`;
 }
 
@@ -1038,7 +1042,8 @@ export function carryAgentOverrides(source: string, installed: string, options: 
   if (!model.ok || !effort.ok || !provider.ok || model.value === '') return source;
   const entry = { model: model.value, provider: provider.value };
   const pair = providerOfEntry(options.catalog ?? unknownCatalog, entry, options.relayVersion);
-  if (pair.kind === 'mismatch') {
+  // A Cursor line without a provider line also goes, because the relay can read it as Grok.
+  if (pair.kind === 'mismatch' || asksForCursorRoute(model.value, provider.value)) {
     options.onWarning?.(pairWarning(options.agent ?? 'installed agent', entry));
     return source;
   }
@@ -1380,6 +1385,58 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
     agentSourceDirs: opts.agentSourceDirs,
     onWarning: opts.onWarning,
   });
+}
+
+/** The installed agent files that name the removed route, and the ones that cannot be read. This follows links and writes nothing. */
+async function findCursorRouteFiles(installDir: string): Promise<Result<{ readonly routed: readonly string[]; readonly unread: readonly string[] }>> {
+  let names: string[];
+  try {
+    const entries = await fs.readdir(installDir, { withFileTypes: true });
+    names = entries.filter(entry => !entry.isDirectory()).map(entry => mdEntryName(entry.name)).filter((name): name is string => name !== null);
+  } catch (err: unknown) {
+    const { code } = err as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? Ok({ routed: [], unread: [] }) : Err(`Cannot read ${installDir}.`);
+  }
+  if (names.length > MAX_INSTALLED_AGENT_ENTRIES) return Err(`${installDir} has too many files.`);
+
+  const routed: string[] = [];
+  const unread: string[] = [];
+  for (const name of names) {
+    const bytes = await readFileBytes(path.join(installDir, mdFileName(name)), MAX_AGENT_FILE_BYTES);
+    if (bytes === 'absent') continue;
+    if (typeof bytes === 'string') { unread.push(name); continue; }
+    const content = bytes.toString('utf8');
+    const model = readFrontmatterModel(content);
+    const provider = readFrontmatterProvider(content);
+    if (model.ok && provider.ok && namesCursorRoute({ model: model.value, provider: provider.value })) routed.push(name);
+  }
+  return Ok({ routed, unread });
+}
+
+/**
+ * D-CURSOR-ROUTE-GONE: Give each installed file that names the removed route its shipped default, before a
+ * relay that reads those names as Grok starts. The saved choices do not change. An error means that such a
+ * file is still there or that a file cannot be read, so the caller must not start that relay. A folder with
+ * no such file is never an error, also when it is a link.
+ */
+export async function resetCursorRouteFilesLocked(
+  handle: ProxyUpdateLock, opts: Pick<ReapplyOptions, 'installDir' | 'agentSourceDirs'>,
+): Promise<Result<void>> {
+  const found = await findCursorRouteFiles(opts.installDir);
+  if (!found.ok) return found;
+  const { routed, unread } = found.value;
+  const failures = unread.map(name => `Cannot read ${mdFileName(name)}.`);
+  if (routed.length > 0) {
+    const reapplied = await reapplyAgentMappingLocked(handle, {
+      ...opts, devflowDir: handle.devflowDir, proxyEnabled: false, includeAgent: name => routed.includes(name),
+      // An empty row for each file gives its shipped default, and a damaged mapping file cannot stop the reset.
+      mapping: { version: 1, agents: Object.fromEntries(routed.map(name => [name, {}])) },
+    });
+    const left = routed.filter(name => !reapplied.updated.includes(name));
+    failures.push(...left.map(name => `${mdFileName(name)} names the removed Cursor route.`));
+    if (left.length > 0) failures.push(...reapplied.warnings);
+  }
+  return failures.length === 0 ? Ok(undefined) : Err(failures.join(' '));
 }
 
 // ---------------------------------------------------------------------------

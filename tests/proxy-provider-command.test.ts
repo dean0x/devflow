@@ -6,9 +6,11 @@ import { dirname, join } from 'node:path';
 import { directProviderState, loadConfig } from 'subswitch/dist/config.js';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { agentsCommand } from '../src/cli/commands/agents.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import * as doctor from '../src/core/doctor-json.js';
+import { readOverride } from '../src/core/proxy-providers-override.js';
 import * as atomic from '../src/core/fs-atomic.js';
 import * as models from '../src/core/model-discovery.js';
 import * as proxy from '../src/core/proxy-state.js';
@@ -362,13 +364,13 @@ describe('explicit provider effects', () => {
   });
 
   it('still applies the saved off and publishes state when the removal fails', async () => {
-    seed('target', '{"providers":{"cursor":{}}}');
+    seed('target', '{"providers":{"kimi":{}}}');
     symlinkSync(join(home, 'target'), join(home, routing));
-    pin('cursor:fixture');
-    await run('cursor', '--off');
+    pin('kimi:fixture');
+    await run('kimi', '--off');
     expect(process.exitCode).toBe(1);
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'off' } });
-    expect(bytes('target')).toBe('{"providers":{"cursor":{}}}');
+    expect(json(override)).toEqual({ version: 1, providers: { kimi: 'off' } });
+    expect(bytes('target')).toBe('{"providers":{"kimi":{}}}');
     expect(bytes(agent)).toContain('model: sonnet');
     expect(json(snapshot)).toMatchObject({ checkStatus: 'pending' });
   });
@@ -388,46 +390,46 @@ describe('explicit provider effects', () => {
     seed(routing, { port });
     vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error });
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'old' } });
-    await run('cursor', '--on');
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    await run('kimi', '--on');
+    expect(json(override)).toEqual({ version: 1, providers: { kimi: 'on' } });
     expect(json(routing)).toEqual({ port });
     expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
   });
 
   it.each([
     ['absent', `{ "port": ${port} }\n`],
-    ['existing', `{ "port": ${port}, "providers": { "cursor": { "allowPaidModels": true } } }\n`],
-  ] as const)('saves Cursor on without hot changes or promotion on a 0.14 listener (%s block)', async (_name, base) => {
+    ['existing', `{ "port": ${port}, "providers": { "kimi": { "custom": true } } }\n`],
+  ] as const)('saves Kimi on without hot changes or promotion on a 0.14 listener (%s block)', async (_name, base) => {
     seed(routing, base);
-    pin('cursor:fixture');
+    pin('kimi:fixture');
     const installed = '---\nname: Explore\nmodel: sonnet\n---\n';
     seed(agent, installed);
     seed(snapshot, { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
-      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] });
+      providers: [{ id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false, active: true }] });
     expect(readProviderState(join(home, '.devflow'))).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ kimi: 'signed_in' }));
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
       value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
 
-    await run('cursor', '--on');
+    await run('kimi', '--on');
 
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(json(override)).toEqual({ version: 1, providers: { kimi: 'on' } });
     expect(bytes(routing)).toBe(base);
     expect(doctor.runDoctorJson).toHaveBeenCalledOnce();
     expect(bytes(agent)).toBe(installed);
     expect(output().match(/^Restart external model routing: devflow proxy --disable, then devflow proxy --enable\.$/gm) ?? []).toHaveLength(1);
   });
 
-  it('adds an empty Cursor block when provider on sees a capable relay', async () => {
+  it('adds an empty Kimi block when provider on sees a capable relay', async () => {
     seed(routing, { port });
-    pin('cursor:fixture');
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    pin('kimi:fixture');
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ kimi: 'signed_in' }));
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
       value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
 
-    await run('cursor', '--on');
+    await run('kimi', '--on');
 
-    expect(json(routing)).toHaveProperty('providers.cursor', {});
+    expect(json(routing)).toHaveProperty('providers.kimi', {});
   });
 
   it.each([[], ['--on'], ['--off'], ['--auto']])('refuses Gemini with flags %j without a write or a check', async (...flags) => {
@@ -441,21 +443,21 @@ describe('explicit provider effects', () => {
     expect(output()).not.toMatch(/sign.in|agy/i);
   });
 
-  it.each(['on', 'auto'] as const)('checks a Cursor %s candidate without claiming a reload for an adopted relay', async mode => {
+  it.each(['on', 'auto'] as const)('checks a Kimi %s candidate without claiming a reload for an adopted relay', async mode => {
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
     seed(routing, { providers: {} });
-    pin('cursor:fixture');
+    pin('kimi:fixture');
     vi.mocked(doctor.runDoctorJson).mockImplementation(async (_, { configPath }) => {
       if (configPath !== join(home, routing)) {
-        expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({ providers: { cursor: {} }, authFallbacks: { 'cursor:fixture': sonnet } });
+        expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({ providers: { kimi: {} }, authFallbacks: { 'kimi:fixture': sonnet } });
       }
-      return availableDoctor({ cursor: 'signed_in' });
+      return availableDoctor({ kimi: 'signed_in' });
     });
     const signal = vi.spyOn(process, 'kill');
-    await run('cursor', `--${mode}`);
+    await run('kimi', `--${mode}`);
     expect(process.exitCode).toBe(0);
     expect(doctor.runDoctorJson).toHaveBeenCalledTimes(2);
-    expect(json(routing)).toMatchObject({ providers: { cursor: {} } });
+    expect(json(routing)).toMatchObject({ providers: { kimi: {} } });
     expect(output()).toContain(unconfirmed);
     expect(output()).not.toMatch(/restart|next reload/i);
     expect(signal).not.toHaveBeenCalled();
@@ -469,19 +471,19 @@ describe('explicit provider effects', () => {
   ] as const)('reports the reload only with a proven binding: %s', async (_, stdout, code, confirmed) => {
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
     seed('.devflow/proxy.pid', `44000\n${JSON.stringify(join(home, routing))}\n`);
-    seed(routing, { providers: { cursor: {} } });
+    seed(routing, { providers: { kimi: {} } });
     bindPid.mockReturnValueOnce({ stdout, code });
-    await run('cursor', '--off');
+    await run('kimi', '--off');
     expect(output().includes('The relay applies this change at its next reload.')).toBe(confirmed);
     expect(output().includes(unconfirmed)).toBe(!confirmed);
   });
 
-  it.each(['capable', 'old'] as const)('removes Cursor and falls back without signaling an unproven %s listener', async relayClass => {
+  it.each(['capable', 'old'] as const)('removes Kimi and falls back without signaling an unproven %s listener', async relayClass => {
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: null, relayClass } });
-    seed(routing, { providers: { cursor: {} } });
-    pin('cursor:fixture');
+    seed(routing, { providers: { kimi: {} } });
+    pin('kimi:fixture');
     const signal = vi.spyOn(process, 'kill');
-    await run('cursor', '--off');
+    await run('kimi', '--off');
     expect(process.exitCode).toBe(0);
     expect(json(routing)).toEqual({ providers: {} });
     expect(bytes(agent)).toContain('model: sonnet');
@@ -949,7 +951,7 @@ describe('the Antigravity sign-in step', () => {
 
 // A running relay that refuses a changed config keeps its last good config, so the file alone proves no off.
 describe('an off that the running relay does not take', () => {
-  const names = { agy: 'Antigravity', devin: 'Devin', zai: 'GLM', kimi: 'Kimi', cursor: 'Cursor' } as const;
+  const names = { agy: 'Antigravity', devin: 'Devin', zai: 'GLM', kimi: 'Kimi' } as const;
   type Id = keyof typeof names;
   const config = () => join(home, routing);
   const log = () => join(home, '.devflow/logs/proxy.log');
@@ -995,7 +997,7 @@ describe('an off that the running relay does not take', () => {
     expect(json(routing)).toHaveProperty(`providers.${id}.enabled`, false);
   });
 
-  it.each(['zai', 'kimi', 'cursor'] as const)('says that %s is still on when the relay refuses the block removal', async id => {
+  it.each(['zai', 'kimi'] as const)('says that %s is still on when the relay refuses the block removal', async id => {
     seed(routing, bad(id));
     refuse();
     capable();
@@ -1163,5 +1165,92 @@ describe('a refused off names the file, the cause and the present state', () => 
     seed(override, 'not json');
     await run('devin', mode);
     expect(p.log.error).toHaveBeenCalledExactlyOnceWith(unreadable());
+  });
+});
+
+describe('the removed Cursor route', () => {
+  const gone = 'External model routing no longer offers Cursor or Composer. To use Grok, install Grok Build, sign in with grok, then choose Grok in devflow agents, or run devflow agents --set <agent> --model grok:grok.';
+
+  it.each([[['cursor']], [['cursor', '--on']], [['cursor', '--off']], [['cursor', '--auto']]])(
+    'refuses --provider %j, changes no file and says what to choose', async args => {
+      seed(routing, '{"providers":{"cursor":{}}}\n');
+      await run(...args);
+      expect(process.exitCode).toBe(1);
+      expect(output()).toContain(gone);
+      expect(bytes(routing)).toBe('{"providers":{"cursor":{}}}\n');
+      expect(() => bytes(override)).toThrow(/ENOENT/);
+      expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+    });
+
+  it.each([
+    { kind: 'composer', args: ['--model', 'composer'] },
+    { kind: 'a cursor: name', args: ['--model', 'cursor:grok'] },
+    { kind: 'the provider flag', args: ['--model', 'grok', '--provider', 'cursor'] },
+    { kind: 'the provider flag with a Claude name', args: ['--model', 'opus', '--provider', 'cursor'] },
+    { kind: 'the provider flag alone', args: ['--provider', 'cursor'] },
+  ])('agents refuses $kind, changes no file and says what to choose', async ({ args }) => {
+    pin('sonnet');
+    const before = [bytes(mapping), bytes(agent)];
+    for (const option of agentsCommand.options) agentsCommand.setOptionValue(option.attributeName(), undefined);
+    process.exitCode = 0;
+    await agentsCommand.parseAsync(['--set', 'explore', ...args], { from: 'user' });
+    expect(process.exitCode).toBe(1);
+    expect(output()).toContain(gone);
+    expect([bytes(mapping), bytes(agent)]).toEqual(before);
+    expect(models.getExternalModelsCached).not.toHaveBeenCalled();
+  });
+
+  const fallbackGone = 'External model routing no longer offers Cursor or Composer. A fallback can use Codex or Kimi. Grok cannot be a fallback.';
+
+  it.each(['composer', 'cursor:composer', 'cursor:grok-4.5', 'sol, composer', 'cursor:'])(
+    'agents refuses --fallback %j with no cached model list and changes no file', async fallback => {
+      pin('sonnet');
+      const before = [bytes(mapping), bytes(agent)];
+      for (const option of agentsCommand.options) agentsCommand.setOptionValue(option.attributeName(), undefined);
+      process.exitCode = 0;
+      await agentsCommand.parseAsync(['--set', 'explore', '--fallback', fallback], { from: 'user' });
+      expect(process.exitCode).toBe(1);
+      expect(p.log.error).toHaveBeenCalledExactlyOnceWith(fallbackGone);
+      expect([bytes(mapping), bytes(agent)]).toEqual(before);
+      expect(models.getExternalModelsCached).not.toHaveBeenCalled();
+    });
+
+  it('names each provider that can be a fallback', () => {
+    const able = Object.values(ROUTING_PROVIDERS).filter(row => row.fallback).map(row => row.label);
+    expect(fallbackGone).toContain(`can use ${able.join(' or ')}.`);
+    expect(ROUTING_PROVIDERS.grok.fallback).toBe(false);
+  });
+
+  it.each(['off', 'on'] as const)('reads a saved cursor %s and routing still starts', async mode => {
+    const saved = `{ "version": 1, "providers": { "cursor": "${mode}" } }\n`;
+    seed(routing, '{ "providers": {} }\n');
+    seed(override, saved);
+    seed(mapping, { version: 1, agents: {} });
+    const dir = join(home, '.devflow');
+    expect(readOverride(dir)).toEqual({ kind: 'valid', map: { cursor: mode } });
+    const relay = { ok: true, value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } } as const;
+    expect(await refreshProviderState(dir, {}, { verifyIdentity: async () => relay })).toBe('ok');
+    expect(bytes(override)).toBe(saved);
+    expect(json(routing)).not.toHaveProperty('providers.cursor');
+  });
+});
+
+describe('the Grok names', () => {
+  /** The rows of the pinned relay: a family name with a bare line, and a version with only the qualified line. */
+  const rows = [
+    modelRow('grok', 'grok', { resolvedId: 'grok-4.7', billing: 'unknown' }),
+    modelRow('grok', 'grok-4.7', { bareName: null, modelLine: 'grok:grok-4.7', billing: 'unknown' }),
+  ];
+
+  it.each(['grok:grok', 'grok'])('agents accepts --model %s and saves the Grok pair', async model => {
+    pin('sonnet');
+    vi.mocked(models.getExternalModelsCached).mockReturnValue(modelCatalog(rows));
+    vi.mocked(proxy.resolveProxyBin).mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture/relay.js', npxWarning: false, version: doctor.PINNED_RELAY_VERSION } });
+    for (const option of agentsCommand.options) agentsCommand.setOptionValue(option.attributeName(), undefined);
+    process.exitCode = 0;
+    await agentsCommand.parseAsync(['--set', 'explore', '--model', model], { from: 'user' });
+    expect(process.exitCode).toBe(0);
+    expect(json(mapping)).toMatchObject({ agents: { explore: { model: 'grok', provider: 'grok' } } });
   });
 });

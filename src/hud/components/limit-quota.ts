@@ -23,7 +23,7 @@ function windowLabel(kind: LimitWindowKind): string {
 
 /**
  * D-LIMIT-POOL-MAX: Compare live pools by percent, primary pool, then pool order.
- * D-LIMIT-LIMITED: Any live candidate in a pool that can limit sets the marker at 100% or with its over flag.
+ * D-LIMIT-LIMITED: Any live candidate sets the marker at 100% or with its over flag.
  */
 function selectWindow(row: ProviderLimit, kind: LimitWindowKind, now: number) {
   const spec = LIMIT_PROVIDER_SPECS[row.id];
@@ -34,16 +34,15 @@ function selectWindow(row: ProviderLimit, kind: LimitWindowKind, now: number) {
 
   for (const candidate of row.windows) {
     if (candidate.kind !== kind) continue;
-    const poolIndex = limitPoolIndex(spec, candidate.pool, kind);
-    const pool = spec.pools[poolIndex];
+    const poolIndex = limitPoolIndex(spec, candidate.pool);
     const { usedPercent, resetsAt } = candidate;
-    if (pool === undefined || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isFinite(resetsAt)) continue;
+    if (poolIndex < 0 || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isFinite(resetsAt)) continue;
     if (Math.round(resetsAt * 1000) <= now) {
       reset = true;
       continue;
     }
 
-    limited ||= pool.canLimit && (candidate.limited || usedPercent >= 100);
+    limited ||= candidate.limited || usedPercent >= 100;
     if (winner === undefined || usedPercent > winner.usedPercent ||
         (usedPercent === winner.usedPercent && poolIndex < rank)) {
       winner = candidate;

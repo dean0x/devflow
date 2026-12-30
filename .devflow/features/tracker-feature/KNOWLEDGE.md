@@ -26,7 +26,7 @@ updated: 2026-12-29
 - **KB-AP-11** A `grep` guard over a file holding a raw control byte silently skips it ("Binary file matches"); `tests/guards/no-control-bytes.test.ts` is the detector, and a passing guard must be confirmed to have read the file.
 - **KB-AP-12** Adding or removing an agent, or changing tracker behaviour, means sweeping the instruction docs (CLAUDE.md and the agent docs): a stale statement or missing paragraph misroutes an agent.
 - **KB-AP-13** Never stamp tracker servers onto Git: only Track and Setup carry the stamp, and a restamp or a partial install without Git strips an earlier Git stamp.
-- **KB-AP-14** Never copy a paid Git model to Track in the migration: copy the effort only and warn once with `devflow agents --set track --model <model>`.
+- **KB-AP-14** The migration copies a Git model to Track only if Devflow confirms its subscription route. It skips a choice of the removed Cursor route. For a model that it cannot confirm, it copies the effort only and warns once with `devflow agents --set track --model <model>`.
 - **KB-INV-1** A GitHub user sees nothing change: no prompt, no new file, no altered byte (held by the frozen status-lines golden, `provider-scope.test.ts` and the hook's zero-fork differential).
 - **KB-INV-2** Precedence is project.json, then the personal config override (narrow-only), then the manifest, then `github`; only `resolve-settings.cjs` folds them.
 - **KB-INV-3** `.tracker.enabled` holds the machine provider's NAME (removed for `github`) and the hook never opens the manifest; `tests/seams/tracker-key-path.test.ts` owns the TypeScript-to-shell seam.
@@ -178,7 +178,7 @@ Track (`track.mds`, name `TRACK_AGENT_NAME`) runs the tracker operations (`TRACK
 - `src/cli/commands/tracker.ts`: `runTrackerSet`, `runTrackerServers`, `formatTrackerStatus`, `readTrackerMechanics`, `readTrackerProvenance`, the read-only attempts line of `--status`, the counter reset bound into the `--set` adapter
 - `src/cli/commands/tracker-prompts.ts`: `shouldRunTrackerStep`, `TrackerPromptIO` (a sibling `selectProvider` rather than a widened boolean `select`), `buildClackTrackerPrompts`, `runTrackerStep`
 - `src/cli/commands/init.ts`: the tracker edit sites, `persistManifestThenConvergeTracker` + `TrackerLifecycleIO`, `resolveTrackerInitState`, `--tracker <id>` and its boundary parse
-- `src/core/migrations.ts`: `tracker-conventions-per-provider-v1` (global): `moved` an info line, `kept` one warning, `failed` a throw so the runner retries; `copy-git-override-to-track-v1` (global): the one-time, paid-model-refusing Git-to-Track override copy
+- `src/core/migrations.ts`: `tracker-conventions-per-provider-v1` (global): `moved` an info line, `kept` one warning, `failed` a throw so the runner retries; `copy-git-override-to-track-v1` (global): the one-time Git-to-Track override copy, for confirmed subscription routes only
 - `src/targets/claude-code/agent-type-owner.ts`: `skipsForUserOwnedType`, the user-owned-name guard for Track and Setup; `src/assets/agents/track.mds`: the Track agent
 - `src/core/manifest.ts`: `features.tracker`, `normalizeTrackerFeature` on read, the hard-null-set prohibition in the doc comment
 - `src/core/feature-config.ts`: `TrackerConfigOverride`, `parseTrackerOverride`, `FeatureConfig.tracker?: unknown`, `mergeManagedConfig` / `writeManagedConfig` / `ManagedConfig`, `RETIRED_CONFIG_KEYS`

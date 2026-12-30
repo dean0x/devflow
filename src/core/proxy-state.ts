@@ -144,9 +144,20 @@ export async function readRoutingProviders(devflowDir: string): Promise<{
   enabled: ReadonlySet<RoutingProviderId>;
   turnedOff: ReadonlySet<RoutingProviderId>;
 }> {
+  return routingProviderFlags(await readProviderBlocks(devflowDir));
+}
+
+/** The provider blocks of the routing config. An absent or unreadable config has none. */
+async function readProviderBlocks(devflowDir: string): Promise<Record<string, unknown>> {
   const bytes = await readFileBytes(join(devflowDir, 'proxy-routing.json'), MAX_PROXY_FILE_BYTES);
   const config = typeof bytes === 'string' ? {} : (decodeRoutingObject(bytes)?.config ?? {});
-  return routingProviderFlags(Object.hasOwn(config, 'providers') && isPlainObject(config.providers) ? config.providers : {});
+  return Object.hasOwn(config, 'providers') && isPlainObject(config.providers) ? config.providers : {};
+}
+
+/** Says that the config has a block of this provider that turns it off, also for a provider Devflow does not offer. */
+export async function providerBlockSaysOff(devflowDir: string, id: RoutingProviderId): Promise<boolean> {
+  const block = (await readProviderBlocks(devflowDir))[id];
+  return isPlainObject(block) && hasOffSwitch(block);
 }
 
 function hasOffSwitch(block: Record<string, unknown>): boolean {

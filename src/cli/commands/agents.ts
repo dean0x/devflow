@@ -77,11 +77,13 @@ import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { providerSignInLabel, readProviderView, type PickerProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
+  asksForCursorRoute,
   CLAUDE_PROVIDER_LABEL,
+  CURSOR_FALLBACK_GONE,
+  CURSOR_ROUTE_GONE,
   isOptInProviderId,
-  isPaidModelName,
   isRoutingProviderId,
-  PAID_MODEL_HINT,
+  isSavedCursorChoice,
   QUALIFIED_MODEL_ID_RE,
   parseQualifiedModel,
   providerSetupLine,
@@ -414,6 +416,7 @@ export interface ListRow {
   shippedEffort?: EffortLevel;
   state: AgentState;
   mismatch?: true;
+  routeRemoved?: true;
   signIn?: ProviderSignInLabel;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
@@ -463,9 +466,11 @@ export async function buildListRows(
     const provider = pair.kind === 'claude' ? 'claude' : external ??
       (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
     const choice = external === undefined ? undefined : byLine.get(configured);
-    const signIn = external === undefined ? undefined : providerSignIn?.(external);
+    const routeRemoved = isSavedCursorChoice(entry ?? {});
+    const signIn = external === undefined || routeRemoved ? undefined : providerSignIn?.(external);
     return { name, defaultModel, configured, provider, modelName: choice?.name, effort, shippedEffort, state,
       ...(pair.kind === 'mismatch' ? { mismatch: true } : {}),
+      ...(routeRemoved ? { routeRemoved } : {}),
       ...(signIn === undefined ? {} : { signIn }),
       ...(rejected || entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
         fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
@@ -528,6 +533,7 @@ function providerLabel(provider: ListRow['provider']): string {
 
 function listModelLabel(row: ListRow): string {
   const model = stripAnsi(row.modelName ?? row.configured);
+  if (row.routeRemoved) return `${model} (route removed)`;
   if (row.mismatch) return `${model} (mismatch)`;
   return row.signIn === undefined ? model : `${model} (${row.signIn})`;
 }
@@ -1017,7 +1023,12 @@ interface AgentsOptions extends Omit<SetArgs, 'provider'> {
   provider?: string | false;
 }
 
-function checkSetProvider({ provider, set, reset, list }: AgentsOptions): Result<string | undefined> {
+function checkSetProvider({ provider, model, fallback, set, reset, list }: AgentsOptions): Result<string | undefined> {
+  // D-CURSOR-ROUTE-GONE: Refuse before any read, so that the refusal changes no file.
+  if (set && !reset && !list) {
+    if (asksForCursorRoute(model, provider)) return Err(CURSOR_ROUTE_GONE);
+    if (fallback?.split(',').some(name => asksForCursorRoute(name.trim(), undefined))) return Err(CURSOR_FALLBACK_GONE);
+  }
   if (provider === undefined) return Ok(undefined);
   if (provider === false) return Err('Use --provider only once.');
   if (!set || reset || list) return Err('Use --provider only with --set.');
@@ -1140,10 +1151,6 @@ export const agentsCommand = new Command('agents')
         for (const warning of warnings ?? []) p.log.warn(warning);
         if (model !== undefined && !isWorkerAgent(agentName)) {
           for (const warning of buildSetWarnings(validation.value, catalog, view, relayVersion)) p.log.warn(warning);
-          /** D-BILLING-MARK: Do not use a stale price or block a save. */
-          if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog, 'routable'), model)) {
-            p.log.info(`This Cursor model can incur charges. The relay refuses it by default. ${PAID_MODEL_HINT}`);
-          }
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
         if (options.fallback !== undefined) {
