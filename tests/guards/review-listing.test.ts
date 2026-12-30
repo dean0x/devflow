@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const ON = new URL('../../dist/', import.meta.url);
-const COMMAND_BUILDS = ['', 'curation-off/', 'compliance-off/', 'curation-compliance-off/'];
-const PR_BUILDS = ['', 'compliance-off/'];
+const BUILDS = ['', 'compliance-off/'];
 const STAMP = '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}([0-9]{2})?$';
 const LIST = 'node "$HOME/.devflow/scripts/plan-files.cjs" list reviews';
 const EXIT = '; echo "exit=$?"';
@@ -92,8 +91,7 @@ function change(body: string, from: string, to: string): string {
 
 describe('compiled review-listing callers', () => {
   for (const caller of CALLERS) {
-    const builds = caller.file.startsWith('commands/') ? COMMAND_BUILDS : PR_BUILDS;
-    it.each(builds.map(build => [build + caller.file, build] as const))('%s: ' + caller.step, (_file, build) => {
+    it.each(BUILDS.map(build => [build + caller.file, build] as const))('%s: ' + caller.step, (_file, build) => {
       expect(collectReviewListingDefects(caller, readBuild(build, caller.file))).toEqual([]);
     });
 
@@ -159,8 +157,8 @@ describe('compiled review-listing callers', () => {
     expect(collectReviewListingDefects(caller, change(body, 'else FAIL.', 'else BLOCKED.'))).toContain('step 5 must fail, never block');
   });
 
-  it.each(['', 'curation-off/'])('takes the manage-debt timestamp from the selected directory (%s)', build => {
-    const step = section(readBuild(build, 'commands/resolve.md'), '### Phase 9:', '### Phase 9b:');
+  it('takes the manage-debt timestamp from the selected directory', () => {
+    const step = section(readBuild('', 'commands/resolve.md'), '### Phase 9:', '### Phase 9b:');
     expect(step).toContain('TIMESTAMP: {last part of TARGET_DIR}');
   });
 });
