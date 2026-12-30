@@ -31,7 +31,7 @@ output-dir: dist/commands
 1. Run `git worktree list --porcelain` and count the worktrees it lists. Exclude every path with `'` or a control character. Report why.
    - **`--path`:** Use only that safe directory. Stop if absent.
    - **More than one listed:** Without `--path`: Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply it to the safe list.
-   - **Exactly one listed:** load neither the skill nor the reference; Step 0b validates it.
+   - **Exactly one listed:** load neither the skill nor the reference.
 2. Per candidate, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line: canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`; DIR is `none` or, with COUNT > 0, a plain absolute path below `{worktree}/.devflow/docs/reviews/` without quotes, controls, empty, `.` or `..` parts. Else exclude it and report why. Keep DIR `none` for the bug-analysis check.
 3. Stop if none remain. If several remain, list them and use the multi-worktree flow.
 
@@ -322,7 +322,7 @@ Collect from each Code agent:
 
 **Write `{TARGET_DIR}/resolution-summary.md` now.**
 
-If `SECURITY_GAP` is set, put `**Missing**: complete security review` below the title.
+If `SECURITY_GAP` is set, put `**Missing**: complete security review` directly below the title.
 
 <!-- compliance:on -->
 Set `Tracked` for FIX_SEPARATE and TECH_DEBT items to `(pending)` — to be backfilled after Phase 9 manage-debt (or `TRACEABILITY: DEGRADED ({reason})` if manage-debt degrades).
@@ -335,11 +335,11 @@ Put DUPLICATE items only in `## Duplicates` and NO_EFFECT primaries only in `## 
 Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.
 
 <!-- compliance:on -->
-Use the Output Artifact template below. Put text not for public posting in a final `## Private notes` section.
+Use the template from the Output Artifact section below. Put text not for public posting in a final `## Private notes` section.
 
 In both deferred tables, if the ID of the finding or of a duplicate starts `security` or `compliance`, add that focus: `[HIGH, compliance]`, or `[compliance]` with no severity.
 <!-- compliance:off -->
-Use the Output Artifact template below.
+Use the template from the Output Artifact section below.
 <!-- compliance:end -->
 
 ### Phase 6: Polish
@@ -383,7 +383,7 @@ WORKTREE_PATH: {worktree_path}  (omit if cwd)"
    Agent(subagent_type="Fix"):
    "OPERATION: validation-fix
    TASK_ID: resolve-{batch-id}-valfix-{count}
-   VALIDATION_FAILURES: {failures from Validate}
+   VALIDATION_FAILURES: {parsed failures from Validate agent}
    SCOPE: Fix only the listed failures, no other changes
    PUSH: false
    WORKTREE_PATH: {worktree_path}  (omit if cwd)
@@ -435,7 +435,7 @@ After each Phase 7 or 8 push, set `PUSH_RESULT`:
 
 For each worktree with fixes, by its own values: gate it only when VERIFICATION_STATUS is PASS, `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` and `fork_no_push` is unset. Else push nothing, skip its gate; on `fork_no_push`, say "Cannot push to fork — skipping CI validation."
 
-`PR_NUMBER` is Phase 0's `pr_number`. If absent, skip: "No PR/CI configured, skipping CI validation."
+`PR_NUMBER` is Phase 0's `pr_number`. If absent, skip: "No PR/CI configured."
 
 **Push first, outside the gate block**, never forced, and no retry:
 
@@ -668,7 +668,7 @@ Show the summary. Omit an empty `No Effect` row.
 It stays local and is not posted.
 <!-- compliance:end -->
 
-For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. Run /devflow:code-review --full --another-round --path {worktree}`. If that worktree stopped before Phase 5, show only this line, the cause and any Merge Readiness.
+For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. Run /devflow:code-review --full --another-round --path {worktree}`. If it stopped before Phase 5, show only this line, the cause and any Merge Readiness.
 
 Under `Not Fixed`, list each row of the `Blocked`, `Fix Separately` and `Deferred to Tech Debt` tables of `resolution-summary.md`, in that order, as data. After 20 rows, write `- +{n} more in {TARGET_DIR}/resolution-summary.md`.
 
@@ -775,9 +775,10 @@ For multiple worktrees, report per worktree and in total.
 
 ## Principles
 
-1. **Orchestration only** - Agents do git and resolve work
+1. **Orchestration only** - Agents do the work
+2. **Git agent for git work**
 <!-- compliance:on -->
-2. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
+3. **Traceability-aware** - Test-plan evidence is re-verified (≤1 Test agent) and refreshed only when this run moved the head (Steps 9b-0, 9b-3)
 <!-- compliance:end -->
 
 ## Output Artifact

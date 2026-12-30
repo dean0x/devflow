@@ -227,7 +227,7 @@ function collectReadinessDefects(md: string): string[] {
 const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if `SECURITY_GAP` is set, a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
 
 /** The rules for a worktree with a security gap that stopped before Phase 5: Phase 9c still runs, and Phase 10 shows no template. */
-const EARLY_STOP_REPORT_RULE = 'If that worktree stopped before Phase 5, show only this line, the cause and any Merge Readiness.'
+const EARLY_STOP_REPORT_RULE = 'If it stopped before Phase 5, show only this line, the cause and any Merge Readiness.'
 const EARLY_STOP_NO_EVIDENCE = 'Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)` or did not run.'
 
 /** Named collector: how Phase 9c of one /resolve build can report READY with open faults. */
