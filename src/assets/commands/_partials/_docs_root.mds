@@ -1,27 +1,23 @@
-A partial: where a command's roots are, and where its `.devflow/docs/` artifacts live (D-DOCS-ROOT, #406).
+A partial: where a command's root is, and where its `.devflow/docs/` artifacts live (D-DOCS-ROOT, #406).
 
-`root_paths()` is the one step that resolves both roots a command works from. One call
+`root_paths()` is the one step that resolves the root a command works from. One call
 of `resolve-root.cjs` prints `WORKTREE=` (the checkout's toplevel, else the start
-directory) and `LEDGER=` (the decisions ledger's root: the main worktree when the
-checkout is a linked worktree and the main worktree holds a `.devflow/` folder, else the
-toplevel). The script holds no judgment: it takes the git call and the ledger rule from
-`resolve-settings.cjs`, the rule the curation hooks apply. The step runs once per start
-directory, so a run over several worktrees resolves each one.
-`docs_root()` here, `knowledge_root()` in `_knowledge.mds` and `decisions_locate()` in
-`_decisions.mds` each expand it, so no host needs to know which of its steps comes
-first: the first one to run calls the script and the others reuse the answer. Each of the
-three adds only the facts its own host needs after the step. When the script fails, both
-roots are the start directory. A curation-off build also carries the `LEDGER=` line: the
-script only names that folder and reads no file in it.
+directory). The script holds no judgment: it takes the git call from
+`resolve-settings.cjs`. The step runs once per start directory, so a run over several
+worktrees resolves each one.
+`docs_root()` here and `knowledge_root()` in `_knowledge.mds` each expand it, so no host
+needs to know which of its steps comes first: the first one to run calls the script and
+the other reuses the answer. Each adds only the facts its own host needs after the step.
+When the script fails, the root is the start directory.
 
-D-DOCS-ROOT extends D-PROMPT-ROOT from the decisions and knowledge loaders to
+D-DOCS-ROOT extends D-PROMPT-ROOT from the knowledge loader to
 every docs artifact a command reads or writes — design documents, research
 output, bug-analysis directories, and `/devflow:implement`'s
 handoff and evidence files. They belong to the checkout, not to the directory
 the session started in: a relative `.devflow/docs/…` path written from
 `packages/app` scattered a second `.devflow/docs/` tree there, which no later
 run found. The root is `WORKTREE`, because docs artifacts are per checkout like
-knowledge bases, not per repository like the decisions ledger.
+knowledge bases.
 
 A path handed to an agent in repo-relative form (the fields the Git agent's
 operations print into a PR or issue comment, where an absolute path would leak
@@ -33,8 +29,8 @@ from a root, a subdirectory and a worktree.
 
 Two defines, no imports of their own: MDS deep-clones a module's whole scope into
 every define, so a selective import's capture cost is paid over the importer's
-scope. The hosts import `docs_root` alone, and `_knowledge.mds` and `_decisions.mds`
-import `root_paths` alone; each adds one node to the importer's scope.
+scope. The hosts import `docs_root` alone, and `_knowledge.mds` imports `root_paths`
+alone; each adds one node to the importer's scope.
 
 @define root_paths():
 Once per start directory (`WORKTREE_PATH` if provided, otherwise cwd), run from it:
@@ -43,7 +39,7 @@ Once per start directory (`WORKTREE_PATH` if provided, otherwise cwd), run from 
 node "$HOME/.devflow/scripts/resolve-root.cjs" "{start}"; echo "exit=$?"
 ```
 
-Accept only the three lines `WORKTREE=<absolute path>`, `LEDGER=<absolute path>` and `exit=0`, which set `{worktree}` and `{ledger}`. Otherwise both are the start directory.
+Accept only the two lines `WORKTREE=<absolute path>` and `exit=0`, which set `{worktree}`. Otherwise it is the start directory.
 @end
 
 @define docs_root():

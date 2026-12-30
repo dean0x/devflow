@@ -2,7 +2,7 @@
 output-dir: dist/agents
 # D-CODE-VARIANTS: Fix runs validation-fix, alignment-fix, qa-fix and ci-fix, and has no default
 # mode. Its text is the shared partial _partials/_code.mds plus the four mode sections below.
-# D-CODE-PRELOADS: Fix preloads git, testing, worktree-support and apply-decisions: a gate-failure
+# D-CODE-PRELOADS: Fix preloads git, testing and worktree-support: a gate-failure
 # fix runs the named tests and is not a test-first build, and no fix spawn passes FEATURE_KNOWLEDGE.
 # D-VARIANT-SLUGS: fix is its own `devflow agents` slug with Code's model and effort; a `code`
 # override does not reach it.
@@ -18,9 +18,6 @@ skills:
   - devflow:git
   - devflow:testing
   - devflow:worktree-support
-<!-- curation:on -->
-  - devflow:apply-decisions
-<!-- curation:end -->
 disallowedTools:
   - Agent
   - SendMessage
@@ -62,7 +59,6 @@ disallowedTools:
 
 1. **Orient before changes**:
    - In one Bash call: `git status`, `git diff --stat`, `git diff --cached --stat`, `git log --oneline --stat -n 10`. For ci-fix, fetch check logs in that call. Read named files once.
-{{code.decisions_orient()}}
 
 2. **Fix only the listed failures**: Match existing patterns. Type all code. Use Result types where used.
 

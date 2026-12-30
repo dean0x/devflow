@@ -45,7 +45,7 @@ import {
   type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
@@ -265,18 +265,16 @@ export async function reapplyAgentMappingForInit(opts: {
   claudeDir: string;
   devflowDir: string;
   verbose: boolean;
-  curateFailed: boolean;
 }, handle?: ProxyUpdateLock): Promise<LinkReport> {
-  const { proxyEnabled, claudeDir, devflowDir, verbose, curateFailed } = opts;
+  const { proxyEnabled, claudeDir, devflowDir, verbose } = opts;
   const preCheckMapping = await readAgentMapping(devflowDir);
   const hasMappingEntries = preCheckMapping.ok && hasAgentMappingEntries(preCheckMapping.value);
   if (!hasMappingEntries && !proxyEnabled) return newLinkReport();
 
-  // Let Setup check the user's agent name first. If Curate failed, skip its file under any case.
+  // Let Setup check the user's agent name first.
   const reapply = {
     proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir,
-    includeAgent: (name: string) => name !== SETUP_AGENT_NAME &&
-      (!curateFailed || !CURATION_GATED_AGENTS.some(agent => agent === name.toLowerCase())),
+    includeAgent: (name: string) => name !== SETUP_AGENT_NAME,
   };
   const result = handle === undefined ? await reapplyAgentMapping(reapply) : await reapplyAgentMappingLocked(handle, reapply);
   return reportInitAgentReapply(result, verbose);
@@ -2328,11 +2326,10 @@ export const initCommand = new Command('init')
     } catch { /* absent — no legacy artifact */ }
 
     // The SETTLED switches, after the flag, the prompt and the seed have all had their say
-    // (D-LEARNING-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
+    // (D-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
     // and passed whole to the install, the converge and the install record, so the files installed
     // and the manifest written at the end of init cannot disagree about them.
     const switches = machineSwitches({
-      curation: curationEnabled,
       compliance: { enabled: complianceEnabled },
       tdd: tddEnabled,
       design: seed.features.design,
@@ -2735,7 +2732,7 @@ export const initCommand = new Command('init')
       // The saved mapping can only restore a routed model after the proxy outcome is final.
       if (!handle.stillHeld()) return null;
       const agentMappingLinks = await reapplyAgentMappingForInit({
-        proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
+        proxyEnabled, claudeDir, devflowDir, verbose,
       }, handle);
 
       // Configure hooks and the HUD statusLine in a single read-modify-write pass

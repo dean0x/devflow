@@ -530,22 +530,11 @@ export function resolveAgentSource(name: string, root: string = ROOT): AgentSour
 }
 
 /**
- * The curation-off variant of a compiled prompt (D-LEARNING-VARIANTS): the file the build writes under
- * `dist/curation-off/<kind>/<name>.md` for a host that has an arm, or null when the host has none. The
- * curation-on variant is what `resolveAgentSource` and `requireDistFile` read.
- *
- * @param root - Repository root to resolve paths against (default: ROOT).
- */
-export function resolveCurationOffSource(kind: VariantKind, name: string, root: string = ROOT): string | null {
-  return resolveVariantOffSource('curation-off', kind, name, root)
-}
-
-/**
  * An off variant of a compiled prompt: the file the build writes under the tree of `key`
- * (`dist/curation-off/`, `dist/compliance-off/` or `dist/curation-compliance-off/`) for a host that has
+ * (such as `dist/compliance-off/` or `dist/compliance-tdd-off/`) for a host that has
  * an arm on each axis the variant turns off, or null when the host has no such variant.
  *
- * @param key - the off variant: `curation-off`, `compliance-off` or `both-off`.
+ * @param key - the off variant, such as `compliance-off`.
  * @param root - Repository root to resolve paths against (default: ROOT).
  */
 export function resolveVariantOffSource(key: OffVariantKey, kind: VariantKind, name: string, root: string = ROOT): string | null {

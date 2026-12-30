@@ -6,9 +6,8 @@ three, and `tests/guards/no-config-read.test.ts` holds every compiled prompt to 
 Each command host that has a consumer imports this file itself, as an ALIAS import
 (a selective import deep-clones this module's scope into every define of the
 importer), and expands `settings_resolve()` exactly once, immediately before the
-earliest of its consumers: its decisions load or gate, its compliance lens, its
-publication gate, its knowledge write-back Step 1, or a Skim spawn that takes
-`CURATION`. The gate partials import nothing from here: their text refers to the
+earliest of its consumers: its compliance lens, its publication gate or its
+knowledge write-back Step 1. The gate partials import nothing from here: their text refers to the
 settings line resolved above and keeps each gate's own condition inside its own step.
 
 The block stays a per-root procedure: "reusing a line this run already resolved for

@@ -92,23 +92,22 @@
  * byte offset 0 verbatim (it is never interpolated), so block 1 survives
  * compilation unchanged and is removed from the compiled bytes.
  *
- * Prompt variants (D-LEARNING-VARIANTS, src/core/curation-variants.ts): after the
- * strip, a command or agent body is split on its curation, compliance, tdd and design markers.
- * The all-on variant is written to the host's own path. A host with a curation arm
- * also gets dist/curation-off/{commands,agents}/{name}.md, a host with a compliance
- * arm dist/compliance-off/..., and a host with both arms dist/curation-compliance-off/...
- * too; a host with a tdd arm gets dist/tdd-off/... and one tree for each combination with
- * the other axes it carries (OFF_OUTPUT_DIRS). The split runs on the compiled text, so it
- * costs no compileFile call and nothing against the per-module compile-time guard. A
+ * Prompt variants (D-PROMPT-VARIANTS, src/core/curation-variants.ts): after the
+ * strip, a command or agent body is split on its compliance, tdd and design markers.
+ * The all-on variant is written to the host's own path. A host with a compliance arm
+ * also gets dist/compliance-off/{commands,agents}/{name}.md, and a host with a tdd arm
+ * gets dist/tdd-off/... and one tree for each combination with the other axes it carries
+ * (OFF_OUTPUT_DIRS). The split runs on the compiled text, so it costs no compileFile
+ * call and nothing against the per-module compile-time guard. A
  * reference module may carry compliance markers, which select between its compliance-on
- * and compliance-off references (see the reference modules above), and no curation, tdd or design
+ * and compliance-off references (see the reference modules above), and no tdd or design
  * marker: those axes have nothing to select there, so such a marker is refused. None of the variant
  * trees is an output-dir a host may declare: the allowlist stays the four shipped
  * directories.
  *
  * Variant manifest: after a clean build, dist/variant-axes.json records for every
- * compiled command and agent whether it carries a curation arm, a compliance arm and
- * a tdd arm. It is written on every successful build, even when no
+ * compiled command and agent whether it carries a compliance arm, a tdd arm and
+ * a design arm. It is written on every successful build, even when no
  * host has a compliance arm. It is removed before the first host is written and
  * written last, after the prunes, so a refused, crashed or interrupted build leaves none.
  *
@@ -144,8 +143,8 @@
  * the compliance-off tree, so every one the build wrote is recorded as written and
  * kept, and one the build no longer writes (a reference that became a posting
  * operation, a retired operation) is pruned like any other stale file there.
- * The retired off tree (LEGACY_OFF_OUTPUT_DIR)
- * is removed whole (pruneLegacyOffTree), because no host writes there.
+ * The retired off trees (RETIRED_OFF_OUTPUT_DIRS)
+ * are removed whole (pruneRetiredOffTrees), because no host writes there.
  * dist/agents/ is gitignored and outranks src/assets/agents/ in both the
  * installer's resolve and loadShippedAgentDefaults's merge, so a file left there is
  * installed in preference to the audited source on every `devflow init`; the
@@ -208,7 +207,7 @@ import {
 } from "../src/core/mds-variants.js";
 import { MAX_REFERENCE_SWEEP_DEPTH } from "../src/core/reference-sweep.js";
 import {
-  LEGACY_OFF_OUTPUT_DIR,
+  RETIRED_OFF_OUTPUT_DIRS,
   OFF_OUTPUT_DIRS,
   OFF_VARIANT_KEYS,
   VARIANT_AXES,
@@ -1130,17 +1129,17 @@ function variantSplitNeighbour(body: string, error: VariantSplitError): string |
  * Render a variant-split refusal as the error the build throws.
  *
  * The wording lives in describeVariantSplitError so the build and its tests share
- * one text; this adds the host, the axis the refusal is about (the retired spelling
- * has none and counts as curation) and a quoted neighbour (see
+ * one text; this adds the host, the axis the refusal is about (a retired marker
+ * has none) and a quoted neighbour (see
  * variantSplitNeighbour), and returns the Error so main()'s aggregation keeps the
  * single exit.
  */
 function variantSplitRefusal(rel: string, error: VariantSplitError, body: string): Error {
-  const axis: VariantAxis = "axis" in error ? error.axis : "curation";
+  const kind = "axis" in error ? `${error.axis}-variant` : "variant";
   const neighbour = variantSplitNeighbour(body, error);
   const where = neighbour === null ? "" : ` (below "${neighbour}")`;
   return new Error(
-    `${rel}: ${axis}-variant split refused — ${describeVariantSplitError(error)}${where}. ` +
+    `${rel}: ${kind} split refused — ${describeVariantSplitError(error)}${where}. ` +
     `Line numbers count the compiled output, not the source.`,
   );
 }
@@ -1257,11 +1256,11 @@ function materializeOutputs(host: HostEntry, plan: StandalonePlan, body: string)
 function sectionArmRefusal(rel: string, error: SectionArmError, content: string): Error {
   switch (error.kind) {
     case "arm-split": {
-      const axis: VariantAxis = "axis" in error.error ? error.error.axis : "curation";
+      const kind = "axis" in error.error ? `${error.error.axis}-variant` : "variant";
       const neighbour = variantSplitNeighbour(content, error.error);
       const where = neighbour === null ? "" : ` (below "${neighbour}")`;
       return new Error(
-        `${rel}: ${axis}-variant split refused in the '${error.op}' section — ` +
+        `${rel}: ${kind} split refused in the '${error.op}' section — ` +
         `${describeVariantSplitError(error.error)}${where}. ` +
         `Line numbers count that section, not the source. An arm must open and close inside one ` +
         `'<!-- op: NAME -->' section.`,
@@ -1365,8 +1364,8 @@ interface CompiledWorkflowHost {
  *
  * D-WORKFLOW-FOLDER-BUILD: the write waits for the whole folder, because the build id is
  * made from every file of the folder, so no file can be final before the last host is
- * compiled. The split is the prompts' own (D-LEARNING-VARIANTS): a file carries curation
- * and compliance arms like a command does, and a file with no arm on an axis has one
+ * compiled. The split is the prompts' own (D-PROMPT-VARIANTS): a file carries
+ * compliance arms like a command does, and a file with no arm on an axis has one
  * body there, which is why every key gets its file.
  */
 async function compileWorkflowHost(host: HostEntry, plan: WorkflowSkillPlan): Promise<CompiledWorkflowHost> {
@@ -1541,21 +1540,13 @@ function pruneOrphanReferences(claimed: ReadonlySet<string>): string[] {
  * variant. Total over OffVariantKey, so a new key cannot go without a reason.
  */
 const PRUNE_REASONS: Readonly<Record<OffVariantKey, string>> = {
-  "curation-off": "no curation arm",
   "compliance-off": "no compliance arm",
-  "both-off": "no host with arms on both axes",
   "tdd-off": "no tdd arm",
-  "curation-tdd-off": "no host with arms on curation and tdd",
   "compliance-tdd-off": "no host with arms on compliance and tdd",
-  "curation-compliance-tdd-off": "no host with arms on curation, compliance and tdd",
   "design-off": "no design arm",
-  "curation-design-off": "no host with arms on curation and design",
   "compliance-design-off": "no host with arms on compliance and design",
-  "curation-compliance-design-off": "no host with arms on curation, compliance and design",
   "tdd-design-off": "no host with arms on tdd and design",
-  "curation-tdd-design-off": "no host with arms on curation, tdd and design",
   "compliance-tdd-design-off": "no host with arms on compliance, tdd and design",
-  "curation-compliance-tdd-design-off": "no host with arms on curation, compliance, tdd and design",
 };
 
 /**
@@ -1638,27 +1629,29 @@ function pruneOrphanWorkflowFiles(written: ReadonlySet<string>): string[] {
 }
 
 /**
- * Remove the retired off tree (LEGACY_OFF_OUTPUT_DIR) whole, when it exists.
+ * Remove the retired off trees (RETIRED_OFF_OUTPUT_DIRS) whole, where they exist.
  *
- * No build writes there any more and no installer reads it, so every file in it is
- * stale. It is gitignored, but a checkout that built before the rename still holds
- * it, and a package packed from that checkout would ship it. The sweep is not keyed
- * on written files: the folder belongs to no host. A link in its place is removed as
- * a link, and its target is left alone.
+ * No build writes there and no installer reads them, so every file in them is stale.
+ * They are gitignored, but a checkout that built them still holds them, and a package
+ * packed from that checkout would ship them. The sweep is not keyed on written files:
+ * the folders belong to no host. A link in the place of one is removed as a link, and
+ * its target is left alone.
  *
- * @returns The repo-relative path removed, or an empty list when it was absent.
+ * @returns The repo-relative paths removed.
  */
-function pruneLegacyOffTree(): string[] {
-  const dirAbs = path.resolve(ROOT, LEGACY_OFF_OUTPUT_DIR);
-  try {
-    fs.lstatSync(dirAbs);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return [];
-    throw err;
-  }
-  fs.rmSync(dirAbs, { recursive: true, force: true });
-  return [path.relative(ROOT, dirAbs)];
+function pruneRetiredOffTrees(): string[] {
+  return RETIRED_OFF_OUTPUT_DIRS.flatMap(tree => {
+    const dirAbs = path.resolve(ROOT, tree);
+    try {
+      fs.lstatSync(dirAbs);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return [];
+      throw err;
+    }
+    fs.rmSync(dirAbs, { recursive: true, force: true });
+    return [path.relative(ROOT, dirAbs)];
+  });
 }
 
 /**
@@ -1747,7 +1740,7 @@ function pruneStaleOutputs(writtenDests: ReadonlySet<string>, workflowFolders: R
       console.log(`  pruned:   ${rel} (${reason})`);
     }
   }
-  for (const rel of pruneLegacyOffTree()) {
+  for (const rel of pruneRetiredOffTrees()) {
     console.log(`  pruned:   ${rel} (retired off tree)`);
   }
 }
@@ -1927,15 +1920,15 @@ async function main(): Promise<void> {
 
   // Every planned host was written (a refusal would have exited above), so the
   // written set is complete and anything else in these trees is stale. Keyed on
-  // what was WRITTEN rather than what was planned: a curation-off variant is
+  // what was WRITTEN rather than what was planned: a compliance-off variant is
   // planned for every one-file host and written only for one with an arm.
   pruneStaleOutputs(
     new Set(outcomes.flatMap(o => o.written)),
     new Set(RESOLVED_WORKFLOW_FOLDERS.map(folder => folder.name)),
   );
   writeFileAtomic(variantManifestPath(), manifest.value);
-  const curationOffCount = outcomes.filter(o => o.prompt?.axes.curation === true).length;
-  console.log(`  ${curationOffCount} curation-off variant(s) written`);
+  const complianceOffCount = outcomes.filter(o => o.prompt?.axes.compliance === true).length;
+  console.log(`  ${complianceOffCount} compliance-off variant(s) written`);
   const tddOffCount = outcomes.filter(o => o.prompt?.axes.tdd === true).length;
   console.log(`  ${tddOffCount} tdd-off variant(s) written`);
   const designOffCount = outcomes.filter(o => o.prompt?.axes.design === true).length;

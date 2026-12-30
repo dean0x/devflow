@@ -12,9 +12,6 @@ model: opus
 effort: high
 skills:
   - devflow:worktree-support
-<!-- curation:on -->
-  - devflow:apply-decisions
-<!-- curation:end -->
   - devflow:design-review
   - devflow:apply-feature-knowledge
 tools:
@@ -31,6 +28,7 @@ tools:
 
 The orchestrator provides:
 {{design.input()}}
+
 ## Responsibilities
 
 1. **Apply design review** — Scan the artifacts with all 6 rules of the preloaded `devflow:design-review` skill.

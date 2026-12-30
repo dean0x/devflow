@@ -19,7 +19,6 @@ export type InstalledVariants = Readonly<Record<VariantAxis, boolean>>;
 
 /** The state that prompts had before an axis entered the record; undefined means required. */
 const ABSENT_AXIS_DEFAULTS: Readonly<Record<VariantAxis, boolean | undefined>> = {
-  curation: undefined,
   compliance: undefined,
   tdd: true,
   design: false,

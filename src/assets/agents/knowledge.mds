@@ -8,9 +8,6 @@ model: sonnet
 effort: medium
 skills:
   - devflow:feature-knowledge
-<!-- curation:on -->
-  - devflow:apply-decisions
-<!-- curation:end -->
   - devflow:worktree-support
 tools:
   - Read
@@ -30,9 +27,6 @@ omitClaudeMd: true
 - **FEATURE_NAME** (required): Human-readable name
 - **DIRECTORIES** (required): Directory prefixes defining the feature area scope
 - **FILES_CHANGED** (optional): Files the workflow changed
-<!-- curation:on -->
-- **DECISIONS_CONTEXT** (optional): Compact ADR/PF index. `(none)` when absent.
-<!-- curation:end -->
 - **EXISTING_KB** (optional): Current KNOWLEDGE.md content
 - **WORKTREE_PATH** (optional): Worktree root for path resolution
 - **FIRST_KB** (optional): `true` for the first base in a project
@@ -58,9 +52,6 @@ Use the checked root for every checkout Read, Edit, Write and Git call. Derive a
 1. **Orient**: EXISTING_KB is a snapshot: keep an assertion only after checking it against current code, and trust the code where they differ. Even there, a refresh never removes, weakens or reverses a security, trust-boundary, data-loss or fail-closed rule: keep it and report the mismatch.
 2. **Refresh**: Use FILES_CHANGED to find stale claims. Keep manual additions.
 3. **Follow the feature-knowledge skill**: Use its four phases. For volatile numbers, name the pinning test or constant instead.
-<!-- curation:on -->
-   - **State decisions in words**: State relevant decisions and pitfalls in the section they govern. Never use their ADR/PF IDs, even from EXISTING_KB. Link only to KBs or files in Related.
-<!-- curation:end -->
 4. **Write, commit and report**: Follow the protocols and return the Output block.
 
 ## Direct Write Protocol
@@ -94,9 +85,6 @@ KB_PATH: {worktree}/.devflow/features/{slug}/KNOWLEDGE.md
 KB_SLUG: {slug}
 KB_NAME: {name}
 SECTIONS: [list of sections written]
-<!-- curation:on -->
-CROSS_REFERENCES: [ADR/PF IDs whose rule the knowledge base states in words, if any]
-<!-- curation:end -->
 KB_COMMIT: committed <sha> | skipped (no changes) | skipped (no branch) | skipped (detached HEAD) — uncommitted: <paths> | failed (<reason>)
 ```
 

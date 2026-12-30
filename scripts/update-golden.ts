@@ -23,9 +23,8 @@
  * AND a fresh explicit authorisation. Fourteen have been granted and all fourteen are
  * spent — see the authorisation log in tests/goldens/github-status-lines.test.ts.
  *
- * `implement-prompt` writes the compiled /implement prompt for the four design-off variant keys
- * (`implement.md`, `implement-curation-off.md`, `implement-compliance-off.md`,
- * `implement-curation-compliance-off.md`) from the built `dist/` (run `npm run build:mds` first).
+ * `implement-prompt` writes the compiled /implement prompt for the two design-off variant keys
+ * (`implement.md`, `implement-compliance-off.md`) from the built `dist/` (run `npm run build:mds` first).
  *
  * `install-snapshot` (#388) writes `install-snapshot-{config}.txt` for every config
  * in INSTALL_CONFIGS plus `hook-matrix.txt`, by installing the BUILT CLI into temp
@@ -135,12 +134,10 @@ if (targetArg === 'git-agent') {
   writeFileSync(dst, content, 'utf-8')
   console.log(`Written: ${dst} (${content.length} chars)`)
 } else if (targetArg === 'implement-prompt') {
-  // Read all four design-off sources before any write.
+  // Read both design-off sources before any write.
   const candidates = ([
     ['design-off', 'implement.md'],
-    ['curation-design-off', 'implement-curation-off.md'],
     ['compliance-design-off', 'implement-compliance-off.md'],
-    ['curation-compliance-design-off', 'implement-curation-compliance-off.md'],
   ] as const).map(([key, golden]) => ({
     golden,
     label: variantOffRelPath(key, 'commands', 'implement.md'),

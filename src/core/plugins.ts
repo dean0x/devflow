@@ -91,29 +91,29 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
      *
      * Guard 5 reverse (registry-integrity.test.ts, "declared agents are spawned")
      * skips a plugin with no harvested command spawns — `if (aggregate ===
-     * undefined) continue` — and this plugin ships no commands at all. So `curate` and
-     * `tracker`, which are spawned by a SessionStart directive rather than by any
-     * command, satisfy the reverse check STRUCTURALLY.
+     * undefined) continue` — and this plugin ships no commands at all. So `setup`,
+     * which is spawned by a SessionStart directive rather than by any command,
+     * satisfies the reverse check STRUCTURALLY.
      *
-     * Recorded because the alternative looks equivalent and is not: adding either
+     * Recorded because the alternative looks equivalent and is not: adding the
      * name to an exemption list would make the guard pass by being told to ignore
-     * them, which is the vacuous-guard trap this repo polices everywhere else. If
+     * it, which is the vacuous-guard trap this repo polices everywhere else. If
      * this plugin ever gains a command, the right fix is a new commands-less
      * plugin for the hook-spawned agents — never an exemption.
      *
-     * No command spawns either agent, so no command names either `agentType`.
+     * No command spawns this agent, so no command names its `agentType`.
      */
-    agents: ['curate', 'setup'],
+    agents: ['setup'],
     /**
      * D-AGENT-REFS: `agent-references` is a reference-only skill. It holds the Synthesize mode
-     * templates, the Curate maintain step and the Validate passed-alone re-run steps, which those
-     * three agents read by explicit path, and the command branches that D-CMD-REF-HAND moves out
+     * templates and the Validate passed-alone re-run steps, which those
+     * two agents read by explicit path, and the command branches that D-CMD-REF-HAND moves out
      * of a command (`references/commands/`), which a command reads by explicit path, so it sits
      * here (core-skills is always installed) and no other plugin lists or requires it.
      * It is never preloaded: tests/guards/agent-references.test.ts holds that, and the one
      * exception to the repo-wide ban on `disable-model-invocation` names this skill alone.
      */
-    skills: ['apply-decisions', 'apply-feature-knowledge', 'software-design', 'docs-framework', 'git', 'boundary-validation', 'test-driven-development', 'testing', 'dependency-research', 'agent-references'],
+    skills: ['apply-feature-knowledge', 'software-design', 'docs-framework', 'git', 'boundary-validation', 'test-driven-development', 'testing', 'dependency-research', 'agent-references'],
     requires: [
       'architecture',
       'complexity',
@@ -152,7 +152,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // design document (D-DOCS-NAMES-AUTHORITY). `dependency-research` is read: the Plan
     // agent's ladder says a new package must pass it before install.
     requires: [
-      'apply-decisions',
       'dependency-research',
       'docs-framework',
       'git',
@@ -166,7 +165,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     agents: ['git', 'track', 'code', 'fix', 'polish', 'harden', 'evaluate', 'test', 'validate', 'knowledge'],
     skills: ['patterns', 'qa', 'quality-gates', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     requires: [
-      'apply-decisions',
       'architecture',
       'complexity',
       'consistency',
@@ -195,7 +193,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // no companion skills, so `requires:` lists only skills this plugin's command,
     // agents and skills reference. `quality-gates` and `software-design` have no
     // reader here; the closure guard's reverse arm rejects an unread entry.
-    requires: ['apply-decisions', 'git'],
+    requires: ['git'],
     rules: [],
   },
   {
@@ -203,7 +201,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     description: 'Process and fix code review issues with blast-radius triage, Code agent fixes, and Validate agent verification',
     commands: ['/resolve'],
     agents: ['git', 'track', 'triage', 'code', 'fix', 'polish', 'validate', 'test', 'knowledge'],
-    skills: ['patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge', 'apply-decisions'],
+    skills: ['patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     requires: [
       'architecture',
       'complexity',
@@ -236,7 +234,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // (D-NO-RUNTIME-SKILLS), so `requires:` lists only the skills this command, its agents and the
     // skills they preload reference; the closure guard rejects an entry nothing reads.
     requires: [
-      'apply-decisions',
       'architecture',
       'complexity',
       'consistency',
@@ -262,9 +259,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // type name (D-EXPLORE-OVERRIDE and D-EXPLORE-NO-CLOBBER, targets/claude-code/agent-type-owner.ts).
     agents: ['skim', 'synthesize', 'knowledge', 'explore'],
     skills: ['worktree-support', 'apply-feature-knowledge', 'feature-knowledge'],
-    requires: [
-      'apply-decisions',
-    ],
+    requires: [],
     rules: [],
   },
   {
@@ -276,7 +271,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     // `docs-framework` is read: Phase 2 loads it at the step that names the
     // research directory (D-DOCS-NAMES-AUTHORITY).
     requires: [
-      'apply-decisions',
       'docs-framework',
     ],
     rules: [],
@@ -301,7 +295,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     skills: ['quality-gates', 'software-design', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     // D-PRELOAD-TRIM: no agent, command or skill in this plugin's corpus names
     // `testing` (Validate preloads only `worktree-support`), so it is not required here.
-    requires: ['apply-decisions'],
+    requires: [],
     rules: [],
   },
   {
@@ -310,7 +304,6 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     commands: ['/bug-analysis'],
     agents: ['git', 'debug', 'synthesize'],
     skills: [
-      'apply-decisions',
       'apply-feature-knowledge',
       'complexity',
       'consistency',
@@ -477,45 +470,16 @@ export const FEATURE_OWNED_SKILLS = ['compliance'] as const satisfies readonly s
 export const FEATURE_OWNED_RULES = ['compliance', 'behavior'] as const satisfies readonly string[];
 
 /**
- * Skills a curation-off machine does not install.
- *
- * D-LEARNING-VARIANT-INSTALL: the curation-off variants of the commands and
- * agents (D-LEARNING-VARIANTS) carry no decisions text and preload no
- * apply-decisions, so the skill has no reader on a machine with curation off. It
- * stays OWNED and REQUIRED by its plugins in the registry — the closure guard
- * reasons over the curation-on variant, the superset — and the install drops it
- * on top of the selection: `installViaFileCopy` skips it when the curation switch is off
- * and `convergeVariantAxes` installs or removes it when the switch flips.
- *
- * This is a machine-switch condition, not a deselection: the plan
- * ({@link resolveSkillInstallPlan}) is untouched, so a curation-off machine never
- * reports the skill as "removed because no selected plugin requires it" nor its
- * shadow as inactive for a plugin that is not selected.
- *
- * Used by:
- *   - installer.ts installViaFileCopy (through omitGatedSkills): omits these from the install loop when curation is off
- *   - curation-install.ts convergeVariantAxes: installs or removes the directory
- *   - tests: independent literal ['apply-decisions'] (avoids the EXCLUDED-as-oracle trap)
- */
-export const CURATION_GATED_SKILLS = ['apply-decisions'] as const satisfies readonly string[];
-
-/**
- * Agents a curation-off machine does not install.
- *
- * The session-start curation directive is the only caller of Curate. The directive
- * is off when curation is off. The machine switch gates Curate after plugin selection.
- */
-export const CURATION_GATED_AGENTS = ['curate'] as const satisfies readonly string[];
-
-/**
  * Skills a tdd-off machine does not install.
  *
  * The tdd-off variant of the Code agent preloads no test-driven-development skill, so
  * the skill has no reader on a machine with tdd off. It stays OWNED and REQUIRED by its
- * plugins in the registry, exactly as {@link CURATION_GATED_SKILLS} do: the install drops
- * it on top of the selection when the tdd switch is off, and `convergeVariantAxes`
- * installs or removes the directory when the switch flips. A machine-switch condition,
- * not a deselection: the plan ({@link resolveSkillInstallPlan}) is untouched.
+ * plugins in the registry: the install drops it on top of the selection when the tdd
+ * switch is off, and `convergeVariantAxes` installs or removes the directory when the
+ * switch flips. A machine-switch condition, not a deselection: the plan
+ * ({@link resolveSkillInstallPlan}) is untouched, so a tdd-off machine never reports the
+ * skill as "removed because no selected plugin requires it" nor its shadow as inactive for
+ * a plugin that is not selected.
  *
  * Used by:
  *   - installer.ts installViaFileCopy: omits these from the install loop when tdd is off
@@ -529,7 +493,6 @@ export const TDD_GATED_SKILLS = ['test-driven-development'] as const satisfies r
  * feature-owned and converge on their own).
  */
 export const AXIS_GATED_SKILLS: Readonly<Record<VariantAxis, readonly string[]>> = {
-  curation: CURATION_GATED_SKILLS,
   compliance: [],
   tdd: TDD_GATED_SKILLS,
   design: [],

@@ -18,8 +18,6 @@ import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-co
 import type { BackupSession } from '../../targets/claude-code/install-backup.js';
 import { openBackupSessionOrFail, runWithBackupReport } from './backup-session.js';
 import {
-  applyVariantToggle,
-  describeCurationConverge,
   describePostingLeft,
   installedScriptsSkew,
   readRunningVersion,
@@ -702,53 +700,6 @@ async function handleClear(): Promise<void> {
 }
 
 /**
- * Make the installed prompts match the switch just written
- * (D-LEARNING-VARIANT-INSTALL): the curation-on or curation-off commands and
- * agents, and the apply-decisions skill. The one converge for both axes that
- * `devflow init` and `devflow compliance` run, followed by reapplying the saved
- * agent model mapping so `devflow agents` overrides survive.
- *
- * Warn-not-fail: the switch itself is already recorded, and either mismatch is
- * safe (an on variant is still gated at run time, an off variant loads no
- * decisions), so a problem here never changes the exit code. A compliance-off
- * machine that still has a prompt that posts is a warning here too: the fail-closed
- * exit belongs to `devflow compliance`, which changes that axis.
- *
- * Answers whether the converge ran, which means the installed files are the ones
- * this CLI writes. The toggle moves the ledger folder only then: under version skew
- * (or when that could not be told) it moves nothing.
- */
-export async function convergeInstalledVariants(
-  enabled: boolean,
-  backups: BackupSession,
-): Promise<'converged' | 'not-converged'> {
-  try {
-    // The record of the session prints when the toggle returns or throws, ahead of the warning
-    // below, so a file moved aside before a failure is still named.
-    const outcome = await runWithBackupReport(backups, async () => applyVariantToggle({
-      claudeDir: getClaudeDirectory(),
-      devflowDir: getDevFlowDirectory(),
-      axis: 'curation',
-      enabled,
-      runningVersion: await readRunningVersion(),
-      warn: (msg: string) => p.log.warn(msg),
-      backups,
-    }));
-    if (outcome.kind === 'skipped') {
-      p.log.warn(outcome.message);
-      return 'not-converged';
-    }
-    const changed = describeCurationConverge(outcome.result, enabled);
-    if (changed !== null) p.log.info(color.dim(`Installed prompts: ${changed}`));
-    for (const line of describePostingLeft(outcome.result.posting)) p.log.warn(line);
-    return 'converged';
-  } catch (err) {
-    p.log.warn(`Could not update the installed prompts for the new curation setting — run ${color.cyan('devflow init')}: ${String(err)}`);
-    return 'not-converged';
-  }
-}
-
-/**
  * The toggle's move of the current project's ledger folder: tried once with no wait,
  * and only where the old folder is present. A busy move is not an error — the project
  * moves at its next event — and a refusal, a failure or a skip (git tracks files in a
@@ -769,24 +720,19 @@ async function tryMoveForToggle(ledgerRoot: string): Promise<MoveSkipReason | nu
 
 /**
  * `--enable` / `--disable`: the machine-wide switch (D-FEATURES-NARROW-ONLY),
- * converged exactly as `devflow init --curation / --no-curation` converges it —
- * the manifest value (both machine keys, written first), the installed prompt
- * variants and skill (D-LEARNING-VARIANT-INSTALL), the current project's ledger
- * folder move, and on disable a drained queue in every ledger folder that exists and
- * in the backups a move left. The drain deletes no queue file, and prints the fixed
- * pause notice of the curation area, when git tracks any entry under a data folder or a
- * backup folder, or does not answer. A move that has just printed its own notice for the
- * same reason leaves the drain's line short, so the cause is told once.
- * Never requires a git root: the switch is not a per-project setting.
+ * as `devflow init --curation / --no-curation` writes it — the manifest value (both
+ * machine keys, written first), the current project's ledger folder move, and on
+ * disable a drained queue in every ledger folder that exists and in the backups a move
+ * left. The drain deletes no queue file, and prints the fixed pause notice of the
+ * curation area, when git tracks any entry under a data folder or a backup folder, or
+ * does not answer. A move that has just printed its own notice for the same reason
+ * leaves the drain's line short, so the cause is told once. Never requires a git root:
+ * the switch is not a per-project setting.
  *
- * Under version skew the toggle records the switch and moves nothing; otherwise it
- * tries the shared move with no wait. Only `--disable` drains, skew included.
+ * When the installed scripts are not the ones of this CLI, the toggle records the
+ * switch and moves nothing. Only `--disable` drains, then too.
  */
 async function handleToggle(enabled: boolean): Promise<void> {
-  // The session comes before the first change. Without a shipped set the toggle changes nothing.
-  const backups = await openBackupSessionOrFail({ claudeDir: getClaudeDirectory(), devflowDir: getDevFlowDirectory() });
-  if (backups === null) return;
-
   const recorded = await writeMachineFeature(getDevFlowDirectory(), 'curation', enabled);
   if (!recorded.ok) {
     p.log.error(`Devflow is not installed on this machine — run ${color.cyan('devflow init')} first`);
@@ -794,9 +740,10 @@ async function handleToggle(enabled: boolean): Promise<void> {
     return;
   }
 
-  const converged = await convergeInstalledVariants(enabled, backups);
+  const skew = await installedScriptsSkew(getDevFlowDirectory());
+  if (skew !== null) p.log.warn(`No ledger folder was moved: the installed scripts are not the ones of this CLI. Run ${color.cyan('devflow init')}.`);
   const ledgerRoot = await getLedgerRoot();
-  const shownSkip = converged === 'converged' && ledgerRoot ? await tryMoveForToggle(ledgerRoot) : null;
+  const shownSkip = skew === null && ledgerRoot ? await tryMoveForToggle(ledgerRoot) : null;
 
   if (enabled) {
     p.log.success('Curation enabled in every project (a repository can opt out)');

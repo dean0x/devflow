@@ -1,31 +1,23 @@
 #!/usr/bin/env node
 // src/assets/scripts/resolve-root.cjs
 //
-// Prints the two roots a prompt works from, so a command runs ONE call for them:
-// the checkout (where docs artifacts and feature knowledge live) and the ledger
-// (where the curation index lives). Installed as a top-level sibling of
-// resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file: the git
-// call, its default exec and the ledger rule are resolve-settings.cjs's own
-// (gitToplevel, defaultExec, ledgerRootOf). The ledger rule is the one the hooks apply
-// (hooks/resolve-project-root, and its TypeScript twin src/core/ledger-root.ts).
-// The script holds no other judgment.
+// Prints the root a prompt works from: the checkout, where docs artifacts and feature
+// knowledge live. Installed as a top-level sibling of resolve-settings.cjs under
+// ~/.devflow/scripts/, and it requires that file: the git call and its default exec are
+// resolve-settings.cjs's own (gitToplevel, defaultExec). The script holds no judgment.
 //
 // Usage: node resolve-root.cjs [<dir>]      (<dir> defaults to cwd)
 //
-// stdout on success is exactly two lines, each ended by "\n":
+// stdout on success is exactly one line, ended by "\n":
 //   WORKTREE=<absolute path>
-//   LEDGER=<absolute path>
-// WORKTREE is git's toplevel for <dir>. LEDGER is the main worktree when <dir> is in
-// a linked worktree and the main worktree holds a `.devflow/` folder that is not the
-// home directory; otherwise it is the toplevel. When git does not know the ledger
-// root, LEDGER is the toplevel. Outside a git repository both lines name the absolute
+// WORKTREE is git's toplevel for <dir>. Outside a git repository it is the absolute
 // form of <dir>.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the
-// exit code is not 0. The caller then uses its start directory for both roots.
+// exit code is not 0. The caller then uses its start directory as the root.
 //
 // Exit codes:
-//   0  resolved — the two lines above
+//   0  resolved — the line above
 //   1  usage error — usage on stderr
 //   2  input unusable — <dir> is missing or not a directory, or a path holds a control
 //      character (any C0 character, such as CR, LF or NUL)
@@ -59,8 +51,8 @@ const USAGE = 'Usage: node resolve-root.cjs [<dir>]';
 /** Any C0 control character: a path that holds one cannot be a one-line answer. */
 const CONTROL_RE = /[\x00-\x1f]/;
 
-/** The grammar of a successful answer: two absolute paths, one per line, no control character. */
-const OUTPUT_RE = /^WORKTREE=\/[^\x00-\x1f]*\nLEDGER=\/[^\x00-\x1f]*$/;
+/** The grammar of a successful answer: one absolute path, no control character. */
+const OUTPUT_RE = /^WORKTREE=\/[^\x00-\x1f]*$/;
 
 /**
  * @param {readonly string[]} argv  process.argv
@@ -130,17 +122,11 @@ function main(argv, deps) {
     }
     const toplevel = settings.gitToplevel(exec, dir);
     if (toplevel.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
-    let worktree = dir;
-    let ledger = dir;
-    if (toplevel.kind === 'root') {
-      worktree = toplevel.root;
-      const found = settings.ledgerRootOf(toplevel.root, { exec });
-      ledger = found.kind === 'root' ? found.root : toplevel.root;
+    const worktree = toplevel.kind === 'root' ? toplevel.root : dir;
+    if (CONTROL_RE.test(worktree)) {
+      return fail(EXIT_CODES.INPUT_UNUSABLE, 'the root path holds a control character');
     }
-    if (CONTROL_RE.test(worktree) || CONTROL_RE.test(ledger)) {
-      return fail(EXIT_CODES.INPUT_UNUSABLE, 'a root path holds a control character');
-    }
-    return { code: EXIT_CODES.RESOLVED, line: 'WORKTREE=' + worktree + '\nLEDGER=' + ledger };
+    return { code: EXIT_CODES.RESOLVED, line: 'WORKTREE=' + worktree };
   } catch (_) {
     return fail(EXIT_CODES.INTERNAL_ERROR, 'internal error');
   }

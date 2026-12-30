@@ -1,6 +1,6 @@
 A partial: the search for notes of past sessions, which the session archive keeps.
 
-D-NOTES-NO-ARM: this partial has no curation arm and reads no settings line. The archive has its
+D-NOTES-SWITCH: this partial reads no settings line. The archive has its
 own switch, the consent file, and its entry script reads that switch. With no consent the script
 prints `(none)`, so every build of a command carries the same steps.
 

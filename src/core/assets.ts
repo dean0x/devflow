@@ -59,8 +59,8 @@ export function scriptsDir(): string {
 /**
  * Compiled commands directory: dist/commands/
  * Single lookup directory for installed commands: one compiled file per `.mds`
- * command host in src/assets/commands/. A host that carries a curation arm also
- * has a curation-off variant (see curationOffDir).
+ * command host in src/assets/commands/. A host that carries a compliance arm also
+ * has a compliance-off variant (see complianceOffDir).
  */
 export function commandsDir(): string {
   return join(getPackageRoot(), 'dist', 'commands');
@@ -85,45 +85,17 @@ export function variantOffDir(key: OffVariantKey, kind: VariantKind, root: strin
 }
 
 /**
- * Curation-off variant directory: dist/curation-off/{commands,agents}/
- *
- * Holds the curation-off variant of each prompt that carries a curation arm
- * (D-LEARNING-VARIANTS), and only those. Absent until the build has run, so every
- * reader tolerates its absence.
- *
- * @param kind - Which prompt kind's variants.
- * @param root - Package root to resolve against (see agentsDir).
- */
-export function curationOffDir(kind: VariantKind, root: string = getPackageRoot()): string {
-  return variantOffDir('curation-off', kind, root);
-}
-
-/**
  * Compliance-off variant directory: dist/compliance-off/{commands,agents}/
  *
  * Holds the variant of each prompt that carries a compliance arm, and only those. A
- * machine with compliance off reads it. On a both-off machine it holds the file of a
- * host that has a compliance arm and no curation arm. Absent until the build has run,
- * so every reader tolerates its absence.
+ * machine with compliance off reads it. Absent until the build has run, so every
+ * reader tolerates its absence.
  *
  * @param kind - Which prompt kind's variants.
  * @param root - Package root to resolve against (see agentsDir).
  */
 export function complianceOffDir(kind: VariantKind, root: string = getPackageRoot()): string {
   return variantOffDir('compliance-off', kind, root);
-}
-
-/**
- * Both-off variant directory: dist/curation-compliance-off/{commands,agents}/
- *
- * Holds the variant of each prompt that carries both arms, for a machine with curation
- * off and compliance off, and only those. Absent until the build has run.
- *
- * @param kind - Which prompt kind's variants.
- * @param root - Package root to resolve against (see agentsDir).
- */
-export function bothOffDir(kind: VariantKind, root: string = getPackageRoot()): string {
-  return variantOffDir('both-off', kind, root);
 }
 
 /**
@@ -136,8 +108,8 @@ export function bothOffDir(kind: VariantKind, root: string = getPackageRoot()): 
  * tree that holds a host's file is therefore the file for the machine's off axes that the
  * host carries an arm on. A machine with one switch off consults one tree. This order does
  * not decide which file a compliance-armed host must have. The installer requires the
- * file built for the machine's exact switches, so on a both-off machine a host with both
- * arms needs its both-off file and never its curation-off file.
+ * file built for the machine's exact switches, so on a machine with compliance and tdd off
+ * a host with both arms needs its compliance-tdd-off file and never its compliance-off file.
  */
 function offVariantDirs(kind: VariantKind, switches: VariantSwitches, root: string): readonly string[] {
   return consultedOffKeys(switches).map(key => variantOffDir(key, kind, root));
@@ -253,7 +225,7 @@ export function compiledWorkflowFoldersDir(key: VariantKey, root: string = getPa
  *
  * D-WORKFLOW-FOLDER-BUILD: a SINGLE root, never a preference list. A folder is complete
  * under every key it is built under (FOLDER_VARIANT_KEYS), so no reader merges two trees,
- * and a both-off machine never falls through to a tree that still carries the text of an
+ * and a machine with two switches off never falls through to a tree that still carries the text of an
  * axis it switched off (the failure commandSourceDirs' consumers guard against with an
  * exact-key check). A folder has no tdd or design arms, so neither switch picks a root.
  *
