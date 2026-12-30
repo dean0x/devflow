@@ -76,7 +76,7 @@ When the tokenmeter dependency pin changes, run `tests/tokenmeter-contract.test.
 `gatherTokenmeterReading` in `src/hud/tokenmeter.ts` supplies both `codexQuota` and `limitQuota`. It reads the cache first. On a miss it reads the binary path from install state and runs `node <bin> hud` with `execFile` and `shell: false`. It checks the output against `schema: tokenmeter.v1`.
 
 - **D-LIMIT-CODEX-LEGACY.** Read Codex only from `data.codex`, not from `data.providers`. Keep the 300- and 10080-minute windows. A bad Codex shape hides only Codex.
-- **D-LIMIT-CACHE.** The cache key is `tokenmeter-hud`. The cache data is `{usage}` or `{usage, limits}`. `usage` is Codex data or `null`. If present, `limits` holds one to three unique rows in Gemini, Kimi, Cursor order. One checker validates live and cached rows against the closed provider table. Keep the bounded pool candidates, not just the winner. A cached winner can reset before the cache expires.
+- **D-LIMIT-CACHE.** The cache key is `tokenmeter-hud`. The cache data is `{usage}` or `{usage, limits}`. `usage` is Codex data or `null`. If present, `limits` holds one or two unique rows in Gemini, Kimi order. One checker validates live and cached rows against the closed provider table. Keep the bounded pool candidates, not just the winner. A cached winner can reset before the cache expires.
 - **D-LIMIT-RESET-HORIZON.** Check each reset against its sample time on both the live and cache paths.
 
 The cache time depends on the age of the Codex reading. `codexQuota` shows `reset` after a window resets and `data Nm old` for old data. It shows red `limited` when Codex reports a reached limit and a window has not reset.
@@ -92,7 +92,6 @@ The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter
 - **D-LIMIT-MONTH-LABEL.** Use `1mo` for a calendar month, not a fixed day count.
 - **D-LIMIT-POOL-MAX.** For each window kind, select the live pool with the highest used percent. On a tie, use the primary pool first, then the provider's pool order.
 - **D-LIMIT-LIMITED.** Show red `limited` if any live candidate from an eligible pool has `over: true` or 100% use.
-- **D-LIMIT-CURSOR-SPEND.** Only the Cursor `spend` pool can set `limited`. The `included` pool cannot set it.
 
 ## Providers segment
 

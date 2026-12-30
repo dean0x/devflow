@@ -524,11 +524,11 @@ npx @dean0x/tokenmeter@0.9.0 config app_server off
 
 A window past its reset time shows `reset`. A reading at least 10 minutes old shows its age, for example `· data 10m old`. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment. The Claude quota stays visible when available.
 
-**Gemini, Kimi, and Cursor quotas.** The HUD uses the same `tokenmeter hud` result for these quotas and for Codex. Each provider with a valid reading gets its own row after the capacity line. The order is Gemini, Kimi, then Cursor. The `Providers:` segment shows routing sign-in state, not quotas.
+**Gemini and Kimi quotas.** The HUD uses the same `tokenmeter hud` result for these quotas and for Codex. Each provider with a valid reading gets its own row after the capacity line. The order is Gemini, then Kimi. The `Providers:` segment shows routing sign-in state, not quotas.
 
-The full row shows a bar, used percent, and reset countdown for each quota window. The labels `5h`, `7d`, and `1mo` mean five hours, one week, and one calendar month. The HUD uses the highest used percent across pools that have not reset for each window. On a tie, it uses the primary pool first, then the provider's pool order. The primary pools are `gemini` for Gemini, `main` for Kimi, and `included` for Cursor.
+The full row shows a bar, used percent, and reset countdown for each quota window. The labels `5h`, `7d`, and `1mo` mean five hours, one week, and one calendar month. The HUD uses the highest used percent across pools that have not reset for each window. On a tie, it uses the primary pool first, then the provider's pool order. The primary pools are `gemini` for Gemini and `main` for Kimi.
 
-The HUD shows red `limited` if any eligible pool has not reset and reports a limit or 100% use. For Cursor, only the `spend` pool can set `limited`. A full `included` pool does not set it. Below 100 measured columns, each row shows only the window with the highest used percent, with no countdown. On a tie, it shows the longer window. If the HUD cannot measure the width, it shows the full form.
+The HUD shows red `limited` if any eligible pool has not reset and reports a limit or 100% use. Below 100 measured columns, each row shows only the window with the highest used percent, with no countdown. On a tie, it shows the longer window. If the HUD cannot measure the width, it shows the full form.
 
 The HUD hides the row when all windows have reset or the last valid reading is at least 10 minutes old. After a failed refresh, the HUD can hide the row until a later refresh succeeds.
 
@@ -547,8 +547,6 @@ To stop a check, run its `off` command:
 npx @dean0x/tokenmeter@0.9.0 config gemini_limits off
 npx @dean0x/tokenmeter@0.9.0 config kimi_limits off
 ```
-
-The Cursor row shows with a later tokenmeter version that reports Cursor limits. The pinned version, 0.9.0, does not report them.
 
 After an upgrade, run `devflow init` again to install the HUD and save the tool path. If the npx cache clears and the saved path is lost, run `devflow init` again.
 
@@ -702,8 +700,8 @@ npx devflow-kit proxy --enable
 npx devflow-kit proxy --disable
 npx devflow-kit proxy --status
 npx devflow-kit proxy --refresh-state
-npx devflow-kit proxy --provider cursor
-npx devflow-kit proxy --provider cursor --off
+npx devflow-kit proxy --provider grok
+npx devflow-kit proxy --provider grok --off
 npx devflow-kit proxy --enable --port <n>
 ```
 
@@ -711,15 +709,15 @@ npx devflow-kit proxy --enable --port <n>
 |--------|-------------|
 | `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
 | `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop only a relay that it can verify as its own. |
-| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and the paths of the proxy log and the relay log. Show mode, provision, authorization, and cached sign-in state for each provider. Antigravity, Devin, and GLM show only when you have them or set them. When the Codex route is on, state that it sends pictures to OpenAI. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and the paths of the proxy log and the relay log. Show mode, provision, authorization, and cached sign-in state for each provider. Grok, Antigravity, Devin, and GLM show only when you have them or set them. When the Codex route is on, state that it sends pictures to OpenAI. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
 | `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
-| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `cursor`, `agy`, `devin`, or `zai`. |
-| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. For `agy`, `devin`, and `zai`, the command also changes an existing routing config at once. See [Off, on, and auto](reference/proxy.md#off-on-and-auto). `--off` names each agent that it cannot reset. See [Provider setup](reference/proxy.md#provider-setup) for the next step. |
+| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `grok`, `agy`, `devin`, or `zai`. |
+| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. For `grok`, `agy`, `devin`, and `zai`, the command also changes an existing routing config at once. See [Off, on, and auto](reference/proxy.md#off-on-and-auto). `--off` names each agent that it cannot reset. See [Provider setup](reference/proxy.md#provider-setup) for the next step. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
 After a late handover, a relay can still answer on the port even if Devflow did not start it. `--disable` and `--status` report that fact, the port, and the PID if available. They leave the relay up.
 
-In `auto` mode, sign in and turn on the proxy. Devflow adds missing provider blocks after a check proves that you can use the provider. The `--on` mode also requires this proof for new use. For Antigravity, the proof is the installed program, and Devflow does not check the sign-in. For GLM, the proof is a key. See [Antigravity, Devin and GLM](reference/proxy.md#antigravity-devin-and-glm). Devflow suggests `--on` only when the provider mode is `off`.
+In `auto` mode, sign in and turn on the proxy. Devflow adds missing provider blocks after a check proves that you can use the provider. The `--on` mode also requires this proof for new use. For Grok and Antigravity, the proof is the installed program, and Devflow does not check the sign-in. For GLM, the proof is a key. See [Grok, Antigravity, Devin and GLM](reference/proxy.md#grok-antigravity-devin-and-glm). Devflow suggests `--on` only when the provider mode is `off`.
 
 After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. If Devflow asks for a restart after an upgrade, run `devflow proxy --disable`. Then run `devflow proxy --enable`. See [Restart after an upgrade](reference/proxy.md#restart-after-an-upgrade) for automatic handover and the manual restart on version 0.14. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
 
@@ -758,7 +756,7 @@ Configure which AI model each Devflow agent uses. Changes persist across reinsta
 
 **Effort.** `default` restores the shipped effort, if any. A level from `low` to `max` replaces the shipped effort. `inherit` removes the agent's `effort:` line so the agent uses the session effort. For a catalog choice, the picker shows `default`, the levels that the row supports, then `inherit`. The CLI can save a level outside that list and warns if the catalog says the model does not accept it.
 
-External effort has an effect only if Claude Code sends it. Claude Code 2.1.346 sent `low` and `high` for `grok` and `cursor:opus` in a local check. That check did not verify how the relay or provider uses the value. See [Platform assumptions](reference/platform-assumptions.md#external-model-routing).
+External effort has an effect only if Claude Code sends it. Claude Code 2.1.346 sent `low` and `high` for external models in a local check. The Grok route has no effort levels. That check did not verify how the relay or provider uses the value. See [Platform assumptions](reference/platform-assumptions.md#external-model-routing).
 
 **The memory entry.** `--list` shows `memory` after the agents with state `worker`. Devflow does not write an agent file for this worker or include it in agent counts. Its defaults are `claude-sonnet-5-5` and `high` effort.
 
@@ -766,7 +764,7 @@ Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not 
 
 The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
 
-**Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names and [Known limits](reference/proxy.md#known-limits) for the pinned release.
+**Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names.
 
 **`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cached model list. If the cache has no list for the relay that runs, the command reads the list and checks the input again. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
 
@@ -776,16 +774,15 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 | `--provider` without `--model` | Refuse the input. `--provider` is valid only with `--set` and `--model`. |
 | `--provider claude --model opus` | Save `opus` with no provider value. A Claude name or valid `claude-*` ID works without a cache. Refuse an external name with `--provider claude`. |
 | `--provider codex --model astra` or `--model codex:astra` | Look up `astra` among the selectable Codex names. Save the catalog line `astra` and the provider `codex`. |
-| `--provider cursor --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
+| `--provider kimi --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
 | `--model default` with any `--provider` | Refuse the input. Omit `--provider` to restore the shipped model. |
 | A repeated or unknown provider, `gemini`, `together`, or a non-Claude provider on `memory` | Refuse the input. |
 | `--model opus` | Save the bare Claude name with no provider value. |
-| `--model grok` | Use the exact bare catalog line. `grok` belongs to Cursor, so Devflow saves the provider `cursor`. |
+| `--model grok` | Use the exact bare catalog line. `grok` belongs to Grok, so Devflow saves the provider `grok`. |
+| `--provider cursor`, `--model composer` or `--model cursor:grok` | Refuse the input. The Cursor route is gone. See [Removed Cursor route](reference/proxy.md#removed-cursor-route). |
 | `--model carbon` or `--model gemini:carbon` | Refuse the input. The name belongs to Gemini, which Devflow does not offer. See [Removed Gemini route](reference/proxy.md#removed-gemini-route). |
 | A name with no match | Refuse the input. |
 | An external name with no model list, while no relay runs | Refuse the input. Run `devflow proxy --enable`. Then run the command again. |
-
-A fresh catalog can mark an exact Cursor line as paid. The mark does not prevent a save. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
 **Saved routes.** If the proxy or provider is off, Devflow keeps external assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A sign-in change alone leaves both the saved choice and the installed route in place. The picker keeps saved choices outside the model cycle. The `--list` output shows the saved provider and model in separate columns. It shows the sign-in state for each verified external pair. If the model is not a catalog choice, the list shows the saved model line. The picker shows a sign-in label for a known provider without authorization.
 

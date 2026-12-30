@@ -137,11 +137,11 @@ describe('validateSetArgs', () => {
   });
 
   describe('qualified models', () => {
-    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'cursor-paid', { resolvedId: 'gpt-test' }), modelRow('cursor', 'cursor-free', { bareName: null, modelLine: 'cursor:cursor-free', billing: 'included' })]);
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'codex-line', { resolvedId: 'gpt-test' }), modelRow('devin', 'devin-free', { bareName: null, modelLine: 'devin:devin-free', billing: 'included' })]);
 
     it.each([
-      [{ provider: 'cursor', model: 'cursor-free' }, 'cursor:cursor-free', 'cursor'],
-      [{ model: 'codex:cursor-paid' }, 'cursor-paid', 'codex'],
+      [{ provider: 'devin', model: 'devin-free' }, 'devin:devin-free', 'devin'],
+      [{ model: 'codex:codex-line' }, 'codex-line', 'codex'],
       [{ provider: 'claude', model: 'opus' }, 'opus', undefined],
     ] as const)('normalizes %j to the stored pair', (args, model, provider) => {
       const result = validateSetArgs(args, catalog);
@@ -149,41 +149,41 @@ describe('validateSetArgs', () => {
     });
 
     it.each([
-      [{ provider: 'cursor', effort: 'high' }, '--model'],
-      [{ provider: 'claude', model: 'cursor-free' }, 'Claude model'],
-      [{ provider: 'cursor', model: 'default' }, 'default'],
-      [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
+      [{ provider: 'devin', effort: 'high' }, '--model'],
+      [{ provider: 'claude', model: 'devin-free' }, 'Claude model'],
+      [{ provider: 'devin', model: 'default' }, 'default'],
+      [{ provider: 'devin', model: 'codex:codex-line' }, 'qualifier'],
       [{ provider: 'together', model: 'anything' }, 'together'],
-      [{ model: 'cursor-free' }, 'claude, codex, kimi, cursor, agy, devin, zai'],
+      [{ model: 'devin-free' }, 'claude, codex, kimi, grok, agy, devin, zai'],
     ] as const)('refuses %j with a useful reason', (args, hint) => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });
 
     it('uses the qualified ID limit for a provider-local family, not the bare line limit', () => {
       const model = 'x'.repeat(128);
-      const scoped = modelCatalog([modelRow('cursor', model, { bareName: null, modelLine: `cursor:${model}` })]);
-      const result = validateSetArgs({ provider: 'cursor', model }, scoped);
-      expect(result).toMatchObject({ ok: true, value: { provider: 'cursor', model: `cursor:${model}` } });
+      const scoped = modelCatalog([modelRow('devin', model, { bareName: null, modelLine: `devin:${model}` })]);
+      const result = validateSetArgs({ provider: 'devin', model }, scoped);
+      expect(result).toMatchObject({ ok: true, value: { provider: 'devin', model: `devin:${model}` } });
       expect(validateSetArgs({ model }, scoped).ok).toBe(false);
-      expect(validateSetArgs({ provider: 'cursor', model: `${model}x` }, scoped).ok).toBe(false);
+      expect(validateSetArgs({ provider: 'devin', model: `${model}x` }, scoped).ok).toBe(false);
     });
 
     it('refuses a bare catalog pair from a different relay version', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.19.0' }))
+      expect(validateSetArgs({ model: 'codex-line' }, catalog, 'code', { relayVersion: '0.20.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
     });
 
-    it('accepts a free Cursor id in the row catalog', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
+    it('accepts a Devin id in the row catalog', () => {
+      expect(validateSetArgs({ model: 'devin:devin-free' }, catalog)).toMatchObject({ ok: true });
     });
 
     it('does not use another provider’s bare alias for a routed input', () => {
-      expect(validateSetArgs({ model: 'cursor-paid' }, catalog)).toMatchObject({ ok: true });
-      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: false });
+      expect(validateSetArgs({ model: 'codex-line' }, catalog)).toMatchObject({ ok: true });
+      expect(validateSetArgs({ model: 'devin:codex-line' }, catalog)).toMatchObject({ ok: false });
     });
 
-    it('refuses a qualified Cursor name on a cache miss', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' })).toMatchObject({
+    it('refuses a qualified Devin name on a cache miss', () => {
+      expect(validateSetArgs({ model: 'devin:devin-free' })).toMatchObject({
         ok: false, error: expect.stringContaining('open `devflow agents`'),
       });
     });
@@ -331,7 +331,7 @@ describe('buildListRows', () => {
   it('marks a mismatch and shows an unproven line without a mark', async () => {
     const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true,
       providerSignIn: () => 'signed in', mapping: { version: 1, agents: {
-        code: { model: 'opus', provider: 'cursor' }, review: { model: 'custom', provider: 'cursor' },
+        code: { model: 'opus', provider: 'kimi' }, review: { model: 'custom', provider: 'kimi' },
       } } });
     const output = formatListOutput(rows, true);
     expect(output).toContain('opus (mismatch)');
@@ -339,19 +339,30 @@ describe('buildListRows', () => {
     expect(output).not.toContain('signed in');
   });
 
+  it('says that the route of each saved Cursor choice is removed', async () => {
+    const agents: AgentMappingFile['agents'] = { code: { model: 'grok', provider: 'cursor' }, review: { model: 'composer' },
+      git: { model: 'cursor:grok-4.5' }, test: { provider: 'cursor' }, debug: { model: 'grok', provider: 'grok' } };
+    const rows = await buildListRows({ agentNames: Object.keys(agents), installDir, shippedDefaults: {}, proxyEnabled: true,
+      providerSignIn: () => 'sign-in unknown', mapping: { version: 1, agents } });
+    const output = stripAnsi(formatListOutput(rows, true));
+    for (const model of ['grok', 'composer', 'cursor:grok-4.5', 'default']) expect(output).toContain(`${model} (route removed)`);
+    expect(output.match(/route removed/g)).toHaveLength(4);
+    expect(output).not.toMatch(/mismatch|sign-in unknown/);
+  });
+
   it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {
     const catalog = modelCatalog([
       modelRow('kimi', 'carbon', { resolvedId: 'kimi-carbon' }),
-      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'kimi-carbon' }),
+      modelRow('devin', 'carbon', { bareName: null, modelLine: 'devin:carbon', resolvedId: 'kimi-carbon' }),
     ]);
     const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
-      catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
+      catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'devin' ? 'signed out' : 'signed in',
       mapping: { version: 1, agents: {
-        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'kimi' }, git: { model: 'opus' },
+        code: { model: 'devin:carbon', provider: 'devin' }, review: { model: 'carbon', provider: 'kimi' }, git: { model: 'opus' },
       } } });
     const output = stripAnsi(formatListOutput(rows, true));
     expect(output).toMatch(/^AGENT\s+DEFAULT\s+PROVIDER\s+MODEL\s+EFFORT\s+STATE$/m);
-    expect(output).toMatch(/^code\s+unknown\s+Cursor\s+carbon \(signed out\)/m);
+    expect(output).toMatch(/^code\s+unknown\s+Devin\s+carbon \(signed out\)/m);
     expect(output).toMatch(/^review\s+unknown\s+Kimi\s+carbon \(signed in\)/m);
     expect(output).toMatch(/^git\s+unknown\s+Claude\s+opus\s+default/m);
   });
@@ -482,8 +493,8 @@ describe('agents TUI saves and provider view', () => {
   const mappingFile = () => path.join(devflowDir(), 'agent-models.json');
   const routingFile = () => path.join(devflowDir(), 'proxy-routing.json');
   const proxyFile = () => path.join(devflowDir(), 'proxy.json');
-  const routing = '{"providers":{"kimi":{},"gemini":{},"cursor":{}},"authFallbacks":{"kimi-test":"sonnet"}}\n';
-  const catalog: ExternalModelCatalog = modelCatalog([modelRow('kimi', 'kimi-test'), modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' })]);
+  const routing = '{"providers":{"kimi":{},"gemini":{},"zai":{}},"authFallbacks":{"kimi-test":"sonnet"}}\n';
+  const catalog: ExternalModelCatalog = modelCatalog([modelRow('kimi', 'kimi-test'), modelRow('zai', 'auto', { bareName: null, modelLine: 'zai:auto' })]);
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
@@ -536,13 +547,15 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
   });
 
-  it.each([['cursor', 'grok', ['right']], ['codex', 'sol', ['right']], ['cursor', 'cursor:opus', ['right', 'tab', 'right']]] as const)(
+  it.each([['grok', 'grok', ['right']], ['codex', 'sol', ['right']], ['devin', 'devin:opus', ['right', 'tab', 'right']]] as const)(
     'saves the picker pair %s / %s in both stores', async (provider, model, keys) => {
-      const models = modelCatalog([modelRow('cursor', 'grok'), modelRow('codex', 'sol'),
-        modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus' })]);
+      await fs.writeFile(routingFile(), '{"providers":{"grok":{},"devin":{}}}');
+      const models = modelCatalog([modelRow('grok', 'grok'), modelRow('codex', 'sol'),
+        modelRow('devin', 'swe', { bareName: null, modelLine: 'devin:swe' }),
+        modelRow('devin', 'opus', { bareName: null, modelLine: 'devin:opus' })]);
       await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
         schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-        providers: [{ id: provider, state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+        providers: [{ id: provider, state: provider === 'grok' ? 'installed' : 'signed_in', active: true, expiresAt: null, renewable: false }],
       }), { mode: 0o600 });
       vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(models);
       const result = await runTui(async state => {
@@ -575,7 +588,7 @@ describe('agents TUI saves and provider view', () => {
     const bytes = Buffer.from(`${JSON.stringify({ version: 1, agents })}\n`);
     await fs.writeFile(mappingFile(), bytes);
     const catalog = modelCatalog([modelRow('codex', 'gpt-6.2-astra', { family: null, picker: false }),
-      modelRow('cursor', 'grok'), modelRow('codex', 'astra')]);
+      modelRow('grok', 'grok'), modelRow('codex', 'astra')]);
     const result = await runTui(async state => ({ action: 'save', state }), async () => catalog);
     expect(result.exitCode, result.out).toBeUndefined();
     expect(await fs.readFile(mappingFile())).toEqual(bytes);
@@ -689,7 +702,7 @@ describe('agents TUI saves and provider view', () => {
   });
 
   it('uses one locked listener proof for the same multi-agent authority as refresh', async () => {
-    const seeds = [['code', 'sonnet', 'kimi-test'], ['review', 'opus', 'kimi-test'], ['plan', 'sonnet', 'cursor:fixture']] as const;
+    const seeds = [['code', 'sonnet', 'kimi-test'], ['review', 'opus', 'kimi-test'], ['plan', 'sonnet', 'zai:fixture']] as const;
     const shipped = path.join(devflowDir(), 'shipped');
     await fs.mkdir(shipped);
     const files = seeds.map(([name]) => path.join(path.dirname(agentFile()), `${name}.md`));
@@ -702,7 +715,7 @@ describe('agents TUI saves and provider view', () => {
       agents: Object.fromEntries(seeds.map(([name, , model]) => [name, { model }])) }));
     const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
-      { id: 'cursor', state: 'unknown', expiresAt: null, renewable: false },
+      { id: 'zai', state: 'unknown', expiresAt: null, renewable: false },
     ] })), 0);
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
     proof.mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
@@ -880,17 +893,17 @@ describe('agents TUI saves and provider view', () => {
 
   it.each([
     ['absent', '{ "port": 49123 }\n'],
-    ['existing', '{ "port": 49123, "providers": { "cursor": { "allowPaidModels": true } } }\n'],
-  ] as const)('saves a Cursor model without hot changes or promotion on a 0.14 listener (%s block)', async (block, base) => {
+    ['existing', '{ "port": 49123, "providers": { "kimi": { "custom": true } } }\n'],
+  ] as const)('saves a Kimi model without hot changes or promotion on a 0.14 listener (%s block)', async (block, base) => {
     const dir = devflowDir();
-    const model = 'cursor:fixture';
+    const model = 'kimi:fixture';
     const installed = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n';
     await fs.writeFile(agentFile(), installed);
     await fs.writeFile(routingFile(), base);
     await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', effort: 'high' } } }));
-    const cursor = { id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false } as const;
+    const kimi = { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false } as const;
     const snapshot = { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, notice: null,
-      relayCapable: true, providers: [{ ...cursor, active: block === 'existing' }] } as const;
+      relayCapable: true, providers: [{ ...kimi, active: block === 'existing' }] } as const;
     expect(await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, snapshot)))
       .toEqual({ ok: true, value: { ok: true, value: undefined } });
     expect(readProviderState(dir)).toEqual({ kind: 'valid', value: snapshot });
@@ -901,7 +914,7 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue(runtime);
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
-    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [cursor] })), 0);
+    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [kimi] })), 0);
     const launch = vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(() => {});
 
     const hints: string[] = [];
@@ -1016,7 +1029,7 @@ describe('agents TUI saves and provider view', () => {
       await prepare({ pair, state: 'waiting', at: Date.now() - 1_000 });
       await writeMapping('kimi-test', 'opus');
       vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
-      const providers = ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: 'signed_in', expiresAt: null, renewable: false }));
+      const providers = ['codex', 'kimi', 'gemini', 'zai'].map(id => ({ id, state: 'signed_in', expiresAt: null, renewable: false }));
       vi.mocked(doctor.readDoctorView).mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({
         schema: 1, version: pair.installed, providers,
       })), 0));

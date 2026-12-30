@@ -97,18 +97,12 @@ describe('relay handover', () => {
   }
 
   it.each([
-    'done', 'already_current', 'exit 1', 'exit 3', 'exit 4', 'bad JSON', 'verify fail',
+    'done', 'exit 1', 'exit 3', 'exit 4', 'bad JSON', 'verify fail',
   ] as const)('uses only the documented restart for %s', async outcome => {
     const { deps, record, run, configPath, pidPath, recordPath, statePath } = fixture();
-    const current = { ...old, version: next.version };
-    if (outcome === 'already_current') {
-      deps.identify.mockResolvedValue(proof(current));
-      deps.listeningPid.mockResolvedValue(old.pid);
-    }
     if (outcome === 'verify fail') deps.listeningPid.mockResolvedValue(old.pid);
     const output = outcome.startsWith('exit') ? { code: Number(outcome.at(-1)), stdout: response().stdout }
-      : outcome === 'bad JSON' ? { code: 0, stdout: 'not JSON' }
-        : outcome === 'already_current' ? response(current, outcome) : response();
+      : outcome === 'bad JSON' ? { code: 0, stdout: 'not JSON' } : response();
     const restart = fakeRestart(output);
     const saved = readFileSync(statePath);
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
@@ -120,7 +114,7 @@ describe('relay handover', () => {
       queueMicrotask(restart.close);
       return restart.child;
     });
-    const success = outcome === 'done' || outcome === 'already_current';
+    const success = outcome === 'done';
     expect(await run()).toBe(success ? outcome : 'failed');
     expect(record()).toMatchObject({ state: success ? 'done' : 'failed' });
     expect(spawn).toHaveBeenCalledExactlyOnceWith(process.execPath, [binPath, 'restart', '--port', String(port), '--by', 'devflow'],
@@ -149,7 +143,7 @@ describe('relay handover', () => {
     ['wrong version', JSON.stringify({ ...reply(), version: old.version }), next.pid],
     ['wrong previous version', JSON.stringify({ ...reply(), previousVersion: next.version }), next.pid],
     ['done with old PID', JSON.stringify(reply({ ...next, pid: old.pid })), old.pid],
-    ['already current with new PID', JSON.stringify(reply(next, 'already_current')), next.pid],
+    ['an already_current result', JSON.stringify(reply({ ...old, version: next.version }, 'already_current')), old.pid],
     ['two JSON lines', doneLine + doneLine, next.pid],
     ['one JSON object across multiple lines', JSON.stringify(reply(), null, 2), next.pid],
     ['1025 bytes', doneLine.trimEnd().padEnd(1024) + '\n', next.pid],

@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { proveOwnedRelay, relayStartRecord } from '../src/core/relay-ownership.js';
+import { relayStartRecord } from '../src/core/relay-ownership.js';
 import { RELAY_UPGRADE_FILE, restartOwnedRelay } from '../src/core/relay-upgrade.js';
 import {
   freeLoopbackPort, requestText, spawnRelay, startHeldUpstream, stopRelay, stopReplacement, waitForOwnedRelay,
@@ -18,7 +18,7 @@ vi.mock('node:child_process', { spy: true });
 // Allow time for cold Node starts and ownership checks.
 const TEST_BUDGET_MS = 20_000;
 
-it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('serves open and new requests during a real already_current restart', async ({ onTestFinished }) => {
+it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('serves open and new requests during a real restart of the same version', async ({ onTestFinished }) => {
   const port = await freeLoopbackPort();
   const bin = await resolveProxyBin();
   if (!bin.ok) throw new Error('The pinned relay is not installed');
@@ -71,16 +71,17 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('serves
     return child;
   });
 
-  // Equal versions keep the same relay. tests/integration/relay-handover.test.ts changes from an older version.
+  // Equal versions also start a new relay. tests/integration/relay-handover.test.ts changes from an older version.
   const result = await withProxyUpdateLock(home, { wait: 'none' }, handle => withProxySpawnLock(handle, stillHeld =>
     restartOwnedRelay(home, { port, binPath, configPath, version }, owner, () => !requests.signal.aborted && stillHeld())));
-  expect(result).toEqual({ ok: true, value: { ok: true, value: 'already_current' } });
+  expect(result).toEqual({ ok: true, value: { ok: true, value: 'done' } });
   expect(calls).toHaveBeenCalledWith(process.execPath, [binPath, 'restart', '--port', String(port), '--by', 'devflow'], expect.any(Object));
   upstream.release();
   await expect(second.promise).resolves.toEqual({ status: 200, body: 'Reply: /new' });
   await expect(first).resolves.toEqual({ status: 200, body: 'Reply: /held' });
-  expect(await readFile(pidPath, 'utf8')).toBe(before);
-  expect(await proveOwnedRelay(pidPath, port)).toEqual({ ok: true, value: owner });
+  expect(await readFile(pidPath, 'utf8')).not.toBe(before);
+  const replacement = await waitForOwnedRelay(home, port);
+  expect(replacement.pid).not.toBe(owner.pid);
   const recordPath = join(home, RELAY_UPGRADE_FILE);
   expect(JSON.parse(await readFile(recordPath, 'utf8'))).toMatchObject({ state: 'done', pair: { running: version, installed: version } });
   expect((await stat(recordPath)).mode & 0o777).toBe(0o600);

@@ -79,6 +79,7 @@ import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fall
 import { buildModelChoices } from '../../core/model-choices.js';
 import {
   reapplyAgentMappingLocked,
+  resetCursorRouteFilesLocked,
   agentOnlyMapping,
   countExternalMappedAgents,
   readAgentMapping,
@@ -88,7 +89,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { ACCESS_WORDS, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
+import { ACCESS_WORDS, CURSOR_ROUTE_GONE, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTE_RESET_FAILED, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
   type OptInProviderId, type RelayOn, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1143,7 +1144,7 @@ export const proxyCommand = new Command('proxy')
       if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) || modes.length > 1 || options.enable ||
           options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh || options.swapRelay ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
-        p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
+        p.log.error(id === 'cursor' ? CURSOR_ROUTE_GONE : 'Use --provider with a supported provider and at most one of --on, --off, or --auto.');
         process.exitCode = 1;
         return;
       }
@@ -1974,6 +1975,15 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     const rollback = await rollbackProxyState();
     s.stop(color.red('Routing verification failed'));
     reportEnableFailure(withRollbackFailure(enableDoctorMessage(coldCheck.ok ? 'bad-version' : coldCheck.error, logPath), rollback));
+    return;
+  }
+
+  // D-CURSOR-ROUTE-GONE: The relay reads the old names as Grok, so no file may hold one at its start.
+  const reset = await resetCursorRouteFilesLocked(handle, { installDir });
+  if (!reset.ok) {
+    const rollback = await rollbackProxyState();
+    s.stop(color.red('Cannot update the installed agents'));
+    reportEnableFailure(withRollbackFailure(`${ROUTE_RESET_FAILED} ${reset.error}`, rollback));
     return;
   }
 

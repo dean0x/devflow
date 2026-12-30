@@ -16,7 +16,7 @@ import { readProviderState } from '../src/core/provider-state-file.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync, promises as fs, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -196,13 +196,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       healthVersion?: string;
       signedIn?: readonly string[];
       heldCatalog?: 'fresh' | 'stale';
-      cursorPaid?: true;
-      cursorOff?: true;
-      cursorAgent?: true;
+      userBlock?: 'kimi' | 'cursor';
+      kimiOff?: true;
+      kimiAgent?: true;
       savedOff?: { ids: readonly string[]; routing?: string; linked?: string; content?: string };
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
       /** The rows that the check gives for Antigravity, Devin and GLM. The default is no row. */
       optIn?: 'not_found' | 'found';
+      /** The model line of the installed agent file, with prior routing. */
+      installedModel?: string;
+      /** The agent folder is a link to a folder outside the install. */
+      linkedAgents?: true;
       /** proxy.log is a folder, so nothing can write to it. */
       unwritableLog?: true;
     } = {},
@@ -296,29 +300,33 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         features: { ambient: false, memory: false, curation: false, learning: false, proxy: true },
       }));
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
-      await fs.writeFile(agentPath, pinnedAgent);
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', options.installedModel ?? 'gemini-3-pro'));
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
+      if (options.linkedAgents) {
+        await fs.rename(path.dirname(agentPath), path.join(home, 'linked-agents'));
+        await fs.symlink(path.join(home, 'linked-agents'), path.dirname(agentPath));
+      }
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
     let routingBeforeEnable: string | undefined;
-    if (options.cursorAgent) {
+    if (options.kimiAgent) {
       routingBeforeEnable = JSON.stringify({ port, logLevel: 'warn',
-        ...(options.cursorPaid ? { providers: { cursor: { allowPaidModels: true } } } : {}),
+        ...(options.userBlock === 'kimi' ? { providers: { kimi: { userKey: true } } } : {}),
       }, null, 2) + '\n';
       await fs.writeFile(routingPath, routingBeforeEnable);
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
       await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', 'sonnet'));
-      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: { model: 'cursor:fixture' } } }));
+      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: { model: 'kimi:fixture' } } }));
       const snapshot = { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
-        providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: options.cursorPaid === true }],
+        providers: [{ id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false, active: options.userBlock === 'kimi' }],
       };
       await fs.writeFile(path.join(machineDir, 'proxy-provider-state.json'), JSON.stringify(snapshot), { mode: 0o600 });
       expect(readProviderState(machineDir)).toEqual({ kind: 'valid', value: snapshot });
-    } else if (options.cursorPaid) {
+    } else if (options.userBlock === 'cursor') {
       await fs.writeFile(routingPath, '{"providers":{"cursor":{"allowPaidModels":true}}}');
     }
-    if (options.cursorOff) {
-      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), '{"version":1,"providers":{"cursor":"off"}}', { mode: 0o600 });
+    if (options.kimiOff) {
+      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), '{"version":1,"providers":{"kimi":"off"}}', { mode: 0o600 });
     }
     if (options.namedFallback) {
       await fs.writeFile(routingPath, JSON.stringify({ modelRedirects: namedRules }));
@@ -531,21 +539,56 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(path.join(result.machineDir, '.proxy-notice-seen', 'codex-pictures-v1'))).toBe(true);
   });
 
-  it('provisions signed-in Kimi and Cursor but not Gemini on enable (TP-51)', async () => {
+  it('resets an agent file that names the removed Cursor route before the relay start', async () => {
+    const mappingBytes = '{"version":1,"agents":{"explore":{"model":"cursor:grok-4.5"}}}';
+    const atNotice: string[] = [];
+    vi.spyOn(p.log, 'warn').mockImplementation(message => {
+      if (home === undefined || !message.startsWith('External model routing no longer offers Cursor')) return;
+      expect(existsSync(path.join(home, 'serve.json'))).toBe(false);
+      atNotice.push(readFileSync(path.join(home, 'client-config', 'agents', 'devflow', 'explore.md'), 'utf8'));
+    });
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success',
+      { prior: 'managed', installedModel: 'cursor:grok-4.5', mappingBytes });
+    const shipped = pinnedAgent.replace('gemini-3-pro', 'sonnet');
+    expect(atNotice).toEqual([shipped]);
+    expect(result.call).toBeDefined();
+    expect(result.agent).toBe(shipped);
+    expect(result.mappingBytes).toBe(mappingBytes);
+  });
+
+  it('does not start the relay if a file that names the removed Cursor route cannot be reset', async () => {
+    vi.spyOn(linkedFolder, 'writeFileReplacingLink').mockRejectedValueOnce(new Error('agent write failed'));
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { prior: 'managed', installedModel: 'grok' });
+    expect(result.call).toBeUndefined();
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('agent write failed'));
+    await expectRoutingOff(result);
+  });
+
+  it.each([['opus', true], ['grok', false]])('with a linked agent folder and an installed %s, starts the relay: %s', async (installedModel, starts) => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { prior: 'managed', installedModel, linkedAgents: true });
+    expect(result.call !== undefined).toBe(starts);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: starts } });
+    expect(error.mock.calls.flat().some(text => text.includes('names the removed Cursor route'))).toBe(!starts);
+    expect(result.agent).toBe(pinnedAgent.replace('gemini-3-pro', installedModel));
+  });
+
+  it('provisions signed-in Kimi but not Gemini or Cursor on enable (TP-51)', async () => {
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'gemini', 'cursor'] });
     expect(process.exitCode).not.toBe(1);
-    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, cursor: {} });
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {} });
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
   });
 
-  it('does not provision a signed-in Cursor provider in stored off on enable', async () => {
-    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'cursor'], cursorOff: true });
+  it('does not provision a signed-in Kimi provider in stored off on enable', async () => {
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi'], kimiOff: true });
     expect(process.exitCode).not.toBe(1);
-    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {} });
+    expect(JSON.parse(result.routingBytes)).not.toHaveProperty('providers.kimi');
   });
 
-  it('keeps the Cursor paid opt-in on enable', async () => {
-    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'cursor'], cursorPaid: true });
+  it('keeps an old Cursor block on enable', async () => {
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'cursor'], userBlock: 'cursor' });
     expect(process.exitCode).not.toBe(1);
     expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, cursor: { allowPaidModels: true } });
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
@@ -553,10 +596,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each([
     ['0.13.9', false], ['0.14.0', false], ['0.14.0', true],
-  ] as const)('keeps routing and agent bytes on enable at %s (existing Cursor block: %s)', async (healthVersion, existing) => {
+  ] as const)('keeps routing and agent bytes on enable at %s (existing Kimi block: %s)', async (healthVersion, existing) => {
     const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', {
-      cursorAgent: true, signedIn: ['cursor'], adopted: true, healthVersion, ...(existing ? { cursorPaid: true } : {}),
+      kimiAgent: true, signedIn: ['kimi'], adopted: true, healthVersion, ...(existing ? { userBlock: 'kimi' as const } : {}),
     });
     expect(process.exitCode).not.toBe(1);
     expect({ routing: result.routingBytes, agent: result.agent }).toEqual({
@@ -564,7 +607,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     });
     const state = readProviderState(result.machineDir);
     expect(state).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok', providers: expect.arrayContaining([
-      expect.objectContaining({ id: 'cursor', state: 'signed_in', active: existing }),
+      expect.objectContaining({ id: 'kimi', state: 'signed_in', active: existing }),
     ]) } });
     expect(state).not.toHaveProperty('value.relayCapable');
     // This listener has no PID record, and Devflow did not start it. Disable could not stop it, so the text gives the step.

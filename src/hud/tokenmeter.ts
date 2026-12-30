@@ -153,12 +153,12 @@ function checkProviderLimit(value: unknown, now: number): SampledLimit | null {
     const { usedPercent, resetsAt, limited, sampledAt } = raw;
     const kind = kinds.find(candidate => candidate === raw.kind);
     if (kind === undefined || !isPercent(usedPercent) || typeof limited !== 'boolean') return null;
-    const pool = pools[limitPoolIndex(spec, raw.pool, kind)];
+    const pool = pools[limitPoolIndex(spec, raw.pool)];
     if (pool === undefined) return null;
     const rank = kinds.indexOf(kind);
-    if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool.id)) return null;
+    if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool)) return null;
     if (!isReadingTime(sampledAt, now) || !isWindowReset(resetsAt, kind, sampledAt)) return null;
-    windows.push({ kind, pool: pool.id, usedPercent, resetsAt, limited, sampledAt });
+    windows.push({ kind, pool, usedPercent, resetsAt, limited, sampledAt });
     previousKind = rank;
   }
   return { id, observedAt, windows };
@@ -177,9 +177,7 @@ function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, n
     const { pool, window, unit } = raw;
     if (typeof pool !== 'string' || typeof window !== 'string' || typeof unit !== 'string') return null;
     const kind = kinds.find(candidate => candidate === window);
-    if (kind === undefined || (unit !== 'percent' && unit !== 'usd')) continue;
-    const poolSpec = pools[limitPoolIndex(spec, pool, kind)];
-    if (poolSpec === undefined || (poolSpec.unit !== undefined && poolSpec.unit !== unit)) continue;
+    if (kind === undefined || unit !== 'percent' || limitPoolIndex(spec, pool) < 0) continue;
 
     const { at: sampledAt, resets_at: resetMs, pct: usedPercent, over: limited } = raw;
     if (!isEpochTime(resetMs)) return null;
@@ -240,11 +238,13 @@ function parseCached(value: unknown, now: number): TokenmeterReading | null {
   if (value.timedOut === true) return TIMED_OUT_READING;
   const { limits: rawLimits } = value;
   if (rawLimits === undefined) return { codex, limits: [] };
-  if (!Array.isArray(rawLimits) || rawLimits.length < 1 || rawLimits.length > LIMIT_PROVIDER_ORDER.length) return null;
+  if (!Array.isArray(rawLimits) || rawLimits.length < 1 || rawLimits.length > MAX_LIMIT_ROWS) return null;
 
   const limits: SampledLimit[] = [];
   let previousRank = -1;
   for (const raw of rawLimits) {
+    // An older Devflow cached a Cursor row. Skip it, so that the other rows stay.
+    if (isRecord(raw) && raw.id === 'cursor') continue;
     const row = checkProviderLimit(raw, now);
     if (row === null) return null;
     const rank = LIMIT_PROVIDER_ORDER.indexOf(row.id);

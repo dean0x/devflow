@@ -27,6 +27,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.38.0] - 2026-12-30
+
+Update Devflow, run `devflow init` at once, then start a new Claude Code session. Do not wait with `devflow init` if an agent uses Grok, Composer or a Cursor model: "Removed" below gives the reason.
+
+New: agents can use Grok models through your own Grok Build program.
+
+Gone: Composer and all other Cursor models. Agents set to one of them use their default model until you choose another.
+
+### Added
+- **Grok models through your own Grok Build program**: Devflow offers them in `devflow agents` when `grok` is installed, with no question and no extra step. Install Grok Build 2.0.25 or later in major version 2, start `grok`, and sign in. Devflow does not check the version or the sign-in: the first request shows a problem. The agent conversation and tool results go to SpaceXSI. The route takes no pictures, documents or effort levels. Grok has no automatic return to Claude after a sign-out. To turn it off, run `devflow proxy --provider grok --off`. See [Grok, Antigravity, Devin and GLM](docs/reference/proxy.md#grok-antigravity-devin-and-glm).
+
+### Changed
+- **Routing relay pin: 0.19.0.** Devflow restarts the relay only when its version is not the installed one.
+
+### Removed
+- **BREAKING: Composer and all other Cursor models.** Agents set to one of them use their default model. The saved choice stays on disk, and Devflow shows one notice. Run `devflow init` immediately after the package update: until then, a relay that starts again can send an agent with an old Grok name to Grok Build. To use Grok again, install Grok Build, choose a Grok model in `devflow agents`, and start a new session. A saved off for Cursor does not turn Grok off. See [Removed Cursor route](docs/reference/proxy.md#removed-cursor-route).
+- **The Cursor quota row of the status line**, and the paid mark in the model picker. No provider uses them now.
+
+---
+
 ## [3.37.0] - 2026-12-29
 
 If a `/devflow:release` run stops before its end, run the command again: it continues from its saved state. The command now also pushes the release commit before it pushes the tag. Before, only the tag reached the remote and your branch stayed behind.
@@ -3192,7 +3212,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.37.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.38.0...HEAD
+[3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
 [3.37.0]: https://github.com/dean0x/devflow/compare/v3.36.1...v3.37.0
 [3.36.1]: https://github.com/dean0x/devflow/compare/v3.36.0...v3.36.1
 [3.36.0]: https://github.com/dean0x/devflow/compare/v3.35.0...v3.36.0

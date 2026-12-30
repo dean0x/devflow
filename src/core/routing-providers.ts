@@ -1,12 +1,13 @@
 import { isDormantExternalModel } from './external-models.js';
-import type { ModelChoice } from './model-choices.js';
 import { INSTALLED_LABEL } from './provider-sign-in.js';
 import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
- * Keep Gemini for its label, saved data and the HUD quota. Keep Together for
- * parity with the relay. Devflow does not offer either provider. The fallback
+ * Gemini and Cursor are retired: Devflow does not offer either. Keep Gemini for its
+ * label, saved data and the HUD quota. Keep Cursor, because saved files can name it,
+ * and an unknown ID makes a whole file invalid. Keep Together for
+ * parity with the relay. Devflow does not offer it. The fallback
  * column follows the relay's credential policy, except for Together's metered opt-in.
  * `authFallback` marks a provider whose model can be the source of a sign-in
  * fallback. The relay refuses the whole config for any other source.
@@ -26,7 +27,8 @@ export const ROUTING_PROVIDERS = {
   codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
   kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
   gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+  cursor: { label: 'Cursor', activation: 'never', catalog: 'rows', qualifier: 'cursor:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'none' },
+  grok: { label: 'Grok', activation: 'block', catalog: 'rows', qualifier: 'grok:', signIn: null, access: 'sign-in', step: 'Start `grok` and sign in, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
   agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
   devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
   zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
@@ -41,59 +43,32 @@ export const ACCESS_WORDS = {
 
 export const CLAUDE_PROVIDER_LABEL = 'Claude';
 
-/** D-BILLING-MARK: Price is advisory. The relay owns the request gate. */
-export const PAID_MODEL_HINT = 'Set allowPaidModels: true in the Cursor block to use paid models.';
-
-export function isPaidModelName(choices: readonly ModelChoice[], modelLine: string): boolean {
-  return choices.some(choice => choice.modelLine === modelLine && choice.billing === 'paid-only');
-}
-
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
-export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi' | 'cursor'>;
+export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi'>;
 export type LimitWindowKind = 'five_hour' | 'week' | 'month';
-export type LimitPool = 'gemini' | 'claude_gpt' | 'main' | 'code' | 'other' | 'included' | 'spend';
+export type LimitPool = 'gemini' | 'claude_gpt' | 'main' | 'code' | 'other';
 
 export const MAX_LIMIT_ROWS = 8;
 export const MAX_LIMIT_WINDOWS = 8;
 
-interface LimitPoolSpec {
-  readonly id: LimitPool;
-  readonly kind?: LimitWindowKind;
-  readonly unit?: 'percent' | 'usd';
-  readonly canLimit: boolean;
-}
-
 interface LimitProviderSpec {
   readonly kinds: readonly LimitWindowKind[];
   /** List the primary pool first, then the other pools in tie-break order. */
-  readonly pools: readonly LimitPoolSpec[];
+  readonly pools: readonly LimitPool[];
 }
 
 /** Closed sets for each provider. List window kinds from shortest to longest. */
 export const LIMIT_PROVIDER_SPECS: Readonly<Record<LimitProviderId, LimitProviderSpec>> = {
-  gemini: { kinds: ['five_hour', 'week'], pools: [
-    { id: 'gemini', canLimit: true },
-    { id: 'claude_gpt', canLimit: true },
-    { id: 'other', canLimit: true },
-  ] },
-  kimi: { kinds: ['five_hour', 'week', 'month'], pools: [
-    { id: 'main', canLimit: true },
-    { id: 'code', canLimit: true },
-    { id: 'other', canLimit: true },
-  ] },
-  /** D-LIMIT-CURSOR-SPEND: Only live spend can set limited. A full included pool does not prove spend is capped. */
-  cursor: { kinds: ['week', 'month'], pools: [
-    { id: 'included', unit: 'percent', canLimit: false },
-    { id: 'spend', kind: 'month', unit: 'usd', canLimit: true },
-  ] },
+  gemini: { kinds: ['five_hour', 'week'], pools: ['gemini', 'claude_gpt', 'other'] },
+  kimi: { kinds: ['five_hour', 'week', 'month'], pools: ['main', 'code', 'other'] },
 };
 
 /** Read, cache, and show quota rows in table order. */
 export const LIMIT_PROVIDER_ORDER: readonly string[] = Object.keys(LIMIT_PROVIDER_SPECS);
 
-export function limitPoolIndex(spec: LimitProviderSpec, pool: unknown, kind: LimitWindowKind): number {
-  return spec.pools.findIndex(entry => entry.id === pool && (entry.kind === undefined || entry.kind === kind));
+export function limitPoolIndex(spec: LimitProviderSpec, pool: unknown): number {
+  return spec.pools.findIndex(entry => entry === pool);
 }
 
 export function isRoutingProviderId(id: string): id is RoutingProviderId {
@@ -251,11 +226,54 @@ export interface ModelLineEntry {
   readonly provider?: unknown;
 }
 
+/** The steps to a Grok choice. The command needs both the agent and the model. */
+export const GROK_CHOICE_STEPS = 'To use Grok, install Grok Build, sign in with grok, then choose Grok in devflow agents, or run devflow agents --set <agent> --model grok:grok.';
+
+/**
+ * D-CURSOR-ROUTE-GONE: The relay has no route through the Cursor CLI. Saved files
+ * and old commands still name it. A choice of that route never moves to Grok by
+ * itself, because the request would go to another company.
+ */
+export const CURSOR_ROUTE_GONE = `External model routing no longer offers Cursor or Composer. ${GROK_CHOICE_STEPS}`;
+
+/** The same answer for a fallback, where Grok is no replacement. */
+export const CURSOR_FALLBACK_GONE = 'External model routing no longer offers Cursor or Composer. A fallback can use Codex or Kimi. Grok cannot be a fallback.';
+
+/** Opens each message about a failed reset of the installed files. */
+export const ROUTE_RESET_FAILED = 'Cannot reset the agent files that name the removed Cursor route.';
+
+/** The bare names of the route. A saved choice from before the model and provider pair holds only the name. */
+const CURSOR_BARE_NAMES: ReadonlySet<string> = new Set(['composer', 'grok']);
+
+/** Says that a new choice asks for the removed route. A bare `grok` is a Grok name, so it passes. */
+export function asksForCursorRoute(model: string | undefined, provider: unknown): boolean {
+  return provider === 'cursor' || model?.startsWith('cursor:') === true || model === 'composer';
+}
+
+function isOldBareName({ model, provider }: ModelLineEntry): boolean {
+  return provider === undefined && CURSOR_BARE_NAMES.has(model ?? '');
+}
+
+/** Says that a saved choice is of the removed route. */
+export function isSavedCursorChoice(entry: ModelLineEntry): boolean {
+  return asksForCursorRoute(entry.model, entry.provider) || isOldBareName(entry);
+}
+
+/**
+ * Says that an installed model line names the removed route. The relay sees only the model name and reads
+ * a bare `grok` as Grok, so only the provider line `grok` makes that name a choice of Grok.
+ */
+export function namesCursorRoute(installed: ModelLineEntry): boolean {
+  return isSavedCursorChoice(installed) || (installed.model === 'grok' && installed.provider !== 'grok');
+}
+
 type ModelLinePair = { kind: 'claude' | 'legacy' | 'mismatch' }
   | { kind: 'agreed' | 'bare'; provider: RoutingProviderId };
 
 /** D-MODEL-PROVIDER-PAIR: A qualifier proves ownership. A bare external pair needs catalog proof. */
-export function checkModelLinePair({ model, provider }: ModelLineEntry): ModelLinePair {
+export function checkModelLinePair(entry: ModelLineEntry): ModelLinePair {
+  if (isOldBareName(entry)) return { kind: 'mismatch' };
+  const { model, provider } = entry;
   const qualified = parseQualifiedModel(model ?? '');
   if (provider !== undefined &&
       (typeof provider !== 'string' || !isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {

@@ -1,5 +1,5 @@
 import type { EffortLevel } from './agent-frontmatter.js';
-import type { ExternalModelCatalog, ModelBilling } from './model-discovery.js';
+import type { ExternalModelCatalog } from './model-discovery.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
 export interface ModelChoice {
@@ -8,7 +8,6 @@ export interface ModelChoice {
   readonly modelLine: string;
   readonly kind: 'family' | 'model';
   readonly efforts: readonly EffortLevel[];
-  readonly billing: ModelBilling;
   readonly targetId: string;
   readonly routedName: string;
 }
@@ -25,7 +24,7 @@ export function buildModelChoices(catalog: ExternalModelCatalog, scope: 'picker'
     const choices = byProvider.get(row.provider) ?? [];
     choices.push({
       provider: row.provider, name: row.family ?? row.resolvedId, modelLine: row.modelLine,
-      kind: row.family === null ? 'model' : 'family', efforts: row.efforts, billing: row.billing,
+      kind: row.family === null ? 'model' : 'family', efforts: row.efforts,
       targetId: row.resolvedId, routedName: row.routedName,
     });
     byProvider.set(row.provider, choices);

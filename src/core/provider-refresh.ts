@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
-  reapplyAgentMappingLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
+  reapplyAgentMappingLocked, resetCursorRouteFilesLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
@@ -26,7 +26,7 @@ import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
-import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+import { HINT_NOT_ENABLED, isRoutingProviderId, isSavedCursorChoice, ROUTE_RESET_FAILED, ROUTING_PROVIDERS, type OptInProviderId,
   type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
@@ -34,6 +34,7 @@ const alwaysOn: ReadonlySet<RoutingProviderId> = new Set(['codex']);
 const noAdds: readonly OptInProviderId[] = [];
 export interface ProviderRefreshOptions {
   readonly ifStale?: boolean;
+  /** The relay update. It runs only after the agent files name no removed route. */
   readonly beforeRefresh?: (handle: ProxyUpdateLock) => Promise<unknown>;
   /** Validated install root for the frontmatter writer, not the routing runtime. */
   readonly claudeDir?: string;
@@ -82,13 +83,30 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
   const locked = await withProxyUpdateLock(devflowDir, opts.lockWait ?? { wait: 'none' }, async handle => {
-    await opts.beforeRefresh?.(handle);
+    if (opts.beforeRefresh !== undefined) {
+      if (await resetRemovedRoute(handle, opts.claudeDir, deps, ' The relay stays.')) await opts.beforeRefresh(handle);
+    } else if (opts.claudeDir !== undefined) await resetRemovedRoute(handle, opts.claudeDir, deps);
     return refreshLocked(handle, opts, deps);
   });
   if (locked.ok) return locked.value;
   if (locked.error === 'busy') return 'busy';
   await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] Update lock: ${locked.error}.`);
   return 'failed';
+}
+
+/**
+ * D-CURSOR-ROUTE-GONE: Reset under the update lock and before a relay starts. A refresh after the start can stop
+ * early, and the new relay reads the old names as Grok. A failure writes one line. `effect` ends that line.
+ */
+export async function resetRemovedRoute(handle: ProxyUpdateLock, claudeDir: string | undefined,
+  deps: Pick<ProviderRefreshDeps, 'agentSourceDirs' | 'log'>, effect = ''): Promise<boolean> {
+  const reset = claudeDir === undefined || !isAbsolute(claudeDir)
+    ? { ok: false as const, error: 'The install folder is unknown.' }
+    : await resetCursorRouteFilesLocked(handle, { installDir: join(claudeDir, 'agents', 'devflow'), agentSourceDirs: deps.agentSourceDirs });
+  if (!reset.ok) {
+    await (deps.log ?? logProxyDiagnostic)(handle.devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} ${reset.error}${effect}`);
+  }
+  return reset.ok;
 }
 
 function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps) {
@@ -549,7 +567,9 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     let authority = proposedAuthority(evidence);
     const deriveWith = (authorized: ReadonlySet<RoutingProviderId>) => derive(proposed, authorized, fallbackCatalog, claudeCatalog, defaults);
     let derived = deriveWith(authority);
+    // This rule sees only entries that Devflow owns, so it never drops an entry of the user.
     const plan = planFallbacks(routing.value.authFallbacks, generated, owned, key => {
+      if (isSavedCursorChoice({ model: key })) return false;
       const provider = providerOfName(catalog, key);
       if (!mapping.ok || provider === null) return true;
       const { mode } = providers[provider];

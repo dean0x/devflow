@@ -100,7 +100,7 @@ beforeEach(async () => {
   // The real check can read a sign-in outside HOME.
   const row = { valid: true, state: 'signed_out', expiresAt: null, renewable: false } as const;
   vi.spyOn(doctor, 'runDoctorJson').mockResolvedValue({ ok: true, value: {
-    versionOk: true, version: '0.18.0', providers: Object.fromEntries(
+    versionOk: true, version: '0.19.0', providers: Object.fromEntries(
       Object.keys(ROUTING_PROVIDERS).map(id => [id, row])) as Record<RoutingProviderId, typeof row>,
   } });
   vi.spyOn(discovery, 'discoverExternalModels').mockResolvedValue({ known: false });
@@ -138,9 +138,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it.each([
-    ['another application', { name: 'other', version: '0.18.0', pid: 'OWN_PID', nonce: 'a'.repeat(32) }],
-    ['a relay reply that names another PID', { name: 'subswitch', version: '0.18.0', pid: 1, nonce: 'a'.repeat(32) }],
-    ['a relay reply without a nonce', { name: 'subswitch', version: '0.18.0', pid: 'OWN_PID' }],
+    ['another application', { name: 'other', version: '0.19.0', pid: 'OWN_PID', nonce: 'a'.repeat(32) }],
+    ['a relay reply that names another PID', { name: 'subswitch', version: '0.19.0', pid: 1, nonce: 'a'.repeat(32) }],
+    ['a relay reply without a nonce', { name: 'subswitch', version: '0.19.0', pid: 'OWN_PID' }],
   ])('never records or stops %s', async (_name, body) => {
     const foreign = await startForeign(body);
     await seedState(true);

@@ -21,7 +21,8 @@ describe('routing provider table', () => {
       codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
       kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', access: 'sign-in', step: null, fallback: true, authFallback: true, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
       gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: false, offKey: 'none' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', access: 'sign-in', step: null, fallback: false, authFallback: true, claudeFamilies: 'qualified', billing: 'catalog', evidence: 'sign-in', quiet: false, offKey: 'none' },
+      cursor: { label: 'Cursor', activation: 'never', catalog: 'rows', qualifier: 'cursor:', signIn: null, access: 'sign-in', step: null, fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'none' },
+      grok: { label: 'Grok', activation: 'block', catalog: 'rows', qualifier: 'grok:', signIn: null, access: 'sign-in', step: 'Start `grok` and sign in, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
       agy: { label: 'Antigravity', activation: 'block', catalog: 'rows', qualifier: 'agy:', signIn: null, access: 'sign-in', step: 'Sign in to the Antigravity CLI, then open a new session.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'program', quiet: true, offKey: 'write' },
       devin: { label: 'Devin', activation: 'block', catalog: 'rows', qualifier: 'devin:', signIn: 'devin auth login', access: 'sign-in', step: null, fallback: false, authFallback: false, claudeFamilies: 'qualified', billing: 'subscription', evidence: 'program-and-sign-in', quiet: true, offKey: 'write' },
       zai: { label: 'GLM', activation: 'block', catalog: 'rows', qualifier: 'zai:', signIn: null, access: 'key', step: 'Add a GLM API key to the macOS Keychain.', fallback: false, authFallback: false, billing: 'subscription', evidence: 'sign-in', quiet: true, offKey: 'read' },
@@ -31,15 +32,15 @@ describe('routing provider table', () => {
 
   it('allows Codex and Kimi fallbacks and excludes Together even when the relay supports it', () => {
     const flags = Object.fromEntries(Object.entries(ROUTING_PROVIDERS).map(([id, row]) => [id, row.fallback]));
-    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, agy: false, devin: false, zai: false, together: false });
+    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, grok: false, agy: false, devin: false, zai: false, together: false });
   });
 
-  it('lets only Codex, Kimi and Cursor models be a sign-in fallback source', () => {
+  it('lets only Codex and Kimi models be a sign-in fallback source', () => {
     const sources = Object.entries(ROUTING_PROVIDERS).filter(([, row]) => row.authFallback).map(([id]) => id);
-    expect(sources).toEqual(['codex', 'kimi', 'cursor']);
+    expect(sources).toEqual(['codex', 'kimi']);
   });
 
-  it.each(['codex', 'kimi', 'gemini', 'cursor', 'agy', 'devin', 'zai', 'together'])('recognizes the exact id %s', (id) => {
+  it.each(['codex', 'kimi', 'gemini', 'cursor', 'grok', 'agy', 'devin', 'zai', 'together'])('recognizes the exact id %s', (id) => {
     expect(isRoutingProviderId(id)).toBe(true);
   });
 
@@ -50,15 +51,16 @@ describe('routing provider table', () => {
 
 describe('provider setup lines', () => {
   it('shows a stored off, a fresh not_checked state, and a sign-in step in table order', () => {
-    expect(providerSetupLines(new Set(['codex', 'kimi']), {
+    expect(providerSetupLines(new Set(['codex', 'kimi', 'devin']), {
       codex: { mode: 'off', evidence: { kind: 'not_checked' } },
       kimi: { mode: 'auto', evidence: { kind: 'not_checked' } },
       gemini: { mode: 'auto', evidence: { kind: 'not_checked' } },
       cursor: { mode: 'auto', evidence: { kind: 'unknown' } },
+      devin: { mode: 'auto', evidence: { kind: 'unknown' } },
     })).toEqual([
       'Codex is turned off. To turn it on, run devflow proxy --provider codex --on.',
       'Kimi: sign-in status unavailable.',
-      'Cursor: sign-in status unknown. Devflow shows Cursor models after a check confirms sign-in: agent login.',
+      'Devin: sign-in status unknown. Devflow shows Devin models after a check confirms sign-in: devin auth login.',
     ]);
   });
 
@@ -68,7 +70,7 @@ describe('provider setup lines', () => {
 
   it('is empty when every opt-in provider is on, and excludes Together', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([]);
-    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Gemini|Together/);
+    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Gemini|Cursor|Together/);
   });
 });
 
@@ -246,7 +248,7 @@ describe('qualified model names', () => {
     expect(isValidQualifiedModelName(name)).toBe(false);
   });
 
-  it.each(['', '-x', 'x:y', 'x\n', `a${'b'.repeat(128)}`])('rejects invalid Cursor id %j', (id) => {
+  it.each(['', '-x', 'x:y', 'x\n', `a${'b'.repeat(128)}`])('rejects invalid qualified id %j', (id) => {
     const name = `cursor:${id}`;
     expect(parseQualifiedModel(name)).toEqual({ ok: false, error: { kind: 'invalid-id' } });
     expect(isValidQualifiedModelName(name)).toBe(false);
@@ -255,5 +257,35 @@ describe('qualified model names', () => {
 
   it('does not return an invalid id as a bare-name hint', () => {
     expect(parseQualifiedModel('gemini:x\n')).toEqual({ ok: false, error: { kind: 'invalid-id' } });
+  });
+});
+
+describe('choices of the removed Cursor route', () => {
+  it.each([
+    { model: 'grok', provider: 'cursor' }, { model: 'composer', provider: 'cursor' }, { model: 'cursor:opus' },
+    { model: 'grok' }, { model: 'composer' },
+  ])('finds the saved choice %j', (entry) => {
+    expect(routing.isSavedCursorChoice(entry)).toBe(true);
+  });
+
+  it.each([
+    { model: 'grok', provider: 'grok' }, { model: 'grok:grok' }, { model: 'opus' }, { model: 'gpt-5' }, {},
+  ])('leaves the choice %j alone', (entry) => {
+    expect(routing.isSavedCursorChoice(entry)).toBe(false);
+  });
+
+  it.each(['grok', 'composer'])('never moves a saved bare %s with no provider to another route', (model) => {
+    expect(routing.checkModelLinePair({ model })).toEqual({ kind: 'mismatch' });
+    expect(routing.checkModelLinePair({ model, provider: 'cursor' })).toEqual({ kind: 'mismatch' });
+  });
+
+  it('admits the Grok pair', () => {
+    expect(routing.checkModelLinePair({ model: 'grok', provider: 'grok' })).toEqual({ kind: 'bare', provider: 'grok' });
+  });
+
+  it('lets a new choice name grok, and not composer or cursor', () => {
+    expect(routing.asksForCursorRoute('grok', undefined)).toBe(false);
+    expect([['composer', undefined], ['cursor:grok', undefined], [undefined, 'cursor']]
+      .map(([model, provider]) => routing.asksForCursorRoute(model, provider))).toEqual([true, true, true]);
   });
 });
