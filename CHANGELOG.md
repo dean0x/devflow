@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.39.0] - 2026-12-31
+
 `/devflow:resolve` now spends less work on small findings: `standard` and `lean` no longer repair a low finding, and `full` drops small findings that are not faults. Several faults of the command are also repaired. After you update Devflow, run `devflow init`, then start a new Claude Code session.
 
 ### Changed
@@ -3212,7 +3216,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.38.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.0...HEAD
+[3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
 [3.37.0]: https://github.com/dean0x/devflow/compare/v3.36.1...v3.37.0
 [3.36.1]: https://github.com/dean0x/devflow/compare/v3.36.0...v3.36.1
