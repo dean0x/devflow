@@ -1,11 +1,9 @@
-// tests/decisions/json-helper-stdin.test.ts
+// tests/json-helper-stdin.test.ts
 //
-// json-helper reads its stdin from file descriptor 0, to EOF, through the one
-// reader every op shares: the generic ops a hook falls back to without jq, and the
-// curation ops. A node parent's 'pipe' hands the child a socket, which Linux will
-// not reopen as /dev/stdin. Input that is not there yet when the helper first
-// reads is waited for, on a non-blocking descriptor too. A curation op keeps its
-// 64 KiB cap however its input arrives, and a generic op is not held to it.
+// json-helper reads its stdin from file descriptor 0, to EOF, through the one reader every
+// op shares: the ops a hook falls back to without jq. A node parent's 'pipe' hands the
+// child a socket, which Linux will not reopen as /dev/stdin. Input that is not there yet
+// when the helper first reads is waited for, on a non-blocking descriptor too.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { spawn, spawnSync } from 'child_process';
@@ -14,7 +12,15 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { GIT_ENV, JSON_HELPER, makeV2LogRow, seedCurationTree, type HelperRun } from './curation-fixtures.js';
+import { ROOT } from './helpers.js';
+
+const JSON_HELPER = path.join(ROOT, 'src/assets/scripts/hooks/json-helper.cjs');
+
+interface HelperRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
 
 /** How long the writer waits, once the helper has started, before its first chunk. */
 const FIRST_CHUNK_DELAY_MS = 200;
@@ -70,7 +76,6 @@ function runWithLateStdin(
   const preloads = nonBlocking ? [nonBlockingPreload, readyPreload] : [readyPreload];
   const child = spawn(process.execPath, [...preloads.flatMap(file => ['--require', file]), JSON_HELPER, ...args], {
     cwd,
-    env: GIT_ENV,
     stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -79,8 +84,8 @@ function runWithLateStdin(
   const timers: NodeJS.Timeout[] = [];
   child.stdout.setEncoding('utf8').on('data', (text: string) => { stdout += text; });
   child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text; });
-  // An op that stops reading at its cap may exit while a chunk is in flight; that
-  // write then fails with EPIPE, and the run's exit and output are what is asserted.
+  // A helper that is killed may leave a chunk in flight; that write then fails with
+  // EPIPE, and the run's exit and output are what is asserted.
   child.stdin.on('error', () => {});
   (child.stdio[3] as Readable).once('data', () => {
     chunks.forEach((chunk, i) => {
@@ -107,19 +112,12 @@ function runWithLateStdin(
 function runWithStdinFd(cwd: string, args: readonly string[], fd: number): HelperRun {
   const run = spawnSync(process.execPath, [JSON_HELPER, ...args], {
     cwd,
-    env: GIT_ENV,
     stdio: [fd, 'pipe', 'pipe'],
     encoding: 'utf8',
     timeout: 60_000,
   });
   if (run.error) throw run.error;
   return { code: run.status ?? 1, stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
-}
-
-/** One reinforce input of exactly `bytes` bytes: the object, then spaces JSON allows after it. */
-function reinforceInputOf(bytes: number): string {
-  const body = JSON.stringify({ id: 'obs_store_one' });
-  return body + ' '.repeat(bytes - body.length);
 }
 
 describe('json-helper reads stdin from descriptor 0, to EOF (D-STDIN-FD0)', { timeout: 60_000 }, () => {
@@ -136,61 +134,40 @@ describe('json-helper reads stdin from descriptor 0, to EOF (D-STDIN-FD0)', { ti
   for (const nonBlocking of [false, true]) {
     const socket = nonBlocking ? 'a non-blocking socket' : 'a socket';
 
-    it(`a generic op reads JSON that arrives late, in chunks, on ${socket}`, async () => {
+    it(`reads JSON that arrives late, in chunks, on ${socket}`, async () => {
       expect(await runWithLateStdin(dir, ['get-field', 'a'], ['{"a":', '"b"}'], { nonBlocking })).toEqual({
         code: 0, stdout: 'b\n', stderr: '',
       });
     });
 
-    it(`a curation op reads exactly 64 KiB that arrives late, in chunks, on ${socket}`, async () => {
-      seedCurationTree(dir, { log: [makeV2LogRow()] });
-      expect(await runWithLateStdin(dir, ['put-observation', '--reinforce'], chunksOf(reinforceInputOf(65_536), 4), { nonBlocking })).toEqual({
-        code: 0, stdout: 'reinforced obs_store_one 2\n', stderr: '',
-      });
-    });
-
-    it(`a curation op still refuses one byte over 64 KiB that arrives late, in chunks, on ${socket}`, async () => {
-      const paths = seedCurationTree(dir, { log: [makeV2LogRow()] });
-      const logBefore = fs.readFileSync(paths.log, 'utf8');
-      expect(await runWithLateStdin(dir, ['put-observation', '--reinforce'], chunksOf(reinforceInputOf(65_537), 4), { nonBlocking })).toEqual({
-        code: 1, stdout: '', stderr: 'put-observation: stdin holds more than 65536 bytes; it must hold one JSON object\n',
-      });
-      expect(fs.readFileSync(paths.log, 'utf8')).toBe(logBefore);
-    });
   }
 
-  it('a generic op is not held to the curation cap: it reads 256 KiB that arrives in chunks', async () => {
-    // A hook's input — a Stop hook's last assistant message — can pass 64 KiB.
+  it('reads 256 KiB that arrives in chunks', async () => {
+    // A hook's input, a Stop hook's last assistant message, can pass 64 KiB.
     const input = JSON.stringify({ cwd: '/tmp', last_assistant_message: 'm'.repeat(256 * 1024) });
     expect(await runWithLateStdin(dir, ['get-field', 'cwd'], chunksOf(input, 8))).toEqual({
       code: 0, stdout: '/tmp\n', stderr: '',
     });
   });
 
-  it('a non-blocking stdin that never ends is refused once 10 s of waiting for input run out', async () => {
-    const paths = seedCurationTree(dir, { log: [makeV2LogRow()] });
-    const logBefore = fs.readFileSync(paths.log, 'utf8');
-    expect(await runWithLateStdin(dir, ['put-observation', '--reinforce'], [], { nonBlocking: true })).toEqual({
-      code: 1,
-      stdout: '',
-      stderr: 'put-observation: stdin could not be read: it had not ended after 10000 ms of waiting for input\n',
-    });
-    expect(fs.readFileSync(paths.log, 'utf8')).toBe(logBefore);
+  // A generic op takes stdin it cannot read as empty input, so it fails as it does on none.
+  it('a non-blocking stdin that never ends is given up after 10 s of waiting, and the op fails', async () => {
+    const run = await runWithLateStdin(dir, ['get-field', 'a'], [], { nonBlocking: true });
+    expect(run.code, run.stderr).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toMatch(/^json-helper error: .*\n$/);
   });
 
-  it('a read that fails is refused, not thrown: a curation op names the error', () => {
-    const paths = seedCurationTree(dir, { log: [makeV2LogRow()] });
-    const logBefore = fs.readFileSync(paths.log, 'utf8');
+  it('a read that fails is refused, not thrown', () => {
     // A directory opens for reading, and every read of it fails with EISDIR.
     const fd = fs.openSync(dir, 'r');
     try {
-      const run = runWithStdinFd(dir, ['put-observation', '--reinforce'], fd);
+      const run = runWithStdinFd(dir, ['get-field', 'a'], fd);
       expect(run.code, run.stderr).toBe(1);
       expect(run.stdout).toBe('');
-      expect(run.stderr).toMatch(/^put-observation: stdin could not be read: EISDIR\b.*\n$/);
+      expect(run.stderr).toMatch(/^json-helper error: .*\n$/);
     } finally {
       fs.closeSync(fd);
     }
-    expect(fs.readFileSync(paths.log, 'utf8')).toBe(logBefore);
   });
 });

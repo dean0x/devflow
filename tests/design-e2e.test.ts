@@ -3,8 +3,7 @@ import { spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { snapshotTree } from './decisions/curation-fixtures.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { requireBuiltCli, sandboxEnv, snapshotTree } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const INIT_ARGS = ['--recommended', '--no-knowledge', '--no-rules'];

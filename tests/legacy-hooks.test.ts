@@ -58,6 +58,10 @@ describe('removeRetiredHooks: the capture hooks', () => {
 const REMOVED_SCRIPTS = [
   'capture-prompt', 'capture-turn', 'capture-question',
   'queue-append', 'ensure-devflow-init', 'curation-move', 'curation-lock',
+  'lib/curation-move.cjs', 'lib/curation-store.cjs', 'lib/decisions-format.cjs',
+  'lib/render-decisions.cjs', 'lib/safe-path.cjs', 'lib/project-paths.cjs',
+  // The usage scanner counted citations in the curation folder.
+  'decisions-usage-scan.cjs',
 ];
 
 describe('removeLegacyHookFiles: the scripts of turn capture and curation', () => {

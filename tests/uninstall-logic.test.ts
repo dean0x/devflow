@@ -13,8 +13,7 @@ import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } f
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../src/core/claude-md-audit.js';
-import { createRequire } from 'module';
-import { PROJECT_PATHS, initGitRepo, pathWithFailingGit, trackInGit } from './decisions/curation-fixtures.js';
+import { initGitRepo, pathWithFailingGit, trackInGit } from './git-fixtures.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS, DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
@@ -48,10 +47,6 @@ async function plantReleasedPython(skillsDir: string): Promise<void> {
     path.join(skillsDir, 'python', 'SKILL.md'),
   );
 }
-
-/** The machine-side path helpers the hooks and the move share (the move lock and journal names). */
-const projectPaths = (): { curationMoveLockKey(root: string): string; curationMoveJournalPath(machineDir: string, realRoot: string): string } =>
-  createRequire(import.meta.url)(PROJECT_PATHS);
 
 describe('computeAssetsToRemove: the retained set comes from what is INSTALLED', () => {
   const byName = (name: string) => DEVFLOW_PLUGINS.find(p => p.name === name)!;
@@ -986,12 +981,6 @@ describe('the move-lock family (installArtifactPaths and resolveInstallArtifactP
     expect(userContentPaths(tmpDir).map(e => e.relPath).filter(r => r.startsWith('.curation-move-'))).toEqual([]);
   });
 
-  it('the lock name the store builds has the shape the artifact list matches', () => {
-    const key = projectPaths().curationMoveLockKey('/some/ledger/root');
-    expect(key).toMatch(/^[0-9a-f]{16}$/);
-    expect(path.basename(path.join(tmpDir, lockName(key)))).toBe(lockName(key));
-  });
-
   it('expands to each real lock directory of exactly the shape, and to nothing else', async () => {
     await fs.mkdir(path.join(tmpDir, lockName(HEX)));
     await fs.mkdir(path.join(tmpDir, lockName('fedcba9876543210')));
@@ -1084,13 +1073,6 @@ describe('the move-journal family (installArtifactPaths and resolveInstallArtifa
     expect(entry, 'the move journal must be an install artifact').toBeDefined();
     expect(entry?.isPrefix).toBe(true);
     expect(userContentPaths(tmpDir).map(e => e.relPath).filter(r => r.startsWith('.curation-move-'))).toEqual([]);
-  });
-
-  it('the journal name the store builds has the shape the artifact list matches', async () => {
-    const built = projectPaths().curationMoveJournalPath(tmpDir, '/some/ledger/root');
-    expect(path.dirname(built)).toBe(tmpDir);
-    await fs.writeFile(built, '{}', 'utf-8');
-    expect((await resolveInstallArtifactPaths(tmpDir)).map(e => e.relPath)).toContain(path.basename(built));
   });
 
   it('expands to each regular journal file of exactly the shape, and to nothing else', async () => {

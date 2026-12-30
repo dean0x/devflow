@@ -905,10 +905,10 @@ function moveFileShape(suffix: string): RegExp {
 }
 
 /**
- * The curation move's lock, one directory per ledger root, taken directly in the machine
- * directory: `.curation-move-<16 lowercase hex>.lock`. The store builds the name from a
- * hash of the real ledger root, so the names exist only on disk. The prefix and the
- * suffix are the ones the path helpers hold (project-paths.ts).
+ * The curation move's lock, one directory per ledger root, in the machine directory:
+ * `.curation-move-<16 lowercase hex>.lock`. An earlier release made it, and the hex is a
+ * hash of the ledger root, so the names exist only on disk. The prefix and the suffix are
+ * the ones the path helpers hold (project-paths.ts).
  */
 const CURATION_MOVE_LOCK_SHAPE = moveFileShape(MOVE_LOCK_SUFFIX);
 

@@ -6,14 +6,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as net from 'net';
 import { createRequire } from 'module';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { requireBuiltCli, sandboxEnv, snapshotTree } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { showRoutingNotices } from '../src/core/routing-notices.js';
-import {
-  pathWithFailingGit, snapshotTree, trackInGit,
-} from './decisions/curation-fixtures.js';
+import { pathWithFailingGit, trackInGit } from './git-fixtures.js';
 import * as p from '@clack/prompts';
 import {
   DEVFLOW_GITIGNORE_BLOCK,
@@ -309,60 +307,22 @@ describe('json-helper.js operations', () => {
     });
   });
 
-  it('a generic op loads none of the curation modules; a curation op loads the store, the renderer only to render, the move module only to move, the tracked-area op the check alone', () => {
-    // Every hook that falls back from jq to node runs a generic op, so the curation
-    // store loads only for a curation op, the renderer and formatter only when that
-    // op renders, and the move module only for the move op.
-    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'json-helper-lazy-'));
+  it.each([
+    'assign-anchor', 'retire-anchor', 'restore-anchor', 'refresh-anchor', 'rotate-observations',
+    'put-observation', 'list', 'show', 'claim-due', 'claim-queue', 'release-claim', 'move-ledger', 'tracked-area',
+  ])('does not know the curation operation %s: it exits 1 and writes nothing', (operation) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'json-helper-unknown-'));
     try {
-      const record = path.join(probeDir, 'loaded.txt');
-      const preload = path.join(probeDir, 'record-loaded.cjs');
-      fs.writeFileSync(preload, [
-        "'use strict';",
-        "const fs = require('fs');",
-        `process.on('exit', () => fs.writeFileSync(${JSON.stringify(record)}, Object.keys(require.cache).join('\\n')));`,
-        '',
-      ].join('\n'));
-      const curationModulesLoadedBy = (args: readonly string[], input: string, env: NodeJS.ProcessEnv = process.env): string[] => {
-        const run = spawnSync(process.execPath, ['--require', preload, JSON_HELPER, ...args], {
-          cwd: probeDir,
-          input,
-          env,
-          encoding: 'utf8',
-          timeout: 60_000,
-        });
-        expect(run.status, run.stderr).toBe(0);
-        return fs.readFileSync(record, 'utf8').split('\n')
-          .map(file => path.basename(file))
-          .filter(name => /^(?:curation-store|curation-move|render-decisions|decisions-format|mkdir-lock|project-paths|tracked-areas)\.cjs$/.test(name))
-          .sort();
-      };
-
-      expect(curationModulesLoadedBy(['get-field', 'cwd'], '{"cwd":"/tmp"}')).toEqual([]);
-      // claim-queue answers none outside a curation tree, so it exits 0 here, and renders nothing.
-      expect(curationModulesLoadedBy(['claim-queue'], '')).toEqual(['curation-store.cjs', 'mkdir-lock.cjs', 'project-paths.cjs', 'tracked-areas.cjs']);
-      // restore-anchor renders the entry it restores.
-      const curationDir = path.join(probeDir, '.devflow', 'curation');
-      fs.mkdirSync(curationDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(curationDir, 'decisions-ledger.jsonl'),
-        `${JSON.stringify({ id: 'obs_lazy_one', type: 'decision', anchor_id: 'ADR-001', decisions_status: 'Retired' })}\n`,
-      );
-      expect(curationModulesLoadedBy(['restore-anchor', 'ADR-001'], '')).toEqual([
-        'curation-store.cjs', 'decisions-format.cjs', 'mkdir-lock.cjs', 'project-paths.cjs', 'render-decisions.cjs', 'tracked-areas.cjs',
-      ]);
-      // The tracked-area op loads the check and the path helpers it requires, and neither the store nor the move module.
-      expect(curationModulesLoadedBy(['tracked-area', 'curation', probeDir], '')).toEqual(['project-paths.cjs', 'tracked-areas.cjs']);
-      // Only the move op loads the move module, which then builds on the store.
-      const home = path.join(probeDir, 'home');
-      fs.mkdirSync(home);
-      expect(curationModulesLoadedBy(['move-ledger', probeDir], '', { ...process.env, HOME: home })).toEqual([
-        'curation-move.cjs', 'curation-store.cjs', 'mkdir-lock.cjs', 'project-paths.cjs', 'tracked-areas.cjs',
-      ]);
+      fs.mkdirSync(path.join(dir, '.devflow', 'curation'), { recursive: true });
+      const run = spawnSync(process.execPath, [JSON_HELPER, operation], { cwd: dir, input: '', encoding: 'utf8', timeout: NODE_RUN_MS });
+      expect(run.status).toBe(1);
+      expect(run.stdout).toBe('');
+      expect(run.stderr).toContain(`unknown operation "${operation}"`);
+      expect(fs.readdirSync(path.join(dir, '.devflow', 'curation'))).toEqual([]);
     } finally {
-      fs.rmSync(probeDir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 60_000); // cold `node` execs, which a loaded macOS host can stall for seconds each
+  }, NODE_RUN_MS);
 });
 
 describe('json-parse wrapper', () => {

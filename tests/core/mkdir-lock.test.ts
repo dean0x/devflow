@@ -3,15 +3,15 @@
  *
  * A stale lock is broken with rmdir. When the rmdir fails (the lock holds files, or
  * something other than a directory sits at its path), the lock is waited on like a
- * live one, so the call answers false once the timeout passes. The no-wait callers
- * (the ledger move, with a timeout of 0) answer at once instead of spinning.
+ * live one, so the call answers false once the timeout passes. A caller with a timeout
+ * of 0 gets the answer at once.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ROOT } from './curation-fixtures.js';
+import { ROOT } from '../helpers.js';
 
 interface MkdirLockApi {
   acquireMkdirLock(lockDir: string, timeoutMs?: number, staleMs?: number): boolean;

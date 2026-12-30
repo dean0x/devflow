@@ -330,10 +330,11 @@ export function retiredPathSet(): RetiredSet {
 }
 
 /**
- * The hook scripts of turn capture and curation, and the old name of dir-lock, under
- * scripts/hooks/. The package does not ship them, and an install removes the copies of
- * an earlier one. The three capture hooks come first: a session that is still open may
- * run one while the removal goes on, and each of them loads the scripts after it.
+ * The hook scripts of turn capture and curation, their libraries, and the old name of
+ * dir-lock, under scripts/hooks/. The package does not ship them, and an install removes
+ * the copies of an earlier one. The three capture hooks come first: a session that is
+ * still open may run one while the removal goes on, and each of them loads the scripts
+ * after it.
  */
 export const RETIRED_HOOK_SCRIPTS: readonly string[] = [
   'capture-prompt',
@@ -343,4 +344,10 @@ export const RETIRED_HOOK_SCRIPTS: readonly string[] = [
   'ensure-devflow-init',
   'curation-move',
   'curation-lock',
+  'lib/curation-move.cjs',
+  'lib/curation-store.cjs',
+  'lib/decisions-format.cjs',
+  'lib/render-decisions.cjs',
+  'lib/safe-path.cjs',
+  'lib/project-paths.cjs',
 ];

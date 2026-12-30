@@ -78,9 +78,7 @@ function install(script: string, format = true): void {
   mkdirSync(join(dir, 'hooks/lib'), { recursive: true });
   copyFileSync(join(assets, 'knowledge-okf.cjs'), script);
   copyFileSync(join(assets, 'lib/project-config.cjs'), join(dir, 'lib/project-config.cjs'));
-  for (const lib of ['tracked-areas.cjs', 'project-paths.cjs']) {
-    copyFileSync(join(assets, 'hooks/lib', lib), join(dir, 'hooks/lib', lib));
-  }
+  copyFileSync(join(assets, 'hooks/lib/tracked-areas.cjs'), join(dir, 'hooks/lib/tracked-areas.cjs'));
   if (format) copyFileSync(join(assets, 'lib/knowledge-format.cjs'), join(dir, 'lib/knowledge-format.cjs'));
 }
 

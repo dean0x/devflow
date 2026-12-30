@@ -91,13 +91,6 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'rename does not touch, and committed text cites a decision by this name.',
   },
   {
-    path: `${HOOKS}lib/decisions-format.cjs`,
-    pattern: /self-learning:/,
-    reason:
-      'The source stamp of a rendered row stays byte-identical, so rows rendered before the ' +
-      'rename and after it read the same.',
-  },
-  {
     path: 'src/assets/mds/git/_references.mds',
     pattern: /Conventions learning —/,
     reason:
@@ -107,11 +100,19 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
 
   // ── Retired hook names and legacy folders ──
   {
-    path: /^src\/(?:core\/project-paths\.ts|assets\/scripts\/hooks\/lib\/project-paths\.cjs)$/,
+    path: `${HOOKS}lib/tracked-areas.cjs`,
+    pattern: /'learning(?:\.backup-)?'/,
+    reason:
+      'The tracked-areas check asks git about the old ledger folder and its backup folders, ' +
+      'so uninstall leaves a tracked one alone. The script loads node built-ins only and ' +
+      'holds the two names itself.',
+  },
+  {
+    path: /^src\/core\/project-paths\.ts$/,
     pattern: /(?:folder|backupPrefix|tuningFile): (['"])learning(?:\.backup-|\.json)?\1[,;]/,
     reason:
       'The LEGACY_NAMES block holds the pre-rename folder, backup prefix and tuning file. ' +
-      'Uninstall matches them. The TypeScript and CJS copies list the same names. ' +
+      'Uninstall matches them. ' +
       'The compiled declaration in dist/ holds them too, with double quotes and a semicolon; ' +
       'the dist scan reads it as a copy of the TypeScript source.',
   },
@@ -331,10 +332,5 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'tests/cli-unknown-command.test.ts',
     pattern: /\bdevflow learning\b/,
     reason: 'The title names the retired command, which the CLI no longer registers and rejects as unknown.',
-  },
-  {
-    path: 'tests/decisions/index-content.test.ts',
-    pattern: /\bself-learning source stamp\b/,
-    reason: 'The title names the `self-learning:` source stamp, a kept content identifier.',
   },
 ];

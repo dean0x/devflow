@@ -3,20 +3,16 @@
 // Does git track any entry under one of devflow's data folders at a root? One
 // `git ls-files` call over a fixed set of pathspecs answers `tracked`, `untracked` or
 // `unknown`, for one area at a time: `curation` (the curation folder, the old ledger
-// folder and the backup folders), or `memory` (legacy project data at uninstall).
-// The ledger move and the backup sweep check the curation area before they lock,
-// read or rename anything. They leave folders that git tracks alone.
+// folder and the backup folders), or `memory` (legacy project data). Uninstall asks
+// before it deletes project data, and leaves folders that git tracks alone.
 //
-// DESIGN: a leaf. It loads node built-ins and project-paths.cjs (which loads node
-// built-ins only) and requires neither the store nor the move module (the move requires
-// the store; the store never requires the move), so either of them, and a check for
-// another folder, can use it. No function here prints or exits, and nothing throws:
-// every failure is the answer `unknown`, with a cause from the closed set UNKNOWN_CAUSES.
+// DESIGN: a leaf. It loads node built-ins only. No function here prints or exits, and
+// nothing throws: every failure is the answer `unknown`, with a cause from the closed set
+// UNKNOWN_CAUSES.
 //
-// The folder names come from project-paths.cjs, which owns them: AREA_FOLDERS lists the
-// curation area's data folders, the backup prefix names the folders the move leaves
-// behind, and the memory folder is the one getMemoryDir names. To cover another folder of
-// an area, add it to that area's pathspecs.
+// The folder names are here: AREA_FOLDERS lists the curation area's data folders,
+// BACKUP_FOLDER_PREFIX names its backup folders, and MEMORY_FOLDER is the memory folder.
+// To cover another folder of an area, add it to that area's pathspecs.
 //
 // The decision is the repository's index, never the disk. A root with no `.git` entry
 // (a file or a folder) is not a git working tree and gets no git call. A root with one
@@ -30,14 +26,9 @@
 // injected exec) executes that description and hands the result to judgeTrackedAreas, so
 // every runner gives the answer this leaf gives.
 //
-// COPIES: the leaf is not the only place that holds some of these lists. The shell twin in
-// the capture gate file (hooks/queue-append) keeps its own copy of the pathspecs
-// (`_qta_specs`) and of the list of git variables it removes (the `unset` line of
-// `_qta_probe`), because it runs git without node. `queue_append_row` always checks the
-// curation area. `projectDataAreaOf` in src/cli/commands/uninstall.ts maps each folder to
-// its area. Each copy is held equal to the lists here by
-// tests/decisions/tracked-area-parity.test.ts, so a change to a list here fails that test
-// until every copy follows it.
+// COPIES: `projectDataAreaOf` in src/cli/commands/uninstall.ts maps each folder to its
+// area, by the names src/core/project-paths.ts holds. tests/core/tracked-areas-runners.test.ts
+// holds the two equal, so a change to a list here fails that test until uninstall follows.
 
 'use strict';
 
@@ -45,13 +36,14 @@ const childProcess = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const { LEGACY_NAMES, CURATION_DIR_NAME, getMemoryDir } = require('./project-paths.cjs');
+/** The curation data folders under `.devflow` that the check covers: the old ledger folder and the curation folder. */
+const AREA_FOLDERS = Object.freeze(['learning', 'curation']);
 
-/** The curation data folders under `.devflow` that the check covers, by the names the path helpers hold. */
-const AREA_FOLDERS = Object.freeze([LEGACY_NAMES.folder, CURATION_DIR_NAME]);
+/** What the name of a backup folder under `.devflow` starts with. It has no glob character. */
+const BACKUP_FOLDER_PREFIX = 'learning.backup-';
 
-/** The memory folder under `.devflow`, by the name getMemoryDir gives it. */
-const MEMORY_FOLDER = path.basename(getMemoryDir(path.sep));
+/** The memory folder under `.devflow`. */
+const MEMORY_FOLDER = 'memory';
 
 /**
  * The spellings a case-folding file system opens as `.devflow` beyond ASCII letter case.
@@ -68,21 +60,18 @@ const DEVFLOW_SPELLINGS = Object.freeze(['.devflow', '.dev\u{FB02}ow']);
  *   - each folder of AREA_FOLDERS, as a literal path: an index entry at the folder, or
  *     anywhere below it, matches
  *   - an entry named like a backup folder (`<backup prefix>*`), and every entry below one
- *     (`<backup prefix>*` + `/**`): the move leaves its old folder there, and the sweep
- *     merges the queue files in it into the new folder. The prefix has no glob character.
+ *     (`<backup prefix>*` + `/**`)
  *   - an index entry named `.devflow` ITSELF, which git records only for a symlink, a
  *     gitlink (submodule) or a plain file, never for a directory: the character class
  *     keeps `glob` from matching as a leading directory, so the many files under a
  *     normal `.devflow/` are not listed. Committed content then stands at the path where
  *     the folders are opened.
- * The ledger move and the backup sweep ask for this set, and its order and spelling stay
- * as they are.
  */
 const TRACKED_AREA_PATHSPECS = Object.freeze([
   ...DEVFLOW_SPELLINGS.flatMap(dir => [
     ...AREA_FOLDERS.map(area => ':(icase,literal)' + dir + '/' + area),
-    ':(icase,glob)' + dir + '/' + LEGACY_NAMES.backupPrefix + '*',
-    ':(icase,glob)' + dir + '/' + LEGACY_NAMES.backupPrefix + '*/**',
+    ':(icase,glob)' + dir + '/' + BACKUP_FOLDER_PREFIX + '*',
+    ':(icase,glob)' + dir + '/' + BACKUP_FOLDER_PREFIX + '*/**',
   ]),
   ...DEVFLOW_SPELLINGS.map(dir => ':(icase,glob)[.]' + dir.slice(1)),
 ]);
@@ -219,16 +208,6 @@ function unknownBecause(cause) {
 }
 
 /**
- * The answer of {@link judgeTrackedAreas}, without its cause.
- *
- * @param {unknown} result
- * @returns {'tracked' | 'untracked' | 'unknown'}
- */
-function classifyTrackedAreas(result) {
-  return judgeTrackedAreas(result).answer;
-}
-
-/**
  * Whether anything (a file, a folder, a link) stands at `target`: true, false, or null
  * when the probe failed for a reason other than absence.
  *
@@ -357,67 +336,14 @@ function inspectTrackedArea(root, area, options) {
 }
 
 /**
- * The answer of {@link inspectTrackedArea}, without its cause.
- *
- * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation' or 'memory'
- * @returns {'tracked' | 'untracked' | 'unknown'}
- */
-function checkTrackedArea(root, area) {
-  return inspectTrackedArea(root, area).answer;
-}
-
-/** The most answers the per-process memo of inspectTrackedAreaOnce holds. */
-const ANSWER_MEMO_MAX_ENTRIES = 64;
-
-/** The answers inspectTrackedAreaOnce has given in this process, by area and root, oldest first. */
-const answerMemo = new Map();
-
-/**
- * {@link inspectTrackedArea}, asked once per root and area for the life of the process: a
- * later ask for the same root and area gets the first answer and makes no git call, even if
- * the project changed meanwhile. For a one-shot process (json-helper, the render check)
- * whose steps each ask before they read or write: together they cost one git call. A
- * long-lived caller, or one that changes what git tracks, asks inspectTrackedArea. The
- * memo holds at most ANSWER_MEMO_MAX_ENTRIES answers; past that the oldest goes. Each
- * answer is a new object.
- *
- * @param {unknown} root - an absolute path
- * @param {unknown} area - 'curation' or 'memory'
- * @returns {{ answer: 'tracked' | 'untracked' | 'unknown', cause: string | null }}
- */
-function inspectTrackedAreaOnce(root, area) {
-  const key = typeof root === 'string' && typeof area === 'string' ? area + '\0' + root : null;
-  const known = key === null ? undefined : answerMemo.get(key);
-  if (known !== undefined) return { answer: known.answer, cause: known.cause };
-  const answer = inspectTrackedArea(root, area);
-  if (key !== null) {
-    if (answerMemo.size >= ANSWER_MEMO_MAX_ENTRIES) answerMemo.delete(answerMemo.keys().next().value);
-    answerMemo.set(key, Object.freeze({ answer: answer.answer, cause: answer.cause }));
-  }
-  return answer;
-}
-
-/**
- * Whether git tracks any entry under the curation area's folders at `root`: the check the
- * ledger move, the backup sweep and the drains ask. {@link inspectTrackedArea} for the
- * curation area.
- *
- * @param {unknown} root - an absolute path
- * @returns {{ answer: 'tracked' | 'untracked' | 'unknown', cause: string | null }}
- */
-function inspectTrackedAreas(root) {
-  return inspectTrackedArea(root, 'curation');
-}
-
-/**
- * The answer of {@link inspectTrackedAreas}, without its cause.
+ * Whether git tracks any entry under the curation area's folders at `root`: the answer of
+ * {@link inspectTrackedArea} for that area, without its cause.
  *
  * @param {unknown} root - an absolute path
  * @returns {'tracked' | 'untracked' | 'unknown'}
  */
 function checkTrackedAreas(root) {
-  return inspectTrackedAreas(root).answer;
+  return inspectTrackedArea(root, 'curation').answer;
 }
 
 module.exports = {
@@ -428,15 +354,10 @@ module.exports = {
   GIT_REDIRECT_VARIABLES,
   TRACKED_AREAS_GIT_TIMEOUT_MS,
   TRACKED_AREAS_GIT_MAX_BUFFER,
-  ANSWER_MEMO_MAX_ENTRIES,
   UNKNOWN_CAUSES,
   gitEnvWithoutRedirects,
   judgeTrackedAreas,
-  classifyTrackedAreas,
   trackedAreaCall,
   inspectTrackedArea,
-  inspectTrackedAreaOnce,
-  checkTrackedArea,
-  inspectTrackedAreas,
   checkTrackedAreas,
 };

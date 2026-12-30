@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { git, initGitRepo, trackInGit } from '../decisions/curation-fixtures.js';
+import { git, initGitRepo, trackInGit } from '../git-fixtures.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, getMemoryDir } from '../../src/core/project-paths.js';
 import { probeTrackedArea } from '../../src/core/tracked-areas.js';
 import { partitionProjectData } from '../../src/cli/commands/uninstall.js';

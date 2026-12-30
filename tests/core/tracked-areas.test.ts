@@ -1,10 +1,9 @@
-// tests/decisions/tracked-areas.test.ts
+// tests/core/tracked-areas.test.ts
 //
 // The tracked-areas check (hooks/lib/tracked-areas.cjs): does git track any entry under
-// the old data folder, the new data folder or a backup folder the move leaves, at a root?
-// One `git ls-files` call over a fixed set of pathspecs answers `tracked`, `untracked` or
-// `unknown`. A root with no `.git` entry makes no git call. Every test builds its own
-// project in a temp tree.
+// one of devflow's data folders at a root? One `git ls-files` call over a fixed set of
+// pathspecs answers `tracked`, `untracked` or `unknown`. A root with no `.git` entry makes
+// no git call. Every test builds its own project in a temp tree.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createRequire } from 'module';
@@ -12,7 +11,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { git, initGitRepo, pathWithFailingGit, pathWithoutGit, PROJECT_PATHS, trackInGit } from './curation-fixtures.js';
+import { CURATION_DIR_NAME, LEGACY_NAMES, getMemoryDir } from '../../src/core/project-paths.js';
+import { git, initGitRepo, pathWithFailingGit, pathWithoutGit, trackInGit } from '../git-fixtures.js';
 
 type TrackedAnswer = 'tracked' | 'untracked' | 'unknown';
 
@@ -47,13 +47,8 @@ interface TrackedAreas {
   UNKNOWN_CAUSES: Readonly<Record<string, string>>;
   gitEnvWithoutRedirects(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
   judgeTrackedAreas(result: unknown): Inspection;
-  classifyTrackedAreas(result: unknown): TrackedAnswer;
   trackedAreaCall(root: unknown, area: unknown, baseEnv?: NodeJS.ProcessEnv): Inspection | GitCall;
   inspectTrackedArea(root: unknown, area: unknown, options?: unknown): Inspection;
-  inspectTrackedAreaOnce(root: unknown, area: unknown): Inspection;
-  ANSWER_MEMO_MAX_ENTRIES: number;
-  checkTrackedArea(root: unknown, area: unknown): TrackedAnswer;
-  inspectTrackedAreas(root: unknown): Inspection;
   checkTrackedAreas(root: unknown): TrackedAnswer;
 }
 
@@ -62,24 +57,18 @@ const nodeRequire = createRequire(import.meta.url);
 const leaf = nodeRequire(LEAF) as TrackedAreas;
 /** The child_process module object the leaf calls git through: a spy on it reaches the leaf. */
 const nodeChildProcess = nodeRequire('child_process') as typeof import('child_process');
-const { LEGACY_NAMES, CURATION_DIR_NAME, getMemoryDir } = nodeRequire(PROJECT_PATHS) as {
-  LEGACY_NAMES: { folder: string; backupPrefix: string };
-  CURATION_DIR_NAME: string;
-  getMemoryDir(projectRoot: string): string;
-};
-
-/** The folder names the check covers, read from the path helpers that own them. */
+/** The folder names the check covers, as src/core/project-paths.ts holds them. */
 const OLD_FOLDER = LEGACY_NAMES.folder;
 const NEW_FOLDER = CURATION_DIR_NAME;
 const MEMORY_FOLDER = path.basename(getMemoryDir(path.sep));
 const BACKUP_PREFIX = LEGACY_NAMES.backupPrefix;
-/** A backup folder name as the move writes it: the prefix, a UTC stamp, a random tail. */
+/** A backup folder name as an earlier release wrote it: the prefix, a UTC stamp, a random tail. */
 const BACKUP = `${BACKUP_PREFIX}20261001T000001Z-00000001`;
 
 const LIGATURE = '\u{FB02}';
 const errorWith = (code: string): Error & { code: string } => Object.assign(new Error(code), { code });
 
-describe('classifyTrackedAreas — the answer of one git ls-files call', () => {
+describe('judgeTrackedAreas — the answer of one git ls-files call', () => {
   const answers: Array<[name: string, result: unknown, expected: TrackedAnswer]> = [
     ['exit 0 with nothing listed', { status: 0, stdout: Buffer.alloc(0) }, 'untracked'],
     ['exit 0 with an empty string', { status: 0, stdout: '' }, 'untracked'],
@@ -101,7 +90,7 @@ describe('classifyTrackedAreas — the answer of one git ls-files call', () => {
   ];
 
   it.each(answers)('%s', (_name, result, expected) => {
-    expect(leaf.classifyTrackedAreas(result)).toBe(expected);
+    expect(leaf.judgeTrackedAreas(result).answer).toBe(expected);
   });
 });
 
@@ -123,7 +112,6 @@ describe('judgeTrackedAreas — the answer of one git ls-files call, with its ca
 
   it.each(judged)('%s', (_name, result, expected) => {
     expect(leaf.judgeTrackedAreas(result)).toEqual(expected);
-    expect(leaf.classifyTrackedAreas(result)).toBe(expected.answer);
   });
 });
 
@@ -163,7 +151,7 @@ describe('TRACKED_AREA_PATHSPECS', () => {
     expect(Object.isFrozen(leaf.TRACKED_AREA_PATHSPECS)).toBe(true);
   });
 
-  it('keeps the curation set and its order exactly as the move and the sweep ask for it', () => {
+  it('keeps the curation set and its order', () => {
     const spellings = ['.devflow', `.dev${LIGATURE}ow`];
     expect([...leaf.TRACKED_AREA_PATHSPECS]).toEqual([
       ...spellings.flatMap(dir => [
@@ -198,7 +186,7 @@ describe('MEMORY_AREA_PATHSPECS and AREA_PATHSPECS', () => {
     expect(Object.isFrozen(leaf.MEMORY_AREA_PATHSPECS)).toBe(true);
   });
 
-  it('maps only the two areas to their sets (the curation set is the one the move asks for)', () => {
+  it('maps only the two areas to their sets', () => {
     expect(Object.keys(leaf.AREA_PATHSPECS).sort()).toEqual(['curation', 'memory']);
     expect(leaf.AREA_PATHSPECS.curation).toBe(leaf.TRACKED_AREA_PATHSPECS);
     expect(leaf.AREA_PATHSPECS.memory).toBe(leaf.MEMORY_AREA_PATHSPECS);
@@ -259,106 +247,11 @@ describe('gitEnvWithoutRedirects', () => {
   });
 });
 
-describe('inspectTrackedAreaOnce', () => {
-  let tmp: string;
-  let root: string;
-
-  beforeEach(() => {
-    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tracked-once-')));
-    root = path.join(tmp, 'project');
-    fs.mkdirSync(root);
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
-
-  const gitCallsOf = (spy: { mock: { calls: unknown[][] } }): unknown[][] => spy.mock.calls.filter(([command]) => command === 'git');
-
-  it('answers what inspectTrackedArea answers, for each area', () => {
-    initGitRepo(root, { [`.devflow/${MEMORY_FOLDER}/WORKING-MEMORY.md`]: 'wm\n' });
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'memory')).toEqual({ answer: 'tracked', cause: null });
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation')).toEqual({ answer: 'untracked', cause: null });
-  });
-
-  it('asks git once per root and area for the life of the process, whatever the project does meanwhile', () => {
-    initGitRepo(root, { 'README.md': 'readme\n' });
-    const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
-
-    const first = leaf.inspectTrackedAreaOnce(root, 'curation');
-    trackInGit(root, [`.devflow/${NEW_FOLDER}/decisions.md`], { commit: true });
-    const second = leaf.inspectTrackedAreaOnce(root, 'curation');
-
-    expect(first).toEqual({ answer: 'untracked', cause: null });
-    expect(second).toEqual(first);
-    expect(gitCallsOf(calls)).toHaveLength(1);
-    expect(leaf.inspectTrackedArea(root, 'curation').answer, 'a direct ask still reads the index').toBe('tracked');
-  });
-
-  it('keeps one answer per area and per root', () => {
-    initGitRepo(root, { 'README.md': 'readme\n' });
-    const other = path.join(tmp, 'other');
-    fs.mkdirSync(other);
-    initGitRepo(other, { [`.devflow/${NEW_FOLDER}/decisions.md`]: 'd\n' });
-    const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation').answer).toBe('untracked');
-    expect(leaf.inspectTrackedAreaOnce(root, 'memory').answer).toBe('untracked');
-    expect(leaf.inspectTrackedAreaOnce(other, 'curation').answer).toBe('tracked');
-    expect(leaf.inspectTrackedAreaOnce(other, 'memory').answer).toBe('untracked');
-    expect(gitCallsOf(calls)).toHaveLength(4);
-    leaf.inspectTrackedAreaOnce(root, 'curation');
-    leaf.inspectTrackedAreaOnce(other, 'memory');
-    expect(gitCallsOf(calls)).toHaveLength(4);
-  });
-
-  it('keeps an unknown answer and its cause as well', () => {
-    fs.mkdirSync(path.join(root, '.git'));
-    const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
-    expect(gitCallsOf(calls)).toHaveLength(1);
-  });
-
-  it('makes no git call for a root with no .git entry', () => {
-    const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation')).toEqual({ answer: 'untracked', cause: null });
-    expect(gitCallsOf(calls)).toEqual([]);
-  });
-
-  it('answers unknown for an area it does not know, and for a root that is not an absolute path', () => {
-    expect(leaf.inspectTrackedAreaOnce(root, 'nonsense')).toEqual({ answer: 'unknown', cause: 'check-failed' });
-    expect(leaf.inspectTrackedAreaOnce('project', 'curation')).toEqual({ answer: 'unknown', cause: 'root-not-absolute' });
-    expect(leaf.inspectTrackedAreaOnce(undefined, 'curation')).toEqual({ answer: 'unknown', cause: 'root-not-absolute' });
-    expect(leaf.inspectTrackedAreaOnce(root, undefined)).toEqual({ answer: 'unknown', cause: 'check-failed' });
-  });
-
-  it('answers a new object each time, so a caller can not change the next answer', () => {
-    const first = leaf.inspectTrackedAreaOnce(root, 'curation') as { answer: string; cause: string | null };
-    first.answer = 'tracked';
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation')).toEqual({ answer: 'untracked', cause: null });
-  });
-
-  it('keeps at most ANSWER_MEMO_MAX_ENTRIES answers: the oldest goes first', () => {
-    expect(leaf.ANSWER_MEMO_MAX_ENTRIES).toBe(64);
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation').answer).toBe('untracked');
-    for (let i = 0; i < leaf.ANSWER_MEMO_MAX_ENTRIES; i++) leaf.inspectTrackedAreaOnce(path.join(tmp, `filler-${i}`), 'curation');
-    initGitRepo(root, { [`.devflow/${NEW_FOLDER}/decisions.md`]: 'd\n' });
-
-    expect(leaf.inspectTrackedAreaOnce(root, 'curation').answer, 'the first answer was dropped, so git is asked again').toBe('tracked');
-  });
-});
-
 describe('the leaf module', () => {
-  it('requires the node built-ins it calls and the path helpers, and neither the store nor the move module', () => {
+  it('requires the node built-ins it calls, and no other module', () => {
     const source = fs.readFileSync(LEAF, 'utf8');
     const required = [...source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(match => match[1]);
-    expect(required.sort()).toEqual(['./project-paths.cjs', 'child_process', 'fs', 'path']);
+    expect(required.sort()).toEqual(['child_process', 'fs', 'path']);
   });
 });
 
@@ -539,7 +432,7 @@ describe('checkTrackedAreas', () => {
     const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
 
     expect(leaf.checkTrackedAreas(badRoot)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(badRoot)).toEqual({ answer: 'unknown', cause });
+    expect(leaf.inspectTrackedArea(badRoot, 'curation')).toEqual({ answer: 'unknown', cause });
     expect(gitCalls(calls)).toEqual([]);
   });
 
@@ -550,7 +443,7 @@ describe('checkTrackedAreas', () => {
     const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
 
     expect(leaf.checkTrackedAreas(colonRoot)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(colonRoot)).toEqual({ answer: 'unknown', cause: 'ceiling-unusable' });
+    expect(leaf.inspectTrackedArea(colonRoot, 'curation')).toEqual({ answer: 'unknown', cause: 'ceiling-unusable' });
     expect(gitCalls(calls)).toEqual([]);
   });
 
@@ -559,7 +452,7 @@ describe('checkTrackedAreas', () => {
     fs.mkdirSync(path.join(root, '.git'));
 
     expect(leaf.checkTrackedAreas(root)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
   });
 
   it('answers unknown for an empty .git at a root reached through a link, inside another repository', () => {
@@ -595,7 +488,7 @@ describe('checkTrackedAreas', () => {
     vi.stubEnv('PATH', pathWithFailingGit(tmp));
 
     expect(leaf.checkTrackedAreas(root)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-exit-status' });
   });
 
   it('answers unknown when a .git entry stands and git is not on the PATH', () => {
@@ -603,7 +496,7 @@ describe('checkTrackedAreas', () => {
     vi.stubEnv('PATH', pathWithoutGit(tmp));
 
     expect(leaf.checkTrackedAreas(root)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'git-not-found' });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-not-found' });
   });
 
   it('answers unknown when a .git entry stands and is not a repository', () => {
@@ -620,7 +513,7 @@ describe('checkTrackedAreas', () => {
     }) as never);
 
     expect(leaf.checkTrackedAreas(root)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'git-timed-out' });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-timed-out' });
   });
 
   it('never throws: a spawn that throws answers unknown, with the cause check-failed', () => {
@@ -630,28 +523,28 @@ describe('checkTrackedAreas', () => {
     }) as never);
 
     expect(leaf.checkTrackedAreas(root)).toBe('unknown');
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'check-failed' });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'check-failed' });
   });
 
   it.skipIf(process.getuid?.() === 0)('answers unknown, with the cause git-entry-unreadable, when the .git entry can not be probed', () => {
     fs.chmodSync(root, 0o000);
     try {
-      expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'unknown', cause: 'git-entry-unreadable' });
+      expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'unknown', cause: 'git-entry-unreadable' });
     } finally {
       fs.chmodSync(root, 0o700);
     }
   });
 
   it('gives no cause for an answer of tracked or untracked, and the same answer through checkTrackedAreas', () => {
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'untracked', cause: null });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'untracked', cause: null });
     commitRepo({ '.devflow/learning/decisions.md': 'x\n' });
-    expect(leaf.inspectTrackedAreas(root)).toEqual({ answer: 'tracked', cause: null });
+    expect(leaf.inspectTrackedArea(root, 'curation')).toEqual({ answer: 'tracked', cause: null });
     expect(leaf.checkTrackedAreas(root)).toBe('tracked');
   });
 
   it('only ever names a cause from UNKNOWN_CAUSES', () => {
     fs.mkdirSync(path.join(root, '.git'));
-    const { cause } = leaf.inspectTrackedAreas(root);
+    const { cause } = leaf.inspectTrackedArea(root, 'curation');
     expect(Object.values(leaf.UNKNOWN_CAUSES)).toContain(cause);
   });
 
@@ -889,9 +782,9 @@ describe('the answer per data folder', () => {
       it.each(cases)(`at ${folder.replace(BACKUP, '<backup>')}: $name`, ({ setup }) => {
         setup(folder);
 
-        expect(leaf.checkTrackedArea(root, area)).toBe('tracked');
+        expect(leaf.inspectTrackedArea(root, area).answer).toBe('tracked');
         expect(leaf.inspectTrackedArea(root, area)).toEqual({ answer: 'tracked', cause: null });
-        expect(leaf.checkTrackedArea(root, otherOf(area))).toBe('untracked');
+        expect(leaf.inspectTrackedArea(root, otherOf(area)).answer).toBe('untracked');
       });
     }
 
@@ -914,7 +807,7 @@ describe('the answer per data folder', () => {
   it.each(devflowEntryCases)('answers tracked for both areas when git tracks $name, which stands over them', ({ setup }) => {
     setup();
 
-    for (const area of AREAS) expect(leaf.checkTrackedArea(root, area), area).toBe('tracked');
+    for (const area of AREAS) expect(leaf.inspectTrackedArea(root, area).answer, area).toBe('tracked');
   });
 
   it.each([
@@ -926,19 +819,18 @@ describe('the answer per data folder', () => {
   ])('answers untracked for both areas for %s', (_name, rel) => {
     commitRepo({ [rel]: 'content\n' });
 
-    expect(leaf.checkTrackedArea(root, 'memory')).toBe('untracked');
-    expect(leaf.checkTrackedArea(root, 'curation')).toBe('untracked');
+    expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('untracked');
+    expect(leaf.inspectTrackedArea(root, 'curation').answer).toBe('untracked');
   });
 
   it('keeps the answer of checkTrackedAreas equal to the curation area, on a tracked and an untracked project', () => {
-    expect(leaf.inspectTrackedAreas(root)).toEqual(leaf.inspectTrackedArea(root, 'curation'));
     commitRepo({ [`.devflow/${MEMORY_FOLDER}/WORKING-MEMORY.md`]: 'wm\n' });
     expect(leaf.checkTrackedAreas(root)).toBe('untracked');
-    expect(leaf.checkTrackedArea(root, 'curation')).toBe('untracked');
+    expect(leaf.inspectTrackedArea(root, 'curation').answer).toBe('untracked');
     stage({ [`.devflow/${NEW_FOLDER}/decisions.md`]: 'd\n' });
     expect(leaf.checkTrackedAreas(root)).toBe('tracked');
-    expect(leaf.checkTrackedArea(root, 'curation')).toBe('tracked');
-    expect(leaf.checkTrackedArea(root, 'memory')).toBe('tracked');
+    expect(leaf.inspectTrackedArea(root, 'curation').answer).toBe('tracked');
+    expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('tracked');
   });
 
   it('answers tracked when the listing is longer than the buffer', () => {
@@ -946,7 +838,7 @@ describe('the answer per data folder', () => {
     for (let i = 0; i < 200; i++) files[`.devflow/${MEMORY_FOLDER}/${'n'.repeat(40)}-${i}.txt`] = 'x\n';
     commitRepo(files);
 
-    expect(leaf.checkTrackedArea(root, 'memory')).toBe('tracked');
+    expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('tracked');
   });
 
   it('does not turn a tracked memory folder untracked under redirecting git variables', () => {
@@ -955,7 +847,7 @@ describe('the answer per data folder', () => {
     vi.stubEnv('GIT_DIR', path.join(tmp, 'nonexistent-dir'));
     vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
 
-    expect(leaf.checkTrackedArea(root, 'memory')).toBe('tracked');
+    expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('tracked');
   });
 
   it('runs to the same answer as inspectTrackedArea when a runner executes the call and judges the result', () => {
@@ -973,7 +865,7 @@ describe('the answer per data folder', () => {
       const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
 
       expect(leaf.inspectTrackedArea(root, area)).toEqual({ answer: 'untracked', cause: null });
-      expect(leaf.checkTrackedArea(root, area)).toBe('untracked');
+      expect(leaf.inspectTrackedArea(root, area).answer).toBe('untracked');
       expect(gitCalls(calls)).toEqual([]);
     });
   });
@@ -997,7 +889,7 @@ describe('the answer per data folder', () => {
       const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
 
       expect(leaf.inspectTrackedArea(root, area)).toEqual({ answer: 'unknown', cause: 'check-failed' });
-      expect(leaf.checkTrackedArea(root, area)).toBe('unknown');
+      expect(leaf.inspectTrackedArea(root, area).answer).toBe('unknown');
       expect(gitCalls(calls)).toEqual([]);
     });
 
@@ -1023,8 +915,8 @@ describe('the answer per data folder', () => {
       const calls = vi.spyOn(nodeChildProcess, 'spawnSync');
 
       leaf.checkTrackedAreas(root);
-      leaf.checkTrackedArea(root, 'curation');
-      leaf.checkTrackedArea(root, 'memory');
+      leaf.inspectTrackedArea(root, 'curation').answer;
+      leaf.inspectTrackedArea(root, 'memory').answer;
 
       const made = gitCalls(calls) as Array<[string, string[], { cwd: string; timeout: number; maxBuffer: number; shell?: boolean }]>;
       expect(made).toHaveLength(3);
@@ -1083,7 +975,7 @@ describe('the answer per data folder', () => {
       const marker = path.join(tmp, 'fsmonitor-ran');
       git(root, ['config', 'core.fsmonitor', `echo ran >> '${marker}' #`]);
 
-      expect(leaf.checkTrackedArea(root, 'memory')).toBe('tracked');
+      expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('tracked');
       expect(fs.existsSync(marker), 'the check ran the fsmonitor command').toBe(false);
     });
   });
@@ -1128,7 +1020,7 @@ describe('the answer per data folder', () => {
       for (let i = 0; i < 200; i++) files[`.devflow/${MEMORY_FOLDER}/${'n'.repeat(40)}-${i}.txt`] = 'x\n';
       commitRepo(files);
 
-      expect(leaf.checkTrackedArea(root, 'memory')).toBe('tracked');
+      expect(leaf.inspectTrackedArea(root, 'memory').answer).toBe('tracked');
     });
   });
 
@@ -1139,7 +1031,7 @@ describe('the answer per data folder', () => {
       vi.stubEnv('GIT_DIR', path.join(tmp, 'nonexistent-dir'));
       vi.stubEnv('GIT_WORK_TREE', path.join(tmp, 'nonexistent-tree'));
 
-      expect(leaf.checkTrackedArea(root, area)).toBe('tracked');
+      expect(leaf.inspectTrackedArea(root, area).answer).toBe('tracked');
     });
 
     it.each(AREAS)('do not turn a tracked %s area untracked: literal and no-glob pathspecs', (area) => {
@@ -1147,7 +1039,7 @@ describe('the answer per data folder', () => {
       vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
       vi.stubEnv('GIT_NOGLOB_PATHSPECS', '1');
 
-      expect(leaf.checkTrackedArea(root, area)).toBe('tracked');
+      expect(leaf.inspectTrackedArea(root, area).answer).toBe('tracked');
     });
   });
 

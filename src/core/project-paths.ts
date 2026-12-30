@@ -8,9 +8,6 @@
  * All construction uses `path.join()` — no string concatenation.
  *
  * ARCHITECTURE: This module is the single source of truth for path layout.
- *
- * CJS COUNTERPART: src/assets/scripts/hooks/lib/project-paths.cjs holds each function
- * of this file under the same name, with the same answer. Keep them in sync.
  */
 
 import * as path from 'path';
@@ -20,8 +17,7 @@ import * as path from 'path';
 // ---------------------------------------------------------------------------
 
 /**
- * The old names of the curation data, in one place. Uninstall matches them. The CJS
- * mirror lists the same names (tests/project-paths.test.ts pins both).
+ * The old names of the curation data, in one place. Uninstall matches them.
  */
 export const LEGACY_NAMES = Object.freeze({
   /** The old ledger folder under .devflow/. */
@@ -40,9 +36,8 @@ export const CURATION_TUNING_FILE_NAME = 'curation.json';
 
 /**
  * The names of the ledger move's lock and journal in the machine directory (`~/.devflow`):
- * `<prefix><16 hex characters of the root key><suffix>`. Uninstall matches them by these
- * constants, and the CJS mirror builds the paths from its own copy of the same three
- * values (tests/project-paths.test.ts pins both).
+ * `<prefix><16 hex characters of the root key><suffix>`. An earlier release made these
+ * files, and uninstall matches them by these constants.
  */
 export const MOVE_LOCK_PREFIX = '.curation-move-';
 export const MOVE_LOCK_SUFFIX = '.lock';

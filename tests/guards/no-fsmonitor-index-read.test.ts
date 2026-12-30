@@ -7,8 +7,7 @@
  * stages, commits or checks out. devflow's hooks, resolvers and HUD run inside
  * arbitrary repositories, so an unguarded index read there executes code the
  * repository chose. The override is `-c core.fsmonitor=false` before the
- * subcommand. Behavioural tests in tests/decisions/ledger-ops.test.ts,
- * tests/integration/hud-git.test.ts and tests/evidence-policy/settings-mode.test.ts
+ * subcommand. Behavioural tests in tests/integration/hud-git.test.ts and tests/evidence-policy/settings-mode.test.ts
  * show that the override works at run time. This guard checks new calls.
  *
  * What it asserts
@@ -203,8 +202,8 @@ describe('every index-reading git call turns core.fsmonitor off (D-NO-FSMONITOR)
     expect(paths).toContain('src/assets/scripts/hooks/json-helper.cjs');
     expect(paths).toContain('src/assets/scripts/hooks/session-start-context');
     expect(paths).toContain('src/hud/git.ts');
-    // the curation store's two ls-files, resolve-settings ls-files, verify-evidence diff,
-    // the queue append gate, and HUD status and diff.
+    // resolve-settings ls-files, verify-evidence diff, and HUD status and diff, among
+    // others.
     expect(countIndexReads(corpus)).toBeGreaterThanOrEqual(9);
   });
 
