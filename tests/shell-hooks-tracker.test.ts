@@ -687,12 +687,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(fs.existsSync(claimOf(homeDir))).toBe(true);
   });
 
-  it('the staleness threshold is its own literal, not shared with Curation (600 != 900)', () => {
+  it('the staleness threshold is the literal of the hook', () => {
     expect(HOOK_SOURCE).toContain(`TRACKER_PROCESSING_STALE_SECS=${TRACKER_PROCESSING_STALE_SECS}`);
-    // Curation's own constant is untouched and still 900 — the two names exist
-    // precisely so one can move without silently reclassifying the other's runs.
-    expect(HOOK_SOURCE).toContain('PROCESSING_STALE_SECS=900');
-    expect(TRACKER_PROCESSING_STALE_SECS).not.toBe(900);
   });
 
   // ---------------------------------------------------------------------------

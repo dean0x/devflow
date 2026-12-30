@@ -262,7 +262,7 @@ describe('installScripts', () => {
       expect((await fs.readFile(installed, 'utf-8')).length, `${rel} must be non-empty`).toBeGreaterThan(0);
     }
 
-    // Outside a repository both roots are the directory itself.
+    // Outside a repository the root is the directory itself.
     const home = path.join(tmpDir, 'home');
     await fs.mkdir(home, { recursive: true });
     const shim = buildScriptedShim(createFakeBin(tmpDir), tmpDir, [
@@ -270,7 +270,7 @@ describe('installScripts', () => {
     ]);
     const run = runResolver({ home, args: [home], script: path.join(target, 'resolve-root.cjs'), shim });
     expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout).toBe(`WORKTREE=${home}\nLEDGER=${home}\n`);
+    expect(run.stdout).toBe(`WORKTREE=${home}\n`);
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('copies plan-files.cjs beside resolve-settings.cjs, and the INSTALLED plan-file checker loads both (install path pin)', async () => {

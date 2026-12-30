@@ -2,13 +2,12 @@
  * tests/evidence-policy/resolve-root.test.ts
  *
  * Suite for src/assets/scripts/resolve-root.cjs — the one call a prompt makes to learn
- * the checkout root (`WORKTREE`) and the ledger root (`LEDGER`). The git half of the
- * answer is resolve-settings.cjs's own (gitToplevel, ledgerRootOf), so this suite
+ * the checkout root (`WORKTREE`). The git half of the
+ * answer is resolve-settings.cjs's own (gitToplevel), so this suite
  * holds the script to what it adds:
  *
  *   - the answer from a root, a subdirectory, a linked worktree and outside a
  *     repository, run as a real subprocess on real git;
- *   - the ledger rule matches the one the hooks apply (df_resolve_roots);
  *   - every failure is closed: nothing on stdout, one reason line on stderr, an exit
  *     code that is not 0;
  *   - the boundary: main() never throws, runs git by argv with no shell, and the
@@ -46,7 +45,6 @@ const settingsScript = createRequire(import.meta.url)(SETTINGS_SCRIPT) as {
   readonly gitToplevel: (exec: ExecFn, dir: string) => unknown;
 };
 
-const COMMON_DIR_ARGV = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
 
 describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
   let base: string;
@@ -58,8 +56,8 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
   let plainWt: string;
   let outside: string;
 
-  /** The answer the script prints for a checkout whose root is `worktree` and ledger is `ledger`. */
-  const answer = (worktree: string, ledger: string): string => `WORKTREE=${worktree}\nLEDGER=${ledger}\n`;
+  /** The answer the script prints for a checkout whose root is `worktree`. */
+  const answer = (worktree: string): string => `WORKTREE=${worktree}\n`;
 
   /** Run the script as a subprocess: `dir` is its argument (none when undefined), `cwd` its working directory. */
   const run = (dir: string | undefined, cwd: string = home, runHome: string = home) =>
@@ -99,47 +97,33 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
     fs.rmSync(base, { recursive: true, force: true });
   });
 
-  it('names the checkout as both roots from a main checkout root', () => {
+  it('names the checkout from a main checkout root', () => {
     const r = run(main);
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(main, main));
+    expect(r.stdout).toBe(answer(main));
   });
 
   it('names the toplevel from a subdirectory, and takes cwd when given no argument', () => {
-    expect(run(sub).stdout).toBe(answer(main, main));
+    expect(run(sub).stdout).toBe(answer(main));
     const fromCwd = run(undefined, sub);
     expect(fromCwd.status).toBe(0);
-    expect(fromCwd.stdout).toBe(answer(main, main));
+    expect(fromCwd.stdout).toBe(answer(main));
   });
 
-  it('names the worktree as WORKTREE and the main worktree as LEDGER from a linked worktree that has a ledger', () => {
+  it('names the linked worktree, not the main one', () => {
     const r = run(wt);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(wt, main));
+    expect(r.stdout).toBe(answer(wt));
   });
 
-  it('names the worktree for both roots when the main worktree holds no `.devflow/` folder', () => {
-    const r = run(plainWt);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(plainWt, plainWt));
-  });
-
-  it('keeps the ledger in the linked worktree when the main worktree is HOME (a dotfiles repository)', () => {
-    // HOME's `.devflow/` is the machine root and always exists, so the folder test alone would name it.
-    fs.mkdirSync(path.join(main, '.devflow'), { recursive: true });
-    const r = run(wt, home, main);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(wt, wt));
-  });
-
-  it('names the absolute form of the directory for both roots outside a repository', () => {
+  it('names the absolute form of the directory outside a repository', () => {
     const r = run(outside);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(outside, outside));
+    expect(r.stdout).toBe(answer(outside));
     const relative = run('outside', base);
     expect(relative.status).toBe(0);
-    expect(relative.stdout).toBe(answer(outside, outside));
+    expect(relative.stdout).toBe(answer(outside));
   });
 
   it('prints a checkout path that holds spaces as it is', () => {
@@ -147,19 +131,7 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
     initRepo(spaced);
     const r = run(spaced);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(answer(spaced, spaced));
-  });
-
-  it('agrees with the ledger root the hooks apply, from a root, a subdirectory and a linked worktree', () => {
-    const hookLedger = (cwd: string): string => spawnSync(
-      'bash',
-      ['-c', 'source "$1"; df_resolve_roots "$2"; printf %s "$DF_LEDGER_ROOT"', '_', PROJECT_ROOT_HELPER, cwd],
-      { encoding: 'utf-8', env: scopedEnv(home) },
-    ).stdout;
-    for (const start of [main, sub, wt, plainWt]) {
-      const ledger = /^LEDGER=(.*)$/m.exec(run(start).stdout)?.[1];
-      expect(ledger, start).toBe(hookLedger(start));
-    }
+    expect(r.stdout).toBe(answer(spaced));
   });
 
   it('reports the archive Git folder only for a normal clone and its linked worktree', () => {
@@ -271,32 +243,16 @@ describe('resolve-root.cjs main() with an injected exec', () => {
 
   const toplevel = (stdout: string, exit = 0): ScriptedCall => ({ tool: 'git', args: ARGV.toplevel, stdout, exit });
 
-  it('reads the toplevel when git cannot name the ledger root', () => {
-    const errors = quiet();
-    const { exec, recorded } = scriptedExec([
-      toplevel(`${linked}\n`),
-      { tool: 'git', args: COMMON_DIR_ARGV, exit: 128, stderr: 'fatal: not a git repository\n' },
-    ]);
-    expect(rootScript.main(argv(linked), { exec })).toEqual({
-      code: 0,
-      line: `WORKTREE=${linked}\nLEDGER=${linked}`,
-    });
-    expect(errors).toEqual([]);
-    // Local git reads by argv: no shell, and nothing but git.
-    expect(recorded.map(c => c.file)).toEqual(['git', 'git']);
-    expect(recorded.every(c => c.opts.shell === false)).toBe(true);
-  });
-
   it('runs every git call with no time limit of its own, while resolve-settings keeps its limit', () => {
     quiet();
     const calls: ScriptedCall[] = [
       toplevel(`${linked}\n`),
-      { tool: 'git', args: COMMON_DIR_ARGV, exit: 128, stderr: 'fatal: not a git repository\n' },
     ];
     const resolved = scriptedExec(calls);
     expect(rootScript.main(argv(linked), { exec: resolved.exec }).code).toBe(0);
-    // Both reads ran (the toplevel and the ledger root), so the loop below is not empty.
-    expect(resolved.recorded).toHaveLength(2);
+    // The toplevel read ran, so the loop below is not empty. It is local git by argv: no shell.
+    expect(resolved.recorded.map(c => c.file)).toEqual(['git']);
+    expect(resolved.recorded.every(c => c.opts.shell === false)).toBe(true);
     for (const call of resolved.recorded) {
       expect(call.opts.timeout, call.args.join(' ')).toBeUndefined();
       expect(typeof call.opts.maxBuffer, call.args.join(' ')).toBe('number');
@@ -308,10 +264,10 @@ describe('resolve-root.cjs main() with an injected exec', () => {
     expect(direct.recorded[0].opts.timeout).toBe(5000);
   });
 
-  it('names the directory for both roots when git answers that it is not a repository', () => {
+  it('names the directory when git answers that it is not a repository', () => {
     quiet();
     const { exec } = scriptedExec([toplevel('', 128)]);
-    expect(rootScript.main(argv(base), { exec })).toEqual({ code: 0, line: `WORKTREE=${base}\nLEDGER=${base}` });
+    expect(rootScript.main(argv(base), { exec })).toEqual({ code: 0, line: `WORKTREE=${base}` });
   });
 
   it.each([
@@ -352,23 +308,23 @@ describe('resolve-root.cjs boundary', () => {
   const { EXIT_CODES, OUTPUT_RE, settleOutcome } = rootScript;
 
   it('passes a success only when its line passes the grammar', () => {
-    const line = 'WORKTREE=/a/b\nLEDGER=/a';
+    const line = 'WORKTREE=/a/b';
     expect(OUTPUT_RE.test(line)).toBe(true);
     expect(settleOutcome({ code: EXIT_CODES.RESOLVED, line })).toEqual({ code: 0, line });
   });
 
   it.each([
     ['an empty line', ''],
-    ['a relative path', 'WORKTREE=a/b\nLEDGER=/a'],
-    ['a third line', 'WORKTREE=/a\nLEDGER=/a\nexit=0'],
-    ['a control character', 'WORKTREE=/a\tb\nLEDGER=/a'],
-    ['the lines swapped', 'LEDGER=/a\nWORKTREE=/a'],
+    ['a relative path', 'WORKTREE=a/b'],
+    ['a second line', 'WORKTREE=/a\nexit=0'],
+    ['a control character', 'WORKTREE=/a\tb'],
+    ['another key', 'ROOT=/a'],
   ])('turns a success with %s into exit 4 and no output', (_label, line) => {
     expect(settleOutcome({ code: EXIT_CODES.RESOLVED, line })).toEqual({ code: 4, line: '' });
   });
 
   it('keeps a usage or unusable-input code, prints nothing for a failure, and maps every other shape to exit 4', () => {
-    expect(settleOutcome({ code: 1, line: 'WORKTREE=/a\nLEDGER=/a' })).toEqual({ code: 1, line: '' });
+    expect(settleOutcome({ code: 1, line: 'WORKTREE=/a' })).toEqual({ code: 1, line: '' });
     expect(settleOutcome({ code: 2, line: '' })).toEqual({ code: 2, line: '' });
     expect(settleOutcome({ code: 4, line: '' })).toEqual({ code: 4, line: '' });
     expect(settleOutcome({ code: 7, line: '' })).toEqual({ code: 4, line: '' });

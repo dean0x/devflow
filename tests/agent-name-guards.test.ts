@@ -474,14 +474,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // before the rename; a new reference elsewhere stays a violation)
   // -----------------------------------------------------------------------
   {
-    path: 'src/assets/scripts/hooks/session-start-context',
-    name: 'agents.learning',
-    reason:
-      'CONTRACT: the model-resolution fallback reads agents.curate.model, then the pre-rename ' +
-      'agents.learning.model; not an agent spawn reference',
-    contexts: ['agents.learning.model'],
-  },
-  {
     path: 'docs/reference/hooks.md',
     name: 'agents.learning',
     reason:
@@ -1004,7 +996,6 @@ const EXPECTED_LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.free
   'scrutinize': 'harden',
   'simplify': 'polish',
   'diagnose': 'debug',
-  'learning': 'curate',
   'tracker': 'setup',
 })
 
@@ -1015,7 +1006,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
     expect(Object.keys(LEGACY_AGENT_KEYS).length).toBeGreaterThan(0)
   })
 
-  it('pins the exact 19 old→new pairs', () => {
+  it('pins the exact 18 old→new pairs', () => {
     // Sorted plain-object comparison: catches additions, removals, and retargets.
     const actual = Object.fromEntries(
       Object.keys(LEGACY_AGENT_KEYS).sort().map(k => [k, LEGACY_AGENT_KEYS[k]]),
@@ -1024,7 +1015,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       Object.keys(EXPECTED_LEGACY_AGENT_KEYS).sort().map(k => [k, EXPECTED_LEGACY_AGENT_KEYS[k]]),
     )
     expect(actual).toEqual(expected)
-    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(19)
+    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(18)
   })
 
   it('no legacy key collides with a live registry agent', () => {
@@ -1076,8 +1067,8 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       expect(Object.hasOwn(agents, newKey), `'${newKey}' should exist after migration`).toBe(true)
       expect(agents[newKey]).toEqual({ model: 'opus' })
     }
-    // 19 old keys land on 16 slugs: scrutinizer/scrutinize, simplifier/simplify and
+    // 18 old keys land on 15 slugs: scrutinizer/scrutinize, simplifier/simplify and
     // bug-analyzer/diagnose each meet at one.
-    expect(Object.keys(agents)).toHaveLength(16)
+    expect(Object.keys(agents)).toHaveLength(15)
   })
 })
