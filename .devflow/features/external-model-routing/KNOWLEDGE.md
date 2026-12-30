@@ -59,6 +59,7 @@ updated: 2026-12-27
 - **KB-INV-33** `--off` reports an off only as far as the running relay or a config check proves it (D-PROVIDER-OFF-PROOF). A running relay that refuses a config keeps its last one: say "still on", exit 1, keep the saved mode.
 - **KB-INV-31** A `quiet` provider gets no notice and shows no setup or status line until it has a block, a saved mode or proof, or a command names it (`showsProviderLine`). Without these, output stays byte-identical.
 - **KB-INV-32** The `evidence` column names the proof. `provenState` in `doctor-json.ts` folds the relay's `program` field into the state; only `found` counts. A program proves no sign-in: the state is `installed`, never a relay value, and no text says signed in.
+- **KB-INV-34** (D-CURSOR-ROUTE-GONE) Reset the installed agent files that name the removed route before a relay that reads those names as Grok starts. `resetRemovedRoute` does it under the update lock: before `beforeRefresh` in the refresh, and in `runSessionStart` when no relay runs. Enable calls `resetCursorRouteFilesLocked`. A failed reset stops the update and enable. It cannot stop the relay start in `ensure-proxy`. Select by the installed file (`namesCursorRoute`), not by the saved choice, and never change `agent-models.json`. A linked folder blocks only if a file in it names the route.
 
 ## Overview
 

@@ -129,12 +129,16 @@ The HUD can still show Gemini quotas. They do not depend on the route.
 
 ### Removed Cursor route
 
-- Agents set to Composer or a Cursor model use their default model. The saved choice stays on disk, but Devflow does not use it.
+- Agents set to Composer or a Cursor model use their default model. The saved choice stays on disk, but Devflow does not use it. `devflow agents --list` shows it as `(route removed)`.
+- Devflow resets the installed agent files that name the old route before it updates the relay. If a reset fails, the old relay stays, `~/.devflow/proxy.log` gives the reason, and `devflow proxy --enable` stops with a message.
+- Start a new session after the update. An open session can keep the old model name, and the new relay reads an old Grok name as Grok Build.
+- Devflow resets only its own agents. If your own agent file says `model: grok`, its requests go to Grok Build. Change that file if you do not want this.
 - To use Grok, install Grok Build, start `grok`, and sign in. Run `devflow agents` and choose a Grok model. Then start a new session.
 - Devflow does not move a saved Cursor choice to Grok by itself, because the requests go to another company.
 - The relay refuses Composer and each other Cursor model name. It sends a bare `grok` or a saved Cursor name for Grok to Grok Build.
 - A saved off for Cursor does not turn Grok off. To turn Grok off, run `devflow proxy --provider grok --off`.
 - Devflow keeps an old `providers.cursor` block. The relay accepts the block, but it has no effect.
+- A Cursor model cannot be a fallback, and Grok cannot be one. Use Codex or Kimi. A refresh removes the Cursor entries that Devflow added to `authFallbacks`. It keeps your own entries.
 
 ### State and checks
 
@@ -289,7 +293,7 @@ When routing is on, Devflow can show these notices at session start, at enable, 
 
 - The picture notice says that Codex models and fallbacks send pictures to OpenAI. It can appear even if no refresh starts. It gives the command that stops this for Devflow agents and fallbacks.
 - The Gemini notice says that Devflow no longer offers Gemini. It appears only if a saved choice names Gemini as its provider or model prefix. At session start, the provider check entry shows this notice.
-- The Cursor notice says that Devflow no longer offers Cursor or Composer. It appears only if a saved choice or a saved off names Cursor.
+- The Cursor notice says that Devflow no longer offers Cursor or Composer. It appears only if a saved agent choice, a saved provider mode (on or off), an `authFallbacks` entry, or a Cursor block that says off names the old route.
 
 Devflow shows each notice one time. If Devflow cannot record that it showed a notice, it shows the notice again. When routing and the Codex route are on, `devflow proxy --status` always shows the picture disclosure. Status does not claim a notice.
 
