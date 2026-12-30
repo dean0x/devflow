@@ -30,7 +30,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { compiledBuilds, loadFile, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, seedOnce } from '../helpers.js'
+import { compiledBuilds, loadFile, requireDistFile, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
 
 const LABEL = '**Gate ownership:**'
 const ONLY_VALIDATE = 'Only Validate runs the full suite.'
@@ -179,11 +179,9 @@ function collectScopePromptDefects(label: string, md: string): string[] {
   })
 }
 
-/** [label, text, Validate spawns] of the commands that send a scope with a file list, in both curation builds. */
-const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1], ['debug', 1]] as const).flatMap(([name, spawns]) => [
-  [`${name}.md`, requireDistFile(`${name}.md`), spawns] as const,
-  [`curation-off ${name}.md`, resolveCurationOffSource('commands', name) ?? '', spawns] as const,
-])
+/** [label, text, Validate spawns] of the commands that send a scope with a file list, in every build. */
+const SCOPE_PROMPT_DOCS = ([['implement', 2], ['self-review', 1], ['debug', 1]] as const).flatMap(([name, spawns]) =>
+  compiledBuilds('commands', name).map(build => [build.label, build.text, spawns] as const))
 
 /** A shell command that builds, tests or lints. */
 const BUILD_TEST_LINT_COMMAND = /\b(npm|pnpm|yarn|npx|cargo|go|make|tsc|eslint|vitest|jest|pytest)\s+(run\s+)?(build|test|lint|typecheck|check|vet)\b/i
