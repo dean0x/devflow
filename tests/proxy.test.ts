@@ -248,7 +248,7 @@ describe('refresh with a cold swap', () => {
     expect(swap).not.toHaveBeenCalled();
     expect(handover).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledExactlyOnceWith(dir, claim, expect.anything());
-    expect(await fsAsync.readFile(path.join(dir, 'logs', 'proxy.log'), 'utf8')).toContain('no-default.md has no shipped default.');
+    expect(await fsAsync.readFile(path.join(dir, 'logs', 'proxy.log'), 'utf8')).toContain('no-default.md names the removed Cursor route.');
   });
 
   it('gives the claim back when the refresh cannot take the update lock', async () => {

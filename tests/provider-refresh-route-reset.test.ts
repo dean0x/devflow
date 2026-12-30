@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -147,13 +147,8 @@ describe('the reset of agent files that name the removed Cursor route', () => {
   });
 
   it.each<[string, () => void]>([
-    ['the agent folder is a link', () => {
-      rmSync(installDir, { recursive: true });
-      mkdirSync(join(dir, 'elsewhere'));
-      symlinkSync(join(dir, 'elsewhere'), installDir);
-    }],
     ['a file has no shipped default', () => install('no-default', 'grok')],
-    ['a file cannot be read', () => mkdirSync(file('review'))],
+    ['a file is too large to read', () => writeFileSync(file('review'), 'x'.repeat(1024 * 1024 + 1))],
   ])('does not start the swap when %s', async (_name, breakReset) => {
     install('code', 'grok');
     breakReset();
@@ -161,6 +156,49 @@ describe('the reset of agent files that name the removed Cursor route', () => {
     await refresh(swap);
     expect(swap).not.toHaveBeenCalled();
     expect(log.mock.calls.map(call => call[1])).toContainEqual(expect.stringContaining('The relay stays'));
+  });
+
+  /** Move the installed files away and put a link to them in their place. */
+  const linkInstallDir = () => {
+    const target = join(dir, 'elsewhere');
+    renameSync(installDir, target);
+    symlinkSync(target, installDir);
+  };
+
+  it('starts the swap with a linked agent folder that has no file with the removed route', async () => {
+    install('code', 'opus');
+    install('review', 'grok', 'grok');
+    linkInstallDir();
+    const before = ['code', 'review'].map(read);
+    const swap = vi.fn(async () => 'done');
+    await refresh(swap);
+    expect(swap).toHaveBeenCalledOnce();
+    expect(['code', 'review'].map(read)).toEqual(before);
+  });
+
+  it.each([['the removed route', 'grok'], ['a file that is too large to read', 'x'.repeat(1024 * 1024 + 1)]])(
+    'does not start the swap with a linked agent folder that has %s and writes nothing there', async (_name, model) => {
+      install('code', model);
+      linkInstallDir();
+      const before = read('code');
+      const swap = vi.fn(async () => 'done');
+      await refresh(swap);
+      expect(swap).not.toHaveBeenCalled();
+      expect(read('code')).toBe(before);
+      expect(lstatSync(installDir).isSymbolicLink()).toBe(true);
+      expect(log.mock.calls.map(call => call[1])).toContainEqual(expect.stringContaining('code.md'));
+    });
+
+  it.each<[string, () => void]>([
+    ['a plain file stands at the folder path', () => { rmSync(installDir, { recursive: true }); writeFileSync(installDir, 'text'); }],
+    ['a plain file stands at the parent path', () => { rmSync(join(claudeDir, 'agents'), { recursive: true }); writeFileSync(join(claudeDir, 'agents'), 'text'); }],
+    ['the folder is a link to nothing', () => { rmSync(installDir, { recursive: true }); symlinkSync(join(dir, 'missing'), installDir); }],
+    ['a folder has the name of an agent file', () => mkdirSync(file('review'))],
+  ])('starts the swap when %s', async (_name, change) => {
+    change();
+    const swap = vi.fn(async () => 'done');
+    await refresh(swap);
+    expect(swap).toHaveBeenCalledOnce();
   });
 
   it('does not start the swap without a known install folder', async () => {

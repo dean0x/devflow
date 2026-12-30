@@ -54,7 +54,7 @@ import { agentSourceDirs, type AgentSourceDirs } from './assets.js';
 import { getAllAgentNames } from './plugins.js';
 import { mdEntryName, mdFileName } from './orphan-sweep.js';
 import { isContainedIn } from './paths.js';
-import { newLinkReport, refusedFolderStatement, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from '../targets/claude-code/linked-folder.js';
+import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from '../targets/claude-code/linked-folder.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase per-module pattern)
@@ -1098,8 +1098,6 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   /** Use the same locked inputs for routing keys and agent effects. */
   mapping?: AgentMappingFile;
   shippedDefaults?: Readonly<Record<string, ShippedAgentDefault>>;
-  /** Rewrite only the installed files whose model line matches. A match that has no model to write is a failure. */
-  onlyInstalled?: (installed: ModelLineEntry) => boolean;
 }
 
 export interface ReapplyResult {
@@ -1217,9 +1215,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
   // A full reapply also includes configured agents that are not in the registry.
-  // A pass that selects by the installed line reads each installed file.
-  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping)),
-    ...(opts.onlyInstalled === undefined ? [] : await readInstalledAgentNames(opts.installDir))])];
+  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])];
   const allNamesList = opts.includeAgent === undefined ? names : names.filter(opts.includeAgent);
 
   type AgentOutcome = { localWarnings: string[] } & (
@@ -1279,14 +1275,6 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         return fail(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
       }
 
-      if (opts.onlyInstalled !== undefined) {
-        const model = readFrontmatterModel(currentContent);
-        const provider = readFrontmatterProvider(currentContent);
-        if (!model.ok || !provider.ok || !opts.onlyInstalled({ model: model.value, provider: provider.value })) {
-          return { bucket: 'unchanged', localWarnings };
-        }
-      }
-
       const entry = mapping.agents[agentName] ?? {};
       const pair = providerOfEntry(catalog, entry, relayVersion);
       if (pair.kind === 'mismatch') localWarn(pairWarning(agentName, entry));
@@ -1302,9 +1290,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         installedProvider.ok && installedProvider.value === undefined;
       const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep');
       const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource, catalog, relayVersion);
-      if (effective.model === undefined && !keepModel) {
-        return opts.onlyInstalled === undefined ? { bucket: 'unchanged', localWarnings } : fail(`${agentName}.md has no shipped default.`);
-      }
+      if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 
       const model = keepModel ? undefined : effective.model;
       const provider = keepModel ? undefined : effective.provider;
@@ -1401,21 +1387,56 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
   });
 }
 
+/** The installed agent files that name the removed route, and the ones that cannot be read. This follows links and writes nothing. */
+async function findCursorRouteFiles(installDir: string): Promise<Result<{ readonly routed: readonly string[]; readonly unread: readonly string[] }>> {
+  let names: string[];
+  try {
+    const entries = await fs.readdir(installDir, { withFileTypes: true });
+    names = entries.filter(entry => !entry.isDirectory()).map(entry => mdEntryName(entry.name)).filter((name): name is string => name !== null);
+  } catch (err: unknown) {
+    const { code } = err as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? Ok({ routed: [], unread: [] }) : Err(`Cannot read ${installDir}.`);
+  }
+  if (names.length > MAX_INSTALLED_AGENT_ENTRIES) return Err(`${installDir} has too many files.`);
+
+  const routed: string[] = [];
+  const unread: string[] = [];
+  for (const name of names) {
+    const bytes = await readFileBytes(path.join(installDir, mdFileName(name)), MAX_AGENT_FILE_BYTES);
+    if (bytes === 'absent') continue;
+    if (typeof bytes === 'string') { unread.push(name); continue; }
+    const content = bytes.toString('utf8');
+    const model = readFrontmatterModel(content);
+    const provider = readFrontmatterProvider(content);
+    if (model.ok && provider.ok && namesCursorRoute({ model: model.value, provider: provider.value })) routed.push(name);
+  }
+  return Ok({ routed, unread });
+}
+
 /**
  * D-CURSOR-ROUTE-GONE: Give each installed file that names the removed route its shipped default, before a
  * relay that reads those names as Grok starts. The saved choices do not change. An error means that such a
- * file can still be there, so the caller must not start that relay.
+ * file is still there or that a file cannot be read, so the caller must not start that relay. A folder with
+ * no such file is never an error, also when it is a link.
  */
 export async function resetCursorRouteFilesLocked(
   handle: ProxyUpdateLock, opts: Pick<ReapplyOptions, 'installDir' | 'agentSourceDirs'>,
-): Promise<Result<readonly string[]>> {
-  const { updated, failed, invalidMapping, refusedFolders } = await reapplyAgentMappingLocked(handle, {
-    ...opts, devflowDir: handle.devflowDir, proxyEnabled: false,
-    // The shipped default needs no saved choice, so a damaged mapping file cannot stop the reset.
-    mapping: { version: 1, agents: {} }, onlyInstalled: namesCursorRoute,
-  });
-  const failures = [...failed, ...invalidMapping.map(name => `Cannot rewrite ${name}.md.`), ...refusedFolders.map(refusedFolderStatement)];
-  return failures.length === 0 ? Ok(updated) : Err(failures.join(' '));
+): Promise<Result<void>> {
+  const found = await findCursorRouteFiles(opts.installDir);
+  if (!found.ok) return found;
+  const { routed, unread } = found.value;
+  const failures = unread.map(name => `Cannot read ${mdFileName(name)}.`);
+  if (routed.length > 0) {
+    const reapplied = await reapplyAgentMappingLocked(handle, {
+      ...opts, devflowDir: handle.devflowDir, proxyEnabled: false, includeAgent: name => routed.includes(name),
+      // An empty row for each file gives its shipped default, and a damaged mapping file cannot stop the reset.
+      mapping: { version: 1, agents: Object.fromEntries(routed.map(name => [name, {}])) },
+    });
+    const left = routed.filter(name => !reapplied.updated.includes(name));
+    failures.push(...left.map(name => `${mdFileName(name)} names the removed Cursor route.`));
+    if (left.length > 0) failures.push(...reapplied.warnings);
+  }
+  return failures.length === 0 ? Ok(undefined) : Err(failures.join(' '));
 }
 
 // ---------------------------------------------------------------------------

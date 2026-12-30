@@ -205,6 +205,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       optIn?: 'not_found' | 'found';
       /** The model line of the installed agent file, with prior routing. */
       installedModel?: string;
+      /** The agent folder is a link to a folder outside the install. */
+      linkedAgents?: true;
       /** proxy.log is a folder, so nothing can write to it. */
       unwritableLog?: true;
     } = {},
@@ -300,6 +302,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
       await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', options.installedModel ?? 'gemini-3-pro'));
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
+      if (options.linkedAgents) {
+        await fs.rename(path.dirname(agentPath), path.join(home, 'linked-agents'));
+        await fs.symlink(path.join(home, 'linked-agents'), path.dirname(agentPath));
+      }
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
     let routingBeforeEnable: string | undefined;
@@ -557,6 +563,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.call).toBeUndefined();
     expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('agent write failed'));
     await expectRoutingOff(result);
+  });
+
+  it.each([['opus', true], ['grok', false]])('with a linked agent folder and an installed %s, starts the relay: %s', async (installedModel, starts) => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { prior: 'managed', installedModel, linkedAgents: true });
+    expect(result.call !== undefined).toBe(starts);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: starts } });
+    expect(error.mock.calls.flat().some(text => text.includes('names the removed Cursor route'))).toBe(!starts);
+    expect(result.agent).toBe(pinnedAgent.replace('gemini-3-pro', installedModel));
   });
 
   it('provisions signed-in Kimi but not Gemini or Cursor on enable (TP-51)', async () => {
