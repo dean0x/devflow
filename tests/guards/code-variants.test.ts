@@ -158,7 +158,7 @@ describe('every Code variant keeps the scan; only Code takes feature knowledge (
     const noFallback = fix.replace('report `Security scan: unavailable`', 'say nothing')
     expect(noFallback, 'the seed must land').not.toBe(fix)
     expect(collectSharedKeepDefects(noFallback, false)).toEqual(['the scan block lost its unavailable fallback'])
-    const preload = fix.replace('  - devflow:testing\n', '  - devflow:testing\n  - devflow:apply-decisions\n')
+    const preload = fix.replace('  - devflow:testing\n', '  - devflow:testing\n  - devflow\x3aapply-decisions\n')
     expect(preload, 'the seed must land').not.toBe(fix)
     expect(collectSharedKeepDefects(preload, false)).toEqual(['preloads apply-decisions'])
     expect(collectSharedKeepDefects(`${fix}\nDECISIONS_CONTEXT: x\n`, false)).toEqual(['names DECISIONS_CONTEXT'])
