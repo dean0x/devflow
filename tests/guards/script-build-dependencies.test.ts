@@ -22,6 +22,9 @@ const SHELL_ASSIGNMENT = new RegExp(`(?:^|[;\\s])([A-Za-z_][A-Za-z0-9_]*)=${SHEL
 const SHELL_CALL = new RegExp(`(?:^|[;&(\\s])(?:source|\\.|node|bash|exec[ \\t]+bash)[ \\t]+${SHELL_PATH}`, 'gm');
 const LOCAL_REQUIRE = /\brequire\(\s*(?:['"](\.{1,2}\/[^'"\n]+)['"]|(?:path\.)?(?:join|resolve)\(\s*__dirname,\s*['"]([^'"\n]+)['"]\s*\))\s*\)/g;
 
+// A static or dynamic ES import of a relative literal path.
+const ES_IMPORT = /(?:^\s*(?:import|export)\s+(?:[^'"\n]*?\sfrom\s+)?|\bimport\(\s*)['"](\.{1,2}\/[^'"\n]+)['"]/gm;
+
 const source = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
 const relativeTarget = (owner: string, target: string): string => posix.join(posix.dirname(owner), target);
 const shellCode = (text: string): string => text.replace(/^\s*#.*$/gm, '');
@@ -49,10 +52,9 @@ function shellSites(owner: string, raw: string, shared: ReadonlyMap<string, stri
 function moduleSites(owner: string, text: string): Site[] {
   // These scripts use relative literal requires or path.join(__dirname, ...).
   const code = text.replace(/^\s*(?:\/\/|\*).*$/gm, '');
-  return [...code.matchAll(LOCAL_REQUIRE)].map(([, relative, fromDir]) => ({
-    owner,
-    target: relativeTarget(owner, relative ?? fromDir),
-  }));
+  const required = [...code.matchAll(LOCAL_REQUIRE)].map(([, relative, fromDir]) => relative ?? fromDir);
+  const imported = [...code.matchAll(ES_IMPORT)].map(([, specifier]) => specifier);
+  return [...required, ...imported].map(target => ({ owner, target: relativeTarget(owner, target) }));
 }
 
 function hookEntries(settings: string, proxy: string): Site[] {
@@ -75,8 +77,8 @@ function missingSites(sites: readonly Site[], packaged: ReadonlySet<string>): st
   return sites.filter(site => !packaged.has(shippedPath(site.target))).map(site => `${site.owner} -> ${shippedPath(site.target)}`);
 }
 
-it('packs each local dependency that a shipped script sources, requires or starts', { timeout: 60_000 }, () => {
-  const files = walkFiles(join(ROOT, SCRIPTS), file => /(?:\.cjs|\.sh|\/[^/.]+)$/.test(file));
+it('packs each local dependency that a shipped script sources, imports, requires or starts', { timeout: 60_000 }, () => {
+  const files = walkFiles(join(ROOT, SCRIPTS), file => /(?:\.cjs|\.mjs|\.sh|\/[^/.]+)$/.test(file));
   const parser = `${SCRIPTS}/hooks/json-parse`;
   const helper = /^_JSON_HELPER="(.*)"$/m.exec(source(parser))?.[1];
   const helperPath = helper === undefined ? undefined : shellPath(helper);
@@ -84,7 +86,7 @@ it('packs each local dependency that a shipped script sources, requires or start
   const shared = new Map([['_JSON_HELPER', relativeTarget(parser, helperPath)]]);
   const sites = files.flatMap(file => {
     const owner = relative(ROOT, file).split(sep).join('/');
-    return owner.endsWith('.cjs') ? moduleSites(owner, source(owner)) : shellSites(owner, source(owner), shared);
+    return /\.[cm]js$/.test(owner) ? moduleSites(owner, source(owner)) : shellSites(owner, source(owner), shared);
   });
   sites.push(...hookEntries(source(SETTINGS), source(PROXY)));
   expect(new Set(sites.map(site => site.target)).size).toBeGreaterThanOrEqual(MIN_DISTINCT_DEPENDENCIES);
@@ -92,16 +94,24 @@ it('packs each local dependency that a shipped script sources, requires or start
   expect(missing, `Script dependencies absent from the package:\n${missing.join('\n')}`).toHaveLength(0);
 });
 
-it('reports missing source, require and start targets', () => {
+it('reports missing source, import, require and start targets', () => {
   const hook = `${SCRIPTS}/hooks/probe`;
   const script = `${SCRIPTS}/probe.cjs`;
   const sites = [
     ...shellSites(hook, 'source "$SCRIPT_DIR/not-packed"\nnode "$SCRIPT_DIR/../not-packed.cjs"\n', new Map()),
     ...moduleSites(script, "const missing = require('./also-not-packed.cjs');"),
+    ...moduleSites(`${SCRIPTS}/probe.mjs`, [
+      "import first from './lib/not-packed-default.cjs';",
+      "import './lib/not-packed-bare.mjs';",
+      "await import('./not-packed-dynamic.mjs');",
+    ].join('\n')),
   ];
   expect(missingSites(sites, new Set())).toEqual([
     `${hook} -> ${SCRIPTS}/hooks/not-packed`,
     `${hook} -> ${SCRIPTS}/not-packed.cjs`,
     `${script} -> ${SCRIPTS}/also-not-packed.cjs`,
+    `${SCRIPTS}/probe.mjs -> ${SCRIPTS}/lib/not-packed-default.cjs`,
+    `${SCRIPTS}/probe.mjs -> ${SCRIPTS}/lib/not-packed-bare.mjs`,
+    `${SCRIPTS}/probe.mjs -> ${SCRIPTS}/not-packed-dynamic.mjs`,
   ]);
 });
