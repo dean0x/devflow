@@ -162,13 +162,6 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: `${HOOKS}session-start-context`,
-    pattern: /agents\.learning\.model|agent `learning`\.|drops `learning`,/,
-    reason:
-      'The model fallback reads the agent key from before the agent was renamed, so a mapping ' +
-      'made then still decides the model.',
-  },
-  {
-    path: `${HOOKS}session-start-context`,
     pattern: /stop-update-learning\|session-end-learning/,
     reason:
       'The list of retired hook names that the hook sweep recognizes in a settings file. The ' +
@@ -188,14 +181,14 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/core/agent-models.ts',
-    pattern: /diagnose, learning\)|'learning':\s+'curate',/,
+    pattern: /diagnose, learning\)|'curate', 'learning'\]/,
     reason:
-      'LEGACY_AGENT_KEYS maps the retired agent key learning to curate, so a saved mapping ' +
-      'keeps working. The comment lists the retired agent names.',
+      'RETIRED_AGENTS names the removed agents, so a saved mapping under an old key is dropped. ' +
+      'The comment lists the retired agent names.',
   },
   {
     path: 'src/core/curation-variants.ts',
-    pattern: /(['"])dist\/learning-off\1|<!--\\s\*learning\\s\*:|retired learning marker/,
+    pattern: /(['"])dist\/learning-off\1|<!--\\s\*\(\?:learning\|curation\)|no axis, `learning`/,
     reason:
       'The build prunes the retired output folder and refuses the retired prompt marker, and ' +
       'both must name the old spelling to find it (LEGACY_OFF_OUTPUT_DIR and the marker rule).',
@@ -250,6 +243,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason:
       'The settings resolver reads the curation switch under the current key and the ' +
       'pre-rename key, the same rule as the TypeScript reader.',
+  },
+  {
+    path: 'scripts/token-audit/report.ts',
+    pattern: /'learning': 'curate'/,
+    reason: 'The token audit reads old transcripts, which name an agent by its earlier key.',
   },
   {
     path: 'scripts/token-audit/parse.ts',
@@ -385,11 +383,6 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'tests/decisions/cli-subcommands.test.ts',
     pattern: /"learning"/,
     reason: 'The title quotes the retired command name that the curation command must not register or alias.',
-  },
-  {
-    path: 'tests/shell-hooks.test.ts',
-    pattern: /\bagents\.learning\b/,
-    reason: 'The title names the pre-rename agent key that the model lookup still reads as a fallback.',
   },
   {
     path: 'tests/decisions/index-content.test.ts',

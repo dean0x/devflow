@@ -733,7 +733,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     justification: 'Code and Fix are the two Code variants. The retire notice and cleanup retain the old agent names.',
     pattern: /\b(?:Refactor agent|refactor\.(?:md|mds)|devflow\x3arefactor|code-edit|agents\.refactor|Code, Fix, Refactor|EDIT_MODE)\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Refactor["']/i,
     allowLine: {
-      'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor' \};$/],
+      'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor', 'learning': 'curate' \};$/],
       'src/core/agent-models.ts': [
         /^const RETIRED_AGENTS: ReadonlySet<string>/,
         /^ \*   - The rename of six agents to the names that state their job /,
@@ -1339,8 +1339,8 @@ const trackedTestSources = (): ScannedFile[] =>
 // The build maps source to output in three ways:
 //   tsc            src/<x>.ts                        -> dist/<x>.js, <x>.d.ts and their .map files
 //   command/agent  src/assets/{commands,agents}/<n>.mds -> dist/{,<variant>/}{commands,agents}/<n>.md
-//                  (variant: the off axes joined in the order curation, compliance, tdd, such as
-//                  curation-off, tdd-off or curation-compliance-tdd-off)
+//                  (variant: the off axes joined in the order compliance, tdd, design, such as
+//                  tdd-off, design-off or compliance-tdd-off)
 //   manifest       scripts/build-mds.ts                -> dist/variant-axes.json
 //   references     the active reference module -> dist/skills/git/references/**
 //                  and, as a second output of the same module, dist/compliance-off/skills/git/references/**
@@ -1586,7 +1586,7 @@ describe.skipIf(builtFiles === null)('feature-word guard — the built output in
 
   it('reads the compiled code, the built commands and agents, and the built references (non-vacuity)', () => {
     expect(built.length, 'the dist scan reached almost no files').toBeGreaterThan(100);
-    for (const prefix of ['dist/core/', 'dist/cli/', 'dist/commands/', 'dist/agents/', 'dist/curation-off/', ...REFERENCES_PREFIXES]) {
+    for (const prefix of ['dist/core/', 'dist/cli/', 'dist/commands/', 'dist/agents/', 'dist/tdd-off/', 'dist/design-off/', ...REFERENCES_PREFIXES]) {
       expect(built.some(file => file.relPath.startsWith(prefix)), `${prefix} is not in the dist scan`).toBe(true);
     }
   });
@@ -1615,12 +1615,12 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
     expect(distSourceOf('dist/core/project-paths.js.map')).toBe('src/core/project-paths.ts');
     expect(distSourceOf('dist/cli/commands/init.js')).toBe('src/cli/commands/init.ts');
     expect(distSourceOf('dist/commands/implement.md')).toBe('src/assets/commands/implement.mds');
-    expect(distSourceOf('dist/curation-off/agents/code.md')).toBe('src/assets/agents/code.mds');
+    expect(distSourceOf('dist/design-off/agents/evaluate.md')).toBe('src/assets/agents/evaluate.mds');
+    expect(distSourceOf('dist/compliance-tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
     expect(distSourceOf('dist/compliance-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-compliance-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
+    expect(distSourceOf('dist/compliance-design-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
     expect(distSourceOf('dist/tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-compliance-tdd-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
+    expect(distSourceOf('dist/compliance-tdd-design-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
     expect(distSourceOf('dist/variant-axes.json')).toBe('scripts/build-mds.ts');
     expect(distSourceOf('dist/skills/git/references/decision-markers.md')).toBe('src/assets/mds/git/_references.mds');
     expect(distSourceOf('dist/skills/git/references/pr/create-release.md')).toBe('src/assets/mds/git/_pr.mds');
@@ -1646,12 +1646,12 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
 
   it('known-bad probes: a file outside every module, or outside the two reference trees, has no source', () => {
     expect(distSourceOf(`${OFF_REFERENCES_PREFIX}stray.md`)).toBeNull();
-    expect(distSourceOf('dist/curation-off/skills/git/references/pr/check-ci-status.md')).toBeNull();
+    expect(distSourceOf('dist/design-off/skills/git/references/pr/check-ci-status.md')).toBeNull();
     expect(distSourceOf('dist/tdd-off/stray/code.md'), 'a tdd tree holds commands and agents only').toBeNull();
     expect(distSourceOf('dist/tdd/agents/code.md'), 'a tree that is not an off tree has no source').toBeNull();
-    expect(distSourceOf('dist/tdd-curation-off/agents/code.md'), 'a misordered tree name has no source').toBeNull();
+    expect(distSourceOf('dist/tdd-compliance-off/agents/code.md'), 'a misordered tree name has no source').toBeNull();
     expect(distSourceOf('dist/tdd-tdd-off/agents/code.md'), 'a repeated axis in a tree name has no source').toBeNull();
-    expect(distSourceOf('dist/curation-tdd-off/agents/code.md'), 'a real tree name maps to its source').toBe('src/assets/agents/code.mds');
+    expect(distSourceOf('dist/compliance-tdd-off/agents/code.md'), 'a real tree name maps to its source').toBe('src/assets/agents/code.mds');
     expect(scanDist(`${OFF_REFERENCES_PREFIX}stray.md`, 'The learning step.\n')).toHaveLength(1);
   });
 
