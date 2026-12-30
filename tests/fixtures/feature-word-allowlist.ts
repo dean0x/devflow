@@ -164,11 +164,8 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/core/feature-switch.ts',
-    pattern:
-      /features\.learning|\(`memory`, `learning`, `knowledge`, `decisions`\)|`learning: false`|`curation` and `learning`:|^ \* `learning`\. No precedence|curation: \['curation', 'learning'\]|\(`curation`, `learning`\)|copy `learning`\)/,
-    reason:
-      'The machine switch is stored under the current key and its pre-rename copy. The reader ' +
-      'chain reads both, and a false in either one wins.',
+    pattern: /\(`memory`, `learning`, `knowledge`, `decisions`\)/,
+    reason: 'The comment lists the retired per-repo keys that decide nothing.',
   },
   {
     path: 'src/core/manifest.ts',
@@ -304,11 +301,6 @@ const TEST_FILES = /^tests\/.*\.test\.ts$/;
  * entry that covers no title fails the guard.
  */
 export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
-  {
-    path: TEST_FILES,
-    pattern: /\bD-(?:[A-Z0-9]+-)*LEARNING(?:-[A-Z0-9]+)*/,
-    reason: 'The design decision names keep the old word, so a title that cites one carries it.',
-  },
   {
     path: TEST_FILES,
     pattern: /\blegacy learning key\b/,

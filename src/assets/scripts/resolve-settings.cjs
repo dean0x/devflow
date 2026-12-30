@@ -370,20 +370,13 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The key each switch is stored under (feature-switch.ts CURRENT_KEYS). */
-const CURRENT_SWITCH_KEYS = Object.freeze({
-  knowledge: Object.freeze(['knowledge']),
-});
-
 /** The pre-rename key each switch was stored under (feature-switch.ts LEGACY_KEYS). */
 const LEGACY_SWITCH_KEYS = Object.freeze({ knowledge: 'kb' });
 
 /**
- * src/core/feature-switch.ts isMachineFeatureOn exactly. Off when any current
- * key is a boolean `false`; else on when any current key is a boolean `true`;
- * else, when neither is a boolean, the pre-rename key decides if it is a
- * boolean; else on. A non-boolean value is ignored for that key only. Anything
- * that is not a manifest-shaped object is on.
+ * src/core/feature-switch.ts isMachineFeatureOn exactly. A boolean under the
+ * switch's own name decides; else the pre-rename key decides if it is a boolean;
+ * else on. Anything that is not a manifest-shaped object is on.
  *
  * @param {unknown} manifest
  * @param {FeatureSwitch} feature
@@ -393,8 +386,8 @@ function machineSwitchOn(manifest, feature) {
   if (!isPlainObject(manifest)) return true;
   const features = manifest.features;
   if (!isPlainObject(features)) return true;
-  const current = CURRENT_SWITCH_KEYS[feature].map(key => features[key]).filter(value => typeof value === 'boolean');
-  if (current.length > 0) return !current.includes(false);
+  const current = features[feature];
+  if (typeof current === 'boolean') return current;
   return features[LEGACY_SWITCH_KEYS[feature]] !== false;
 }
 
@@ -641,7 +634,7 @@ function foldSwitch(project, personal, manifest, feature) {
   const narrows = file => {
     const features = fieldIn(file, 'features', 'absent');
     if (features.kind !== 'valid') return false;
-    return CURRENT_SWITCH_KEYS[feature].some(key => features.value[key].kind === 'valid' && features.value[key].value === false);
+    return features.value[feature].kind === 'valid' && features.value[feature].value === false;
   };
   if (!machineSwitchOn(manifest, feature)) return Object.freeze({ on: false, source: 'machine' });
   if (narrows(project)) return Object.freeze({ on: false, source: 'project' });
