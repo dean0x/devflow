@@ -200,18 +200,18 @@ async function expectMovedAndNamed(file: string, out: string, text: string): Pro
 describe('the toggles over a file of the user', () => {
   const skillFile = (skill: string): string => path.join(tmpHome, '.claude', 'skills', skill, 'mine.md');
 
-  it('devflow curation --disable and --enable move the file of the user out of the skill folder', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
-    runCli([...INIT_ARGS, '--curation']);
-    const mine = skillFile('devflow:apply-decisions');
-    await fs.writeFile(mine, 'my note on decisions\n', 'utf-8');
+  it('devflow tdd --disable and --enable move the file of the user out of the skill folder', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
+    runCli(INIT_ARGS);
+    const mine = skillFile('devflow:test-driven-development');
+    await fs.writeFile(mine, 'my note on tests\n', 'utf-8');
 
-    const disabled = runCli(['curation', '--disable']);
-    await expectMovedAndNamed(mine, disabled, 'my note on decisions\n');
+    const disabled = runCli(['tdd', '--disable']);
+    await expectMovedAndNamed(mine, disabled, 'my note on tests\n');
     expect(await exists(path.dirname(mine)), 'the skill folder is gone').toBe(false);
 
-    runCli(['curation', '--enable']);
+    runCli(['tdd', '--enable']);
     await fs.writeFile(mine, 'my second note\n', 'utf-8');
-    const enabled = runCli(['curation', '--enable']);
+    const enabled = runCli(['tdd', '--enable']);
     await expectMovedAndNamed(mine, enabled, 'my second note\n');
   });
 
