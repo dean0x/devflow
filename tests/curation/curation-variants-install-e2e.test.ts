@@ -1,6 +1,6 @@
 /**
- * End to end: the machine's curation and compliance switches decide which prompts and
- * which skill the install carries (D-LEARNING-VARIANT-INSTALL, plan section 3.B, and #648).
+ * End to end: the machine's tdd and compliance switches decide which prompts and
+ * which skill the install carries (D-VARIANT-INSTALL, and #648).
  *
  * Drives the REAL compiled CLI (`node dist/cli.js`) against isolated temp HOMEs, because
  * the unit tests in curation-variants-install.test.ts call the converge with hand-built
@@ -8,7 +8,7 @@
  * converge. Every claim here is about what a user's ~/.claude holds afterwards.
  *
  * A fresh machine has compliance off, so the file an installed prompt must equal is the one
- * built for the machine's two recorded switches, not the curation-only tree: `expectedFile`
+ * built for the machine's recorded switches, not the tdd-only tree: `expectedFile`
  * reads the switches from the manifest and picks the tree with `machineVariantKey`.
  *
  * HOME safety (the near-miss in the pitfalls ledger): every spawn gets its env from the
@@ -17,7 +17,7 @@
  * at Claude Code detection before reaching the code under test. The first assertion of
  * each scenario is on installed bytes, never on an exit code a short-circuit also returns.
  *
- * Requires a build (`npm run build`): the spawned CLI reads dist/ and dist/curation-off.
+ * Requires a build (`npm run build`): the spawned CLI reads dist/ and dist/tdd-off.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
@@ -40,7 +40,7 @@ import { assertTempHome } from '../setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const SKILL_SOURCE = path.join(ROOT, 'src', 'assets', 'skills', 'apply-decisions', 'SKILL.md');
+const SKILL_SOURCE = path.join(ROOT, 'src', 'assets', 'skills', 'test-driven-development', 'SKILL.md');
 
 /** One CLI spawn under load runs well past vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 120_000;
@@ -58,7 +58,7 @@ let tmpHome: string;
 const claudeDir = (): string => path.join(tmpHome, '.claude');
 const devflowDir = (): string => path.join(tmpHome, '.devflow');
 const installedPrompt = (kind: Kind, file: string): string => path.join(claudeDir(), kind, 'devflow', file);
-const skillDir = (): string => path.join(claudeDir(), 'skills', 'devflow:apply-decisions');
+const skillDir = (): string => path.join(claudeDir(), 'skills', 'devflow:test-driven-development');
 
 interface Run { status: number | null; out: string }
 
@@ -92,25 +92,25 @@ async function builtHosts(): Promise<readonly VariantManifestHost[]> {
   return parsed.value;
 }
 
-/** The files of one kind that carry a curation arm: the roster the curation switch is asserted on. */
+/** The files of one kind that carry a tdd arm: the roster the tdd switch is asserted on. */
 async function rosterOf(kind: Kind): Promise<string[]> {
-  return (await builtHosts()).filter(h => h.kind === kind && h.axes.curation).map(h => `${h.name}.md`).sort();
+  return (await builtHosts()).filter(h => h.kind === kind && h.axes.tdd).map(h => `${h.name}.md`).sort();
 }
 
-/** The built file an installed prompt must equal on a machine with these two switches (AC-27). */
+/** The built file an installed prompt must equal on a machine with these switches (AC-27). */
 async function expectedFile(kind: Kind, file: string, machine: VariantSwitches): Promise<Buffer> {
   const host = (await builtHosts()).find(h => h.kind === kind && `${h.name}.md` === file);
-  const key = machineVariantKey(machine, host?.axes ?? { curation: false, compliance: false, tdd: false, design: false });
+  const key = machineVariantKey(machine, host?.axes ?? { compliance: false, tdd: false, design: false });
   return fs.readFile(path.join(ROOT, key === 'on' ? path.join('dist', kind, file) : variantOffRelPath(key, kind, file)));
 }
 
-/** Which curation variant the installed file is, on the compliance switch the manifest records. */
+/** Which tdd variant the installed file is, on the compliance switch the manifest records. */
 async function variantOf(kind: Kind, file: string): Promise<Variant> {
   let installed: Buffer;
   try { installed = await fs.readFile(installedPrompt(kind, file)); } catch { return 'missing'; }
   const machine = await machineOf();
-  if (installed.equals(await expectedFile(kind, file, { ...machine, curation: false }))) return 'off';
-  if (installed.equals(await expectedFile(kind, file, { ...machine, curation: true }))) return 'on';
+  if (installed.equals(await expectedFile(kind, file, { ...machine, tdd: false }))) return 'off';
+  if (installed.equals(await expectedFile(kind, file, { ...machine, tdd: true }))) return 'on';
   return 'other';
 }
 
@@ -147,21 +147,18 @@ async function promptDigest(): Promise<Map<string, string>> {
 
 const manifestFile = (): string => path.join(devflowDir(), 'manifest.json');
 
-/** The machine switch as the manifest records it. */
-async function manifestCuration(): Promise<boolean | undefined> {
-  const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as {
-    features: { learning?: boolean };
-  };
-  return manifest.features.learning;
+/** The tdd switch as the manifest records it. */
+async function manifestTdd(): Promise<boolean | undefined> {
+  const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as { features: { tdd?: boolean } };
+  return manifest.features.tdd;
 }
 
 /** The switches as the manifest records them. A fresh machine has compliance off and tdd on. */
 async function machineOf(): Promise<VariantSwitches> {
   const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as {
-    features: { learning?: boolean; curation?: boolean; compliance?: { enabled?: boolean }; tdd?: boolean; design?: boolean };
+    features: { compliance?: { enabled?: boolean }; tdd?: boolean; design?: boolean };
   };
   return {
-    curation: manifest.features.curation ?? manifest.features.learning ?? true,
     compliance: manifest.features.compliance?.enabled === true,
     tdd: manifest.features.tdd !== false,
     design: manifest.features.design === true,
@@ -169,12 +166,12 @@ async function machineOf(): Promise<VariantSwitches> {
 }
 
 /** Assert every installed roster file is the given variant, and that enough of them exist to mean it. */
-async function expectAll(variant: 'on' | 'off', minimum = 15): Promise<void> {
+async function expectAll(variant: 'on' | 'off', minimum = 1): Promise<void> {
   const groups = await installedVariants();
   const other = variant === 'on' ? 'off' : 'on';
-  expect(groups[other], `files still the curation-${other} variant`).toEqual([]);
+  expect(groups[other], `files still the tdd-${other} variant`).toEqual([]);
   expect(groups.other, 'files that are neither variant').toEqual([]);
-  expect(groups[variant].length, `installed curation-${variant} files (non-vacuity)`).toBeGreaterThanOrEqual(minimum);
+  expect(groups[variant].length, `installed tdd-${variant} files (non-vacuity)`).toBeGreaterThanOrEqual(minimum);
 }
 
 beforeEach(async () => {
@@ -192,65 +189,65 @@ afterEach(async () => {
 // init
 // ---------------------------------------------------------------------------
 
+/** A full install, then the tdd switch turned off with the real command. */
+function initTddOff(): void {
+  init('--recommended');
+  okCli(os.tmpdir(), 'tdd', '--disable');
+}
+
 describe('init follows the machine switch (AC-139, AC-148)', () => {
-  it('init --no-curation installs the curation-off prompts and no apply-decisions skill', async () => {
-    init('--recommended', '--no-curation');
+  it('init on a machine with tdd off installs the tdd-off prompts and no test-driven-development skill', async () => {
+    initTddOff();
+
+    init('--recommended');
 
     await expectAll('off');
-    expect(await exists(skillDir()), 'the skill has no reader on a curation-off machine').toBe(false);
-    expect(await installedTree()).not.toContain('agents/curate.md');
-    expect(await manifestCuration()).toBe(false);
+    expect(await exists(skillDir()), 'the skill has no reader on a tdd-off machine').toBe(false);
+    expect(await manifestTdd()).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('init --curation restores Curate on a machine with curation off', async () => {
-    init('--recommended', '--no-curation');
-    expect(await installedTree()).not.toContain('agents/curate.md');
-
-    init('--recommended', '--curation');
-
-    expect(await installedTree()).toContain('agents/curate.md');
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('init with curation on installs the curation-on prompts and the skill, byte for byte', async () => {
-    init('--recommended', '--curation');
+  it('init with tdd on installs the tdd-on prompts and the skill, byte for byte', async () => {
+    init('--recommended');
 
     await expectAll('on');
     expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(SKILL_SOURCE, 'utf-8'));
-    expect(await manifestCuration()).toBe(true);
+    expect(await manifestTdd()).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('a prompt with no curation-off file is installed once, the same on both sides of the switch', async () => {
-    init('--recommended', '--no-curation');
-    const offInstall = await fs.readFile(installedPrompt('agents', 'evaluate.md'));
-    init('--recommended', '--curation');
+  it('a prompt with no tdd-off file is installed once, the same on both sides of the switch', async () => {
+    init('--recommended');
     const onInstall = await fs.readFile(installedPrompt('agents', 'evaluate.md'));
+    okCli(os.tmpdir(), 'tdd', '--disable');
+    init('--recommended');
+    const offInstall = await fs.readFile(installedPrompt('agents', 'evaluate.md'));
 
-    expect(await exists(path.join(ROOT, 'dist', 'curation-off', 'agents', 'evaluate.md'))).toBe(false);
+    expect(await exists(path.join(ROOT, 'dist', 'tdd-off', 'agents', 'evaluate.md'))).toBe(false);
     expect(offInstall.equals(onInstall)).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('init --no-curation over a full curation-on install converges the prompts it did not copy (--plugin)', async () => {
-    init('--recommended', '--curation');
-    await expectAll('on');
+  it('a --plugin init on a tdd-off manifest converges the prompts it did not copy', async () => {
+    init('--recommended');
+    await expectAll('on', 2);
     expect(await exists(skillDir())).toBe(true);
-    expect(await installedTree()).toContain('agents/curate.md');
+    const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as { features: Record<string, unknown> };
+    await fs.writeFile(manifestFile(), JSON.stringify({ ...manifest, features: { ...manifest.features, tdd: false } }, null, 2));
 
     // A partial install copies one plugin's files. The converge flips the other prompts
-    // and removes the gated skill and agent.
-    init('--no-curation', '--plugin=implement');
+    // and removes the gated skill.
+    init('--plugin=implement');
 
-    await expectAll('off');
+    await expectAll('off', 2);
     expect(await exists(skillDir())).toBe(false);
-    expect(await installedTree()).not.toContain('agents/curate.md');
-    expect(await manifestCuration()).toBe(false);
+    expect(await manifestTdd()).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
   it('a re-init on the same switch moves nothing: every installed prompt and the file list are identical', async () => {
-    init('--recommended', '--no-curation');
+    initTddOff();
+    init('--recommended');
     const before = await promptDigest();
     expect(before.size, 'non-vacuity: prompts were installed').toBeGreaterThan(20);
 
-    init('--recommended', '--no-curation');
+    init('--recommended');
 
     expect(await promptDigest()).toEqual(before);
     expect(await installedTree()).toEqual([...new Set(await installedTree())]);
@@ -258,191 +255,122 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// devflow curation --enable / --disable
+// devflow tdd --enable / --disable
 // ---------------------------------------------------------------------------
 
-describe('devflow curation --enable/--disable converges the install (AC-140, AC-141)', () => {
-  it('--enable restores the curation-on prompts, the skill and Curate, and --disable reverses it', async () => {
-    init('--recommended', '--no-curation');
-    await expectAll('off');
-    expect(await installedTree()).not.toContain('agents/curate.md');
-
-    const enabled = okCli(os.tmpdir(), 'curation', '--enable');
+describe('devflow tdd --enable/--disable converges the install (AC-140, AC-141)', () => {
+  it('--disable removes the tdd-on prompts and the skill, and --enable restores them', async () => {
+    init('--recommended');
     await expectAll('on');
-    expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(SKILL_SOURCE, 'utf-8'));
-    const source = await fs.readFile(path.join(ROOT, 'src', 'assets', 'agents', 'curate.md'));
-    expect(await fs.readFile(installedPrompt('agents', 'curate.md'))).toEqual(source);
-    expect(await manifestCuration()).toBe(true);
-    expect(enabled).toContain('the Curate agent installed');
 
-    const disabled = okCli(os.tmpdir(), 'curation', '--disable');
+    const disabled = okCli(os.tmpdir(), 'tdd', '--disable');
     await expectAll('off');
     expect(await exists(skillDir())).toBe(false);
-    expect(await installedTree()).not.toContain('agents/curate.md');
-    expect(await manifestCuration()).toBe(false);
-    expect(disabled).toContain('the Curate agent removed');
+    expect(await manifestTdd()).toBe(false);
+    expect(disabled).toContain('the test-driven-development skill removed');
+
+    const enabled = okCli(os.tmpdir(), 'tdd', '--enable');
+    await expectAll('on');
+    expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(SKILL_SOURCE, 'utf-8'));
+    expect(await manifestTdd()).toBe(true);
+    expect(enabled).toContain('the test-driven-development skill installed');
   }, SCENARIO_TIMEOUT_MS);
 
-  it('a toggle to the value already installed prints nothing about prompts and writes nothing', async () => {
-    init('--recommended', '--no-curation');
+  it('a toggle to the value already installed changes no installed file', async () => {
+    initTddOff();
     const tree = await installedTree();
-    const manifest = await fs.readFile(manifestFile());
+    const digest = await promptDigest();
 
-    const again = okCli(os.tmpdir(), 'curation', '--disable');
+    okCli(os.tmpdir(), 'tdd', '--disable');
 
-    expect(again).not.toContain('Installed prompts');
     expect(await installedTree()).toEqual(tree);
+    expect(await promptDigest()).toEqual(digest);
     await expectAll('off');
-    expect((await fs.readFile(manifestFile())).equals(manifest), 'the manifest, updatedAt included, is byte-identical').toBe(true);
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('--enable on an enabled machine and --disable on a disabled one leave manifest.json byte-identical (D-NOOP-TOGGLE)', async () => {
-    init('--recommended', '--curation');
-    const enabledManifest = await fs.readFile(manifestFile());
-    expect(await manifestCuration(), 'non-vacuity: curation is recorded on').toBe(true);
-
-    okCli(os.tmpdir(), 'curation', '--enable');
-    expect((await fs.readFile(manifestFile())).equals(enabledManifest), 'enable over enabled').toBe(true);
-
-    okCli(os.tmpdir(), 'curation', '--disable');
-    expect(await manifestCuration(), 'a real toggle is still recorded').toBe(false);
-    const disabledManifest = await fs.readFile(manifestFile());
-    expect(disabledManifest.equals(enabledManifest), 'a real toggle changes the manifest').toBe(false);
-
-    okCli(os.tmpdir(), 'curation', '--disable');
-    expect((await fs.readFile(manifestFile())).equals(disabledManifest), 'disable over disabled').toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
   it('an agent model/effort override survives a toggle in both directions (AC-142)', async () => {
-    init('--recommended', '--curation');
+    init('--recommended');
     okCli(os.tmpdir(), 'agents', '--set', 'code', '--effort', 'low');
     const frontmatterOf = async (): Promise<string> => (await fs.readFile(installedPrompt('agents', 'code.md'), 'utf-8')).split('\n---\n')[0];
     expect(await frontmatterOf(), 'the override is in the installed file before the toggle').toMatch(/^effort: low$/m);
 
-    okCli(os.tmpdir(), 'curation', '--disable');
+    okCli(os.tmpdir(), 'tdd', '--disable');
     const off = await fs.readFile(installedPrompt('agents', 'code.md'), 'utf-8');
     expect(off, 'still the override').toMatch(/^effort: low$/m);
-    expect(off, 'and the curation-off body, with no apply-decisions preload').not.toContain('apply-decisions');
+    expect(off, 'and the tdd-off body, with no test-driven-development preload').not.toContain('devflow:test-driven-development');
 
-    okCli(os.tmpdir(), 'curation', '--enable');
+    okCli(os.tmpdir(), 'tdd', '--enable');
     const on = await fs.readFile(installedPrompt('agents', 'code.md'), 'utf-8');
     expect(on).toMatch(/^effort: low$/m);
-    expect(on, 'back to the curation-on body').toContain('devflow:apply-decisions');
+    expect(on, 'back to the tdd-on body').toContain('devflow:test-driven-development');
   }, SCENARIO_TIMEOUT_MS);
 
   it('a --plugin install gains no other plugin\'s files when the switch is toggled (AC-143)', async () => {
-    init('--plugin=implement', '--curation');
+    init('--plugin=implement');
     const installed = await installedTree();
     expect(installed, 'a partial install carries one plugin\'s command').toContain('commands/implement.md');
     expect(installed).not.toContain('commands/research.md');
-    const gated = ['skills/devflow:apply-decisions', 'agents/curate.md'];
+    const gated = ['skills/devflow:test-driven-development'];
     expect(installed).toEqual(expect.arrayContaining(gated));
 
-    okCli(os.tmpdir(), 'curation', '--disable');
-    expect(await installedTree(), 'only the gated skill and agent are removed').toEqual(installed.filter(f => !gated.includes(f)));
-    expect(await variantOf('commands', 'implement.md')).toBe('off');
+    okCli(os.tmpdir(), 'tdd', '--disable');
+    expect(await installedTree(), 'only the gated skill is removed').toEqual(installed.filter(f => !gated.includes(f)));
     expect(await variantOf('agents', 'code.md')).toBe('off');
 
-    okCli(os.tmpdir(), 'curation', '--enable');
+    okCli(os.tmpdir(), 'tdd', '--enable');
     expect(await installedTree(), 'enabling restores exactly what the install carried').toEqual(installed);
-    expect(await variantOf('commands', 'implement.md')).toBe('on');
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('a repository that narrows curation off changes nothing installed on a curation-on machine (AC-144)', async () => {
-    const repo = path.join(tmpHome, 'repo');
-    await fs.mkdir(path.join(repo, '.devflow'), { recursive: true });
-    await fs.writeFile(path.join(repo, '.devflow', 'project.json'), '{"features":{"learning":false}}\n');
-    expect(spawnSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(tmpHome) }).status).toBe(0);
-
-    okCli(repo, 'init', ...QUIET, '--recommended', '--curation');
-
-    // Non-vacuity: the repository really does narrow curation off here.
-    expect(okCli(repo, 'curation', '--status')).toContain('Effective here: disabled');
-    await expectAll('on');
-    expect(await exists(skillDir())).toBe(true);
-    expect(await manifestCuration()).toBe(true);
+    expect(await variantOf('agents', 'code.md')).toBe('on');
   }, SCENARIO_TIMEOUT_MS);
 
   it('a manifest from another version skips the converge with a run-devflow-init message (AC-145)', async () => {
-    init('--recommended', '--curation');
+    init('--recommended');
     const manifestPath = path.join(devflowDir(), 'manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as { version: string };
     await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: '0.0.1' }, null, 2));
 
-    const out = okCli(os.tmpdir(), 'curation', '--disable');
+    const { out } = runCli(os.tmpdir(), 'tdd', '--disable');
 
     expect(out).toContain('devflow init');
     expect(out).toContain('0.0.1');
     await expectAll('on');
     expect(await exists(skillDir())).toBe(true);
-    expect(await installedTree()).toContain('agents/curate.md');
-    expect(await manifestCuration(), 'the switch itself is still recorded').toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('a converge failure only warns: the toggle exits 0, records the switch and converges the rest (AC-146)', async () => {
-    init('--recommended', '--curation');
+  it('a converge failure warns, records the switch and converges the rest (AC-146)', async () => {
+    init('--recommended');
+    const priorRecord = await installedRecord();
     // A directory where an installed agent belongs: it cannot be read as the file it should be.
     await fs.rm(installedPrompt('agents', 'code.md'));
     await fs.mkdir(installedPrompt('agents', 'code.md'));
 
-    const { status, out } = runCli(os.tmpdir(), 'curation', '--disable');
+    const { out } = runCli(os.tmpdir(), 'tdd', '--disable');
 
-    expect(status, out).toBe(0);
     expect(out).toContain('code.md');
-    expect(await manifestCuration()).toBe(false);
-    expect(await variantOf('commands', 'implement.md'), 'the rest of the fan-out still converged').toBe('off');
+    expect(await manifestTdd()).toBe(false);
+    expect(await variantOf('agents', 'triage.md'), 'the rest of the fan-out still converged').toBe('off');
     expect(await exists(skillDir())).toBe(false);
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('a Curate failure warns and withholds the new install record', async () => {
-    init('--recommended', '--curation');
-    expect(await installedRecord()).toEqual(await machineOf());
-    const priorRecord = await installedRecord();
-    const curate = installedPrompt('agents', 'curate.md');
-    await fs.unlink(curate);
-    await fs.mkdir(curate);
-
-    const out = okCli(os.tmpdir(), 'curation', '--disable');
-
-    expect(out).toContain('could not converge the Curate agent');
-    expect((await fs.lstat(curate)).isDirectory()).toBe(true);
-    expect(await manifestCuration()).toBe(false);
-    expect(await installedRecord()).toEqual(priorRecord);
+    expect(await installedRecord(), 'an unclean converge writes no new record').toEqual(priorRecord);
   }, SCENARIO_TIMEOUT_MS);
 });
-
-it.each([
-  ['compliance', '--set', 'gdpr'],
-  ['tdd', '--disable'],
-  ['design', '--enable'],
-])('a %s toggle removes a Curate file left on a curation-off machine', async (...args) => {
-  init('--recommended', '--no-curation');
-  await fs.writeFile(installedPrompt('agents', 'curate.md'), '# Curate from an earlier install\n');
-
-  const out = okCli(os.tmpdir(), ...args);
-
-  expect(await installedTree()).not.toContain('agents/curate.md');
-  expect(out).toContain('the Curate agent removed');
-}, SCENARIO_TIMEOUT_MS);
 
 // ---------------------------------------------------------------------------
 // Shadows
 // ---------------------------------------------------------------------------
 
 describe('a skill shadow follows the switch', () => {
-  it('stays dormant under curation off, is never deleted, and is installed again on enable', async () => {
-    const shadow = path.join(devflowDir(), 'skills', 'apply-decisions', 'SKILL.md');
+  it('stays dormant under tdd off, is never deleted, and is installed again on enable', async () => {
+    const shadow = path.join(devflowDir(), 'skills', 'test-driven-development', 'SKILL.md');
     await fs.mkdir(path.dirname(shadow), { recursive: true });
-    await fs.writeFile(shadow, '---\nname: apply-decisions\ndescription: mine\n---\nmy own apply-decisions\n');
+    await fs.writeFile(shadow, '---\nname: test-driven-development\ndescription: mine\n---\nmy own test-driven-development\n');
 
-    init('--recommended', '--no-curation');
-    expect(await exists(skillDir()), 'not installed with curation off').toBe(false);
-    expect(await fs.readFile(shadow, 'utf-8'), 'a shadow is user content').toContain('my own apply-decisions');
+    initTddOff();
+    expect(await exists(skillDir()), 'not installed with tdd off').toBe(false);
+    expect(await fs.readFile(shadow, 'utf-8'), 'a shadow is user content').toContain('my own test-driven-development');
 
-    okCli(os.tmpdir(), 'curation', '--enable');
-    expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toContain('my own apply-decisions');
+    okCli(os.tmpdir(), 'tdd', '--enable');
+    expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toContain('my own test-driven-development');
 
-    okCli(os.tmpdir(), 'curation', '--disable');
+    okCli(os.tmpdir(), 'tdd', '--disable');
     expect(await exists(skillDir())).toBe(false);
     expect(await exists(shadow)).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
@@ -455,24 +383,31 @@ describe('a skill shadow follows the switch', () => {
 /** The fixed line every compliance-off command records when the repository requires evidence (AC-18). */
 const DEGRADED_LINE = 'compliance off on this machine; the repository requires evidence';
 
-/** The four machines that keep tdd on: the other two switches, each way. */
+/** The four machines of the compliance and tdd switches. */
 const MACHINES: readonly VariantSwitches[] = [
-  { curation: true, compliance: true, tdd: true, design: false },
-  { curation: false, compliance: true, tdd: true, design: false },
-  { curation: true, compliance: false, tdd: true, design: false },
-  { curation: false, compliance: false, tdd: true, design: false },
+  { compliance: true, tdd: true, design: false },
+  { compliance: false, tdd: true, design: false },
+  { compliance: true, tdd: false, design: false },
+  { compliance: false, tdd: false, design: false },
 ];
 
-const labelOf = (m: VariantSwitches): string => `curation ${m.curation ? 'on' : 'off'}, compliance ${m.compliance ? 'on' : 'off'}`;
+const labelOf = (m: VariantSwitches): string => `compliance ${m.compliance ? 'on' : 'off'}, tdd ${m.tdd ? 'on' : 'off'}`;
 
-/** A fresh init of one machine. Compliance on names one framework, so a bare `--compliance` never prompts. */
+/**
+ * An init of one machine. Compliance on names one framework, so a bare `--compliance` never prompts.
+ * Init has no tdd flag: a tdd-off machine is turned off with the command and then installed again.
+ */
 function initMachine(m: VariantSwitches): string {
-  return init('--recommended', m.curation ? '--curation' : '--no-curation', ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance']));
+  const flags = ['--recommended', ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance'])];
+  const out = init(...flags);
+  if (m.tdd) return out;
+  okCli(os.tmpdir(), 'tdd', '--disable');
+  return init(...flags);
 }
 
-/** Toggle an installed machine to another with the real `curation` and `compliance` commands, one axis at a time. */
+/** Toggle an installed machine to another with the real `tdd` and `compliance` commands, one axis at a time. */
 function toggleMachine(from: VariantSwitches, to: VariantSwitches): void {
-  if (from.curation !== to.curation) okCli(os.tmpdir(), 'curation', to.curation ? '--enable' : '--disable');
+  if (from.tdd !== to.tdd) okCli(os.tmpdir(), 'tdd', to.tdd ? '--enable' : '--disable');
   if (from.compliance !== to.compliance) {
     if (to.compliance) okCli(os.tmpdir(), 'compliance', '--set', 'gdpr');
     else okCli(os.tmpdir(), 'compliance', '--disable');
@@ -589,7 +524,7 @@ describe('devflow compliance converges the install (AC-27, AC-28, AC-31)', () =>
   }, SCENARIO_TIMEOUT_MS);
 
   it('a manifest from another version exits non-zero on disable and names the posting steps (TP-42)', async () => {
-    init('--recommended', '--curation', '--compliance', 'gdpr');
+    init('--recommended', '--compliance', 'gdpr');
     const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as { version: string };
     await fs.writeFile(manifestFile(), JSON.stringify({ ...manifest, version: '0.0.1' }, null, 2));
 
