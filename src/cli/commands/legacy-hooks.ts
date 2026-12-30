@@ -50,13 +50,14 @@ export function hasDreamHook(input: string | Settings): boolean {
 }
 
 const RETIRED_HOOK_OWNERS = {
-  UserPromptSubmit: devflowHookOwner(['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt'], [
+  UserPromptSubmit: devflowHookOwner(['capture-prompt', 'prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt'], [
     `${HOOKS_DIR_SUFFIX}ambient-prompt.sh`,
     `${HOOKS_DIR_SUFFIX}prompt-capture-memory.sh`,
   ]),
-  Stop: devflowHookOwner(['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture'], [
+  Stop: devflowHookOwner(['capture-turn', 'memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture'], [
     `${HOOKS_DIR_SUFFIX}stop-update-memory.sh`,
   ]),
+  PostToolUse: devflowHookOwner(['capture-question']),
   SessionStart: devflowHookOwner(['session-start-memory', 'session-start-orchestrator', 'session-start-classification'], [`${HOOKS_DIR_SUFFIX}session-start-memory.sh`]),
   PreCompact: devflowHookOwner(['pre-compact-memory'], [`${HOOKS_DIR_SUFFIX}pre-compact-memory.sh`]),
   SessionEnd: devflowHookOwner(['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']),
@@ -132,6 +133,9 @@ const LEGACY_HOOK_FILES = [
   'decisions-usage-scan.cjs',
   'learning-lock',
   'lib/learning-store.cjs',
+  'capture-prompt',
+  'capture-turn',
+  'capture-question',
 ] as const;
 
 /** Sweep exact hook scripts and libraries that the additive script copy leaves in place. */
