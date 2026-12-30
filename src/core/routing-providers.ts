@@ -239,6 +239,9 @@ export const CURSOR_ROUTE_GONE = `External model routing no longer offers Cursor
 /** The same answer for a fallback, where Grok is no replacement. */
 export const CURSOR_FALLBACK_GONE = 'External model routing no longer offers Cursor or Composer. A fallback can use Codex or Kimi. Grok cannot be a fallback.';
 
+/** Opens each message about a failed reset of the installed files. */
+export const ROUTE_RESET_FAILED = 'Cannot reset the agent files that name the removed Cursor route.';
+
 /** The bare names of the route. A saved choice from before the model and provider pair holds only the name. */
 const CURSOR_BARE_NAMES: ReadonlySet<string> = new Set(['composer', 'grok']);
 

@@ -26,7 +26,7 @@ import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
-import { HINT_NOT_ENABLED, isRoutingProviderId, isSavedCursorChoice, ROUTING_PROVIDERS, type OptInProviderId,
+import { HINT_NOT_ENABLED, isRoutingProviderId, isSavedCursorChoice, ROUTE_RESET_FAILED, ROUTING_PROVIDERS, type OptInProviderId,
   type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
@@ -83,8 +83,9 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
   const locked = await withProxyUpdateLock(devflowDir, opts.lockWait ?? { wait: 'none' }, async handle => {
-    const reset = await resetRemovedRoute(handle, opts, deps);
-    if (reset) await opts.beforeRefresh?.(handle);
+    if (opts.beforeRefresh !== undefined) {
+      if (await resetRemovedRoute(handle, opts.claudeDir, deps, ' The relay stays.')) await opts.beforeRefresh(handle);
+    } else if (opts.claudeDir !== undefined) await resetRemovedRoute(handle, opts.claudeDir, deps);
     return refreshLocked(handle, opts, deps);
   });
   if (locked.ok) return locked.value;
@@ -94,17 +95,16 @@ export async function refreshProviderState(devflowDir: string, opts: ProviderRef
 }
 
 /**
- * D-CURSOR-ROUTE-GONE: Reset under the lock of the relay update and before it. The refresh after the update can
- * stop early, and the new relay reads the old names as Grok.
+ * D-CURSOR-ROUTE-GONE: Reset under the update lock and before a relay starts. A refresh after the start can stop
+ * early, and the new relay reads the old names as Grok. A failure writes one line. `effect` ends that line.
  */
-async function resetRemovedRoute(handle: ProxyUpdateLock, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps): Promise<boolean> {
-  const { claudeDir } = opts;
+export async function resetRemovedRoute(handle: ProxyUpdateLock, claudeDir: string | undefined,
+  deps: Pick<ProviderRefreshDeps, 'agentSourceDirs' | 'log'>, effect = ''): Promise<boolean> {
   const reset = claudeDir === undefined || !isAbsolute(claudeDir)
     ? { ok: false as const, error: 'The install folder is unknown.' }
     : await resetCursorRouteFilesLocked(handle, { installDir: join(claudeDir, 'agents', 'devflow'), agentSourceDirs: deps.agentSourceDirs });
-  if (!reset.ok && opts.beforeRefresh !== undefined) {
-    await (deps.log ?? logProxyDiagnostic)(handle.devflowDir,
-      `[provider refresh] Cannot reset the agent files that name the removed Cursor route. The relay stays. ${reset.error}`);
+  if (!reset.ok) {
+    await (deps.log ?? logProxyDiagnostic)(handle.devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} ${reset.error}${effect}`);
   }
   return reset.ok;
 }

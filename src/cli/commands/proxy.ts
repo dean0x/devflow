@@ -89,7 +89,7 @@ import {
   providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { ACCESS_WORDS, CURSOR_ROUTE_GONE, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
+import { ACCESS_WORDS, CURSOR_ROUTE_GONE, isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTE_RESET_FAILED, ROUTING_PROVIDERS, showsProviderLine, stillOnInRelayLine,
   type OptInProviderId, type RelayOn, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
@@ -1983,7 +1983,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   if (!reset.ok) {
     const rollback = await rollbackProxyState();
     s.stop(color.red('Cannot update the installed agents'));
-    reportEnableFailure(withRollbackFailure(`Cannot reset the agent files that name the removed Cursor route. ${reset.error}`, rollback));
+    reportEnableFailure(withRollbackFailure(`${ROUTE_RESET_FAILED} ${reset.error}`, rollback));
     return;
   }
 

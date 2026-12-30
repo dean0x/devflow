@@ -18,6 +18,7 @@ import { readOwnFileSync } from './core/read-own-file.js';
 import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
 import { clearRelayHold, hasRelayHoldForSavedPid, writeRelayHold } from './core/relay-hold-file.js';
 import { showRoutingNotices } from './core/routing-notices.js';
+import { ROUTE_RESET_FAILED } from './core/routing-providers.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -132,7 +133,7 @@ async function countHeldForProbe(devflowDir: string, probe: RelayProbe): Promise
 
 /** @D-RELAY-COLD-SWAP Session start and init share the decision. Only session start needs the count. */
 async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHeld: boolean, log = logProxyDiagnostic): Promise<{
-  readonly upgrade: ReturnType<typeof describeRelayUpgrade>; readonly target: HoldTarget;
+  readonly upgrade: ReturnType<typeof describeRelayUpgrade>; readonly target: HoldTarget; readonly relayDown: boolean;
 }> {
   const [probe, bin] = await Promise.all([verifyRelayIdentity(saved.port, undefined, RELAY_IDENTITY_BUDGET_MS), resolveProxyBin()]);
   const installed = bin.ok ? bin.value : undefined;
@@ -143,7 +144,7 @@ async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHe
     catch { await log(devflowDir, '[provider session start] Cannot count held agents.'); }
   }
   const upgrade = describeRelayUpgrade(devflowDir, probe, saved, installed, undefined, count);
-  return { upgrade, target: { pid: probe.ok ? probe.value.pid : undefined, decision: upgrade.decision,
+  return { upgrade, relayDown: !probe.ok && probe.error === 'absent', target: { pid: probe.ok ? probe.value.pid : undefined, decision: upgrade.decision,
     installed, holdWanted: upgrade.parts !== undefined } };
 }
 
@@ -223,6 +224,24 @@ async function canRefreshAfterNotice(devflowDir: string, deps: SessionStartDeps,
   return !upgrade || canLaunchRelayUpgrade(devflowDir);
 }
 
+/**
+ * D-CURSOR-ROUTE-GONE: The hook starts a relay after this entry returns, so reset the installed files first.
+ * The holder of a busy lock does its own reset. A failure never stops the notices or the refresh.
+ */
+async function resetBeforeRelayStart(devflowDir: string, { claudeDir, log = logProxyDiagnostic }: SessionStartDeps): Promise<void> {
+  try {
+    const [{ resetRemovedRoute }, { getInstallTarget }] = await Promise.all([
+      import('./core/provider-refresh.js'), import('./targets/claude-code/install-targets.js')]);
+    // The hook passes an empty argument when CLAUDE_CONFIG_DIR is not set.
+    const target = getInstallTarget(claudeDir !== undefined && isAbsolute(claudeDir) ? claudeDir : undefined);
+    const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => resetRemovedRoute(handle, target.claudeDir, { log }));
+    if (result.ok || result.error === 'busy') return;
+    await log(devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} Update lock: ${result.error}.`);
+  } catch {
+    await log(devflowDir, `[agent reset] ${ROUTE_RESET_FAILED}`);
+  }
+}
+
 /** @D-RELAY-COLD-SWAP A cold swap and a handover both skip the refresh throttle. */
 export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const devflowDir = deps.devflowDir ?? process.cwd();
@@ -234,7 +253,9 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     let printed = false;
     const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
     await showRoutingNotices(devflowDir, printLine);
-    const { upgrade: { decision: skew, notice: upgradeNotice, reason }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
+    const { upgrade: { decision: skew, notice: upgradeNotice, reason }, target, relayDown } =
+      await describeSavedRelay(devflowDir, state.value, true, deps.log);
+    if (relayDown) await resetBeforeRelayStart(devflowDir, deps);
     const syncHold = (outcome?: HoldLaunchOutcome) => syncRelayHold(devflowDir, target, outcome, deps);
     const swapPending = skew === 'restart' || skew === 'cold';
     const upgrade = swapPending && canLaunchRelayUpgrade(devflowDir);

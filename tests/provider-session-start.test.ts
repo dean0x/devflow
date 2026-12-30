@@ -258,6 +258,88 @@ it('shows the restart line when a busy update lock prevents refresh', async () =
   expect(spawnRefresh).not.toHaveBeenCalled();
 });
 
+describe('reset of files that name the removed Cursor route at session start', () => {
+  const old = '---\nname: Code\nmodel: grok\n---\n';
+  const shipped = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n';
+  const install = (claudeDir: string, name = 'code') => {
+    const folder = join(claudeDir, 'agents', 'devflow');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${name}.md`), old);
+    return join(folder, `${name}.md`);
+  };
+  let claudeDir: string;
+  beforeEach(() => {
+    seedRoutingClaims();
+    claudeDir = join(devflowDir, 'client');
+  });
+
+  it('resets an old file before the refresh launch while no relay runs', async () => {
+    const file = install(claudeDir);
+    const atLaunch: string[] = [];
+    spawnRefresh.mockImplementationOnce(() => {
+      atLaunch.push(readFileSync(file, 'utf8'));
+      return Object.assign(new EventEmitter(), { unref });
+    });
+    expect(await runSessionStart({ ...deps(), claudeDir })).toBe(0);
+    expect(atLaunch).toEqual([shipped]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('resets an old file while the refresh is throttled', async () => {
+    const file = install(claudeDir);
+    await publish(Date.now(), null);
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(spawnRefresh).not.toHaveBeenCalled();
+    expect(readFileSync(file, 'utf8')).toBe(shipped);
+  });
+
+  it.each([['', false], ['relative/client', false], [undefined, false], ['', true]])(
+    'uses the default folder with the argument %j (CLAUDE_CONFIG_DIR set: %s)', async (argument, configured) => {
+      const home = join(devflowDir, 'home');
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      vi.stubEnv('CLAUDE_CONFIG_DIR', configured ? claudeDir : '');
+      const file = install(configured ? claudeDir : join(home, '.claude'));
+      await runSessionStart({ ...deps(), claudeDir: argument });
+      expect(readFileSync(file, 'utf8')).toBe(shipped);
+    });
+
+  it.each([['a running relay', () => holdProbe(PINNED_RELAY_VERSION)], ['another program', () => ({ ok: false, error: 'foreign' } as const)]])(
+    'takes no lock and changes no file with %s on the port', async (_name, probe) => {
+      const file = install(claudeDir);
+      vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(probe());
+      const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
+      await runSessionStart({ ...deps(), claudeDir });
+      expect(takeLock).not.toHaveBeenCalled();
+      expect(readFileSync(file, 'utf8')).toBe(old);
+    });
+
+  it('goes on without a wait or a line when the update lock is busy', async () => {
+    const file = install(claudeDir);
+    const held = await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), claudeDir }));
+    expect(held).toEqual({ ok: true, value: 0 });
+    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('writes one line and still launches the refresh when the reset fails', async () => {
+    install(claudeDir, 'no-default');
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining('no-default.md names the removed Cursor route.'));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
+  it.each(['the lock fails', 'the lock throws'])('writes one line and still launches the refresh when %s', async fault => {
+    install(claudeDir);
+    const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
+    if (fault === 'the lock fails') takeLock.mockResolvedValueOnce({ ok: false, error: 'lock-io' });
+    else takeLock.mockRejectedValueOnce(new Error('lock'));
+    await runSessionStart({ ...deps(), claudeDir });
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining('Cannot reset the agent files'));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+});
+
 describe('cold swap at session start', () => {
   const waits = 'The relay update waits for an idle moment.';
   const installedRelay = (version = '0.19.0') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
