@@ -120,9 +120,16 @@ describe('HUD-only upgrades', () => {
     writeFileSync(settings, JSON.stringify({ hooks: {
       Stop: [{ hooks: [
         { type: 'command', command: `${dirname(hud)}/hooks/run-hook memory-worker` },
+        { type: 'command', command: `${dirname(hud)}/hooks/run-hook capture-turn` },
         { type: 'command', command: 'echo keep' },
       ] }],
-      UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${dirname(hud)}/hooks/run-hook preamble` }] }],
+      UserPromptSubmit: [{ hooks: [
+        { type: 'command', command: `${dirname(hud)}/hooks/run-hook preamble` },
+        { type: 'command', command: `${dirname(hud)}/hooks/run-hook capture-prompt` },
+      ] }],
+      PostToolUse: [{ matcher: 'AskUserQuestion', hooks: [
+        { type: 'command', command: `${dirname(hud)}/hooks/run-hook capture-question` },
+      ] }],
     } }));
     for (const file of legacyFiles) writeFileSync(file, 'retired script');
   }
