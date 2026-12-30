@@ -139,7 +139,7 @@ This section applies only with compliance on: with compliance off, no step posts
 
 Use `--review` to select a specific complete review, even if it has a resolution summary. With several worktrees, also specify `--path`.
 
-If the security report of a review is cut or missing, `/devflow:resolve` does not stop. It repairs the findings of the other reports. The result starts with a line that says that the complete security review is missing, and gives the command that makes it again: `/devflow:code-review --full --another-round`. `resolution-summary.md` says it too. The merge check does not give `READY` while the newest review has this gap.
+If the security report of a review is cut or missing, `/devflow:resolve` does not stop. It repairs the findings of the other reports. The result starts with a line that says that the complete security review is missing, and gives the command that makes it again: `/devflow:code-review --full --another-round --path {worktree}`. `resolution-summary.md` says it too. The merge check does not give `READY` while the newest review has this gap. Other worktrees continue.
 
 `/devflow:resolve` lists findings from numbered report titles when it can verify the list. It reads older or irregular reports in full. Triage and Code read the original reports by path.
 
