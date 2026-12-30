@@ -1,16 +1,15 @@
 /**
  * The one converge for every axis (#648, AC-27, AC-28, AC-29), against temp trees.
  *
- * `convergeVariantAxes` makes the installed commands, agents and skills match the machine's curation,
- * compliance and tdd switches, and answers the fail-closed question of a compliance-off machine: does an
+ * `convergeVariantAxes` makes the installed commands, agents and skills match the machine's compliance
+ * and tdd switches, and answers the fail-closed question of a compliance-off machine: does an
  * installed prompt still post? These tests drive it, and the toggle helper that wraps it, with a temp
  * Claude dir, a temp devflow dir and a temp package root that holds one host of each arm shape, so the
- * file each of the eight machines must install is known byte for byte. Nothing touches the real HOME
+ * file each of the four machines must install is known byte for byte. Nothing touches the real HOME
  * or the real `dist/`.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -18,15 +17,13 @@ import * as path from 'path';
 import {
   MAX_CURATION_ROSTER,
   applyVariantToggle,
-  convergeGatedAgents,
   convergePromptVariants,
   convergeVariantAxes,
   describePostingLeft,
   variantToggleSkew,
   type ConvergeVariantAxesResult,
 } from '../../src/targets/claude-code/curation-install.js';
-import { MAX_AGENT_FILE_BYTES, saveAgentMapping, type AgentMappingFile } from '../../src/core/agent-models.js';
-import { bothOffDir, complianceOffDir, skillsDir } from '../../src/core/assets.js';
+import { complianceOffDir, skillsDir, variantOffDir } from '../../src/core/assets.js';
 import type { VariantSwitches } from '../../src/core/curation-variants.js';
 import { postingStatus, readInstalledVariants } from '../../src/core/installed-variants.js';
 import { readManifest } from '../../src/core/manifest.js';
@@ -73,8 +70,6 @@ vi.mock('../../src/targets/claude-code/legacy-sweep.js', async importOriginal =>
   };
 });
 
-const SKILL = 'apply-decisions';
-const SKILL_DIR = 'devflow:apply-decisions';
 const TDD_SKILL = 'test-driven-development';
 const TDD_SKILL_DIR = 'devflow:test-driven-development';
 
@@ -107,45 +102,33 @@ async function exists(file: string): Promise<boolean> {
 
 const installedCommand = (name: string): string => path.join(claudeDir, 'commands', 'devflow', `${name}.md`);
 const installedAgent = (name: string): string => path.join(claudeDir, 'agents', 'devflow', `${name}.md`);
-const curateSource = (): string => path.join(pkg, 'dist', 'agents', 'curate.md');
-const CURATE_SOURCE = '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the temp package\n';
-
 /** One machine: the switches. The tdd switch is on when a test leaves it out. */
-interface Machine { readonly curation: boolean; readonly compliance: boolean; readonly tdd?: boolean; readonly design?: boolean }
+interface Machine { readonly compliance: boolean; readonly tdd?: boolean; readonly design?: boolean }
 
-/** The eight machines, in the order the matrix walks them. */
+/** The four machines of the compliance and tdd switches, in the order the matrix walks them. */
 const MACHINES: readonly Machine[] = [
-  { curation: true, compliance: true, tdd: true, design: false },
-  { curation: false, compliance: true, tdd: true, design: false },
-  { curation: true, compliance: false, tdd: true, design: false },
-  { curation: false, compliance: false, tdd: true, design: false },
-  { curation: true, compliance: true, tdd: false, design: false },
-  { curation: false, compliance: true, tdd: false, design: false },
-  { curation: true, compliance: false, tdd: false, design: false },
-  { curation: false, compliance: false, tdd: false, design: false },
+  { compliance: true, tdd: true, design: false },
+  { compliance: false, tdd: true, design: false },
+  { compliance: true, tdd: false, design: false },
+  { compliance: false, tdd: false, design: false },
 ];
 
-const switchesOf = (m: Machine): VariantSwitches => ({ curation: m.curation, compliance: m.compliance, tdd: m.tdd ?? true, design: m.design === true });
+const switchesOf = (m: Machine): VariantSwitches => ({ compliance: m.compliance, tdd: m.tdd ?? true, design: m.design === true });
 
 const label = (m: Machine): string =>
-  `curation ${m.curation ? 'on' : 'off'}, compliance ${m.compliance ? 'on' : 'off'}, tdd ${(m.tdd ?? true) ? 'on' : 'off'}`;
+  `compliance ${m.compliance ? 'on' : 'off'}, tdd ${(m.tdd ?? true) ? 'on' : 'off'}`;
 
-/** The variant name of each set of turned-off axes, spelled out by hand: c curation, p compliance, t tdd. */
+/** The variant name of each set of turned-off axes, spelled out by hand: p compliance, t tdd. */
 const VARIANT_OF_OFF_SET: Readonly<Record<string, string>> = {
   '': 'ON',
-  c: 'CURATION-OFF',
   p: 'COMPLIANCE-OFF',
-  cp: 'BOTH-OFF',
   t: 'TDD-OFF',
-  ct: 'CURATION-TDD-OFF',
-  pt: 'COMPLIANCE-TDD-OFF',
-  cpt: 'ALL-OFF',
+  pt: 'ALL-OFF',
 };
 
-/** The variant a host with arms on `arms` (letters c, p, t) is installed as on a machine. */
+/** The variant a host with arms on `arms` (letters p, t) is installed as on a machine. */
 function variantOf(m: Machine, arms: string): string {
   const off = [
-    !m.curation && arms.includes('c') ? 'c' : '',
     !m.compliance && arms.includes('p') ? 'p' : '',
     !(m.tdd ?? true) && arms.includes('t') ? 't' : '',
   ].join('');
@@ -154,35 +137,29 @@ function variantOf(m: Machine, arms: string): string {
 
 /** Where each variant of a host lives: its key's tree, or the normal tree for ON. */
 const TREE_OF_VARIANT: Readonly<Record<string, string>> = {
-  'CURATION-OFF': 'curation-off',
   'COMPLIANCE-OFF': 'compliance-off',
-  'BOTH-OFF': 'curation-compliance-off',
   'TDD-OFF': 'tdd-off',
-  'CURATION-TDD-OFF': 'curation-tdd-off',
-  'COMPLIANCE-TDD-OFF': 'compliance-tdd-off',
-  'ALL-OFF': 'curation-compliance-tdd-off',
+  'ALL-OFF': 'compliance-tdd-off',
 };
 
 /** The arms (letters) of each host with an arm, and the axes each variant tree turns off. */
 const HOST_ARMS: ReadonlyArray<readonly [kind: 'commands' | 'agents', name: string, arms: string]> = [
-  ['commands', 'plan', 'cpt'],
+  ['commands', 'plan', 'pt'],
   ['commands', 'release', 'p'],
-  ['commands', 'implement', 'c'],
-  ['agents', 'code', 'c'],
+  ['commands', 'implement', 't'],
+  ['agents', 'code', 't'],
   ['commands', 'debug', 't'],
 ];
 
 const AXES_OF_VARIANT: Readonly<Record<string, string>> = {
-  'CURATION-OFF': 'c', 'COMPLIANCE-OFF': 'p', 'BOTH-OFF': 'cp', 'TDD-OFF': 't',
-  'CURATION-TDD-OFF': 'ct', 'COMPLIANCE-TDD-OFF': 'pt', 'ALL-OFF': 'cpt',
+  'COMPLIANCE-OFF': 'p', 'TDD-OFF': 't', 'ALL-OFF': 'pt',
 };
 
 /**
  * A package root with one host of each arm shape:
- *   - commands/plan: all three arms (eight files);
+ *   - commands/plan: both arms (four files);
  *   - commands/release: a compliance arm only (on and compliance-off);
- *   - commands/implement and agents/code: a curation arm only;
- *   - commands/debug: a tdd arm only (on and tdd-off);
+ *   - commands/implement, commands/debug and agents/code: a tdd arm only (on and tdd-off);
  *   - commands/no-arm: no arm.
  * and the build manifest that names the arms.
  */
@@ -195,11 +172,9 @@ async function seedPackage(): Promise<void> {
         await write(path.join(pkg, 'dist', tree, kind, `${name}.md`), `${name} ${variant}\n`);
       }
     }
-    hosts[`${kind}/${name}`] = { curation: arms.includes('c'), compliance: arms.includes('p'), tdd: arms.includes('t'), design: false };
+    hosts[`${kind}/${name}`] = { compliance: arms.includes('p'), tdd: arms.includes('t'), design: false };
   }
   await write(path.join(pkg, 'dist', 'commands', 'no-arm.md'), 'no-arm\n');
-  await write(curateSource(), CURATE_SOURCE);
-  await write(path.join(skillsDir(pkg), SKILL, 'SKILL.md'), 'apply-decisions of the temp package\n');
   await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), 'test-driven-development of the temp package\n');
   await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts }));
 }
@@ -260,195 +235,6 @@ afterEach(async () => {
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
-describe('convergeGatedAgents (AC-10)', () => {
-  const target = () => installedAgent('curate');
-  const folder = () => path.dirname(target());
-  const convergeCurate = (curation: boolean, plugins: readonly PluginDefinition[] = FULL_SELECTION) =>
-    convergeGatedAgents({ claudeDir, switches: switchesOf({ curation, compliance: true }), plugins, warn, packageRoot: pkg });
-
-  it('installs the shipped file and creates the absent devflow agents folder', async () => {
-    expect(await exists(folder())).toBe(false);
-
-    expect((await convergeCurate(true)).state).toBe('installed');
-    expect(await read(target())).toBe(CURATE_SOURCE);
-    expect(warnings).toEqual([]);
-  });
-
-  it('keeps the bytes and identity of an existing readable Curate agent', async () => {
-    const installed = CURATE_SOURCE.replace('model: sonnet', 'model: opus');
-    await write(target(), installed);
-    const before = await fs.lstat(target());
-
-    expect((await convergeCurate(true)).state).toBe('unchanged');
-    expect(await read(target())).toBe(installed);
-    expect((await fs.lstat(target())).ino).toBe(before.ino);
-  });
-
-  it('removes only the devflow Curate file when curation is off', async () => {
-    const user = path.join(claudeDir, 'agents', 'curate.md');
-    const project = path.join(tmp, 'project', '.claude', 'agents', 'curate.md');
-    const other = installedAgent('code');
-    await write(target(), CURATE_SOURCE);
-    await write(user, 'user Curate\n');
-    await write(project, 'project Curate\n');
-    await write(other, 'Code\n');
-
-    expect((await convergeCurate(false, [])).state).toBe('removed');
-    expect(await exists(target())).toBe(false);
-    expect(await read(user)).toBe('user Curate\n');
-    expect(await read(project)).toBe('project Curate\n');
-    expect(await read(other)).toBe('Code\n');
-  });
-
-  it('leaves the devflow agents folder absent when curation is off', async () => {
-    expect((await convergeCurate(false)).state).toBe('unchanged');
-    expect(await exists(folder())).toBe(false);
-  });
-
-  it('creates no folder when no selected plugin declares Curate', async () => {
-    const plugins = FULL_SELECTION.filter(plugin => !plugin.agents.includes('curate'));
-    expect(plugins.length).toBeGreaterThan(0);
-
-    expect((await convergeCurate(true, plugins)).state).toBe('not-selected');
-    expect(await exists(folder())).toBe(false);
-    expect(warnings).toEqual([]);
-  });
-
-  it.each([true, false])('refuses a linked devflow agents folder with curation %s', async curation => {
-    const outside = path.join(tmp, 'outside');
-    const outsideCurate = path.join(outside, 'curate.md');
-    await write(outsideCurate, 'outside Curate\n');
-    await fs.mkdir(path.dirname(folder()), { recursive: true });
-    await fs.symlink(outside, folder(), 'dir');
-
-    const result = await convergeCurate(curation);
-
-    expect(result.state).toBe('failed');
-    expect(result.links.refusedFolders).toEqual([folder()]);
-    expect(warnings).toEqual([expect.stringContaining('is a link or not a folder')]);
-    expect(await fs.readlink(folder())).toBe(outside);
-    expect(await read(outsideCurate)).toBe('outside Curate\n');
-  });
-
-  it('unlinks the Curate link on disable but does not report a replacement', async () => {
-    const outside = path.join(tmp, 'outside.md');
-    await write(outside, 'outside Curate\n');
-    await fs.mkdir(folder(), { recursive: true });
-    await fs.symlink(outside, target(), 'file');
-
-    const result = await convergeCurate(false);
-
-    expect(result.state).toBe('removed');
-    expect(result.links.replacedLinks).toEqual([]);
-    await expect(fs.lstat(target())).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await read(outside)).toBe('outside Curate\n');
-  });
-
-  it('warns and leaves the Curate link in place when unlink fails', async () => {
-    const missing = path.join(tmp, 'missing.md');
-    await fs.mkdir(folder(), { recursive: true });
-    await fs.symlink(missing, target(), 'file');
-    refuseRemovalOf(target());
-
-    expect((await convergeCurate(false)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect(await fs.readlink(target())).toBe(missing);
-  });
-
-  it('replaces a dangling Curate link on enable and records it', async () => {
-    const missing = path.join(tmp, 'missing.md');
-    await fs.mkdir(folder(), { recursive: true });
-    await fs.symlink(missing, target(), 'file');
-
-    const result = await convergeCurate(true);
-
-    expect(result.state).toBe('installed');
-    expect(result.links.replacedLinks).toEqual([target()]);
-    expect((await fs.lstat(target())).isFile()).toBe(true);
-    expect(await read(target())).toBe(CURATE_SOURCE);
-    expect(await exists(missing)).toBe(false);
-  });
-
-  it('warns and reports no replacement when the Curate link stays', async () => {
-    const outside = path.join(tmp, 'outside.md');
-    await write(outside, 'outside Curate\n');
-    await fs.mkdir(folder(), { recursive: true });
-    await fs.symlink(outside, target(), 'file');
-    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
-
-    const result = await convergeCurate(true);
-
-    expect(result.state).toBe('failed');
-    expect(result.links.replacedLinks).toEqual([]);
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect(await fs.readlink(target())).toBe(outside);
-    expect(await read(outside)).toBe('outside Curate\n');
-  });
-
-  it.each([true, false])('warns and leaves a folder at the Curate path with curation %s', async curation => {
-    const child = path.join(target(), 'keep.md');
-    await write(child, 'keep\n');
-
-    expect((await convergeCurate(curation)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect(await read(child)).toBe('keep\n');
-  });
-
-  it.each([true, false])('warns and leaves a pipe at the Curate path with curation %s', async curation => {
-    await fs.mkdir(folder(), { recursive: true });
-    execFileSync('mkfifo', [target()]);
-
-    expect((await convergeCurate(curation)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect((await fs.lstat(target())).isFIFO()).toBe(true);
-  });
-
-  it('warns and installs nothing when the package has no Curate source', async () => {
-    await fs.unlink(curateSource());
-
-    expect((await convergeCurate(true)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('Curate source')]);
-    expect(await exists(target())).toBe(false);
-  });
-
-  it('warns and leaves an installed Curate file above the read limit unchanged', async () => {
-    const oversized = 'x'.repeat(MAX_AGENT_FILE_BYTES + 1);
-    await write(target(), oversized);
-
-    expect((await convergeCurate(true)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect(await read(target())).toBe(oversized);
-  });
-
-  it.skipIf(process.getuid?.() === 0)('warns and leaves an unreadable Curate file unchanged', async () => {
-    await write(target(), 'keep\n');
-    await fs.chmod(target(), 0o000);
-
-    expect((await convergeCurate(true)).state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect((await fs.lstat(target())).mode & 0o777).toBe(0o000);
-    await fs.chmod(target(), 0o600);
-    expect(await read(target())).toBe('keep\n');
-  });
-
-  it('refuses a folder that is a link at the recheck after creation', async () => {
-    const outside = path.join(tmp, 'outside');
-    await fs.mkdir(outside);
-    await fs.mkdir(path.dirname(folder()), { recursive: true });
-    vi.spyOn(fs, 'mkdir').mockImplementationOnce(async () => {
-      await fs.symlink(outside, folder(), 'dir');
-      return folder();
-    });
-
-    const result = await convergeCurate(true);
-
-    expect(result.state).toBe('failed');
-    expect(result.links.refusedFolders).toEqual([folder()]);
-    expect(warnings).toEqual([expect.stringContaining('is a link or not a folder')]);
-    expect(await fs.readdir(outside)).toEqual([]);
-  });
-});
-
 describe('convergeVariantAxes: every machine ends on its own files (AC-27)', () => {
   for (const from of MACHINES) {
     for (const to of MACHINES) {
@@ -466,56 +252,56 @@ describe('convergeVariantAxes: every machine ends on its own files (AC-27)', () 
   }
 
   it('a second run on the same machine rewrites nothing', async () => {
-    await installAs({ curation: true, compliance: true });
-    await converge({ curation: false, compliance: false });
+    await installAs({ compliance: true });
+    await converge({ tdd: false, compliance: false });
 
-    const second = await converge({ curation: false, compliance: false });
+    const second = await converge({ tdd: false, compliance: false });
 
     expect(second.commandsRewritten).toEqual([]);
     expect(second.agentsRewritten).toEqual([]);
     expect(second.unchanged).toBe(5);
   });
 
-  it('a both-off machine takes the both-off file for a host with both arms, never the curation-off file', async () => {
-    await installAs({ curation: true, compliance: true });
+  it('a machine with both switches off takes the file of both for a host with both arms, never a one-switch file', async () => {
+    await installAs({ compliance: true });
 
-    await converge({ curation: false, compliance: false });
+    await converge({ compliance: false, tdd: false });
 
-    expect(await read(installedCommand('plan'))).toBe('plan BOTH-OFF\n');
+    expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
   });
 
   it('known-bad probe: the compliance-off file of a compliance-armed host is not the on file (the matrix is not vacuous)', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
-    await converge({ curation: true, compliance: false });
+    await converge({ compliance: false });
 
     expect(await read(installedCommand('release'))).not.toBe('release ON\n');
     expect(await read(installedCommand('plan'))).toBe('plan COMPLIANCE-OFF\n');
   });
 
-  it('converges the apply-decisions skill with curation and the compliance skill on every machine', async () => {
-    await installAs({ curation: true, compliance: true });
+  it('converges the tdd skill with tdd and the compliance skill on every machine', async () => {
+    await installAs({ compliance: true });
 
-    const on = await converge({ curation: true, compliance: true });
-    expect(on.skill).toBe('installed');
-    expect(await exists(path.join(claudeDir, 'skills', SKILL_DIR))).toBe(true);
+    const on = await converge({ compliance: true });
+    expect(on.tddSkill).toBe('installed');
+    expect(await exists(path.join(claudeDir, 'skills', TDD_SKILL_DIR))).toBe(true);
     expect(on.compliance.converged).toBe(true);
     expect(await exists(path.join(claudeDir, 'skills', 'devflow:compliance'))).toBe(true);
 
-    const off = await converge({ curation: false, compliance: false });
-    expect(off.skill).toBe('removed');
-    expect(await exists(path.join(claudeDir, 'skills', SKILL_DIR))).toBe(false);
+    const off = await converge({ compliance: false, tdd: false });
+    expect(off.tddSkill).toBe('removed');
+    expect(await exists(path.join(claudeDir, 'skills', TDD_SKILL_DIR))).toBe(false);
     expect(await exists(path.join(claudeDir, 'skills', 'devflow:compliance')), 'the compliance skill is installed on every machine').toBe(true);
   });
 });
 
 describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', () => {
-  const OFF: Machine = { curation: true, compliance: false };
+  const OFF: Machine = { compliance: false };
 
   it('an absent compliance-off tree lists the installed compliance-armed prompts that still post, and touches none', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
     await fs.rm(complianceOffDir('commands', pkg), { recursive: true });
-    await fs.rm(bothOffDir('commands', pkg), { recursive: true });
+    await fs.rm(variantOffDir('compliance-tdd-off', 'commands', pkg), { recursive: true });
 
     const result = await converge(OFF);
 
@@ -561,21 +347,21 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
     expect(await read(installedCommand('release'))).toBe(design ? 'release COMPLIANCE-OFF\n' : 'release ON\n');
   });
 
-  it('a curation-only failure stays a warning: the prompt has no compliance arm, so posting is clear', async () => {
-    await installAs({ curation: true, compliance: true });
+  it('a tdd-only failure stays a warning: the prompt has no compliance arm, so posting is clear', async () => {
+    await installAs({ compliance: true });
     await fs.rm(installedCommand('implement'));
     await fs.mkdir(installedCommand('implement'));
 
-    const result = await converge({ curation: false, compliance: false });
+    const result = await converge({ tdd: false, compliance: false });
 
     expect(result.converged).toBe(false);
     expect(result.posting).toEqual({ kind: 'clear' });
     expect(warnings.some(w => w.includes('commands/implement.md'))).toBe(true);
-    expect(await read(installedCommand('plan'))).toBe('plan BOTH-OFF\n');
+    expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
   });
 
   it('an unreadable installed compliance-armed prompt is listed: it is not proven free of posting steps', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
     await fs.rm(installedCommand('release'));
     await fs.mkdir(installedCommand('release'));
 
@@ -585,10 +371,10 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('all switches on needs no build manifest', async () => {
-    await installAs({ curation: true, compliance: false });
+    await installAs({ compliance: false });
     await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
 
-    const result = await converge({ curation: true, compliance: true, design: true });
+    const result = await converge({ compliance: true, design: true });
 
     expect(result.converged, warnings.join('\n')).toBe(true);
     expect(result.posting).toEqual({ kind: 'clear' });
@@ -596,7 +382,7 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('a relative claudeDir is refused with a warning, nothing is written, and a compliance-off machine is unknown', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const result = await convergeVariantAxes({
       claudeDir: 'relative/claude', devflowDir, ...machineOf(OFF), plugins: FULL_SELECTION, warn, packageRoot: pkg,
@@ -610,9 +396,9 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('the prompt converge alone answers the same question, for a caller that holds no manifest slice', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
     await fs.rm(complianceOffDir('commands', pkg), { recursive: true });
-    await fs.rm(bothOffDir('commands', pkg), { recursive: true });
+    await fs.rm(variantOffDir('compliance-tdd-off', 'commands', pkg), { recursive: true });
 
     const prompts = await convergePromptVariants({ claudeDir, switches: switchesOf(OFF), plugins: FULL_SELECTION, warn, packageRoot: pkg });
 
@@ -620,7 +406,7 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('a roster past the bound cannot name what still posts: the hosts after it are left out, so the answer is unknown', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
     // These names sort before every seeded host, so the bound cuts off plan and release.
     for (let i = 0; i <= MAX_CURATION_ROSTER; i++) {
       const name = `aaa-${String(i).padStart(4, '0')}`;
@@ -638,8 +424,8 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('known-bad probe: a compliance-armed manifest host with a name the roster cannot hold is not dropped, so the answer is unknown', async () => {
-    await installAs({ curation: true, compliance: true });
-    await addManifestHost('commands/post.tool', { curation: false, compliance: true });
+    await installAs({ compliance: true });
+    await addManifestHost('commands/post.tool', { compliance: true });
     await write(installedCommand('post.tool'), 'post ON\n');
 
     const result = await converge(OFF);
@@ -652,9 +438,9 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
     expect(await read(installedCommand('release')), 'the hosts it can hold still converge').toBe('release COMPLIANCE-OFF\n');
   });
 
-  it('a curation-only manifest host with a name the roster cannot hold warns and fails the converge, and posting stays clear', async () => {
-    await installAs({ curation: true, compliance: true });
-    await addManifestHost('agents/my_agent', { curation: true, compliance: false });
+  it('a tdd-only manifest host with a name the roster cannot hold warns and fails the converge, and posting stays clear', async () => {
+    await installAs({ compliance: true });
+    await addManifestHost('agents/my_agent', { compliance: false, tdd: true });
 
     const result = await converge(OFF);
 
@@ -664,8 +450,8 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('a manifest host named in the roster pattern is converged without a warning', async () => {
-    await installAs({ curation: true, compliance: true });
-    await addManifestHost('commands/post-tool', { curation: false, compliance: true });
+    await installAs({ compliance: true });
+    await addManifestHost('commands/post-tool', { compliance: true });
     await write(path.join(complianceOffDir('commands', pkg), 'post-tool.md'), 'post COMPLIANCE-OFF\n');
     await write(installedCommand('post-tool'), 'post ON\n');
 
@@ -677,15 +463,15 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
   });
 
   it('a variant tree that cannot be listed is a failed converge, never a clean one', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
     await fs.rm(complianceOffDir('commands', pkg), { recursive: true });
     await write(complianceOffDir('commands', pkg), 'not a directory\n');
 
-    const result = await converge({ curation: false, compliance: true });
+    const result = await converge({ compliance: true, tdd: false });
 
     expect(result.converged).toBe(false);
     expect(warnings.some(w => w.includes('cannot read the commands variants'))).toBe(true);
-    expect(await read(installedCommand('implement')), 'the readable trees still converge').toBe('implement CURATION-OFF\n');
+    expect(await read(installedCommand('implement')), 'the readable trees still converge').toBe('implement TDD-OFF\n');
   });
 });
 
@@ -712,7 +498,7 @@ describe('describePostingLeft', () => {
 describe('variantToggleSkew', () => {
   it('names nothing when the versions agree, on either axis', () => {
     expect(variantToggleSkew('3.3.0', '3.3.0', 'compliance', false)).toBeNull();
-    expect(variantToggleSkew('3.3.0', '3.3.0', 'curation', true)).toBeNull();
+    expect(variantToggleSkew('3.3.0', '3.3.0', 'tdd', true)).toBeNull();
   });
 
   it('a compliance-off skew says that posting steps remain installed until devflow init', () => {
@@ -726,175 +512,6 @@ describe('variantToggleSkew', () => {
     expect(message).toContain('compliance-on');
     expect(message).toContain('Run `devflow init`');
     expect(message).not.toContain('posting steps remain');
-  });
-});
-
-describe('applyVariantToggle on the curation axis (AC-10)', () => {
-  const curate = () => installedAgent('curate');
-  const code = () => installedAgent('code');
-  const codeOn = '---\nname: Code\nmodel: sonnet\n---\n\nCuration on\n';
-  const codeOff = codeOn.replace('Curation on', 'Curation off');
-
-  async function seedCurationToggle(agents: AgentMappingFile['agents'] = {
-    curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' },
-  }): Promise<void> {
-    await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
-      version: '3.3.0',
-      plugins: ['devflow-core-skills', 'devflow-implement'],
-      scope: 'user',
-      features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules: false },
-      installedAt: '2026-10-10T00:00:00.000Z',
-      updatedAt: '2026-10-10T00:00:00.000Z',
-    }));
-    const saved = await saveAgentMapping(devflowDir, { version: 1, agents });
-    expect(saved.ok).toBe(true);
-    await write(path.join(pkg, 'dist', 'agents', 'code.md'), codeOn);
-  }
-
-  const toggle = async (enabled: boolean, runningVersion = '3.3.0') => applyVariantToggle({
-    claudeDir, devflowDir, axis: 'curation', enabled, runningVersion, warn, packageRoot: pkg, backups: await backupsOf(),
-  });
-
-  it('restores the saved Curate model without touching another agent when no variant agent changed', async () => {
-    await seedCurationToggle();
-    await write(code(), codeOn);
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
-    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
-    expect(await read(code())).toBe(codeOn);
-  });
-
-  async function namesIgnoreCase(): Promise<boolean> {
-    await write(path.join(tmp, 'case-probe'), '');
-    return exists(path.join(tmp, 'CASE-PROBE'));
-  }
-
-  it('restores the model saved only as Curate when both names refer to the installed file', async ({ skip }) => {
-    if (!(await namesIgnoreCase())) skip();
-    await seedCurationToggle({ Curate: { model: 'haiku' } });
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
-    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
-  });
-
-  it('applies only the exact Curate mapping when both keys name the same file in a full reapply', async ({ skip }) => {
-    if (!(await namesIgnoreCase())) skip();
-    await seedCurationToggle({ curate: { model: 'haiku' }, Curate: { model: 'opus' }, code: { model: 'opus' } });
-    await write(code(), codeOff);
-    const rename = vi.spyOn(fs, 'rename');
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: ['code.md'], curateAgent: 'installed' } });
-    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
-    expect(rename.mock.calls.filter(([, to]) => to === curate() || to === installedAgent('Curate'))).toHaveLength(2);
-    expect(await read(code())).toMatch(/^model: opus$/m);
-  });
-
-  it('leaves a separate Curate.md file alone when only the gated agent is installed', async ({ skip }) => {
-    if (await namesIgnoreCase()) skip();
-    await seedCurationToggle({ Curate: { model: 'haiku' } });
-    const other = installedAgent('Curate');
-    const otherBytes = CURATE_SOURCE.replace('temp package', 'separate agent');
-    await write(other, otherBytes);
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
-    expect(await read(curate())).not.toContain('model: haiku\n');
-    expect(await read(other)).toBe(otherBytes);
-  });
-
-  it.skipIf(process.getuid?.() === 0)('withholds the install record until it can create the Curate folder', async () => {
-    await seedCurationToggle();
-    const folder = path.dirname(curate());
-    const parent = path.dirname(folder);
-    await fs.mkdir(parent, { recursive: true });
-    await fs.chmod(parent, 0o500);
-
-    const outcome = await toggle(true).finally(() => fs.chmod(parent, 0o700));
-
-    expect(outcome).toMatchObject({ kind: 'converged', result: { converged: false, curateAgent: 'failed' } });
-    expect(warnings).toContainEqual(expect.stringContaining('curate.md'));
-    expect(await exists(folder)).toBe(false);
-    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
-
-    const repaired = await toggle(true);
-    expect(repaired, warnings.join('\n')).toMatchObject({ kind: 'converged', result: { converged: true, curateAgent: 'installed' } });
-    expect((await readManifest(devflowDir))?.installedVariants).toMatchObject({ curation: true });
-  });
-
-  it.skipIf(process.getuid?.() === 0)('does not map an unreadable Curate file but applies the saved Code model', async () => {
-    await seedCurationToggle();
-    await write(code(), codeOff);
-    await write(curate(), CURATE_SOURCE);
-    await fs.chmod(curate(), 0o000);
-    const stat = vi.spyOn(fs, 'stat');
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { converged: false, curateAgent: 'failed' } });
-    expect(warnings).toContainEqual(expect.stringContaining('could not read the installed file'));
-    expect(stat).not.toHaveBeenCalledWith(curate());
-    expect((await fs.lstat(curate())).mode & 0o777).toBe(0o000);
-    await fs.chmod(curate(), 0o600);
-    expect(await read(curate())).toBe(CURATE_SOURCE);
-    expect(await read(code())).toMatch(/^model: opus$/m);
-    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
-  });
-
-  it('does not read Curate for the mapping after a failed link replacement but applies the saved Code model', async () => {
-    await seedCurationToggle();
-    await write(code(), codeOff);
-    const outside = path.join(tmp, 'outside.md');
-    await write(outside, CURATE_SOURCE);
-    await fs.symlink(outside, curate(), 'file');
-    await fs.mkdir(`${curate()}.tmp.${process.pid}`);
-    const stat = vi.spyOn(fs, 'stat');
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { converged: false, curateAgent: 'failed' } });
-    const curateReads = stat.mock.calls.filter(([file]) => file === curate() || file === installedAgent('Curate'));
-    expect(curateReads).toEqual([]);
-    expect(await fs.readlink(curate())).toBe(outside);
-    expect(await read(outside)).toBe(CURATE_SOURCE);
-    expect(await read(code())).toMatch(/^model: opus$/m);
-    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
-  });
-
-  it('refuses a linked devflow agents folder without a mapping pass or install record', async () => {
-    await seedCurationToggle();
-    const outside = path.join(tmp, 'outside');
-    await write(path.join(outside, 'curate.md'), CURATE_SOURCE);
-    await write(path.join(outside, 'code.md'), codeOff);
-    const folder = path.dirname(curate());
-    await fs.mkdir(path.dirname(folder), { recursive: true });
-    await fs.symlink(outside, folder, 'dir');
-    const stat = vi.spyOn(fs, 'stat');
-
-    const outcome = await toggle(true);
-
-    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: false, result: { converged: false, curateAgent: 'failed', refusedFolders: [folder] } });
-    expect(warnings).toContainEqual(expect.stringContaining(folder));
-    expect(stat).not.toHaveBeenCalledWith(curate());
-    expect(await read(path.join(outside, 'curate.md'))).toBe(CURATE_SOURCE);
-    expect(await read(path.join(outside, 'code.md'))).toBe(codeOff);
-    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
-  });
-
-  it('leaves Curate in place when the installed version differs and asks for init', async () => {
-    await seedCurationToggle();
-    await write(curate(), CURATE_SOURCE);
-
-    const outcome = await toggle(false, '3.2.0');
-
-    expect(outcome).toMatchObject({ kind: 'skipped', reason: 'version-skew', message: expect.stringContaining('Run `devflow init`') });
-    expect(await read(curate())).toBe(CURATE_SOURCE);
   });
 });
 
@@ -922,7 +539,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
 
   it('disable converges the compliance-armed prompts and records the installed variants after the clean converge', async () => {
     await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } });
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const outcome = await toggle(false);
 
@@ -930,13 +547,13 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: false, tdd: true, design: false });
     expect(await exists(getManifestLockPath(devflowDir)), 'the record releases the manifest lock').toBe(false);
   });
 
   it.skipIf(process.getuid?.() === 0)('a manifest lock that cannot be taken withholds the record with a warning, and the converge stands', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { curation: true, compliance: true } });
-    await installAs({ curation: true, compliance: true });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { compliance: true } });
+    await installAs({ compliance: true });
     // A folder that cannot hold the lock directory: the lock is refused at once.
     await fs.chmod(devflowDir, 0o555);
     try {
@@ -950,14 +567,14 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     }
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
     expect(warnings.some(w => w.includes('lock could not be held'))).toBe(true);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: true, design: false });
   });
 
   it('known-bad probe: switches changed during the run remove the old record so the status reads unknown, and warn, and the converge stands', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { curation: true, compliance: true } });
-    await installAs({ curation: true, compliance: true });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { compliance: true } });
+    await installAs({ compliance: true });
     // Another run turns compliance back on after this run converged to compliance off.
-    beforeNextLock.hook = () => writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: [] } }, { installedVariants: { curation: true, compliance: true } });
+    beforeNextLock.hook = () => writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: [] } }, { installedVariants: { compliance: true } });
 
     const outcome = await toggle(false);
 
@@ -973,8 +590,8 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
   });
 
   it('disable at the same version also removes a retired command, and posting is clear', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { curation: true, compliance: true } });
-    await installAs({ curation: true, compliance: true });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { compliance: true } });
+    await installAs({ compliance: true });
     await write(installedCommand('dynamic-build'), 'a command of an old release\n');
 
     const outcome = await toggle(false);
@@ -984,12 +601,12 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(outcome.result.posting).toEqual({ kind: 'clear' });
     expect(await exists(installedCommand('dynamic-build')), 'the retired command is removed').toBe(false);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: false, tdd: true, design: false });
   });
 
   it('enable: a retired command that stays does not block the install record, and the other retired commands go', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: [] } }, { installedVariants: { curation: true, compliance: false } });
-    await installAs({ curation: true, compliance: false });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: [] } }, { installedVariants: { compliance: false } });
+    await installAs({ compliance: false });
     await write(installedCommand('dynamic-build'), 'a command of an old release\n');
     await write(installedCommand('dynamic-plan'), 'a command of an old release\n');
     refuseRemovalOf(installedCommand('dynamic-build'));
@@ -1002,23 +619,23 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.result.posting).toEqual({ kind: 'clear' });
     expect(await exists(installedCommand('dynamic-build')), 'the refused file stays').toBe(true);
     expect(await exists(installedCommand('dynamic-plan')), 'the other retired command goes').toBe(false);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: true, design: false });
   });
 
   it('enable restores the on files and records the compliance-on variant', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: ['gdpr'] } }, { installedVariants: { curation: true, compliance: false } });
-    await installAs({ curation: true, compliance: false });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: true, frameworks: ['gdpr'] } }, { installedVariants: { compliance: false } });
+    await installAs({ compliance: false });
 
     const outcome = await toggle(true);
 
     expect(outcome.kind).toBe('converged');
     expect(await read(installedCommand('release'))).toBe('release ON\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: true, design: false });
   });
 
   it('the record is written only after a clean converge: an unclean one leaves it as it stood', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { curation: true, compliance: true } });
-    await installAs({ curation: true, compliance: true });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { compliance: true } });
+    await installAs({ compliance: true });
     await fs.rm(complianceOffDir('commands', pkg), { recursive: true });
 
     const outcome = await toggle(false);
@@ -1026,12 +643,12 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.kind).toBe('converged');
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.posting.kind).toBe('left');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: true, design: false });
   });
 
   it('a toggle to the value already installed writes the manifest not at all', async () => {
-    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { curation: true, compliance: false } });
-    await installAs({ curation: true, compliance: false });
+    await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } }, { installedVariants: { compliance: false } });
+    await installAs({ compliance: false });
     const before = await fs.readFile(path.join(devflowDir, 'manifest.json'));
 
     await toggle(false);
@@ -1042,16 +659,16 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
   it('an old manifest with no record reads as unknown until a clean converge writes it', async () => {
     await writeInstallManifest('3.3.0', { compliance: { enabled: false, frameworks: [] } });
     expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toBeNull();
-    await installAs({ curation: true, compliance: false });
+    await installAs({ compliance: false });
 
     await toggle(false);
 
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: false, tdd: true, design: false });
   });
 
   it('a version skew converges nothing and a compliance-off skew names the posting steps', async () => {
     await writeInstallManifest('3.2.0', { compliance: { enabled: false, frameworks: [] } });
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const outcome = await toggle(false);
 
@@ -1064,7 +681,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
   });
 
   it('no manifest converges nothing and a compliance-off toggle names the posting steps', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const outcome = await toggle(false);
 
@@ -1074,36 +691,33 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.message).toContain('posting steps remain installed until devflow init');
   });
 
-  it('known-bad probe: the other axis comes from the manifest, so a curation-off machine keeps its curation-off files', async () => {
-    await writeInstallManifest('3.3.0', { curation: false, learning: false, compliance: { enabled: false, frameworks: [] } });
-    await installAs({ curation: false, compliance: true });
+  it('known-bad probe: the other axis comes from the manifest, so a tdd-off machine keeps its tdd-off files', async () => {
+    await writeInstallManifest('3.3.0', { tdd: false, compliance: { enabled: false, frameworks: [] } });
+    await installAs({ tdd: false, compliance: true });
 
     await toggle(false);
 
-    expect(await read(installedCommand('plan'))).toBe('plan BOTH-OFF\n');
-    expect(await read(installedCommand('implement'))).toBe('implement CURATION-OFF\n');
+    expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
+    expect(await read(installedCommand('implement'))).toBe('implement TDD-OFF\n');
   });
 });
 
 describe('convergeVariantAxes: the tdd axis', () => {
   const tddSkillDir = (): string => path.join(claudeDir, 'skills', TDD_SKILL_DIR);
-  const curationSkillDir = (): string => path.join(claudeDir, 'skills', SKILL_DIR);
-  const TDD_OFF: Machine = { curation: true, compliance: true, tdd: false, design: false };
+  const TDD_OFF: Machine = { compliance: true, tdd: false, design: false };
 
-  it('removes the test-driven-development skill with tdd off, restores it with tdd on, and leaves the apply-decisions skill alone', async () => {
-    await installAs({ curation: true, compliance: true });
+  it('removes the test-driven-development skill with tdd off, restores it with tdd on', async () => {
+    await installAs({ compliance: true });
 
-    const on = await converge({ curation: true, compliance: true });
+    const on = await converge({ compliance: true });
     expect(on.tddSkill).toBe('installed');
     expect(await read(path.join(tddSkillDir(), 'SKILL.md'))).toBe('test-driven-development of the temp package\n');
 
     const off = await converge(TDD_OFF);
     expect(off.tddSkill).toBe('removed');
-    expect(off.skill, 'the curation skill is not touched by the tdd switch').toBe('unchanged');
     expect(await exists(tddSkillDir())).toBe(false);
-    expect(await exists(curationSkillDir())).toBe(true);
 
-    const back = await converge({ curation: true, compliance: true });
+    const back = await converge({ compliance: true });
     expect(back.tddSkill).toBe('installed');
     expect(await exists(tddSkillDir())).toBe(true);
     expect(back.converged, warnings.join('\n')).toBe(true);
@@ -1112,7 +726,7 @@ describe('convergeVariantAxes: the tdd axis', () => {
 
   it('a second run with tdd off removes nothing and reports the skill unchanged', async () => {
     await installAs(TDD_OFF);
-    await converge({ curation: true, compliance: true });
+    await converge({ compliance: true });
     expect((await converge(TDD_OFF)).tddSkill).toBe('removed');
 
     const second = await converge(TDD_OFF);
@@ -1121,52 +735,40 @@ describe('convergeVariantAxes: the tdd axis', () => {
     expect(second.converged).toBe(true);
   });
 
-  it('curation off removes the curation skill and keeps the tdd skill', async () => {
-    await installAs({ curation: true, compliance: true });
-    await converge({ curation: true, compliance: true });
-
-    const result = await converge({ curation: false, compliance: true });
-
-    expect(result.skill).toBe('removed');
-    expect(result.tddSkill).toBe('unchanged');
-    expect(await exists(curationSkillDir())).toBe(false);
-    expect(await exists(tddSkillDir())).toBe(true);
-  });
-
   it('a selection without the skill never gets it on enable', async () => {
     const without = DEVFLOW_PLUGINS.find(plugin => !skillsOf([plugin]).has(TDD_SKILL));
     if (without === undefined) throw new Error('the registry has no plugin without test-driven-development');
 
-    const result = await converge({ curation: true, compliance: true }, [without]);
+    const result = await converge({ compliance: true }, [without]);
 
     expect(result.tddSkill).toBe('not-selected');
     expect(await exists(tddSkillDir())).toBe(false);
   });
 
-  it('known-bad probe: a tdd skill that cannot be installed fails the converge and does not stop the curation skill', async () => {
+  it('known-bad probe: a tdd skill that cannot be installed fails the converge and does not stop the compliance skill', async () => {
     await fs.rm(path.join(skillsDir(pkg), TDD_SKILL), { recursive: true });
 
-    const result = await converge({ curation: true, compliance: true });
+    const result = await converge({ compliance: true });
 
     expect(result.tddSkill).toBe('failed');
-    expect(result.skill, 'a failure on one skill must not skip the next').toBe('installed');
+    expect(await exists(path.join(claudeDir, 'skills', 'devflow:compliance')), 'a failure on one skill must not skip the next').toBe(true);
     expect(result.converged).toBe(false);
     expect(warnings.some(w => w.startsWith('tdd variants:') && w.includes('test-driven-development'))).toBe(true);
   });
 
-  it('every tdd machine takes the tdd-off file of a tdd-armed host, and the curation or compliance file where those are off too', async () => {
-    await installAs({ curation: true, compliance: true });
+  it('every tdd machine takes the tdd-off file of a tdd-armed host, and the compliance file where that is off too', async () => {
+    await installAs({ compliance: true });
 
-    await converge({ curation: false, compliance: false, tdd: false, design: false });
+    await converge({ compliance: false, tdd: false, design: false });
     expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
     expect(await read(installedCommand('debug'))).toBe('debug TDD-OFF\n');
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
-    expect(await read(installedCommand('implement'))).toBe('implement CURATION-OFF\n');
-    expect(await read(installedAgent('code'))).toBe('code CURATION-OFF\n');
+    expect(await read(installedCommand('implement'))).toBe('implement TDD-OFF\n');
+    expect(await read(installedAgent('code'))).toBe('code TDD-OFF\n');
   });
 
   it('known-bad probe: the tdd-off file is not the on file (the matrix is not vacuous)', async () => {
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     await converge(TDD_OFF);
 
@@ -1176,11 +778,11 @@ describe('convergeVariantAxes: the tdd axis', () => {
 });
 
 it.each([true, false])('a missing design-only off file fails converge with compliance %s', async compliance => {
-  await addManifestHost('agents/evaluate', { curation: false, compliance: false, tdd: false, design: true });
+  await addManifestHost('agents/evaluate', { compliance: false, tdd: false, design: true });
   await write(path.join(pkg, 'dist', 'agents', 'evaluate.md'), 'evaluate DESIGN-ON\n');
   await write(installedAgent('evaluate'), 'evaluate INSTALLED\n');
 
-  const result = await converge({ curation: true, compliance, tdd: true, design: false });
+  const result = await converge({ compliance, tdd: true, design: false });
 
   expect(result.converged).toBe(false);
   expect(warnings.join('\n')).toContain(path.join(pkg, 'dist', 'design-off', 'agents', 'evaluate.md'));
@@ -1188,10 +790,10 @@ it.each([true, false])('a missing design-only off file fails converge with compl
 });
 
 it('design off refuses prompt convergence when the build manifest is absent', async () => {
-  await installAs({ curation: true, compliance: false });
+  await installAs({ compliance: false });
   await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
 
-  const result = await converge({ curation: true, compliance: true, design: false });
+  const result = await converge({ compliance: true, design: false });
 
   expect(result.converged).toBe(false);
   expect(result.posting.kind).toBe('clear');
@@ -1200,7 +802,7 @@ it('design off refuses prompt convergence when the build manifest is absent', as
 });
 
 describe('applyVariantToggle on the tdd axis', () => {
-  const TDD_OFF_MACHINE: Machine = { curation: true, compliance: true, tdd: false, design: false };
+  const TDD_OFF_MACHINE: Machine = { compliance: true, tdd: false, design: false };
 
   async function writeInstallManifest(features: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<void> {
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
@@ -1225,7 +827,7 @@ describe('applyVariantToggle on the tdd axis', () => {
 
   it('tdd off converges the tdd-armed prompts, removes the skill and records all four switches', async () => {
     await writeInstallManifest({ tdd: false });
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const outcome = await toggle(false);
 
@@ -1234,46 +836,46 @@ describe('applyVariantToggle on the tdd axis', () => {
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(await read(installedCommand('debug'))).toBe('debug TDD-OFF\n');
     expect(await read(installedCommand('plan'))).toBe('plan TDD-OFF\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: false, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: false, design: false });
   });
 
   it('the other axes come from the manifest, so a compliance-off machine takes the compliance and tdd file', async () => {
     await writeInstallManifest({ tdd: false, compliance: { enabled: false, frameworks: [] } });
-    await installAs({ curation: true, compliance: false });
+    await installAs({ compliance: false });
 
     await toggle(false);
 
-    expect(await read(installedCommand('plan'))).toBe('plan COMPLIANCE-TDD-OFF\n');
+    expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
     expect(await read(installedCommand('debug'))).toBe('debug TDD-OFF\n');
   });
 
   it('tdd on restores the on files', async () => {
-    await writeInstallManifest({ tdd: true, design: false }, { installedVariants: { curation: true, compliance: true, tdd: false, design: false } });
+    await writeInstallManifest({ tdd: true, design: false }, { installedVariants: { compliance: true, tdd: false, design: false } });
     await installAs(TDD_OFF_MACHINE);
 
     const outcome = await toggle(true);
 
     expect(outcome.kind).toBe('converged');
     expect(await read(installedCommand('debug'))).toBe('debug ON\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ compliance: true, tdd: true, design: false });
   });
 
-  it('a manifest with no tdd feature reads as tdd on: a curation toggle leaves the tdd files on', async () => {
+  it('a manifest with no tdd feature reads as tdd on: a compliance toggle leaves the tdd files on', async () => {
     await writeInstallManifest({});
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     await applyVariantToggle({
-      claudeDir, devflowDir, axis: 'curation', enabled: false, runningVersion: '3.3.0', warn, packageRoot: pkg, backups: await backupsOf(),
+      claudeDir, devflowDir, axis: 'compliance', enabled: false, runningVersion: '3.3.0', warn, packageRoot: pkg, backups: await backupsOf(),
     });
 
     expect(await read(installedCommand('debug'))).toBe('debug ON\n');
-    expect(await read(installedCommand('plan'))).toBe('plan CURATION-OFF\n');
+    expect(await read(installedCommand('plan'))).toBe('plan COMPLIANCE-OFF\n');
   });
 
   it('a version skew converges nothing and names the tdd variants', async () => {
     await writeInstallManifest({ tdd: false });
-    await installAs({ curation: true, compliance: true });
+    await installAs({ compliance: true });
 
     const outcome = await applyVariantToggle({
       claudeDir, devflowDir, axis: 'tdd', enabled: false, runningVersion: '3.4.0', warn, packageRoot: pkg, backups: await backupsOf(),
@@ -1296,8 +898,8 @@ describe('applyVariantToggle on the tdd axis', () => {
 });
 
 describe('convergeVariantAxes: the retired command files (AC-4)', () => {
-  const ALL_ON: Machine = { curation: true, compliance: true, tdd: true, design: true };
-  const COMPLIANCE_OFF: Machine = { curation: true, compliance: false, tdd: true, design: false };
+  const ALL_ON: Machine = { compliance: true, tdd: true, design: true };
+  const COMPLIANCE_OFF: Machine = { compliance: false, tdd: true, design: false };
   const RETIRED = ['dynamic-build', 'dynamic-plan'] as const;
 
   /** A machine on `from` that still holds the retired commands of an old release. */
@@ -1313,8 +915,8 @@ describe('convergeVariantAxes: the retired command files (AC-4)', () => {
 
   it.each([
     ['compliance off', COMPLIANCE_OFF],
-    ['curation off', { curation: false, compliance: true, tdd: true, design: false }],
-    ['tdd off', { curation: true, compliance: true, tdd: false, design: false }],
+    ['design on', { compliance: true, tdd: true, design: true }],
+    ['tdd off', { compliance: true, tdd: false, design: false }],
   ] as const)('%s: each retired command is removed through the backup session and named, and the prompts still converge', async (_label, to) => {
     await installWithRetired(ALL_ON);
     const backups = await backupsOf();
