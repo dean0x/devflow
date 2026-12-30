@@ -511,7 +511,7 @@ describe('retired hook registrations', () => {
 
   it.each(cases)('%s drops exact markers and keeps user hooks in order', (event, markers) => {
     const user = markers.map(marker => hook(`echo ${marker}`));
-    const live = hook('/custom/scripts/hooks/run-hook capture-turn');
+    const live = hook('/custom/scripts/hooks/run-hook session-start-context');
     const retired = markers.map(marker => hook(`/custom/scripts/hooks/run-hook ${marker}`));
     const settings = { env: { USER_OPTION: 'on' }, hooks: {
       [event]: [{ matcher: '*', hooks: [live, ...retired, ...user] }],

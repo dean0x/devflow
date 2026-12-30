@@ -17,7 +17,6 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
-import type { CaptureCleanupResult } from './capture.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
@@ -103,20 +102,12 @@ export type ManifestSwitchSnapshot = Readonly<Pick<ManifestData['features'], Uns
 
 /** Report only fixed switch labels and prior on or off values. */
 export function unsavedManifestLines(input: {
-  readonly priorReadable: boolean;
   readonly persisted: boolean;
-  readonly cleanup: CaptureCleanupResult | null;
-  readonly captureMayBeOn: boolean;
   readonly prior: ManifestSwitchSnapshot | null;
   readonly intended: ManifestSwitchSnapshot;
 }): SummaryLine[] {
-  if (input.persisted) return [];
-
-  const { prior, intended, cleanup } = input;
-  if (!input.priorReadable || prior === null) {
-    if (!input.captureMayBeOn && cleanup !== 'read-failed' && cleanup !== 'write-failed') return [];
-    return [{ level: 'warn', message: 'Settings were not saved. Session capture stays on until devflow init succeeds.' }];
-  }
+  const { prior, intended } = input;
+  if (input.persisted || prior === null) return [];
 
   const changes: string[] = [];
   const nameChange = (label: string, before: boolean, after: boolean): void => {
@@ -130,8 +121,7 @@ export function unsavedManifestLines(input: {
   const message = changes.length === 0
     ? 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.'
     : `Settings were not saved, so these keep their old values until devflow init succeeds: ${changes.join(', ')}.`;
-  const capture = prior.curation ? ' Session capture stays on.' : '';
-  return [{ level: 'warn', message: message + capture }];
+  return [{ level: 'warn', message }];
 }
 
 /**

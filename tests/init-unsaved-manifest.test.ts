@@ -2,10 +2,9 @@ import { promises as fs, readFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { addCaptureHooks } from '../src/cli/commands/capture.js';
 import {
   commitInitSettings,
-  persistManifestFailClosed,
+  persistInitManifest,
   settleManifestStep,
   type InitManifestState,
   type ManifestLockResult,
@@ -17,20 +16,17 @@ import { makeManifest } from './helpers.js';
 
 const PRIOR = makeManifest().features;
 const DISABLED = { ...PRIOR, curation: false };
-const CAPTURE = addCaptureHooks('{}', '/devflow');
-const CAPTURE_WARNING = 'Settings were not saved. Session capture stays on until devflow init succeeds.';
+const SETTINGS = '{"env":{"USER_OPTION":"on"}}\n';
 const RESET_WARNING = 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
-  'Curation on. Session capture stays on.';
-const SETTINGS_PATH = '/claude/settings.json';
+  'Curation on.';
 const GIT_ROOT = '/repo-worktree';
 const LEDGER_ROOT = '/repo';
 
 type Features = ManifestData['features'];
 
-function settlementIO(settings = CAPTURE) {
+function settlementIO() {
   return {
     stopSpinner: vi.fn(), warn: vi.fn(), error: vi.fn(), setExitCode: vi.fn(),
-    readSettings: vi.fn(async () => settings),
     lookupDrainLedgerRoot: vi.fn(async () => ({ ledgerRoot: LEDGER_ROOT, warning: null })),
     drain: {
       drainCurationQueue: vi.fn(async () => ({ drained: true } as const)),
@@ -39,7 +35,7 @@ function settlementIO(settings = CAPTURE) {
 }
 
 function fixture(prior: Features | null, intended: Features = DISABLED) {
-  const state: InitManifestState = { intended: prior ?? intended, cleanup: null, persisted: false };
+  const state: InitManifestState = { intended: prior ?? intended, persisted: false };
   const stillHeld = vi.fn(() => true);
   const io = {
     writeManifest: vi.fn(async () => { throw new Error('write failed'); }),
@@ -47,26 +43,16 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
     rearmInference: vi.fn(async () => ({ ok: true, value: undefined } as const)),
     applySentinel: vi.fn(async () => ({ ok: true, value: undefined } as const)),
   };
-  let settings = CAPTURE;
-  const captureIO = {
-    readFile: vi.fn(async () => settings),
-    writeSettings: vi.fn(async (_path: string, updated: string, canCommit: () => boolean) => {
-      if (!canCommit()) return false;
-      settings = updated;
-      return true;
-    }),
-  };
-  const persist = () => persistManifestFailClosed({
+  const persist = () => persistInitManifest({
     devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
-    priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO,
+    handle: { stillHeld }, io,
   }, state);
   const log = settlementIO();
   const settle = (lock: ManifestLockResult<ManifestTrackerOutcome>) => settleManifestStep({
-    lock, state, priorReadable: prior !== null, prior, settingsPath: SETTINGS_PATH,
-    gitRoot: GIT_ROOT, curationEnabled: intended.curation,
+    lock, state, prior, gitRoot: GIT_ROOT, curationEnabled: intended.curation,
     curationMove: { leftAlone: [] },
   }, log);
-  return { state, stillHeld, io, captureIO, settings: () => settings, persist, log, settle };
+  return { state, stillHeld, io, persist, log, settle };
 }
 
 function expectNoDrain({ drain }: ReturnType<typeof settlementIO>): void {
@@ -85,11 +71,11 @@ it('does not replace settings when the install lock is lost at the rename', asyn
     const settings = path.join(dir, 'settings.json');
     await fs.writeFile(settings, '{}');
     const stillHeld = vi.fn(() => {
-      expect(readFileSync(atomicTempPath(settings), 'utf-8')).toBe(CAPTURE);
+      expect(readFileSync(atomicTempPath(settings), 'utf-8')).toBe(SETTINGS);
       return false;
     }).mockReturnValueOnce(true);
 
-    await expect(commitInitSettings(settings, CAPTURE, { stillHeld })).resolves.toBe(false);
+    await expect(commitInitSettings(settings, SETTINGS, { stillHeld })).resolves.toBe(false);
     await expect(fs.readFile(settings, 'utf-8')).resolves.toBe('{}');
     await expect(fs.readdir(dir)).resolves.toEqual(['settings.json']);
   } finally {
@@ -114,7 +100,6 @@ describe('settleManifestStep', () => {
       { level: 'warn', text: 'Failed to write installation manifest: write failed' },
       { level: 'warn', text: 'Tracker selection (github) was not persisted — the sentinel and attempt counters are unchanged. Re-run devflow init, or devflow tracker --set github.' },
     ]);
-    expect(run.captureIO.writeSettings).not.toHaveBeenCalled();
     expectNoTrackerWork(run);
     expectNoDrain(run.log);
   });
@@ -122,45 +107,24 @@ describe('settleManifestStep', () => {
   it.each([
     ['HUD off', { ...PRIOR, hud: false }, 'so these keep their old values until devflow init succeeds: HUD on.'],
     ['no change', { ...PRIOR }, 'so the saved settings stay as they are until devflow init succeeds.'],
-  ] as const)('warns once and retains the capture clause on an unsaved run with %s', async (_name, intended, warning) => {
+  ] as const)('warns once on an unsaved run with %s', async (_name, intended, warning) => {
     const run = fixture({ ...PRIOR }, intended);
     const step = await run.settle({ ok: true, value: await run.persist() });
     if (step.kind !== 'continue') throw new Error('Expected init to continue');
     await step.runDrain();
-    expect(run.log.warn.mock.calls).toEqual([[`Settings were not saved, ${warning} Session capture stays on.`]]);
+    expect(run.log.warn.mock.calls).toEqual([[`Settings were not saved, ${warning}`]]);
     expectNoDrain(run.log);
   });
 
-  it.each(['readFile', 'writeSettings'] as const)('warns once when %s fails during cleanup and keeps the exit code', async failed => {
+  it('gives no switch warning for an unsaved first install and keeps the exit code', async () => {
     const run = fixture(null);
-    run.captureIO[failed].mockRejectedValue(new Error('settings I/O failed'));
     const step = await run.settle({ ok: true, value: await run.persist() });
     if (step.kind !== 'continue') throw new Error('Expected init to continue');
     await step.runDrain();
 
-    expect(run.settings()).toBe(CAPTURE);
-    expect(run.log.warn.mock.calls).toEqual([[CAPTURE_WARNING]]);
+    expect(run.log.warn).not.toHaveBeenCalled();
     expect(run.log.setExitCode).not.toHaveBeenCalled();
     expectNoTrackerWork(run);
-    expectNoDrain(run.log);
-  });
-
-  it.each([
-    ['before cleanup', 1, 0],
-    ['after its read', 2, 0],
-    ['at its commit', 3, 1],
-  ] as const)('stops without replacing settings when the lock is lost %s', async (_name, heldChecks, writeAttempts) => {
-    const run = fixture(null);
-    let checks = 0;
-    run.stillHeld.mockImplementation(() => ++checks <= heldChecks);
-    const step = await run.settle({ ok: true, value: await run.persist() });
-
-    expect(step.kind).toBe('stop');
-    expect(run.state.cleanup).toBe('lock-lost');
-    expect(run.captureIO.writeSettings).toHaveBeenCalledTimes(writeAttempts);
-    expect(run.settings()).toBe(CAPTURE);
-    expect(run.log.warn.mock.calls).toEqual([[CAPTURE_WARNING]]);
-    expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expectNoDrain(run.log);
   });
 
@@ -172,7 +136,6 @@ describe('settleManifestStep', () => {
 
     expect(step.kind).toBe('stop');
     expect(run.io.writeManifest).not.toHaveBeenCalled();
-    expect(run.captureIO.writeSettings).not.toHaveBeenCalled();
     expect(run.log.warn.mock.calls).toEqual([[RESET_WARNING]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expectNoTrackerWork(run);
@@ -180,47 +143,16 @@ describe('settleManifestStep', () => {
   });
 
   it.each([
-    ['all capture hooks', CAPTURE],
-    ['one capture hook', '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/devflow/scripts/hooks/run-hook capture-turn"}]}]}}'],
-    ['invalid JSON', '{invalid json'],
-    ['a failed settings read', null],
-  ])('warns once and stops after lock loss with %s', async (_name, text) => {
+    ['the install lock refuses', { ok: false, error: 'busy' }, 'another devflow proxy update is running'],
+    ['the lock is lost', { ok: true, value: null }, 'Devflow no longer holds the update lock.'],
+  ] as const)('stops with one error and the exit code when %s', async (_name, lock, reason) => {
     const run = fixture(null);
-    if (text === null) run.log.readSettings.mockRejectedValue(new Error('unreadable'));
-    else run.log.readSettings.mockResolvedValue(text);
-    const step = await run.settle({ ok: true, value: null });
+    const step = await run.settle(lock);
 
     expect(step.kind).toBe('stop');
-    expect(run.log.warn.mock.calls).toEqual([[CAPTURE_WARNING]]);
-    expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
-    expectNoDrain(run.log);
-  });
-
-  it('reports lock loss without a capture warning when the settings file is absent', async () => {
-    const run = fixture(null);
-    run.log.readSettings.mockRejectedValue(Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }));
-    const step = await run.settle({ ok: true, value: null });
-
-    expect(step.kind).toBe('stop');
-    expect(run.log.error.mock.calls).toEqual([[
-      'Devflow no longer holds the update lock.\nDevflow installed files. Run `devflow init` again to finish.',
-    ]]);
+    expect(run.log.error.mock.calls).toEqual([[`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expect(run.log.warn).not.toHaveBeenCalled();
-    expectNoDrain(run.log);
-  });
-
-  it('keeps the lock refusal error without adding a capture warning when there are no hooks', async () => {
-    const run = fixture(null);
-    run.log.readSettings.mockResolvedValue('{}');
-    const step = await run.settle({ ok: false, error: 'busy' });
-
-    expect(step.kind).toBe('stop');
-    expect(run.log.error.mock.calls).toEqual([[
-      'another devflow proxy update is running\nDevflow installed files. Run `devflow init` again to finish.',
-    ]]);
-    expect(run.log.warn).not.toHaveBeenCalled();
-    expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expectNoDrain(run.log);
   });
 
@@ -241,7 +173,6 @@ describe('settleManifestStep', () => {
     ]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expect(run.log.warn).not.toHaveBeenCalled();
-    expect(run.log.readSettings).not.toHaveBeenCalled();
     expectNoDrain(run.log);
   });
 

@@ -3,7 +3,6 @@ import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { countCaptureHooks } from '../src/cli/commands/capture.js';
 import { makeManifest, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
@@ -46,15 +45,6 @@ function runInit(cwd: string, ...args: string[]): string {
   return out;
 }
 
-function runInstalledHook(name: string, input: object): void {
-  const hook = hookFile(name);
-  expect(existsSync(hook), `init did not install ${name}`).toBe(true);
-  const result = spawnSync('bash', [hook], {
-    cwd: repo, env: childEnv(), input: JSON.stringify(input), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-  });
-  if (result.error) throw result.error;
-  expect(result.status, `${name} failed:\n${result.stderr}`).toBe(0);
-}
 
 async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await fs.readFile(file, 'utf-8'));
@@ -201,39 +191,16 @@ describe('init default notices', () => {
   }, SCENARIO_TIMEOUT_MS);
 });
 
-type CaptureEvent = 'UserPromptSubmit' | 'Stop';
-
-async function dispatchCommands(event: CaptureEvent, input: object): Promise<void> {
-  const settings = await readJson(settingsFile());
-  const commands = settings as { hooks?: Partial<Record<CaptureEvent, { hooks: { type: string; command: string }[] }[]>> };
-  for (const group of commands.hooks?.[event] ?? []) {
-    for (const hook of group.hooks) {
-      if (hook.type !== 'command') continue;
-      const marker = event === 'UserPromptSubmit' ? 'capture-prompt' : 'capture-turn';
-      const userHook = path.join(home, 'bin', 'mark-prompt');
-      expect([userHook, `${hookFile('run-hook')} ${marker}`]).toContain(hook.command);
-      const args = hook.command === userHook ? [userHook] : [hookFile('run-hook'), marker];
-      const result = spawnSync('bash', args, {
-        cwd: repo, env: childEnv(), input: `${JSON.stringify(input)}\n`, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-      });
-      if (result.error) throw result.error;
-      expect(result.status, `${hook.command} failed:\n${result.stderr}`).toBe(0);
-    }
-  }
-}
-
-it('keeps the user hook but captures no turns after a failed fresh write, then restores capture on retry', async () => {
+it('keeps the user hook and registers no capture hook after a failed fresh write or on retry', async () => {
   const userHook = path.join(home, 'bin', 'mark-prompt');
-  const mark = path.join(repo, 'prompt-mark');
-  const queue = (feature: 'memory' | 'curation'): string => path.join(repo, '.devflow', feature, '.pending-turns.jsonl');
-  writeFakeExecutable(userHook, '#!/bin/bash\nIFS= read -r prompt || exit 1\nprintf "%s\\n" "$prompt" >> prompt-mark\n');
-  await fs.writeFile(settingsFile(), JSON.stringify({ hooks: {
-    UserPromptSubmit: [{ hooks: [{ type: 'command', command: userHook }] }],
-  } }));
+  const userSettings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: userHook }] }] } };
+  await fs.writeFile(settingsFile(), JSON.stringify(userSettings));
   await fs.mkdir(manifestFile(), { recursive: true });
-  const prompt = { cwd: repo, session_id: 'test', prompt: 'Keep the selected fixture value.' };
-  const promptLine = `${JSON.stringify(prompt)}\n`;
-  const turn = { cwd: repo, session_id: 'test', last_assistant_message: 'The fixture value is set.' };
+  const expectUserHookAlone = async (): Promise<void> => {
+    const settings = await fs.readFile(settingsFile(), 'utf-8');
+    expect(/run-hook capture-/.test(settings)).toBe(false);
+    expect(await readJson(settingsFile())).toMatchObject(userSettings);
+  };
 
   const { status, out } = runCli(repo, 'init', '--reset', '--recommended');
   expect(status).toBe(1);
@@ -241,25 +208,11 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
   expect(out).not.toContain('Settings were not saved');
   expect(defaultNotes(out)).toEqual([]);
-  const settings = await fs.readFile(settingsFile(), 'utf-8');
-  expect(/run-hook capture-(?:prompt|turn|question)/.test(settings)).toBe(false);
-  await dispatchCommands('UserPromptSubmit', prompt);
-  await dispatchCommands('Stop', turn);
-  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe(promptLine);
-  expect(existsSync(queue('memory'))).toBe(false);
-  expect(existsSync(queue('curation'))).toBe(false);
+  await expectUserHookAlone();
 
   await fs.rmdir(manifestFile());
-  expect(defaultNotes(runInit(repo, '--curation'))).toEqual([]);
-  expect(countCaptureHooks(await fs.readFile(settingsFile(), 'utf-8'))).toBe(3);
-  await dispatchCommands('UserPromptSubmit', prompt);
-  await dispatchCommands('Stop', turn);
-  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe(promptLine.repeat(2));
-  const captured = (await fs.readFile(queue('curation'), 'utf-8')).trim().split('\n');
-  expect(captured).toHaveLength(2);
-  expect(captured[0]).toContain(prompt.prompt);
-  expect(captured[1]).toContain(turn.last_assistant_message);
-  expect(existsSync(queue('memory'))).toBe(false);
+  expect(defaultNotes(runInit(repo))).toEqual([]);
+  await expectUserHookAlone();
 }, SCENARIO_TIMEOUT_MS);
 
 function savedFeatures(manifest: unknown): { features: unknown } {
@@ -278,9 +231,9 @@ async function seedPendingCuration(): Promise<{
   const backup = path.join(repo, '.devflow', 'learning.backup-20261017T020304Z-ab12cd34');
   const queue = path.join(ledger, '.pending-turns.jsonl');
   const backupQueue = path.join(backup, '.pending-turns.jsonl');
-  runInstalledHook('capture-prompt', { cwd: repo, prompt: 'Keep the chosen test value.' });
-  const turn = await fs.readFile(queue, 'utf-8');
-  expect(turn).toContain('Keep the chosen test value.');
+  const turn = `${JSON.stringify({ role: 'user', content: 'Keep the chosen test value.' })}\n`;
+  await fs.mkdir(ledger, { recursive: true });
+  await fs.writeFile(queue, turn);
   await fs.mkdir(backup);
   await fs.writeFile(backupQueue, turn);
   const records = [

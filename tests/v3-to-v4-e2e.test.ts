@@ -332,9 +332,10 @@ describe('version 3 installs', () => {
     expect(saved.plugins).not.toContain('devflow-ambient');
     expect(saved.knownPlugins).not.toContain('devflow-ambient');
     const installedHooks = JSON.stringify(installed.hooks);
-    for (const hook of ['capture-prompt', 'capture-question', 'capture-turn', 'session-start-context']) {
-      expect(installedHooks).toContain(`run-hook ${hook}`);
-    }
+    expect(installedHooks).toContain('run-hook session-start-context');
+    expect(installedHooks).not.toMatch(/run-hook capture-/);
+    expect(['capture-prompt', 'capture-question', 'capture-turn']
+      .filter(name => existsSync(join(sb.home, '.devflow', 'scripts', 'hooks', name)))).toEqual([]);
     expect(retiredScripts.filter(existsSync)).toEqual([]);
     expect(existsSync(join(sb.home, '.devflow', 'scripts', 'hooks', 'assets'))).toBe(false);
     expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
@@ -657,7 +658,8 @@ describe('version 3 installs', () => {
     for (const kind of kinds) writeFileSync(join(claude, kind, 'user.md'), `user ${kind}\n`);
     runCliOk(sb, INIT);
     const hooks = () => installedHooks(readFileSync(settings, 'utf-8'));
-    expect(hooks().map(hook => hook.name)).toEqual(expect.arrayContaining(['capture-turn', user.command]));
+    expect(hooks().map(hook => hook.name)).toContain(user.command);
+    expect(hooks().filter(hook => hook.name.startsWith('capture-'))).toEqual([]);
     expect(kinds.filter(kind => existsSync(join(claude, kind, 'devflow')))).toEqual(kinds);
 
     const project = join(sb.repo, '.devflow');

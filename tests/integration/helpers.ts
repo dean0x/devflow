@@ -4,7 +4,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { encodeProjectDir } from '../../scripts/token-audit/discover.js';
-import { removeCaptureHooks, countCaptureHooks } from '../../src/cli/commands/capture.js';
 import { ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { REDIRECT_ENV_VARS } from '../setup/home-isolation.js';
 
@@ -296,10 +295,8 @@ const tail = (text: string): string => text.slice(Math.max(0, text.length - TAIL
  * and curation queues of the repository it starts in, and the checkout must stay untouched.
  * The child env carries no credential. After the install the call checks that the Validate
  * and Test agent files exist, that no path init writes ({@link INIT_WRITTEN_PATHS}) changed in
- * the checkout, and that settings.json holds no memory hook and no capture hook. `init`
- * registers the capture bundle on every install (each script gates itself on the machine
- * switches, which are off here), so the bundle is removed from the temp settings before that
- * check. Throws on any failure; a checkout change names the differing status lines.
+ * the checkout, and that settings.json holds no memory hook and no capture hook.
+ * Throws on any failure; a checkout change names the differing status lines.
  */
 export function installDevflow(
   ctx: Pick<SpawnContext, 'home'>,
@@ -327,11 +324,9 @@ export function installDevflow(
     if (!existsSync(path.join(agentsDir, file))) throw new Error(`devflow init did not install ${path.join(agentsDir, file)}`);
   }
 
-  const settingsPath = path.join(ctx.home, '.claude', 'settings.json');
-  const settings = removeCaptureHooks(readFileSync(settingsPath, 'utf-8'));
-  writeFileSync(settingsPath, settings, 'utf-8');
+  const settings = readFileSync(path.join(ctx.home, '.claude', 'settings.json'), 'utf-8');
   if (/run-hook (?:memory-worker|session-start-memory|pre-compact-memory)/.test(settings)) throw new Error('settings.json holds a memory hook');
-  if (countCaptureHooks(settings) !== 0) throw new Error('settings.json holds a capture hook');
+  if (/run-hook capture-/.test(settings)) throw new Error('settings.json holds a capture hook');
 
   const changed = statusChange(statusBefore, initWrittenStatus(readStatus(env)));
   if (changed.length > 0) {

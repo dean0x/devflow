@@ -16,7 +16,6 @@ import { readInstallManifest, readManifest, removeManifestPlugins } from '../../
 import { saveUninstallCopy } from '../../core/uninstall-copy.js';
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import { removeCaptureHooks } from './capture.js';
 import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles } from './legacy-hooks.js';
 import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
@@ -1674,7 +1673,6 @@ async function removeScopeSettings(
   }
   try {
     let content = removeRetiredHooks(original);
-    content = removeCaptureHooks(content);
     content = removeDreamHook(content);
     content = removeHudStatusLine(content);
     content = removeContextHook(content);

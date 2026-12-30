@@ -67,45 +67,30 @@ describe('formatDefaultSwitchLines', () => {
 
 });
 
-const CAPTURE_WARNING = {
-  level: 'warn', message: 'Settings were not saved. Session capture stays on until devflow init succeeds.',
-};
-const UNSAVED = {
-  priorReadable: false, persisted: false, cleanup: null, captureMayBeOn: false,
-  prior: null, intended: REINIT.saved,
-};
+const UNSAVED = { persisted: false, prior: null, intended: REINIT.saved };
 
 describe('unsavedManifestLines', () => {
-  it.each(['removed', 'none'] as const)('prints nothing when cleanup reports %s', cleanup => {
-    expect(unsavedManifestLines({ ...UNSAVED, cleanup })).toEqual([]);
-  });
-
-  it.each(['read-failed', 'write-failed'] as const)('prints one capture warning when cleanup reports %s', cleanup => {
-    expect(unsavedManifestLines({ ...UNSAVED, cleanup })).toEqual([CAPTURE_WARNING]);
-  });
-
-  it('warns only if capture can be on after lock loss', () => {
-    expect(unsavedManifestLines({ ...UNSAVED, cleanup: 'lock-lost', captureMayBeOn: true })).toEqual([CAPTURE_WARNING]);
-    expect(unsavedManifestLines({ ...UNSAVED, cleanup: 'lock-lost' })).toEqual([]);
+  it('prints nothing without prior settings to name', () => {
+    expect(unsavedManifestLines(UNSAVED)).toEqual([]);
   });
 
   it('prints nothing once the manifest is saved', () => {
-    expect(unsavedManifestLines({ ...UNSAVED, persisted: true, captureMayBeOn: true })).toEqual([]);
+    expect(unsavedManifestLines({ ...UNSAVED, persisted: true, prior: REINIT.saved })).toEqual([]);
   });
 
-  it('names HUD with its old value and retains the capture clause when curation is on', () => {
+  it('names HUD with its old value', () => {
     const prior = { ...REINIT.saved, memory: false };
-    expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended: { ...prior, hud: false } })).toEqual([{
+    expect(unsavedManifestLines({ ...UNSAVED, prior, intended: { ...prior, hud: false } })).toEqual([{
       level: 'warn',
-      message: 'Settings were not saved, so these keep their old values until devflow init succeeds: HUD on. Session capture stays on.',
+      message: 'Settings were not saved, so these keep their old values until devflow init succeeds: HUD on.',
     }]);
   });
 
-  it('reports no change and keeps the capture clause when curation is on', () => {
+  it('reports no change', () => {
     const prior = REINIT.saved;
-    expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended: prior })).toEqual([{
+    expect(unsavedManifestLines({ ...UNSAVED, prior, intended: prior })).toEqual([{
       level: 'warn',
-      message: 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds. Session capture stays on.',
+      message: 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.',
     }]);
   });
 
@@ -116,7 +101,7 @@ describe('unsavedManifestLines', () => {
       rules: false, behavior: true, tdd: false, design: true, proxy: true,
       compliance: { enabled: true, frameworks: ['untrusted framework'] }, security: 'none' as const, flags: {},
     };
-    expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended })).toEqual([{
+    expect(unsavedManifestLines({ ...UNSAVED, prior, intended })).toEqual([{
       level: 'warn',
       message: 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
         'HUD on, Knowledge on, Curation off, Rules on, ' +

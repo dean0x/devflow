@@ -49,7 +49,6 @@ import { DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, p
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
-import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
@@ -139,7 +138,6 @@ import * as os from 'os';
 
 // Re-export pure functions for tests (canonical source is post-install.ts)
 export { substituteSettingsTemplate, mergeDenyList, discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
-export { addCaptureHooks, removeCaptureHooks, hasCaptureHooks } from './capture.js';
 export { removeDreamHook, hasDreamHook } from './legacy-hooks.js';
 export { addHudStatusLine, removeHudStatusLine, hasHudStatusLine } from './hud.js';
 import { type RunMigrationsResult, type AnyMigration, type MigrationLogger, reportMigrationResult } from '../../core/migrations.js';
@@ -700,32 +698,22 @@ export async function commitInitSettings(settingsPath: string, content: string, 
 export interface InitManifestState {
   intended: ManifestSwitchSnapshot;
   persisted: boolean;
-  cleanup: CaptureCleanupResult | null;
   settingsError?: string;
 }
 
 /**
- * D-INIT-UNSAVED-CAPTURE: without a readable prior manifest, the capture hooks
- * can read a missing switch as on. If the write fails, remove only those hooks
- * before the lock is released. A tracker failure cannot undo a committed write.
+ * Write the manifest only while init owns the update lock, and record whether it
+ * reached the disk. A tracker failure cannot undo a committed write.
  */
-export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
-  readonly priorReadable: boolean;
-  readonly settingsPath: string;
+export async function persistInitManifest(opts: ManifestTrackerOptions & {
   readonly handle: InitSettingsLock;
-  readonly captureIO: CaptureCleanupIO;
 }, state: InitManifestState): Promise<ManifestTrackerOutcome | null> {
   if (!opts.handle.stillHeld()) return null;
   state.intended = opts.manifestData.features;
-  const outcome = await persistManifestThenConvergeTracker({
+  return persistManifestThenConvergeTracker({
     ...opts,
     onManifestWritten: () => { state.persisted = true; },
   });
-  if (!state.persisted && !opts.priorReadable) {
-    state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);
-    if (state.cleanup === 'lock-lost') return null;
-  }
-  return outcome;
 }
 
 /**
@@ -898,7 +886,6 @@ interface ManifestSettlementIO {
   warn(message: string): void;
   error(message: string): void;
   setExitCode(code: number): void;
-  readSettings: CaptureCleanupIO['readFile'];
   lookupDrainLedgerRoot: (input: Parameters<typeof lookupDrainLedgerRoot>[0]) => ReturnType<typeof lookupDrainLedgerRoot>;
   drain: DisabledQueueDrainIO;
 }
@@ -907,37 +894,25 @@ interface ManifestSettlementIO {
 export async function settleManifestStep<T>(input: {
   readonly lock: ManifestLockResult<T>;
   readonly state: Readonly<InitManifestState>;
-  readonly priorReadable: boolean;
   readonly prior: ManifestSwitchSnapshot | null;
-  readonly settingsPath: string;
   readonly gitRoot: string | null;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
   { kind: 'stop' } | { kind: 'continue'; value: T; runDrain: () => Promise<void> }
 > {
-  const { lock, state, priorReadable, prior, settingsPath, gitRoot, curationEnabled, curationMove } = input;
+  const { lock, state, prior, gitRoot, curationEnabled, curationMove } = input;
   const { persisted, intended } = state;
 
   const value = lock.ok ? lock.value : null;
-  let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
     const reason = state.settingsError ?? (lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init'));
     io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
-
-    if (!persisted && !priorReadable) {
-      try {
-        captureMayBeOn = captureHookState(await io.readSettings(settingsPath, 'utf-8')) !== 'none';
-      } catch (error) {
-        captureMayBeOn = !(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT');
-      }
-    }
   }
 
-  const cleanup = value === null ? null : state.cleanup;
-  for (const line of unsavedManifestLines({ priorReadable, persisted, cleanup, captureMayBeOn, prior, intended })) {
+  for (const line of unsavedManifestLines({ persisted, prior, intended })) {
     io.warn(line.message);
   }
   if (value === null) return { kind: 'stop' };
@@ -2625,7 +2600,6 @@ export const initCommand = new Command('init')
     }
 
     const { settingsPath } = target;
-    const priorReadable = existingManifest !== null;
     const coreFeatures = {
       ambient: seedManifest?.features.ambient ?? false,
       hud: hudEnabled,
@@ -2642,7 +2616,6 @@ export const initCommand = new Command('init')
     const manifestState: InitManifestState = {
       intended: { ...coreFeatures, ...additionalFeatures, proxy: proxyChoice ?? proxyEnabled },
       persisted: false,
-      cleanup: null,
     };
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
@@ -2740,10 +2713,6 @@ export const initCommand = new Command('init')
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
         content = removeRetiredHooks(content);
-
-        // Capture hooks are always registered. Each script gates its own work.
-        const cleanedForCapture = removeCaptureHooks(content);
-        content = addCaptureHooks(cleanedForCapture, devflowDir);
 
         // HUD statusLine
         content = hudEnabled
@@ -2860,17 +2829,14 @@ export const initCommand = new Command('init')
       // A full install records the old agent in the pre-clean. A partial install records it in the sweep.
       const renamedSetup = installReport.backups.retiredRemoved.includes(path.join(claudeDir, 'agents', 'devflow', 'tracker.md')) ||
         installReport.sweptOrphans.some(item => item.kind === 'agent' && item.name === 'tracker');
-      const trackerLifecycle = await persistManifestFailClosed({
+      const trackerLifecycle = await persistInitManifest({
         devflowDir,
         claudeDir,
         manifestData,
-        priorReadable,
-        settingsPath,
         handle,
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === trackerProvider,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const setupMappingLinks = trackerLifecycle.manifestWritten
@@ -2893,9 +2859,7 @@ export const initCommand = new Command('init')
     const settlement = await settleManifestStep({
       lock: proxyUpdate,
       state: manifestState,
-      priorReadable,
       prior: existingManifest?.features ?? null,
-      settingsPath,
       gitRoot,
       curationEnabled,
       curationMove,
@@ -2904,7 +2868,6 @@ export const initCommand = new Command('init')
       warn: p.log.warn,
       error: p.log.error,
       setExitCode: code => { process.exitCode = code; },
-      readSettings: fs.readFile,
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
