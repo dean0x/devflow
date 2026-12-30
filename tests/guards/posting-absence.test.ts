@@ -4,11 +4,11 @@
  * With compliance off, a machine installs no step that posts to GitHub or a tracker.
  * The text is absent from the prompt, not gated at run time (a gate is text the model
  * can read past). This guard scans the compliance-off builds of every host on the
- * roster, `dist/compliance-off/` and `dist/curation-compliance-off/`, for the items
+ * roster, `dist/compliance-off/` and the two-axis compliance-off trees, for the items
  * AC-13 lists, and finds none. It scans the prompts of every host outside the roster
  * the same way: a host with no compliance arm installs its compliance-on text, so its
  * prompt must name no posting item either. That group is the command hosts and the
- * compiled agent hosts with no arm, in the curation-on and the curation-off build,
+ * compiled agent hosts with no arm, in every build of each,
  * and the hand-authored agents.
  *
  * The scan is held honest four ways:
@@ -36,7 +36,7 @@ import * as os from 'os'
 import * as path from 'path'
 
 import {
-  BOTH_OFF_OUTPUT_DIR,
+  OFF_OUTPUT_DIRS,
   COMPLIANCE_OFF_OUTPUT_DIR,
   variantOffRelPath,
   type OffVariantKey,
@@ -60,7 +60,8 @@ import {
 } from '../install-snapshot-helpers.js'
 import {
   COMPLIANCE_VARIANT_HOSTS,
-  CURATION_VARIANT_HOSTS,
+  DESIGN_VARIANT_HOSTS,
+  TDD_VARIANT_HOSTS,
   MDS_COMMAND_HOSTS,
   MDS_GENERATOR_HOSTS,
   POSTING_OPERATIONS,
@@ -165,18 +166,25 @@ function readTreeDir(relDir: string): ScanFile[] {
   return names.map(name => ({ path: `${relDir}/${name}`, text: readFileSync(path.join(ROOT, relDir, name), 'utf-8') }))
 }
 
+/** The compliance-off builds a roster host has: its compliance-off file, and one more for a second axis it carries. */
+function offKeysOf(host: string): OffVariantKey[] {
+  return [
+    'compliance-off',
+    ...(TDD_VARIANT_HOSTS.includes(host) ? ['compliance-tdd-off' as const] : []),
+    ...(DESIGN_VARIANT_HOSTS.includes(host) ? ['compliance-design-off' as const] : []),
+  ]
+}
+
 /**
- * The compliance-off prompts of every host on the roster: its compliance-off file, and its
- * both-off file when the host also carries a curation arm. One read per file, so a missing
- * file is an error and never a silent skip.
+ * The compliance-off prompts of every host on the roster, in every build that has compliance off.
+ * One read per file, so a missing file is an error and never a silent skip.
  */
 function offRosterFiles(kind: VariantKind): ScanFile[] {
   const files: ScanFile[] = []
   for (const host of COMPLIANCE_VARIANT_HOSTS) {
     if (!host.startsWith(`${kind}/`)) continue
     const name = host.slice(kind.length + 1)
-    const keys: OffVariantKey[] = CURATION_VARIANT_HOSTS.includes(host) ? ['compliance-off', 'both-off'] : ['compliance-off']
-    for (const key of keys) {
+    for (const key of offKeysOf(host)) {
       const rel = variantOffRelPath(key, kind, `${name}.md`)
       let text: string
       try {
@@ -190,11 +198,11 @@ function offRosterFiles(kind: VariantKind): ScanFile[] {
   return files
 }
 
-/** Every prompt built with compliance on: the commands and agents, curation on and off. */
+/** Every prompt of the on build: the commands and agents. */
 function complianceOnFiles(): { commands: ScanFile[]; agents: ScanFile[]; all: ScanFile[] } {
   const commands = readTreeDir('dist/commands')
   const agents = readTreeDir('dist/agents')
-  const all = [...commands, ...agents, ...readTreeDir('dist/curation-off/commands'), ...readTreeDir('dist/curation-off/agents')]
+  const all = [...commands, ...agents]
   return { commands, agents, all }
 }
 
@@ -205,15 +213,17 @@ function isArmed(kind: VariantKind, name: string): boolean {
 
 /**
  * The prompts a compliance-off machine installs from outside the roster. A host with no compliance
- * arm has no off file, so the machine installs the same text a compliance-on machine does: the
- * curation-on build, or the curation-off build when curation is also off. A hand-authored agent has no
+ * arm has no compliance-off file, so the machine installs the same text a compliance-on machine does:
+ * the on build, or the tdd-off or design-off build when that switch is off. A hand-authored agent has no
  * build and installs as written. One read per file, so a missing file is an error and never a silent skip.
  */
 function unarmedFiles(): { commands: ScanFile[]; agents: ScanFile[]; handAuthored: ScanFile[]; all: ScanFile[] } {
+  const trees: Readonly<Record<VariantKind, readonly string[]>> = {
+    commands: ['dist/commands', 'dist/design-off/commands'],
+    agents: ['dist/agents', 'dist/tdd-off/agents', 'dist/design-off/agents'],
+  }
   const compiled = (kind: VariantKind): ScanFile[] =>
-    [...readTreeDir(`dist/${kind}`), ...readTreeDir(`dist/curation-off/${kind}`)].filter(
-      file => !isArmed(kind, path.basename(file.path, '.md')),
-    )
+    trees[kind].flatMap(readTreeDir).filter(file => !isArmed(kind, path.basename(file.path, '.md')))
   const commands = compiled('commands')
   const agents = compiled('agents')
   const handAuthored = [...resolveAllAgents().values()]
@@ -224,13 +234,17 @@ function unarmedFiles(): { commands: ScanFile[]; agents: ScanFile[]; handAuthore
 }
 
 /**
- * The compiled files the manifest says the unarmed hosts of one kind have: the curation-on file of each, and
- * the curation-off file of each that also carries a curation arm. Sorted, so it compares to the scan's own list.
+ * The compiled files the manifest says the unarmed hosts of one kind have: the on file of each, and the
+ * off file of each axis it carries. Sorted, so it compares to the scan's own list.
  */
 function expectedUnarmedPaths(kind: VariantKind, hosts: readonly string[]): string[] {
   return hosts
     .filter(name => !isArmed(kind, name))
-    .flatMap(name => [`dist/${kind}/${name}.md`, ...(CURATION_VARIANT_HOSTS.includes(`${kind}/${name}`) ? [`dist/curation-off/${kind}/${name}.md`] : [])])
+    .flatMap(name => [
+      `dist/${kind}/${name}.md`,
+      ...(TDD_VARIANT_HOSTS.includes(`${kind}/${name}`) ? [`dist/tdd-off/${kind}/${name}.md`] : []),
+      ...(DESIGN_VARIANT_HOSTS.includes(`${kind}/${name}`) ? [`dist/design-off/${kind}/${name}.md`] : []),
+    ])
     .sort()
 }
 
@@ -249,7 +263,7 @@ describe('posting absence: a compliance-off prompt holds no posting item (AC-13,
 
   it('every host on the roster has the off files its arms call for, and the scan reads them all', () => {
     const expected = COMPLIANCE_VARIANT_HOSTS.reduce(
-      (count, host) => count + (CURATION_VARIANT_HOSTS.includes(host) ? 2 : 1),
+      (count, host) => count + offKeysOf(host).length,
       0,
     )
     expect(offCommands.length + offAgents.length).toBe(expected)
@@ -262,11 +276,11 @@ describe('posting absence: a prompt outside the roster holds no posting item (AC
   const unarmedAgentPaths = expectedUnarmedPaths('agents', MDS_GENERATOR_HOSTS)
   const handAuthoredNames = getAllAgentNames().filter(name => !(MDS_GENERATOR_HOSTS as readonly string[]).includes(name)).sort()
 
-  it('the command prompts with no compliance arm, curation on and off, hold none of the listed posting items', () => {
+  it('the command prompts with no compliance arm, in every build, hold none of the listed posting items', () => {
     expect(collectPostingHits(unarmed.commands)).toEqual([])
   })
 
-  it('the compiled agent prompts with no compliance arm, curation on and off, hold none of the listed posting items', () => {
+  it('the compiled agent prompts with no compliance arm, in every build, hold none of the listed posting items', () => {
     expect(collectPostingHits(unarmed.agents)).toEqual([])
   })
 
@@ -494,7 +508,7 @@ describe('posting absence: known-bad probes keep the collector live', () => {
 //   - the content of the github install and of the all-off install of tests/install-snapshot.test.ts,
 //     each made by the built CLI into its own scratch HOME and repo (the snapshot configs that do not
 //     enable a compliance framework), every installed file;
-//   - `dist/compliance-off/` and `dist/curation-compliance-off/`, every file, including
+//   - `dist/compliance-off/` and `dist/compliance-design-off/`, every file, including
 //     `dist/compliance-off/skills/git/references/`.
 //
 // An installed script (`.js`, `.cjs`) is code, not text a model reads, and is left out: the
@@ -579,7 +593,7 @@ export function scanKeyOf(homeRel: string): string {
 }
 
 /** The compliance-off dist trees the scan reads. */
-const OFF_DIST_TREES: readonly string[] = [COMPLIANCE_OFF_OUTPUT_DIR, BOTH_OFF_OUTPUT_DIR]
+const OFF_DIST_TREES: readonly string[] = [COMPLIANCE_OFF_OUTPUT_DIR, OFF_OUTPUT_DIRS['compliance-design-off']]
 
 /** Every file of one dist tree, read as text. An absent or empty tree is an error that names the build step. */
 function distTreeFiles(treeRel: string): ScanFile[] {
