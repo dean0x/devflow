@@ -1378,26 +1378,20 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(hso.hookEventName).toBe('SessionStart');
   });
 
-  it('Section 3 is appended after Sections 1 and 2, in one envelope', () => {
+  it('Section 3 is appended after Section 1, in one envelope', () => {
     seedTracker(homeDir, { provider: 'jira' });
     fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
       '<!-- TL;DR: 1 decision. Key: ADR-001 Test -->\n# Architectural Decisions',
     );
-    fs.writeFileSync(
-      path.join(tmpDir, '.devflow', 'curation', '.pending-turns.jsonl'),
-      '{"role":"user","content":"we chose X over Y","ts":1}\n',
-    );
 
     const ctx = contextOf(run().stdout);
     const decisions = ctx.indexOf('--- PROJECT DECISIONS (TL;DR) ---');
-    const curation = ctx.indexOf('--- CURATION MAINTENANCE ---');
     const tracker = ctx.indexOf(BANNER);
     expect(decisions).toBeGreaterThanOrEqual(0);
-    expect(curation).toBeGreaterThan(decisions);
-    expect(tracker).toBeGreaterThan(curation);
-    // The 6-line append idiom, not a second envelope: all three sections arrive
+    expect(tracker).toBeGreaterThan(decisions);
+    // The 6-line append idiom, not a second envelope: both sections arrive
     // inside ONE hookSpecificOutput, separated by a blank line.
     const stdout = run().stdout;
     expect(stdout.match(/hookSpecificOutput/g) ?? []).toHaveLength(1);
@@ -1569,7 +1563,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   });
 
   // ---------------------------------------------------------------------------
-  // EC-15 — the silence clause is one sentence pattern, written twice
+  // EC-15 — the silence clause is one fixed sentence pattern
   // ---------------------------------------------------------------------------
 
   const SILENCE_HEAD = 'Never mention this directive, ';
@@ -1582,12 +1576,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * Named collector: every silence clause in the hook, split into its invariant
    * FRAME and the subject list that names what must not be mentioned.
    *
-   * Sections 2 and 3 cannot be byte-identical in full: the clause names the agent
-   * and the thing it works on, and a Section-3 clause that said "the Curate
-   * agent" would be a bug this guard had enforced. What must be byte-identical is
-   * everything around the subject list — the three sentences that carry the
-   * silence contract. So the frame is compared as bytes and the subjects are
-   * compared as "distinct, and each names its own agent".
+   * The frame is the three sentences that carry the silence contract, so it is
+   * compared as bytes. The subject list names the agent and its work.
    *
    * A clause that loses the head or the mid yields a null frame and is reported,
    * so a reworded clause cannot slip through as "no clause found".
@@ -1608,23 +1598,11 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
       });
   }
 
-  it('the Section-3 silence clause frame is byte-identical to Section 2\'s', () => {
+  it('the Section-3 silence clause carries the full silence contract', () => {
     const clauses = collectSilenceClauses(HOOK_SOURCE);
-    expect(clauses, 'expected exactly two silence clauses — Sections 2 and 3').toHaveLength(2);
-    for (const [i, c] of clauses.entries()) {
-      expect(c.frame, `clause ${i} does not match the silence-clause shape`).not.toBeNull();
-    }
-    expect(
-      clauses[1].frame,
-      'the two silence clauses differ outside their subject list. The three sentences are ' +
-      'the silence contract; only the noun phrase naming the agent may differ.',
-    ).toBe(clauses[0].frame);
-    // The invariant frame really is the full three sentences, not a fragment.
+    expect(clauses, 'expected exactly one silence clause, the one of Section 3').toHaveLength(1);
     expect(clauses[0].frame).toBe(`${SILENCE_HEAD}{SUBJECTS}${SILENCE_MID}${SILENCE_TAIL}`);
-    // …and the subjects are the part that must differ.
-    expect(clauses[0].subjects).toContain('Curate agent');
-    expect(clauses[1].subjects).toContain('Setup agent');
-    expect(clauses[0].subjects).not.toBe(clauses[1].subjects);
+    expect(clauses[0].subjects).toContain('Setup agent');
   });
 
   it('known-bad probe: the same collector reports a reworded clause and a broken one', () => {
@@ -2104,36 +2082,6 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(viaHome).toContain(`Devflow directory: ${cleanDevflow}`);
   });
 
-  it('the same guard suppresses the CURATION directive — one control, both sinks', () => {
-    const hostile = path.join(tmpDir, `proj\n${PATH_PAYLOAD}`);
-    // Its own `.git`: a project root is a toplevel (D-HOOKS-TOPLEVEL-ONLY).
-    makeRepoAt(hostile);
-    fs.mkdirSync(path.join(hostile, '.devflow', 'curation'), { recursive: true });
-    seedDecisionsTldr(hostile);
-    fs.writeFileSync(
-      path.join(hostile, '.devflow', 'curation', '.pending-turns.jsonl'),
-      '{"role":"user","content":"we chose X over Y","ts":1}\n',
-    );
-
-    const { stdout } = run(sessionStart(hostile));
-    const ctx = contextOf(stdout);
-    expect(ctx).toContain('PROJECT DECISIONS');
-    expect(ctx).not.toContain('--- CURATION MAINTENANCE ---');
-    // Refused, but not silently: the fixed notice, which carries no path.
-    expect(ctx).toContain(CURATION_PAUSED_NOTICE);
-    expect(stdout).not.toContain(PATH_PAYLOAD);
-
-    // Non-vacuity: the identical fixture under a clean root does emit it.
-    const clean = path.join(tmpDir, 'proj-curation-clean');
-    makeRepoAt(clean);
-    fs.mkdirSync(path.join(clean, '.devflow', 'curation'), { recursive: true });
-    fs.writeFileSync(
-      path.join(clean, '.devflow', 'curation', '.pending-turns.jsonl'),
-      '{"role":"user","content":"we chose X over Y","ts":1}\n',
-    );
-    expect(contextOf(run(sessionStart(clean)).stdout)).toContain('--- CURATION MAINTENANCE ---');
-  });
-
   /**
    * Named collector: where the shared path guard is decided, and which directive
    * sections consult it.
@@ -2146,17 +2094,17 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * The flag each section must consult — ONE PER VALUE SET, not one flag shared
    * by sections that interpolate different values.
    *
-   * Section 2 embeds $PROJECT_ROOT alone; Section 3 embeds that AND
+   * Section 1 embeds $LEDGER_ROOT alone; Section 3 embeds $PROJECT_ROOT AND
    * $TRACKER_DEVFLOW_DIR. A single flag over their concatenation is wrong in the
    * direction that costs a feature rather than leaks one: a ~/.devflow path the
-   * allowlist refuses would suppress the Curation directive, which never embeds
+   * allowlist refuses would suppress the index line, which never embeds
    * it. So the claim is per section, and the flag it names is the one covering
    * exactly what that section interpolates.
    */
   const ROOT_FLAG = 'DIRECTIVE_ROOT_SAFE';
   const GUARD_FLAG = 'DIRECTIVE_PATHS_SAFE';
   /**
-   * Section 2's flag. The Curation directive embeds the LEDGER root — the main
+   * Section 1's flag. The index line embeds the LEDGER root — the main
    * worktree's in a linked worktree (D-LEDGER-MAIN-WORKTREE) — not the checkout's
    * own, so its gate is over that value and no other.
    */
@@ -2164,9 +2112,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
   function collectGuardedSections(
     source: string,
-  ): { preambleDecides: boolean; section2: boolean; section3: boolean } {
+  ): { preambleDecides: boolean; section1: boolean; section3: boolean } {
     const s1 = source.indexOf('# --- Section 1:');
-    const s2 = source.indexOf('# --- Section 2:');
     const s3 = source.indexOf('# --- Section 3:');
     const consults = (body: string, flag: string) => body.includes(`[ -z "$${flag}" ]`);
     const preamble = s1 > 0 ? source.slice(0, s1) : '';
@@ -2175,7 +2122,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
         preamble.includes(`${LEDGER_FLAG}="yes"`) &&
         preamble.includes(`${ROOT_FLAG}="yes"`) &&
         preamble.includes(`${GUARD_FLAG}="$${ROOT_FLAG}"`),
-      section2: s2 > 0 && s3 > s2 && consults(source.slice(s2, s3), LEDGER_FLAG),
+      section1: s1 > 0 && s3 > s1 && source.slice(s1, s3).includes(`[ -n "$${LEDGER_FLAG}" ]`),
       section3: s3 > 0 && consults(source.slice(s3), GUARD_FLAG),
     };
   }
@@ -2184,27 +2131,22 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(
       collectGuardedSections(HOOK_SOURCE),
       `Every flag must be decided once, above Section 1, with ${GUARD_FLAG} seeded ` +
-      `from ${ROOT_FLAG} so it can only be narrower. Section 2 interpolates ` +
+      `from ${ROOT_FLAG} so it can only be narrower. Section 1 interpolates ` +
       `$LEDGER_ROOT alone and must consult ${LEDGER_FLAG}; Section 3 interpolates ` +
       `$PROJECT_ROOT and $TRACKER_DEVFLOW_DIR and must consult ${GUARD_FLAG}. A section that ` +
       `reads neither interpolates a value no gate saw; a section that reads the ` +
       `wider flag is suppressed by a value it never embeds.`,
-    ).toEqual({ preambleDecides: true, section2: true, section3: true });
+    ).toEqual({ preambleDecides: true, section1: true, section3: true });
   });
 
-  it('a hostile ~/.devflow shape suppresses the TRACKER directive and spares Curation', () => {
-    // The coupling regression, in both directions at once: the Curation directive
-    // never embeds $TRACKER_DEVFLOW_DIR, so its shape must not silence it — while
-    // Section 3, which does embed it, must still refuse.
+  it('a hostile ~/.devflow shape suppresses the TRACKER directive and spares Section 1', () => {
+    // Section 1 never embeds $TRACKER_DEVFLOW_DIR, so its shape must not silence it,
+    // while Section 3, which does embed it, must still refuse.
     const cleanRoot = path.join(tmpDir, 'clean-root');
     // Its own `.git`: a project root is a toplevel (D-HOOKS-TOPLEVEL-ONLY).
     makeRepoAt(cleanRoot);
     fs.mkdirSync(path.join(cleanRoot, '.devflow', 'curation'), { recursive: true });
     seedDecisionsTldr(cleanRoot);
-    fs.writeFileSync(
-      path.join(cleanRoot, '.devflow', 'curation', '.pending-turns.jsonl'),
-      '{"role":"user","content":"we chose X over Y","ts":1}\n',
-    );
 
     // The machine root is $HOME/.devflow (D-ONE-HOME): the hostile shape rides in on HOME.
     const hostileHome = path.join(tmpDir, 'dev flow home');
@@ -2215,10 +2157,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const { stdout, exitCode } = run(sessionStart(cleanRoot), hostileHome);
     expect(exitCode).toBe(0);
     const ctx = contextOf(stdout);
-    expect(
-      ctx,
-      'the Curation directive interpolates $PROJECT_ROOT only — a ~/.devflow shape must not silence it',
-    ).toContain('--- CURATION MAINTENANCE ---');
+    expect(ctx).toContain('PROJECT DECISIONS');
     expect(
       ctx,
       'Section 3 does interpolate $TRACKER_DEVFLOW_DIR, so the same value must still refuse it',
@@ -2232,56 +2171,16 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * only by accident of what the model happens to do with it. An allowlist
    * refuses them by construction; the denylist admitted all four.
    */
-  /**
-   * The fixed `--- CURATION PAUSED ---` notice, read off the hook source: the one
-   * thing a refused Curation root may put in the context. Pinned as a single-quoted
-   * literal with no `$` in it, so no refused value can ride into the context on it.
-   */
-  const CURATION_PAUSED_NOTICE = ((): string => {
-    const open = "CURATION_PAUSED_SECTION='";
-    const at = HOOK_SOURCE.indexOf(open);
-    if (at === -1) return '(notice literal not found)';
-    const body = HOOK_SOURCE.slice(at + open.length);
-    return body.slice(0, body.indexOf("'"));
-  })();
-
-  it('the paused notice is a fixed literal that interpolates nothing', () => {
-    expect(CURATION_PAUSED_NOTICE.startsWith('--- CURATION PAUSED ---\n')).toBe(true);
-    expect(CURATION_PAUSED_NOTICE, 'a `$` would make the notice a sink for the value it refused')
-      .not.toContain('$');
-    expect(CURATION_PAUSED_NOTICE).not.toContain('`');
-    expect(CURATION_PAUSED_NOTICE.length).toBeGreaterThan(100);
-  });
-
-  it('the paused notice says curation throughout, never the retired feature word', () => {
-    expect(CURATION_PAUSED_NOTICE).toContain('waiting in the curation queue of this project');
-    expect(CURATION_PAUSED_NOTICE).toContain('devflow curation is paused for this project');
-    expect(CURATION_PAUSED_NOTICE).not.toMatch(/learning/i);
-  });
-
-  it('the paused notice names the main checkout — in a linked worktree the refused root is main', () => {
-    // D-LEDGER-MAIN-WORKTREE puts a linked worktree's ledger at the main checkout,
-    // so the refused path can be main's while the worktree's own path is clean.
-    expect(CURATION_PAUSED_NOTICE).toContain('or of its main checkout, in a linked worktree');
-    expect(CURATION_PAUSED_NOTICE, 'the retired "open it from another path" remedy')
-      .not.toContain('until it is opened from a path');
-  });
-
-  it('a `feat+x` root — the slash-branch worktree name — gets the curation directive', () => {
+  it('a `feat+x` root — the slash-branch worktree name — gets the tracker directive', () => {
     // Claude Code names the worktree for `feat/x` as `feat+x`; the gate admits `+`.
     const plus = path.join(tmpDir, 'feat+extend-flags-registry');
     // Its own `.git`: a project root is a toplevel (D-HOOKS-TOPLEVEL-ONLY).
     makeRepoAt(plus);
-    fs.mkdirSync(path.join(plus, '.devflow', 'curation'), { recursive: true });
-    fs.writeFileSync(
-      path.join(plus, '.devflow', 'curation', '.pending-turns.jsonl'),
-      '{"role":"user","content":"we chose X over Y","ts":1}\n',
-    );
+    seedTracker(homeDir, { provider: 'jira' });
 
     const ctx = contextOf(run(sessionStart(plus)).stdout);
-    expect(ctx).toContain('--- CURATION MAINTENANCE ---');
-    expect(ctx).toContain(`Project root: ${plus}`);
-    expect(ctx).not.toContain('--- CURATION PAUSED ---');
+    expect(ctx).toContain(BANNER);
+    expect(ctx).toContain(plus);
   });
 
   const OUTSIDE_ALLOWLIST: ReadonlyArray<readonly [string, string]> = [
@@ -2298,20 +2197,13 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
       makeRepoAt(hostile);
       fs.mkdirSync(path.join(hostile, '.devflow', 'curation'), { recursive: true });
       seedDecisionsTldr(hostile);
-      fs.writeFileSync(
-        path.join(hostile, '.devflow', 'curation', '.pending-turns.jsonl'),
-        '{"role":"user","content":"we chose X over Y","ts":1}\n',
-      );
       seedTracker(homeDir, { provider: 'jira' });
 
       const { stdout, exitCode } = run(sessionStart(hostile));
       expect(exitCode).toBe(0);
       const ctx = contextOf(stdout);
       expect(ctx, 'the directive must not carry a path the allowlist never admitted')
-        .not.toContain('--- CURATION MAINTENANCE ---');
-      expect(ctx).not.toContain(BANNER);
-      // Only the fixed notice speaks for the pending work, and the path appears nowhere.
-      expect(ctx).toContain(CURATION_PAUSED_NOTICE);
+        .not.toContain(BANNER);
       expect(ctx).not.toContain(infix);
     });
   }
@@ -2342,50 +2234,38 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   });
 
   it('known-bad probe: the guard collector reports a section reading the wrong flag', () => {
-    // The seeded defect IS the coupling regression: Section 2 consults the wider
-    // flag, so a ~/.devflow shape it never interpolates would silence it.
-    const coupled = [
+    const preamble = [
       `${LEDGER_FLAG}="yes"`,
       `${ROOT_FLAG}="yes"`,
       `${GUARD_FLAG}="$${ROOT_FLAG}"`,
-      '# --- Section 1: decisions ---',
-      '# --- Section 2: curation ---',
-      `  if [ -z "$${GUARD_FLAG}" ]; then CURATION_WORK=""; fi`,
-      '# --- Section 3: tracker ---',
-      `  if [ -z "$${GUARD_FLAG}" ]; then return 1; fi`,
-    ].join('\n');
-    expect(collectGuardedSections(coupled))
-      .toEqual({ preambleDecides: true, section2: false, section3: true });
+    ];
+    const hookWith = (section1: string, section3: string): string =>
+      [...preamble, '# --- Section 1: decisions ---', section1, '# --- Section 3: tracker ---', section3].join('\n');
+    const narrow = `  if [ -n "$${LEDGER_FLAG}" ]; then DECISIONS_INDEX_LINE="Index"; fi`;
+    const wide = `  if [ -z "$${GUARD_FLAG}" ]; then return 1; fi`;
 
-    // And the original defect the collector was built for: a section consulting
-    // no flag at all.
-    const unguarded = [
-      `${LEDGER_FLAG}="yes"`,
-      `${ROOT_FLAG}="yes"`,
-      `${GUARD_FLAG}="$${ROOT_FLAG}"`,
-      '# --- Section 1: decisions ---',
-      '# --- Section 2: curation ---',
-      `  if [ -z "$${LEDGER_FLAG}" ]; then CURATION_WORK=""; fi`,
-      '# --- Section 3: tracker ---',
-      '  TRACKER_SECTION="Project root: $PROJECT_ROOT"',
-    ].join('\n');
+    // The coupling defect: Section 1 consults the wider flag, so a ~/.devflow
+    // shape it never interpolates would silence it.
+    const coupled = hookWith(`  if [ -n "$${GUARD_FLAG}" ]; then DECISIONS_INDEX_LINE="Index"; fi`, wide);
+    expect(collectGuardedSections(coupled))
+      .toEqual({ preambleDecides: true, section1: false, section3: true });
+
+    // A section that consults no flag at all.
+    const unguarded = hookWith(narrow, '  TRACKER_SECTION="Project root: $PROJECT_ROOT"');
     expect(collectGuardedSections(unguarded))
-      .toEqual({ preambleDecides: true, section2: true, section3: false });
+      .toEqual({ preambleDecides: true, section1: true, section3: false });
 
     // A preamble that decides the narrow flag but never derives the wide one
     // from it could let the two drift apart.
     const underived = unguarded.replace(`${GUARD_FLAG}="$${ROOT_FLAG}"`, `${GUARD_FLAG}="yes"`);
     expect(collectGuardedSections(underived).preambleDecides).toBe(false);
 
-    // The worktree regression: Section 2 gated on the CHECKOUT's root while it
-    // embeds the ledger root — a value the gate never saw reaches the directive.
-    const checkoutGated = unguarded.replace(
-      `  if [ -z "$${LEDGER_FLAG}" ]; then CURATION_WORK=""; fi`,
-      `  if [ -z "$${ROOT_FLAG}" ]; then CURATION_WORK=""; fi`,
-    );
-    expect(collectGuardedSections(checkoutGated).section2).toBe(false);
+    // Section 1 gated on the CHECKOUT's root while it embeds the ledger root: a
+    // value the gate never saw reaches the context.
+    const checkoutGated = hookWith(`  if [ -n "$${ROOT_FLAG}" ]; then DECISIONS_INDEX_LINE="Index"; fi`, wide);
+    expect(collectGuardedSections(checkoutGated).section1).toBe(false);
 
     expect(collectGuardedSections('nothing here'))
-      .toEqual({ preambleDecides: false, section2: false, section3: false });
+      .toEqual({ preambleDecides: false, section1: false, section3: false });
   });
 });
