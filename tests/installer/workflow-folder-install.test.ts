@@ -71,8 +71,6 @@ const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => tru
 type Switches = VariantSwitches;
 const ON: Switches = ALL_SWITCHES_ON;
 const COMPLIANCE_OFF: Switches = { ...ALL_SWITCHES_ON, compliance: false };
-const CURATION_OFF: Switches = { ...ALL_SWITCHES_ON, curation: false };
-const BOTH_OFF: Switches = { ...ALL_SWITCHES_ON, curation: false, compliance: false };
 const TDD_OFF: Switches = { ...ALL_SWITCHES_ON, tdd: false };
 
 async function walk(dir: string, prefix = ''): Promise<string[]> {
@@ -175,7 +173,7 @@ async function converge(switches: Switches, plugins: PluginDefinition[] = [OWNER
 
 /** A fresh install of one state into its own directories: what a converge must end at. */
 async function freshFolder(switches: Switches): Promise<Record<string, string>> {
-  const dir = path.join(tmp, `fresh-${switches.curation}-${switches.compliance}-${switches.tdd}`);
+  const dir = path.join(tmp, `fresh-${switches.compliance}-${switches.tdd}`);
   await fs.mkdir(path.join(dir, 'home'), { recursive: true });
   await install(switches, { claude: path.join(dir, 'claude'), home: path.join(dir, 'home') });
   return fileMap(folderDir(path.join(dir, 'claude')));
@@ -201,9 +199,7 @@ afterEach(async () => {
 describe('the install takes the folder of the exact key (TP-20)', () => {
   it.each([
     ['on', ON],
-    ['curation off', CURATION_OFF],
     ['compliance off', COMPLIANCE_OFF],
-    ['both off', BOTH_OFF],
     ['tdd off (a folder has no tdd arm)', TDD_OFF],
   ] as const)('%s: the installed folder is the files of that key and no others', async (_label, switches) => {
     await install(switches);
@@ -226,7 +222,7 @@ describe('the install takes the folder of the exact key (TP-20)', () => {
     const commands = path.join(claudeDir, 'commands', 'devflow');
     await fs.mkdir(commands, { recursive: true });
     await fs.writeFile(path.join(commands, 'canary.md'), 'installed command\n', 'utf-8');
-    const key = workflowFolderKey(BOTH_OFF);
+    const key = workflowFolderKey(COMPLIANCE_OFF);
     await fs.rm(path.join(pkg, ...workflowFoldersRootRelPath(key).split('/'), NAME), { recursive: true });
     expect(await exists(path.join(pkg, ...workflowFoldersRootRelPath('on').split('/'), NAME)), 'precondition: the on tree is there to fall through to').toBe(true);
 
@@ -416,21 +412,6 @@ describe('the converge moves the folder with both switches (TP-23)', () => {
     const enabled = await converge(ON);
     expect(enabled.workflowFolders.installed).toEqual([NAME]);
     expect(await fileMap(folderDir())).toEqual(freshOn);
-  });
-
-  it('a curation toggle on a compliance-off machine converges the folder of the both-off key, and back', async () => {
-    const freshBothOff = await freshFolder(BOTH_OFF);
-    const freshComplianceOff = await freshFolder(COMPLIANCE_OFF);
-    expect(freshBothOff, 'precondition: the keys differ').not.toEqual(freshComplianceOff);
-
-    await install(COMPLIANCE_OFF);
-    const off = await converge(BOTH_OFF);
-    expect(off.workflowFolders.installed).toEqual([NAME]);
-    expect(await fileMap(folderDir())).toEqual(freshBothOff);
-
-    const on = await converge(COMPLIANCE_OFF);
-    expect(on.workflowFolders.installed).toEqual([NAME]);
-    expect(await fileMap(folderDir())).toEqual(freshComplianceOff);
   });
 
   it('a converge installs a missing folder, and ignores a workflow whose plugin is not selected', async () => {

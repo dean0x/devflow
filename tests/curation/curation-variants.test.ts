@@ -240,7 +240,7 @@ describe('where a marker may sit', () => {
       'skills:',
       '  - devflow:git',
       ON,
-      '  - devflow:apply-decisions',
+      '  - devflow:security',
       END,
       '  - devflow:testing',
       '---',
@@ -248,7 +248,7 @@ describe('where a marker may sit', () => {
       '# Code',
     );
     expect(split(text)).toEqual({
-      on: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:apply-decisions', '  - devflow:testing', '---', '', '# Code'),
+      on: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:security', '  - devflow:testing', '---', '', '# Code'),
       off: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:testing', '---', '', '# Code'),
       hasArms: true,
     });
