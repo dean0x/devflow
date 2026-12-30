@@ -73,6 +73,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'code-review',
     'coder',
     'commit',
+    'curate',
     'diagnose',
     'get-issue',
     'learning',
@@ -152,6 +153,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'devflow:agent-teams',
     'devflow:ambient-router',
     'devflow:apply-feature-kb',
+    'devflow:apply-decisions',
     'devflow:apply-knowledge',
     'devflow:architecture-patterns',
     'devflow:complexity-patterns',
@@ -288,6 +290,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
   ]),
   skillFiles: Object.freeze({
     'devflow:agent-references': names([
+      'references/curate/maintain.md',
       'references/learning/maintain.md',
     ]),
     'devflow:git': names([

@@ -176,6 +176,7 @@ export const LEGACY_SKILLS_V2X: string[] = [
   'apply-feature-kb',
   // v2.x knowledge→decisions rename: old namespaced skill names for cleanup
   'devflow:apply-knowledge',
+  'devflow:apply-decisions',
   'devflow:knowledge-persistence',
   // v2.x knowledge→decisions rename: old bare name for cleanup
   'decisions-format',

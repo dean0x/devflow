@@ -1841,14 +1841,10 @@ describe('applySetMapping — effort inherit', () => {
 // ---------------------------------------------------------------------------
 
 describe('validateSetArgs for retired agents', () => {
-  it.each(['memory', 'refactor', 'code-edit'])('refuses %s before it validates the model', name => {
+  it.each(['memory', 'refactor', 'code-edit', 'curate', 'learning'])('refuses %s before it validates the model', name => {
     expect(validateSetArgs({ model: 'invalid model' }, { known: false }, name)).toEqual({
       ok: false, error: `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
     });
-  });
-
-  it('still accepts a model for Curate', () => {
-    expect(validateSetArgs({ model: 'sonnet' }, { known: false }, 'curate').ok).toBe(true);
   });
 });
 

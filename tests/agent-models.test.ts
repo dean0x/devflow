@@ -181,7 +181,7 @@ describe('readAgentMapping', () => {
     expect(warnings[0]).toContain('code');
   });
 
-  it.each(['memory', 'refactor', 'code-edit'])('preserves the %s row on save without warning or counting it', async name => {
+  it.each(['memory', 'refactor', 'code-edit', 'curate', 'learning'])('preserves the %s row on save without warning or counting it', async name => {
     const model = 'kimi:k2.5';
     const row = { model, effort: 'low', fallback: ['sol'], triggers: ['limit'] };
     const warnings: string[] = [];
@@ -194,9 +194,9 @@ describe('readAgentMapping', () => {
     expect(warnings).toEqual([]);
     expect(countExternalMappedAgents(result.value)).toBe(0);
     expect(countHeldAgents(result.value, { kind: 'absent' }, { known: false })).toBe(0);
-    const agents = { ...result.value.agents, curate: { model: 'sonnet' } };
+    const agents = { ...result.value.agents, code: { model: 'sonnet' } };
     expect(await saveAgentMapping(dir, { ...result.value, agents })).toEqual({ ok: true, value: undefined });
-    expect(JSON.parse(await fs.readFile(file, 'utf-8')).agents).toEqual({ [name]: row, curate: agents.curate });
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).agents).toEqual({ [name]: row, code: agents.code });
   });
 
   it('returns error for bad JSON', async () => {

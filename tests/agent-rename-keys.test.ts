@@ -30,7 +30,6 @@ const AGENT_RENAMES: ReadonlyArray<readonly [string, string]> = [
   ['scrutinize', 'harden'],
   ['simplify', 'polish'],
   ['diagnose', 'debug'],
-  ['learning', 'curate'],
 ];
 
 describe('the renamed agents in the shipped LEGACY_AGENT_KEYS', () => {
@@ -65,7 +64,7 @@ describe('readAgentMapping canonicalises the renamed agents', () => {
   }
 
   it('shows every old key under its new slug and none under the old one', async () => {
-    const models = ['opus', 'sonnet', 'haiku', 'opus', 'sonnet'];
+    const models = ['opus', 'sonnet', 'haiku', 'opus'];
     const seeded = Object.fromEntries(AGENT_RENAMES.map(([oldKey], i) => [oldKey, { model: models[i] }]));
 
     const result = await readFrom(seeded);
@@ -204,7 +203,7 @@ describe(`${V2} migration`, () => {
   it('does nothing when the file is missing or holds no old key', async () => {
     expect(await migration(V2).run(ctx())).toEqual({ infos: [], warnings: [] });
 
-    await seed({ fix: { model: 'opus' }, curate: { model: 'haiku' } });
+    await seed({ fix: { model: 'opus' }, debug: { model: 'haiku' } });
     expect(await migration(V2).run(ctx())).toEqual({ infos: [], warnings: [] });
   });
 
@@ -241,13 +240,13 @@ describe(`${V2} migration`, () => {
 
   it('runs once through the real runner on a machine that has already applied v1', async () => {
     await fs.writeFile(path.join(devflowDir, 'migrations.json'), JSON.stringify({ applied: [V1] }), 'utf-8');
-    await seed({ learning: { model: 'haiku' }, simplify: { effort: 'low' } });
+    await seed({ diagnose: { model: 'haiku' }, simplify: { effort: 'low' } });
 
     const first = await runMigrations({ devflowDir }, [], MIGRATIONS.filter(m => m.id === V1 || m.id === V2));
 
     expect(first.failures).toEqual([]);
     expect(first.newlyApplied).toEqual([V2]);
-    expect((await onDisk()).agents).toEqual({ curate: { model: 'haiku' }, polish: { effort: 'low' } });
+    expect((await onDisk()).agents).toEqual({ debug: { model: 'haiku' }, polish: { effort: 'low' } });
     expect(await readAppliedMigrations(devflowDir)).toEqual([V1, V2]);
 
     const second = await runMigrations({ devflowDir }, [], MIGRATIONS.filter(m => m.id === V1 || m.id === V2));
