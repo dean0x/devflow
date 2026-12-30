@@ -58,7 +58,7 @@ Invariants:
 40. A refusal reports `TRACEABILITY: DEGRADED (<reason>)`. On Linear, post the back-link with the dedup warning.
 41. `tracker --set` changes only the machine default.
 42. Setup claims first. It writes the provider's conventions file once or not at all, scrub-gated.
-43. The manifest keeps the curation switch in `curation` and `learning`. Every write sets both. False wins.
+43. The manifest keeps the curation switch in `curation` and `learning`. Each write carries both as stored. False wins.
 44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.
 45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `curation` and `compliance`. With compliance off it fails closed unless the installed files are proved free of posting.
 46. `~/.devflow/archive/consent.json` is the one switch of the session archive. A repository can only keep the archive off. Every archive call goes through `archive.mjs`.

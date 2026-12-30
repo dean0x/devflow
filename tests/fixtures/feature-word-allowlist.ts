@@ -329,10 +329,10 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'CLAUDE.md',
-    pattern: /`curation` and `learning`\. Every write sets both/,
+    pattern: /`curation` and `learning`\. Each write carries both/,
     reason:
       'The invariant names the manifest switch under its current key and its pre-rename ' +
-      'mirror key, which every write sets together.',
+      'key, which every write carries as stored.',
   },
   {
     path: /^\.devflow\/features\/curation-capture-system-store\/KNOWLEDGE\.md$/,
