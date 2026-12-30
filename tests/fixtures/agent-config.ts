@@ -7,14 +7,12 @@
  *   - tests/guards/agent-config.test.ts  pins every row against the agent's
  *     frontmatter, and holds the denylist, the preload sets and the tool/body
  *     arm to it;
- *   - tests/decisions/config.test.ts     pins the tuning module's default model
- *     to the Curate row.
  *
  * One table instead of one copy per file is what lets a shipped tier change be
  * an edit to a row, with the frontmatter line it describes, and nothing else.
  *
- * D-OMIT-CLAUDEMD-SET: fourteen agents ship `omitClaudeMd: true`: Validate, Git, Track, Triage,
- * Evaluate, Test, Research, Knowledge, Setup, Curate, Skim, Synthesize, Explore and Plan.
+ * D-OMIT-CLAUDEMD-SET: thirteen agents ship `omitClaudeMd: true`: Validate, Git, Track, Triage,
+ * Evaluate, Test, Research, Knowledge, Setup, Skim, Synthesize, Explore and Plan.
  * Code, Harden and Polish keep CLAUDE.md, because they write or rewrite code to the
  * project's conventions; Review, Design and Debug are not in the set. A live probe (Claude Code 2.1.296) found that the flag drops BOTH the CLAUDE.md files and
  * `~/.claude/rules/**`, where devflow installs its rules (`~/.claude/rules/devflow/*.md`):
@@ -24,7 +22,7 @@
  * agents the rules, and the in-body CORE_RULES_DIGEST replaces them: each omitting agent
  * body carries exactly the digest lines its row declares, and
  * tests/guards/core-rules-digest.test.ts holds the bodies to the rows. An agent whose body
- * needs more of CLAUDE.md than the digest states reads it itself (Curate does).
+ * needs more of CLAUDE.md than the digest states reads it itself.
  */
 
 import type { EffortLevel } from '../../src/core/agent-models.js';
