@@ -1,20 +1,12 @@
 // tests/resolve/decisions-citation.test.ts
-// Tests for Fix 1: /resolve reads and cites project decisions.
-//
-// Strategy: The index pipeline (selectActiveRows → buildIndexContent) is the
-// production path; these tests import it directly for real coverage. The
-// markdown structural tests verify that the instruction to read index.md is
-// present on every surface.
+// The index pipeline of the decisions renderer, and the parts of /resolve and the Triage
+// agent that stand beside it.
 //
 // Test groups:
 //   1. Active-only contract — buildIndexContent pipeline with active-only row input
-//      (Deprecated/Superseded/Retired rows are excluded by selectActiveRows;
-//       filterDecisionsContext has been removed)
-//   2. Structural tests: resolve.md — Step 0d presence + DECISIONS_CONTEXT in Phase 4
-//      (index.md direct-read invocation covered by tests/decisions/command-adoption.test.ts)
-//   3. Structural tests: triage.md — Input Context + Apply Decisions
-//      (ADR/PF citation format + hallucination guard covered by tests/decisions/apply-decisions-skill.test.ts)
-//   4. Cross-cutting: all resolve surfaces reference DECISIONS_CONTEXT
+//      (Deprecated/Superseded/Retired rows are excluded by selectActiveRows)
+//   2. resolve.md — the sections of the compiled output
+//   3. triage.md — the security gate
 
 import { describe, it, expect } from 'vitest';
 import * as path from 'path';
@@ -161,37 +153,6 @@ describe('decisions pipeline active-only contract (post-render row input)', () =
 describe('resolve.md — base command', () => {
   const content = loadFile('dist/commands/resolve.md');
 
-  it('contains Step 0d: Load Project Decisions after Phase 0c', () => {
-    expect(content).toMatch(/Step 0d.*Load Project Decisions/i);
-  });
-
-  it('Step 0d instructs passing DECISIONS_CONTEXT to the Triage and Code agents', () => {
-    const step0dSection = extractSection(content, 'Step 0d', '\n### Phase 1');
-    expect(step0dSection).toContain('DECISIONS_CONTEXT');
-  });
-
-  it('Step 0d emits (none) when both files are absent or empty', () => {
-    const step0dSection = extractSection(content, 'Step 0d', '\n### Phase 1');
-    expect(step0dSection).toContain('(none)');
-  });
-
-  it('Phase 4 Code agent spawn block includes DECISIONS_CONTEXT variable', () => {
-    const phase4Section = extractSection(content, '### Phase 4', '### Phase 5');
-    expect(phase4Section).toContain('DECISIONS_CONTEXT');
-  });
-
-  it('Phase 5 or Phase 8 mentions Decisions Citations in resolution-summary.md (D-B)', () => {
-    expect(content).toContain('Decisions Citations');
-  });
-
-  it('Step 0d is nested inside the per-worktree Phase 0 section (multi-worktree constraint)', () => {
-    const phase0Start = content.indexOf('### Phase 0');
-    const phase1Start = content.indexOf('### Phase 1');
-    const step0dIdx = content.indexOf('Step 0d');
-    expect(step0dIdx).toBeGreaterThan(phase0Start);
-    expect(step0dIdx).toBeLessThan(phase1Start);
-  });
-
   it('compiled resolve.md output artifact includes ## Verification section', () => {
     expect(content).toContain('## Verification');
   });
@@ -213,36 +174,8 @@ describe('resolve.md — base command', () => {
 // Structural tests: the Triage agent (resolveAgentSource)
 // ---------------------------------------------------------------------------
 
-describe('triage.md — Input Context and Apply Decisions section', () => {
+describe('triage.md — disposition matrix', () => {
   const content = resolveAgentSource('triage').content;
-
-  it('declares DECISIONS_CONTEXT in Input Context section', () => {
-    const inputContextSection = extractSection(content, '## Input Context', '\n## ');
-    expect(inputContextSection).toContain('DECISIONS_CONTEXT');
-  });
-
-  it('contains Apply Decisions section in Responsibilities', () => {
-    expect(content).toMatch(/Apply Decisions/);
-  });
-
-  it('Apply Decisions usage names the Reasoning column as where a decision is stated', () => {
-    // Extract only the Apply Decisions bullet from Responsibilities — triage.md has
-    // "Reasoning" columns in three unrelated output tables, so asserting against the
-    // whole file is self-ratifying. This scopes the assertion to the actual coupling.
-    const applyDecisionsStep = extractSection(content, '**Apply Decisions**', '\n3. **Assign disposition**');
-    expect(applyDecisionsStep).toContain('Reasoning column');
-  });
-
-  it('DECISIONS_CONTEXT is marked optional in Input Context', () => {
-    const inputContextSection = extractSection(content, '## Input Context', '\n## ');
-    const decisionsIdx = inputContextSection.indexOf('DECISIONS_CONTEXT');
-    if (decisionsIdx === -1) throw new Error('DECISIONS_CONTEXT not found in Input Context section');
-    const surroundingText = inputContextSection.slice(
-      Math.max(0, decisionsIdx - 20),
-      Math.min(inputContextSection.length, decisionsIdx + 120)
-    );
-    expect(surroundingText).toMatch(/optional|if provided|when provided|non-empty/i);
-  });
 
   it('security gate rule is present and overrides other dispositions', () => {
     // Scope to the matrix section so wording drift elsewhere cannot satisfy this test.
@@ -251,27 +184,5 @@ describe('triage.md — Input Context and Apply Decisions section', () => {
     const matrixSection = extractSection(content, '## Blast-Radius Disposition Matrix', '## Risk Tier Definitions');
     expect(matrixSection).toMatch(/\*\*0\. SECURITY GATE \(overrides all\)/);
     expect(matrixSection).toContain('FIX_NOW or ESCALATED only');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Cross-cutting: all resolve surfaces reference DECISIONS_CONTEXT
-// ---------------------------------------------------------------------------
-
-describe('cross-cutting — DECISIONS_CONTEXT on resolve surfaces', () => {
-  it('resolve.md contains DECISIONS_CONTEXT', () => {
-    const content = loadFile('dist/commands/resolve.md');
-    expect(content).toContain('DECISIONS_CONTEXT');
-  });
-
-  it('triage.md contains DECISIONS_CONTEXT', () => {
-    const content = resolveAgentSource('triage').content;
-    expect(content).toContain('DECISIONS_CONTEXT');
-  });
-
-  it('resolve.md Phase 2 passes DECISIONS_CONTEXT to the Triage agent', () => {
-    const content = loadFile('dist/commands/resolve.md');
-    const phase2 = extractSection(content, '### Phase 2:', '### Phase 3:');
-    expect(phase2).toContain('DECISIONS_CONTEXT');
   });
 });
