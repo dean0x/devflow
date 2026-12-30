@@ -12,9 +12,8 @@
  * exits 0 at Claude Code detection before reaching the code under test. The first assertion of each scenario
  * is on installed bytes, never on an exit code a short-circuit also returns.
  *
- * A machine installs the build variant for its two switches (curation and compliance), and compliance is off
- * on a fresh machine, so the expected bytes are read from the tree of that pair, never from the all-on build
- * unless compliance is on.
+ * A machine installs the build variant for its compliance switch, and compliance is off on a fresh machine,
+ * so the expected bytes are read from the compliance-off tree unless compliance is on.
  *
  * Requires a build (`npm run build`): the spawned CLI reads dist/ and its variant trees.
  */
@@ -83,26 +82,10 @@ async function stampCarriers(): Promise<string[]> {
 }
 
 /** The two machine switches a built variant is keyed on. */
-interface Switches { readonly curation: boolean; readonly compliance: boolean }
-
-/** The switches these tests use for curation-on comparisons unless they enable compliance. */
-const CURATION_ON_SWITCHES: Switches = { curation: true, compliance: false };
-
-/** The build tree that holds the variant for a pair of switches; the all-on build is `dist/commands`. */
-function variantTree({ curation, compliance }: Switches): string {
-  if (curation && compliance) return 'commands';
-  if (!curation && compliance) return 'curation-off';
-  if (curation && !compliance) return 'compliance-off';
-  return 'curation-compliance-off';
-}
-
-/** The built bytes of a command for a pair of switches. The commands this file reads have an arm on both axes, so a missing file fails the test. */
-async function variantBytes(name: string, switches: Switches): Promise<string> {
-  const tree = variantTree(switches);
-  const file = tree === 'commands'
-    ? path.join(ROOT, 'dist', 'commands', `${name}.md`)
-    : path.join(ROOT, 'dist', tree, 'commands', `${name}.md`);
-  return fs.readFile(file, 'utf-8');
+/** The built bytes of a command for the compliance switch. The commands this file reads have a compliance arm, so a missing file fails the test. */
+async function variantBytes(name: string, compliance: boolean): Promise<string> {
+  const tree = compliance ? ['dist', 'commands'] : ['dist', 'compliance-off', 'commands'];
+  return fs.readFile(path.join(ROOT, ...tree, `${name}.md`), 'utf-8');
 }
 
 beforeEach(async () => {
@@ -117,21 +100,21 @@ afterEach(async () => {
 });
 
 describe('init stamps the installed /code-review from the selection (AC-309)', () => {
-  it('(b) a default selection stamps (none) and installs the curation-on, compliance-off build byte for byte', async () => {
-    init('--curation');
+  it('(b) a default selection stamps (none) and installs the compliance-off build byte for byte', async () => {
+    init();
 
     expect(await stampOf('code-review')).toBe('(none)');
     expect(await fs.readFile(installedCommand('code-review'), 'utf-8'))
-      .toBe(await variantBytes('code-review', CURATION_ON_SWITCHES));
+      .toBe(await variantBytes('code-review', false));
   }, SCENARIO_TIMEOUT_MS);
 
   it('a machine with compliance on installs the all-on build, byte for byte', async () => {
-    init('--curation', '--compliance', 'gdpr');
+    init('--compliance', 'gdpr');
 
     expect(await stampOf('code-review')).toBe('(none)');
     const installed = await fs.readFile(installedCommand('code-review'), 'utf-8');
-    expect(installed).toBe(await variantBytes('code-review', { curation: true, compliance: true }));
-    expect(installed, 'the on build differs from the compliance-off build').not.toBe(await variantBytes('code-review', CURATION_ON_SWITCHES));
+    expect(installed).toBe(await variantBytes('code-review', true));
+    expect(installed, 'the on build differs from the compliance-off build').not.toBe(await variantBytes('code-review', false));
   }, SCENARIO_TIMEOUT_MS);
 
   it('(a, c) a full install with devflow-typescript selected stamps typescript, and a later selection change re-stamps', async () => {
@@ -149,7 +132,7 @@ describe('init stamps the installed /code-review from the selection (AC-309)', (
 
 describe('a partial install re-stamps without a full re-init (AC-310)', () => {
   it('init --plugin=devflow-typescript leaves the already-installed code-review stamping typescript', async () => {
-    init('--curation');
+    init();
     expect(await stampOf('code-review')).toBe('(none)');
     const before = await fs.stat(installedCommand('release'));
 
@@ -161,7 +144,7 @@ describe('a partial install re-stamps without a full re-init (AC-310)', () => {
     expect((await fs.stat(installedCommand('release'))).ino).toBe(before.ino);
     expect(await stampCarriers(), 'release carries no stamp').toEqual(['code-review.md']);
     expect(await fs.readFile(installedCommand('release'), 'utf-8'))
-      .toBe(await variantBytes('release', CURATION_ON_SWITCHES));
+      .toBe(await variantBytes('release', false));
   }, SCENARIO_TIMEOUT_MS);
 });
 
@@ -193,33 +176,33 @@ describe('selective uninstall re-stamps the remaining selection (AC-311)', () =>
   }, SCENARIO_TIMEOUT_MS);
 });
 
-describe('a curation toggle keeps the stamp (the composition with the variant converge)', () => {
-  it('--disable then --enable switches the variant of code-review and keeps the list, byte for byte', async () => {
-    init('--curation');
-    init('--plugin=devflow-typescript');
-    init('--plugin=devflow-go');
-    const onBytes = await fs.readFile(installedCommand('code-review'), 'utf-8');
-    expect(await stampOf('code-review')).toBe('typescript, go');
-
-    okCli('curation', '--disable');
-    const off = await fs.readFile(installedCommand('code-review'), 'utf-8');
-    expect(off, 'the curation-off variant of the command').not.toBe(onBytes);
-    expect(off).toBe((await variantBytes('code-review', { curation: false, compliance: false })).replace(`${STAMP_PREFIX}(none)`, `${STAMP_PREFIX}typescript, go`));
-    expect(await stampOf('code-review')).toBe('typescript, go');
-
-    okCli('curation', '--enable');
-    expect(await fs.readFile(installedCommand('code-review'), 'utf-8'), 'back to the stamped curation-on file').toBe(onBytes);
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('a re-init on the same switch leaves the stamped curation-off file identical', async () => {
+describe('a compliance toggle keeps the stamp (the composition with the variant converge)', () => {
+  it('--enable then --disable switches the variant of code-review and keeps the list, byte for byte', async () => {
     init();
     init('--plugin=devflow-typescript');
-    init('--no-curation');
+    init('--plugin=devflow-go');
+    const offBytes = await fs.readFile(installedCommand('code-review'), 'utf-8');
+    expect(await stampOf('code-review')).toBe('typescript, go');
+
+    okCli('compliance', '--enable');
+    const on = await fs.readFile(installedCommand('code-review'), 'utf-8');
+    expect(on, 'the compliance-on variant of the command').not.toBe(offBytes);
+    expect(on).toBe((await variantBytes('code-review', true)).replace(`${STAMP_PREFIX}(none)`, `${STAMP_PREFIX}typescript, go`));
+    expect(await stampOf('code-review')).toBe('typescript, go');
+
+    okCli('compliance', '--disable');
+    expect(await fs.readFile(installedCommand('code-review'), 'utf-8'), 'back to the stamped compliance-off file').toBe(offBytes);
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('a re-init on the same switch leaves the stamped compliance-off file identical', async () => {
+    init();
+    init('--plugin=devflow-typescript');
+    init();
     const content = await fs.readFile(installedCommand('code-review'), 'utf-8');
     expect(content.split('\n')).toContain(`${STAMP_PREFIX}typescript`);
-    expect(content, 'the curation-off variant, stamped').toBe((await variantBytes('code-review', { curation: false, compliance: false })).replace(`${STAMP_PREFIX}(none)`, `${STAMP_PREFIX}typescript`));
+    expect(content, 'the compliance-off variant, stamped').toBe((await variantBytes('code-review', false)).replace(`${STAMP_PREFIX}(none)`, `${STAMP_PREFIX}typescript`));
 
-    init('--no-curation');
+    init();
 
     expect(await fs.readFile(installedCommand('code-review'), 'utf-8')).toBe(content);
   }, SCENARIO_TIMEOUT_MS);

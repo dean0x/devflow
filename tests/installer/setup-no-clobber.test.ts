@@ -105,7 +105,7 @@ describe('install with a user-owned Setup agent', () => {
 
     await install(partial);
 
-    expect(await fs.readdir(target)).toEqual(expect.arrayContaining(['curate.md', 'setup.md']));
+    expect(await fs.readdir(target)).toEqual(expect.arrayContaining(['setup.md']));
     expect(await fs.readFile(shipped, 'utf-8')).toMatch(/^name: Setup$/m);
     expect(await fs.readlink(agentsRoot)).toBe(outside);
   });
