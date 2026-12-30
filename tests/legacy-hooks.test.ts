@@ -57,7 +57,7 @@ describe('removeRetiredHooks: the capture hooks', () => {
 
 const REMOVED_SCRIPTS = [
   'capture-prompt', 'capture-turn', 'capture-question',
-  'queue-append', 'ensure-devflow-init', 'curation-move',
+  'queue-append', 'ensure-devflow-init', 'curation-move', 'curation-lock',
 ];
 
 describe('removeLegacyHookFiles: the scripts of turn capture and curation', () => {

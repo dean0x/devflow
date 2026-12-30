@@ -49,7 +49,7 @@ const HOOK_SCRIPTS = [
   'get-mtime',
   'ensure-root-gitignore',
   'resolve-project-root',
-  'curation-lock',
+  'dir-lock',
   'ensure-proxy',
 ];
 

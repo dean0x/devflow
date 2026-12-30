@@ -1,5 +1,6 @@
 #!/bin/bash
-# mkdir-based locking, portable across BSD (macOS) and GNU (Linux) stat.
+# A lock that is a directory, made with mkdir. Portable across BSD (macOS) and GNU
+# (Linux) stat.
 #
 # Source-order requirement: source get-mtime (src/assets/scripts/hooks/get-mtime) BEFORE
 # sourcing this file so get_mtime() is defined and stale-lock detection uses a
@@ -8,7 +9,7 @@
 # break) rather than crashing on a BSD-only stat flag — safe-by-construction,
 # never a hard failure, but source get-mtime first for accurate staleness.
 
-curation_lock_acquire() {
+dir_lock_acquire() {
   local lock_dir="$1"
   local timeout="${2:-3}"
   local stale_threshold=30
@@ -39,6 +40,6 @@ curation_lock_acquire() {
   return 1
 }
 
-curation_lock_release() {
+dir_lock_release() {
   rmdir "$1" 2>/dev/null || true
 }
