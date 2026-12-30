@@ -37,7 +37,7 @@ import { readFileSync } from 'fs'
 import * as path from 'path'
 
 import { GATE_LEVEL_EFFECT } from '../../src/cli/commands/gates.js'
-import { ROOT, requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, requireDistFile } from '../helpers.js'
 import { DECIDED_ROWS, LEVEL_CMDS, OPEN, REFS, countOf, parseRef, referenceRows, rowCells, sectionOf, seed, seedOnce, withRows, type LevelCmd } from './level-guard-helpers.js'
 
 /** The clauses that say the references hold no rows. No doc site keeps one once any table has a row. */

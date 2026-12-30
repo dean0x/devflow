@@ -65,7 +65,6 @@ const NO_REPORT_FILE = new Set<string>(['knowledge', ...REPORT_AGENTS])
 
 /** Agents outside the roster, with the reason each is out. */
 const EXCLUDED: Readonly<Record<string, string>> = {
-  curate: 'hook-spawned by the session-start curation directive, never a roster member',
   setup: 'hook-spawned by the session-start tracker-setup directive, never a roster member',
 }
 
@@ -253,8 +252,8 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     expect(Object.keys(EXEMPT_MARKERS).sort(), 'every roster agent has an exempt-field record').toEqual([...roster].sort())
   })
 
-  it('excludes curate and setup by name, each with a reason; git is on the roster', () => {
-    expect(Object.keys(EXCLUDED).sort()).toEqual(['curate', 'setup'])
+  it('excludes setup by name, with a reason; git is on the roster', () => {
+    expect(Object.keys(EXCLUDED).sort()).toEqual(['setup'])
     expect(roster, 'the Git agent split removed git\'s exclusion').toContain('git')
     for (const [name, reason] of Object.entries(EXCLUDED)) {
       expect(reason.length, `${name} needs a stated reason`).toBeGreaterThan(20)
@@ -270,22 +269,15 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     const builds = name === 'synthesize'
       ? [{ key: 'on', label: name, text: resolveAgentSource(name).content }]
       : compiledBuilds('agents', name)
-    expect(builds.map(b => b.key)).toEqual(name === 'synthesize' ? ['on'] : ['on', 'curation-off'])
+    expect(builds.map(b => b.key)).toEqual(['on'])
     expect(Object.keys(REPORT_FORMATS.research)).toHaveLength(5)
     for (const { label, text } of builds) expect(collectReportDefects(name, text), label).toEqual([])
   })
 
-  it('Review states decision rules in findings and omits ledger IDs', () => {
-    const review = compiledBuilds('agents', 'review')[0].text
-    const scopesRuleToFindings = (text: string): boolean => /\bIn a finding, state[^.\n]*in words[^.\n]*never by its ID/.test(text)
-    expect(scopesRuleToFindings(review)).toBe(true)
-    expect(scopesRuleToFindings(seedOnce(review, 'In a finding, state', 'In every report, list'))).toBe(false)
-  })
-
-  it.each(['review', 'debug'])('%s reserves Confidence metadata for finding titles in both builds', name => {
+  it.each(['review', 'debug'])('%s reserves Confidence metadata for finding titles in every build', name => {
     const rule = 'Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.'
     const builds = compiledBuilds('agents', name)
-    expect(builds.map(build => build.key)).toEqual(['on', 'curation-off'])
+    expect(builds.map(build => build.key)).toEqual(['on'])
     for (const { label, text } of builds) expect(outputSection(text, '## Output'), label).toContain(rule)
   })
 

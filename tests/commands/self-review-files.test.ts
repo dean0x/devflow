@@ -18,7 +18,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { requireDistFile, resolveCurationOffSource, sectionBetween } from '../helpers.js';
+import { requireDistFile, sectionBetween } from '../helpers.js';
 import { useGitRepoTemplate } from '../helpers/git-template.js';
 import { GIT_NO_BACKGROUND_ENV } from '../setup/home-isolation.js';
 

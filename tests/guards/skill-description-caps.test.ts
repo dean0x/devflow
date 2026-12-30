@@ -29,7 +29,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'fs'
 import * as path from 'path'
-import { parseFrontmatterSkills, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { parseFrontmatterSkills, resolveAgentSource } from '../helpers.js'
 import { DEVFLOW_PLUGINS, getAllAgentNames, type PluginDefinition } from '../../src/core/plugins.js'
 import { WORKFLOW_FOLDERS, WORKFLOW_FOLDERS_OUTPUT_DIR, WORKFLOW_SKILL_FILE } from '../../src/core/mds-variants.js'
 

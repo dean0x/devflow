@@ -24,7 +24,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { requireDistFile } from '../helpers.js'
 
 interface Build {
   readonly label: string

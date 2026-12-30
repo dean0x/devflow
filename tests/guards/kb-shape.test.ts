@@ -26,7 +26,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, collectUnfencedH2, requireDistFile, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, collectUnfencedH2, requireDistFile, resolveAgentSource } from '../helpers.js'
 
 const SKILL = readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'feature-knowledge', 'SKILL.md'), 'utf-8')
 /** The new-KB reference: a run reads it only when it creates a KB, and it holds the Worked Example. */

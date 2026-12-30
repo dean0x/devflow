@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { requireDistFile } from '../helpers.js'
 
 const TOOL_CHECK = '**Tool availability check**: If WebSearch/WebFetch are unavailable, restrict to `codebase` type only, telling the user why.'
 
