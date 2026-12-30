@@ -948,3 +948,33 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     ]);
   });
 });
+
+describe('the lowest Node version', () => {
+  const RANGE = '^22.22.0 || >=24';
+  const read = (file: string) => fs.readFile(path.join(ROOT, file), 'utf-8');
+
+  it('is 22.22.0 in the package and in the lockfile, and keeps version 23 out', async () => {
+    const pkg = JSON.parse(await read('package.json')) as { engines: { node: string } };
+    const lock = JSON.parse(await read('package-lock.json')) as { packages: Record<string, { engines?: { node?: string } }> };
+
+    expect(pkg.engines.node).toBe(RANGE);
+    expect(lock.packages['']?.engines?.node).toBe(RANGE);
+  });
+
+  it('has a CI matrix that fits', async () => {
+    const workflow = await read('.github/workflows/ci.yml');
+    const matrix = /node-version: \[([^\]]+)\]/u.exec(workflow)?.[1]?.split(',').map(entry => entry.trim()) ?? [];
+
+    // A bare major selects the newest release of that line.
+    expect(matrix.length).toBeGreaterThan(0);
+    expect(matrix.filter(entry => entry !== '22' && !(Number(entry) >= 24))).toEqual([]);
+  });
+
+  it.each(['README.md', 'CONTRIBUTING.md', '.release/RELEASE-FLOW.md', 'docs/reference/platform-assumptions.md'])(
+    'is the one %s names', async file => {
+      const text = await read(file);
+
+      expect(text).toMatch(/22\.22/u);
+      expect(text).not.toMatch(/22\.15/u);
+    });
+});
