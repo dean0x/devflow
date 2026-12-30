@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loadFile, extractSection, computeFpRatio, readAgentReference, resolveAgentSource, requireDistFile, resolveCurationOffSource, sectionBetween, gitOperationReferenceCorpus, isPrHostEntryPath, countOf, seedOnce } from '../helpers'
+import { loadFile, extractSection, computeFpRatio, readAgentReference, resolveAgentSource, requireDistFile, sectionBetween, gitOperationReferenceCorpus, isPrHostEntryPath, countOf, seedOnce } from '../helpers'
 
 // -------------------------------------------------------------------------
 // Group 1: review.md — convergence inputs
@@ -254,12 +254,6 @@ const STEP_4_OPENER = '4. Otherwise: set CYCLE_NUMBER = count + 1.'
 type PrivateMarkerKind = 'synthesize' | 'resolve' | 'code-review' | 'post-rule'
 interface PrivateMarkerFile { readonly label: string; readonly kind: PrivateMarkerKind; readonly body: string }
 
-function curationOffCommand(name: string): string {
-  const body = resolveCurationOffSource('commands', name)
-  if (body === null) throw new Error(`dist/curation-off/commands/${name}.md is absent: run \`npm run build:mds\``)
-  return body
-}
-
 /** The compiled PR-host reference of one summary op, where the Git agent's post rule is stated. */
 function generatedPostReference(op: string): string {
   const entry = gitOperationReferenceCorpus().find(e => isPrHostEntryPath(e.path, op))
@@ -269,10 +263,8 @@ function generatedPostReference(op: string): string {
 
 const PRIVATE_MARKER_FILES: readonly PrivateMarkerFile[] = [
   { label: 'synthesize/review.md', kind: 'synthesize', body: readAgentReference('synthesize/review.md') },
-  { label: 'resolve.md (curation on)', kind: 'resolve', body: requireDistFile('resolve.md') },
-  { label: 'resolve.md (curation off)', kind: 'resolve', body: curationOffCommand('resolve') },
-  { label: 'code-review.md (curation on)', kind: 'code-review', body: requireDistFile('code-review.md') },
-  { label: 'code-review.md (curation off)', kind: 'code-review', body: curationOffCommand('code-review') },
+  { label: 'resolve.md', kind: 'resolve', body: requireDistFile('resolve.md') },
+  { label: 'code-review.md', kind: 'code-review', body: requireDistFile('code-review.md') },
   { label: 'post-review-summary.md (generated rule)', kind: 'post-rule', body: generatedPostReference('post-review-summary') },
   { label: 'post-resolution-summary.md (generated rule)', kind: 'post-rule', body: generatedPostReference('post-resolution-summary') },
 ]
@@ -346,13 +338,11 @@ function withEditedFile(label: string, edit: (body: string) => string): PrivateM
 }
 
 describe('private sections stay out of posted summaries — writer lines and the prior-summary clause', () => {
-  it('reads the template, /resolve and /code-review in both builds, and every file holds its line', () => {
+  it('reads the template, /resolve and /code-review, and every file holds its line', () => {
     expect(PRIVATE_MARKER_FILES.map(f => f.label)).toEqual([
       'synthesize/review.md',
-      'resolve.md (curation on)',
-      'resolve.md (curation off)',
-      'code-review.md (curation on)',
-      'code-review.md (curation off)',
+      'resolve.md',
+      'code-review.md',
       'post-review-summary.md (generated rule)',
       'post-resolution-summary.md (generated rule)',
     ])

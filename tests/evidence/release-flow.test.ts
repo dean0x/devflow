@@ -27,7 +27,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 
-import { commandReferenceSections, compiledBuilds, countOf, gitOperationReferenceCorpus, readAgentReference, requireDistFile, resolveCurationOffSource, seedOnce } from '../helpers.js'
+import { commandReferenceSections, compiledBuilds, countOf, gitOperationReferenceCorpus, readAgentReference, requireDistFile, seedOnce } from '../helpers.js'
 import { scratchRelease, statedCommand, type ScratchRelease } from './scratch-release-repo.js'
 
 const release = (): string => requireDistFile('release.md')
@@ -583,12 +583,9 @@ export function collectValidateHaltDefects(text: string): string[] {
   return out
 }
 
-const releaseOff = resolveCurationOffSource('commands', 'release')
-if (releaseOff === null) throw new Error('dist/curation-off/commands/release.md is absent: run `npm run build:mds`')
 
 const RELEASE_BUILDS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
-  { label: 'curation on', text: release() },
-  { label: 'curation off', text: releaseOff },
+  { label: 'built', text: release() },
 ]
 
 describe('A Validate report without PASS halts the release', () => {
@@ -646,25 +643,25 @@ export function collectFlowDefects(text: string): string[] {
   })
 }
 
-const FOUR_BUILDS = compiledBuilds('commands', 'release')
+const COMPILED_RELEASES = compiledBuilds('commands', 'release')
 
 describe('the release commit is pushed before the tag, and a Resume repeats no step', () => {
-  it('reads all four builds', () => {
-    expect(FOUR_BUILDS.map(b => b.key).sort()).toEqual(['both-off', 'compliance-off', 'curation-off', 'on'])
+  it('reads both builds', () => {
+    expect(COMPILED_RELEASES.map(b => b.key).sort()).toEqual(['compliance-off', 'on'])
   })
 
-  it.each(FOUR_BUILDS)('$label states every rule', ({ text }) => {
+  it.each(COMPILED_RELEASES)('$label states every rule', ({ text }) => {
     expect(collectFlowDefects(text)).toEqual([])
   })
 
-  it.each(FOUR_BUILDS)('$label pushes between the release commit and the tag', ({ text }) => {
+  it.each(COMPILED_RELEASES)('$label pushes between the release commit and the tag', ({ text }) => {
     const at = ['3. **Release commit**', '3b. **Push the branch**', '4. **Tag and GitHub Release**']
       .map(start => text.indexOf(`\n${start}`))
     expect(at.every(i => i > -1)).toBe(true)
     expect(at).toEqual([...at].sort((a, b) => a - b))
   })
 
-  it.each(FOUR_BUILDS)('$label refuses a pre-release version in the input section, by the form the tag step takes', ({ text }) => {
+  it.each(COMPILED_RELEASES)('$label refuses a pre-release version in the input section, by the form the tag step takes', ({ text }) => {
     const at = text.indexOf('- `VERSION`')
     expect(at).toBeGreaterThan(-1)
     expect(at, 'before the first phase').toBeLessThan(text.indexOf('### Phase 1:'))
@@ -674,12 +671,12 @@ describe('the release commit is pushed before the tag, and a Resume repeats no s
     expect(['1.5.0-beta.1', '1.5.0-rc.1', '1.5.0+build', '1.5', ''].filter(v => form.test(v))).toEqual([])
   })
 
-  it.each(FOUR_BUILDS)('$label holds no Resume rule of its own', ({ text }) => {
+  it.each(COMPILED_RELEASES)('$label holds no Resume rule of its own', ({ text }) => {
     expect(text).not.toContain('**Resume after a pull request**')
     expect(text).not.toContain('evidence lost on resume')
   })
 
-  it.each(FOUR_BUILDS.filter(b => b.key === 'on' || b.key === 'curation-off'))('$label runs no back-link and no associate step when the release did not appear', ({ text }) => {
+  it.each(COMPILED_RELEASES.filter(b => b.key === 'on' || b.key === 'curation-off'))('$label runs no back-link and no associate step when the release did not appear', ({ text }) => {
     const line = text.split('\n').find(l => l.startsWith('   `release did not appear`'))
     expect(line).toContain('run no 4b or 4c')
   })

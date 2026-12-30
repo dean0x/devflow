@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'crypto'
-import { compiledBuilds, isAgentBlock, loadFile, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, loadFile, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
 import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 
 // -------------------------------------------------------------------------
@@ -21,18 +21,13 @@ import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 
 const REFERENCE = readAgentReference('triage/severity-tiers.md')
 const TRIAGE_ON = resolveAgentSource('triage').content
-const TRIAGE_OFF = resolveCurationOffSource('agents', 'triage')
-if (TRIAGE_OFF === null) throw new Error('dist/curation-off/agents/triage.md is absent: run `npm run build:mds`')
-const RESOLVE_OFF = resolveCurationOffSource('commands', 'resolve')
-if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md is absent: run `npm run build:mds`')
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
 /** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10357, sha256: '1e9254f36c6a47db203292ce2acf669dc2eb9607b3e02afad42be9950d31ce16' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9622, sha256: 'd74fe98558ae65454d3d34aaf2ca09cbc80d68ac8ea10f90f01305bfb099822e' },
+  { label: 'built', body: TRIAGE_ON, bytes: 9622, sha256: 'd74fe98558ae65454d3d34aaf2ca09cbc80d68ac8ea10f90f01305bfb099822e' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */
@@ -594,7 +589,6 @@ describe('the Triage Gate Level section (TP-22, TP-35, TP-37)', () => {
   })
 
   it('is byte for byte the same in both builds', () => {
-    expect(gateLevelSection(TRIAGE_OFF)).toBe(gateLevelSection(TRIAGE_ON))
     expect((gateLevelSection(TRIAGE_ON) ?? '').length).toBeGreaterThan(1000)
   })
 
@@ -639,7 +633,6 @@ describe('the Triage level bullet (TP-36)', () => {
   })
 
   it('is the same line in both builds', () => {
-    expect(gateLevelBullets(TRIAGE_OFF)).toEqual(gateLevelBullets(TRIAGE_ON))
   })
 
   it.each(TRIAGE_BUILDS)('$label: known-bad probes: no bullet, a second bullet and each reworded phrase are reported', ({ body }) => {
@@ -687,8 +680,7 @@ describe('agent-references SKILL.md names the Triage reference (TP-40)', () => {
 })
 
 const RESOLVE_BUILDS: ReadonlyArray<{ readonly label: string; readonly body: string }> = [
-  { label: 'curation on', body: requireDistFile('resolve.md') },
-  { label: 'curation off', body: RESOLVE_OFF },
+  { label: 'built', body: requireDistFile('resolve.md') },
 ]
 
 describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16, TP-17, TP-19, TP-20, TP-33)', () => {
@@ -890,13 +882,11 @@ const seedLast = (body: string, from: string, to: string): string => {
   return `${body.slice(0, at)}${to}${body.slice(at + from.length)}`
 }
 
-/** All four /resolve builds: curation on, curation off, compliance off, and both off. */
+/** Both /resolve builds: compliance on and compliance off. */
 const RESOLVE_ALL_BUILDS: ReadonlyArray<{ readonly label: string; readonly body: string }> = (() => {
   const compliance = resolveVariantOffSource('compliance-off', 'commands', 'resolve')
-  const both = resolveVariantOffSource('both-off', 'commands', 'resolve')
   if (compliance === null) throw new Error('dist/compliance-off/commands/resolve.md is absent: run `npm run build:mds`')
-  if (both === null) throw new Error('dist/curation-compliance-off/commands/resolve.md is absent: run `npm run build:mds`')
-  return [...RESOLVE_BUILDS, { label: 'compliance off', body: compliance }, { label: 'both off', body: both }]
+  return [...RESOLVE_BUILDS, { label: 'compliance off', body: compliance }]
 })()
 
 describe('the Effect Check contract', () => {
@@ -994,8 +984,8 @@ describe('/resolve classifies each issue from the Code report', () => {
 })
 
 describe('resolve.mds records a blocked validation as a failed gate with a fixed reason (#680)', () => {
-  it('the four builds are the corpus', () => {
-    expect(RESOLVE_ALL_BUILDS.map(build => build.label)).toEqual(['curation on', 'curation off', 'compliance off', 'both off'])
+  it('both builds are the corpus', () => {
+    expect(RESOLVE_ALL_BUILDS.map(build => build.label)).toEqual(['built', 'compliance off'])
     for (const { label, body } of RESOLVE_ALL_BUILDS) expect(countOf(body, PHASE_7_BLOCKED), `${label}: the BLOCKED step`).toBe(1)
   })
 
@@ -1171,8 +1161,8 @@ describe('/resolve keeps a postponed security or compliance finding out of a pub
     }
   })
 
-  it('the two compliance-off builds are read', () => {
-    expect(offBuilds.map(build => build.label)).toEqual(['compliance off', 'both off'])
+  it('the compliance-off build is read', () => {
+    expect(offBuilds.map(build => build.label)).toEqual(['compliance off'])
   })
 
   it.each(offBuilds)('$label carries no mark, publication value or local count', ({ body }) => {

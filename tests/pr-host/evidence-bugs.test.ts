@@ -28,7 +28,6 @@ import {
   prHostRel,
   requireDistFile,
   requireDistFiles,
-  resolveCurationOffSource,
   ROOT,
   type CorpusEntry,
   type OrderRule,
@@ -605,7 +604,7 @@ describe('the review comment names the reviewed commit', () => {
   const ref = (): string => requireRef(prHostRel('post-review-summary'))
 
   it('/code-review passes the head of the reviewed DIFF_RANGE, in the builds that post', () => {
-    const builds = [requireDistFile('code-review.md'), resolveCurationOffSource('commands', 'code-review') ?? '']
+    const builds = [requireDistFile('code-review.md')]
     for (const text of builds) {
       expect(text).toContain('Set `DIFF_RANGE` to `{base_ref}...{head_sha}`')
       const spawn = text.slice(text.indexOf('"OPERATION: post-review-summary'))
