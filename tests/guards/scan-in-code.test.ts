@@ -35,7 +35,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { CODE_AGENT_TYPES, codeSlugOf, resolveAgentSource, resolveCurationOffSource, splitFrontmatter } from '../helpers.js';
+import { CODE_AGENT_TYPES, codeSlugOf, compiledBuilds, resolveAgentSource, splitFrontmatter } from '../helpers.js';
 
 // ---------------------------------------------------------------------------
 // The pinned text
@@ -133,15 +133,6 @@ function bodyOf(text: string, where: string): string {
   return split.body;
 }
 
-/** The curation-off variant of an agent; absent means the build did not run. */
-function curationOffBody(name: string): string {
-  const text = resolveCurationOffSource('agents', name);
-  if (text === null) {
-    throw new Error(`dist/curation-off/agents/${name}.md is absent — run \`npm run build\` first`);
-  }
-  return bodyOf(text, `dist/curation-off/agents/${name}.md`);
-}
-
 function agentBody(name: string): string {
   return bodyOf(resolveAgentSource(name).content, name);
 }
@@ -156,15 +147,11 @@ describe('Code carries one conditional, vendor-neutral scan block (D-SCAN-IN-COD
   });
 
   // D-CODE-VARIANTS: the block lives in the shared partial's commit step, so every variant keeps it (AC-306).
-  it('the curation-on prompt of each Code variant holds the block', () => {
+  it('every build of each Code variant holds the block', () => {
     for (const agentType of CODE_AGENT_TYPES) {
-      expect(collectScanBlockDefects(agentBody(codeSlugOf(agentType))), agentType).toEqual([]);
-    }
-  });
-
-  it('the curation-off prompt of each Code variant holds the same block', () => {
-    for (const agentType of CODE_AGENT_TYPES) {
-      expect(collectScanBlockDefects(curationOffBody(codeSlugOf(agentType))), agentType).toEqual([]);
+      for (const { label, text } of compiledBuilds('agents', codeSlugOf(agentType))) {
+        expect(collectScanBlockDefects(bodyOf(text, label)), label).toEqual([]);
+      }
     }
   });
 
@@ -239,10 +226,9 @@ describe('Code carries one conditional, vendor-neutral scan block (D-SCAN-IN-COD
 });
 
 describe('Harden and Polish say scanning runs in the Code agent (D-SCAN-IN-CODE)', () => {
-  it('Harden, curation-on and curation-off, carries the line once', () => {
+  it('Harden carries the line once', () => {
     expect(resolveAgentSource('harden').origin).toBe('dist');
     expect(collectNoScanLineDefects(agentBody('harden'))).toEqual([]);
-    expect(collectNoScanLineDefects(curationOffBody('harden'))).toEqual([]);
   });
 
   it('Polish carries the line once', () => {
