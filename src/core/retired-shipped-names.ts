@@ -330,7 +330,16 @@ export function retiredPathSet(): RetiredSet {
 }
 
 /**
- * The hook scripts of turn capture, under scripts/hooks/. No install copies them, and
- * an install removes the copies of an earlier one.
+ * The hook scripts of turn capture and curation, under scripts/hooks/. The package
+ * does not ship them, and an install removes the copies of an earlier one. The three
+ * capture hooks come first: a session that is still open may run one while the
+ * removal goes on, and each of them loads the scripts after it.
  */
-export const RETIRED_HOOK_SCRIPTS: readonly string[] = ['capture-prompt', 'capture-turn', 'capture-question'];
+export const RETIRED_HOOK_SCRIPTS: readonly string[] = [
+  'capture-prompt',
+  'capture-turn',
+  'capture-question',
+  'queue-append',
+  'ensure-devflow-init',
+  'curation-move',
+];

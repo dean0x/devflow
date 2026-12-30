@@ -1822,7 +1822,7 @@ describe('test-title guard — no test title uses the old feature word for the c
   it('reads the titles of the whole tests/ tree (non-vacuity)', () => {
     expect(files.length, 'the scan reached almost no test files').toBeGreaterThan(200);
     expect(report.titlesRead, 'the scan read almost no titles').toBeGreaterThan(5000);
-    for (const relPath of ['tests/guards/retired-wording.test.ts', 'tests/queue-append.test.ts', 'tests/manifest.test.ts']) {
+    for (const relPath of ['tests/guards/retired-wording.test.ts', 'tests/shell-hooks.test.ts', 'tests/manifest.test.ts']) {
       expect(files.some(file => file.relPath === relPath), `${relPath} is not in the scan`).toBe(true);
     }
   });
@@ -1965,7 +1965,7 @@ describe('derived-stem guard — no identifier built on the old feature stem in 
 
   it('reads the hook scripts, the resolver and the libraries (non-vacuity)', () => {
     for (const relPath of [
-      'src/assets/scripts/hooks/queue-append',
+      'src/assets/scripts/hooks/ensure-proxy',
       'src/assets/scripts/hooks/session-start-context',
       'src/assets/scripts/resolve-settings.cjs',
     ]) {

@@ -1,24 +1,20 @@
-// tests/decisions/tracked-area-parity.test.ts
+// tests/core/tracked-areas-runners.test.ts
 //
-// One question, four runners: does git track files in the data folders of an area at a
-// root? The leaf (hooks/lib/tracked-areas.cjs), its TypeScript runner (probeTrackedArea),
-// the shell twin in the capture gate file (queue_tracked_area, in git mode and in node
-// mode) must give the same answer on every fixture, and the shell twin must make the call
-// the leaf describes: the same pathspecs in the same order, the same arguments, the same
-// scrubbed environment. Every fixture states the answer it expects, so a runner that
-// agrees with the others by being wrong shows.
+// The two runners of the tracked-areas check give one answer on real repositories:
+// hooks/lib/tracked-areas.cjs itself and probeTrackedArea (src/core/tracked-areas.ts).
+// The uninstall cleanup keeps the folders that the leaf's pathspecs name.
 
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { git, initGitRepo, PROJECT_PATHS, trackInGit } from './curation-fixtures.js';
+import { git, initGitRepo, trackInGit } from '../decisions/curation-fixtures.js';
+import { CURATION_DIR_NAME, LEGACY_NAMES, getMemoryDir } from '../../src/core/project-paths.js';
 import { probeTrackedArea } from '../../src/core/tracked-areas.js';
 import { partitionProjectData } from '../../src/cli/commands/uninstall.js';
-import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 type Answer = 'tracked' | 'untracked' | 'unknown';
 type Area = 'curation' | 'memory';
@@ -26,28 +22,16 @@ type Env = Record<string, string>;
 
 interface Leaf {
   AREA_PATHSPECS: Readonly<Record<Area, readonly string[]>>;
-  GIT_REDIRECT_VARIABLES: readonly string[];
   inspectTrackedArea(root: unknown, area: unknown): { answer: Answer; cause: string | null };
-  trackedAreaCall(root: unknown, area: unknown): { answer: Answer } | { cwd: string; argv: string[]; env: NodeJS.ProcessEnv };
 }
 
-const HOOKS_DIR = path.resolve(import.meta.dirname, '../../src/assets/scripts/hooks');
-const QUEUE_APPEND = path.join(HOOKS_DIR, 'queue-append');
-const JSON_HELPER = path.join(HOOKS_DIR, 'json-helper.cjs');
-const LEAF_PATH = path.join(HOOKS_DIR, 'lib', 'tracked-areas.cjs');
-const nodeRequire = createRequire(import.meta.url);
-const leaf = nodeRequire(LEAF_PATH) as Leaf;
-const { LEGACY_NAMES, CURATION_DIR_NAME, getMemoryDir } = nodeRequire(PROJECT_PATHS) as {
-  LEGACY_NAMES: { folder: string; backupPrefix: string };
-  CURATION_DIR_NAME: string;
-  getMemoryDir(projectRoot: string): string;
-};
+const LEAF_PATH = path.resolve(import.meta.dirname, '../../src/assets/scripts/hooks/lib/tracked-areas.cjs');
+const leaf = createRequire(import.meta.url)(LEAF_PATH) as Leaf;
 
 const AREAS: readonly Area[] = ['curation', 'memory'];
 const LIGATURE = '\u{FB02}';
 const BACKUP_SUFFIX = '20261001T000001Z-00000001';
 const BACKUP = `${LEGACY_NAMES.backupPrefix}${BACKUP_SUFFIX}`;
-const SHELL = '/bin/bash';
 
 /** The answers a fixture expects, per area. */
 type Expected = Readonly<Record<Area, Answer>>;
@@ -72,7 +56,7 @@ interface Fixture {
   env?(tmp: string): Env;
 }
 
-describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 120_000 }, () => {
+describe('the leaf and the TypeScript runner agree', { timeout: 120_000 }, () => {
   let tmp: string;
   let root: string;
 
@@ -242,24 +226,8 @@ describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 
     }
   }
 
-  /** The shell twin only checks the curation area. */
-  function shellCuration(target: string, mode: 'git' | 'node', env: Env): string {
-    const script = [
-      'set -e',
-      '_HAS_NODE=true',
-      `_JSON_HELPER="${JSON_HELPER}"`,
-      `source "${QUEUE_APPEND}"`,
-      'queue_tracked_area "$1" curation "$2"',
-      'printf "%s\\n" "$DF_TRACKED_AREA_CURATION"',
-    ].join('\n');
-    const run = spawnSync(SHELL, ['-c', script, '_', target, mode], { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 60_000 });
-    expect(run.stderr).toBe('');
-    expect(run.status).toBe(0);
-    return run.stdout.trim();
-  }
-
   describe.each(FIXTURES.map(fixture => [fixture.name, fixture] as const))('%s', (_name, fixture) => {
-    it('gives the expected answer through the leaf, the TypeScript runner, the shell twin and its node mode', async () => {
+    it('gives the expected answer through the leaf and the TypeScript runner', async () => {
       fixture.setup(root, tmp);
       const target = fixture.rootOf ? fixture.rootOf(root, tmp) : root;
       const env = fixture.env ? fixture.env(tmp) : {};
@@ -267,13 +235,9 @@ describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 
       const fromLeaf = Object.fromEntries(AREAS.map(area => [area, withEnv(env, () => leaf.inspectTrackedArea(target, area).answer)])) as Record<Area, Answer>;
       const fromRunner = {} as Record<Area, Answer>;
       for (const area of AREAS) fromRunner[area] = (await withEnvAsync(env, () => probeTrackedArea(target, area))).answer;
-      const fromShell = shellCuration(target, 'git', env);
-      const fromNode = shellCuration(target, 'node', env);
 
       expect(fromLeaf, 'the leaf').toEqual(fixture.expected);
       expect(fromRunner, 'the TypeScript runner').toEqual(fixture.expected);
-      expect(fromShell, 'the shell twin').toBe(fixture.expected.curation);
-      expect(fromNode, 'the shell twin in node mode').toBe(fixture.expected.curation);
     });
   });
 
@@ -293,91 +257,6 @@ describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 
       }
     }
   }
-});
-
-describe('the shell twin makes the call the leaf describes', () => {
-  const writeFakeExecutable = useWarmFakeExecutables();
-  let tmp: string;
-  let root: string;
-  let shimBin: string;
-  let argvLog: string;
-  let envLog: string;
-  let real: string;
-
-  beforeAll(() => {
-    real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  });
-
-  beforeEach(() => {
-    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tracked-area-call-')));
-    root = path.join(tmp, 'project');
-    fs.mkdirSync(root);
-    initGitRepo(root, { 'README.md': 'x\n' });
-    shimBin = path.join(tmp, 'shim');
-    fs.mkdirSync(shimBin);
-    argvLog = path.join(tmp, 'argv.log');
-    envLog = path.join(tmp, 'env.log');
-    writeFakeExecutable(
-      path.join(shimBin, 'git'),
-      `#!/bin/bash\nif [ "$1" = "--no-literal-pathspecs" ]; then\n  printf '%s\\0' "$@" > "${argvLog}"\n  { pwd -P; env; } > "${envLog}"\nfi\nexec "${real}" "$@"\n`,
-    );
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
-
-  function shellCall(area: Area): void {
-    const script = `set -e\nlog() { :; }\ndbg() { :; }\nsource "${QUEUE_APPEND}"\nqueue_tracked_area "$1" "$2" git\n`;
-    const redirected = Object.fromEntries(leaf.GIT_REDIRECT_VARIABLES.map(name => [name, '/nonexistent/redirect']));
-    const run = spawnSync(SHELL, ['-c', script, '_', root, area], {
-      env: { ...process.env, ...redirected, PATH: `${shimBin}:${process.env.PATH ?? '/usr/bin:/bin'}`, LC_ALL: 'en_US.UTF-8', GIT_OPTIONAL_LOCKS: '1' },
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
-    expect(run.status, run.stderr).toBe(0);
-  }
-
-  it('runs git with the leaf argv and environment at the curation root', () => {
-    const area = 'curation';
-    const call = leaf.trackedAreaCall(root, area) as { cwd: string; argv: string[]; env: NodeJS.ProcessEnv };
-
-    shellCall(area);
-
-    const argv = fs.readFileSync(argvLog, 'utf8').split('\0').slice(0, -1);
-    expect(argv).toEqual(call.argv);
-    const [cwd, ...envLines] = fs.readFileSync(envLog, 'utf8').split('\n');
-    expect(cwd).toBe(fs.realpathSync(call.cwd));
-    const env = new Map(envLines.filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
-    for (const name of leaf.GIT_REDIRECT_VARIABLES) expect(env.has(name), `${name} is removed`).toBe(false);
-    expect(env.get('LC_ALL')).toBe(call.env.LC_ALL);
-    expect(env.get('GIT_OPTIONAL_LOCKS')).toBe(call.env.GIT_OPTIONAL_LOCKS);
-    expect(env.get('GIT_CEILING_DIRECTORIES')).toBe(call.env.GIT_CEILING_DIRECTORIES);
-  });
-
-  it('holds its curation pathspecs equal to the leaf pathspecs', () => {
-    const area = 'curation';
-    const run = spawnSync(SHELL, ['-c', `source "${QUEUE_APPEND}"\n_qta_specs "$1"\nprintf '%s\\0' "\${_QTA_SPECS[@]}"`, '_', area], { encoding: 'utf8' });
-    expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout.split('\0').slice(0, -1)).toEqual([...leaf.AREA_PATHSPECS[area]]);
-  });
-
-  it('refuses an area it does not know, and names no pathspec for it', () => {
-    const run = spawnSync(SHELL, ['-c', `source "${QUEUE_APPEND}"\nif _qta_specs nonsense; then echo yes; else echo no; fi\necho "n=\${#_QTA_SPECS[@]}"`], { encoding: 'utf8' });
-    expect(run.stdout.trim().split('\n')).toEqual(['no', 'n=0']);
-  });
-
-  it('removes exactly the variables the leaf removes: its unset list equals GIT_REDIRECT_VARIABLES', () => {
-    const source = fs.readFileSync(QUEUE_APPEND, 'utf8');
-    const lists = [...source.matchAll(/^\s+unset (GIT_[A-Z_]+(?: GIT_[A-Z_]+)*)$/gm)].map(match => match[1].split(' '));
-    expect(lists).toEqual([[...leaf.GIT_REDIRECT_VARIABLES]]);
-  });
-
-  it('reads only the first byte of the listing and takes its status from PIPESTATUS in both arms', () => {
-    const source = fs.readFileSync(QUEUE_APPEND, 'utf8');
-    expect(source).toContain('| { IFS= read -r -n 1 _qp_c; }; then\n    _qp_st=("${PIPESTATUS[@]}")\n  else\n    _qp_st=("${PIPESTATUS[@]}")\n  fi');
-    expect(source).not.toMatch(/\|\| true[^\n]*\n[^\n]*PIPESTATUS/);
-  });
 });
 
 describe('the folder-to-area maps name the folders the leaf names', () => {

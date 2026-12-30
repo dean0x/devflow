@@ -68,8 +68,9 @@ describe('installScripts', () => {
     // Well-known hook scripts that must always be present.
     const hooksDir = path.join(target, 'hooks');
     const hooks = await fs.readdir(hooksDir);
-    expect(hooks).toContain('capture-turn');
+    expect(hooks).toContain('session-start-context');
     expect(hooks).not.toContain('memory-worker');
+    expect(hooks).not.toContain('capture-turn');
   });
 
   it('writes a {"type":"module"} package.json to the target', async () => {
@@ -1158,14 +1159,14 @@ describe('installViaFileCopy — a partial install pairs only matching settings-
     });
 
     const emitter = await fs.readFile(path.join(devflowDir, 'scripts', 'resolve-settings.cjs'), 'utf-8');
-    expect(emitter, 'the installed emitter writes the new field').toContain("' CURATION=' + onOff(");
-    expect(emitter, 'the installed emitter never writes the old field').not.toMatch(/(?<![\w-])LEARNING=/);
+    expect(emitter, 'the installed emitter writes the knowledge field').toContain("' KNOWLEDGE=' + onOff(");
+    expect(emitter, 'the installed emitter writes no curation field').not.toMatch(/(?<![\w-])(?:LEARNING|CURATION)=/);
 
     const prompts = [path.join(claudeDir, 'commands', 'devflow', 'plan.md')];
     for (const file of prompts) {
       const text = await fs.readFile(file, 'utf-8');
-      expect(text, `${path.basename(file)} names the new field`).toContain('CURATION');
-      expect(text, `${path.basename(file)} never names the old field`).not.toMatch(/(?<![\w-])LEARNING(?![\w-])/);
+      expect(text, `${path.basename(file)} names the knowledge field`).toContain('KNOWLEDGE=<on|off>');
+      expect(text, `${path.basename(file)} names no curation field`).not.toMatch(/(?<![\w-])(?:LEARNING|CURATION)=/);
     }
 
     const installedPromptFiles: string[] = [];

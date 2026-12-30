@@ -2,8 +2,8 @@
 // src/assets/scripts/resolve-settings.cjs
 //
 // Resolves the per-repository SETTINGS a prompt or the CLI acts on — tracker,
-// review publication, compliance lens, the three feature switches and the gate
-// level — from LOCAL layers, and prints them on ONE closed-vocabulary line. Installed as a
+// review publication, compliance lens, the knowledge switch and the gate level
+// — from LOCAL layers, and prints them on ONE closed-vocabulary line. Installed as a
 // top-level sibling of resolve-evidence-policy.cjs under ~/.devflow/scripts/,
 // sharing its parser (lib/project-config.cjs).
 //
@@ -16,7 +16,7 @@
 //                                               its compliance ids only (D-LENS-UNION)
 //   personal  <toplevel>/.devflow/config.json   untracked — a copy git tracks is
 //                                               ignored (D-PERSONAL-UNTRACKED). It
-//                                               only narrows the feature switches;
+//                                               only narrows the knowledge switch;
 //                                               its `gateLevel` may raise or lower
 //   machine   ~/.devflow/manifest.json          the machine-wide install, and its
 //                                               `features.gateLevel` default
@@ -32,16 +32,11 @@
 //   git symbolic-ref --quiet refs/remotes/origin/HEAD     in a repository
 //   git cat-file blob refs/remotes/origin/<D>:.devflow/project.json
 //                                                         only when origin/HEAD names D
-//   git rev-parse --path-format=absolute --git-common-dir only when curation is on and
-//                                                         <toplevel>/.git is not a folder
-//   git ... ls-files -z -- <curation pathspecs>             only when curation is on
-// CURATION=off while git tracks the ledger folders or does not answer for them.
-// hooks/lib/tracked-areas.cjs holds the pathspecs, variable scrub and answer mapping.
 // The team's evidence FLOOR is the default branch's and is
 // resolve-evidence-policy.cjs's job (it runs over the network, from commands).
 // This script reads the WORKTREE's copy for every other key, so a branch that
-// edits project.json changes what it resolves for that branch: the feature
-// switches can only narrow, the compliance lens can only gain scrutiny — the
+// edits project.json changes what it resolves for that branch: the knowledge
+// switch can only narrow, the compliance lens can only gain scrutiny — the
 // default branch's ids stay in it (D-LENS-UNION) — and the team's review
 // publication can only lower it (D-PUBLICATION-CEILING) — a branch's
 // `reviewPublication: "full"` raises nothing, since only a personal value asks
@@ -61,7 +56,7 @@
 //   TRACKER=<github|jira|linear> TRACKER_SOURCE=<project|personal|machine|default>
 //   TRACKER_WARN=<none|mismatch|invalid> SITE=<url|none> KEY=<KEY|none>
 //   REVIEW_PUBLICATION=<off|auto|full> COMPLIANCE=<off|generic|id,…>
-//   CURATION=<on|off> KNOWLEDGE=<on|off> GATE_LEVEL=<full|standard|lean>
+//   KNOWLEDGE=<on|off> GATE_LEVEL=<full|standard|lean>
 // (one line on stdout; wrapped here for reading). Every value is a closed token
 // or a SITE/KEY that passed its shape gate, so no other byte of a config file can
 // reach stdout. Whole-file rule: a project.json or config.json that EXISTS but
@@ -119,7 +114,7 @@ const {
 /** @typedef {'off' | 'auto' | 'full'} Publication */
 /** @typedef {'full' | 'standard' | 'lean'} GateLevel */
 /** @typedef {'personal' | 'machine' | 'default'} GateLevelSource */
-/** @typedef {'curation' | 'knowledge'} FeatureSwitch */
+/** @typedef {'knowledge'} FeatureSwitch */
 /** @typedef {'machine' | 'project' | 'personal'} SwitchSource */
 
 /** Who decided TRACKER. `default` is github with no layer naming a provider. */
@@ -180,7 +175,7 @@ const SETTINGS_LINE_RE = new RegExp(
   + ' REVIEW_PUBLICATION=(?<publication>' + PUBLICATIONS.join('|') + ')'
   + ' COMPLIANCE=(?<compliance>off|generic|(?:' + COMPLIANCE_IDS.join('|') + ')(?:,(?:'
   + COMPLIANCE_IDS.join('|') + ')){0,' + String(COMPLIANCE_IDS.length - 1) + '})'
-  + ' CURATION=(?<curation>on|off) KNOWLEDGE=(?<knowledge>on|off)'
+  + ' KNOWLEDGE=(?<knowledge>on|off)'
   + ' GATE_LEVEL=(?<gateLevel>' + GATE_LEVELS.join('|') + ')$',
 );
 
@@ -194,13 +189,12 @@ const SETTINGS_LINE_RE = new RegExp(
  *   REVIEW_PUBLICATION=off   nothing is published (raised to a stub under required)
  *   COMPLIANCE=generic       the review lens still runs
  *   KNOWLEDGE=off            no knowledge write-back commits into the repository
- *   CURATION=off             a resolver that cannot find the repository cannot check its ledger
  *   GATE_LEVEL=full          the most checking applies: a resolver that cannot read
  *                            its inputs never lowers the level
  */
 const SETTINGS_FAIL_CLOSED_LINE =
   'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=invalid SITE=none KEY=none '
-  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic CURATION=off KNOWLEDGE=off GATE_LEVEL=full';
+  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic KNOWLEDGE=off GATE_LEVEL=full';
 
 /** Bound on each local git call. */
 const GIT_TIMEOUT_MS = 5000;
@@ -276,7 +270,7 @@ const PROJECT_REL = '.devflow/project.json';
  *   key: string | null,
  *   reviewPublication: Publication,
  *   compliance: { enabled: boolean, frameworks: readonly string[] },
- *   switches: { curation: SwitchState, knowledge: SwitchState },
+ *   switches: { knowledge: SwitchState },
  *   gateLevel: GateLevel,
  *   gateLevelSource: GateLevelSource | null,
  *   gateLevelInvalid: boolean,
@@ -347,7 +341,6 @@ const FAIL_CLOSED_SETTINGS = Object.freeze({
   reviewPublication: 'off',
   compliance: Object.freeze({ enabled: true, frameworks: Object.freeze([]) }),
   switches: Object.freeze({
-    curation: Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') }),
     knowledge: Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') }),
   }),
   gateLevel: /** @type {GateLevel} */ ('full'),
@@ -377,27 +370,20 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * The keys a switch is stored under, current names first (feature-switch.ts
- * CURRENT_KEYS). `curation` is read under `curation` and its pre-rename copy
- * `learning` (#529).
- */
+/** The key each switch is stored under (feature-switch.ts CURRENT_KEYS). */
 const CURRENT_SWITCH_KEYS = Object.freeze({
-  curation: Object.freeze(['curation', 'learning']),
   knowledge: Object.freeze(['knowledge']),
 });
 
 /** The pre-rename key each switch was stored under (feature-switch.ts LEGACY_KEYS). */
-const LEGACY_SWITCH_KEYS = Object.freeze({ curation: 'decisions', knowledge: 'kb' });
+const LEGACY_SWITCH_KEYS = Object.freeze({ knowledge: 'kb' });
 
 /**
  * src/core/feature-switch.ts isMachineFeatureOn exactly. Off when any current
  * key is a boolean `false`; else on when any current key is a boolean `true`;
  * else, when neither is a boolean, the pre-rename key decides if it is a
- * boolean; else on. A non-boolean value is ignored for that key only, so a
- * disagreeing pair resolves to off. Anything that is not a manifest-shaped
- * object is on. The capture hooks' gate read without jq calls this one, so the
- * rule is held here alone.
+ * boolean; else on. A non-boolean value is ignored for that key only. Anything
+ * that is not a manifest-shaped object is on.
  *
  * @param {unknown} manifest
  * @param {FeatureSwitch} feature
@@ -409,8 +395,7 @@ function machineSwitchOn(manifest, feature) {
   if (!isPlainObject(features)) return true;
   const current = CURRENT_SWITCH_KEYS[feature].map(key => features[key]).filter(value => typeof value === 'boolean');
   if (current.length > 0) return !current.includes(false);
-  const legacy = /** @type {Record<string, string>} */ (LEGACY_SWITCH_KEYS)[feature];
-  return legacy === undefined || features[legacy] !== false;
+  return features[LEGACY_SWITCH_KEYS[feature]] !== false;
 }
 
 /**
@@ -446,8 +431,7 @@ function machineCompliance(manifest) {
  * src/core/gate-level.ts machineGateLevel exactly, and total: null when no level
  * is recorded (not an object, `features` not an object, or no own `gateLevel`
  * key), `invalid` when the key is present and is not one of the three words,
- * else the level. The curation-capture hook folds a manifest of any shape, so
- * this must never throw.
+ * else the level. The manifest may have any shape, so this must never throw.
  *
  * @param {unknown} manifest
  * @returns {GateLevel | 'invalid' | null}
@@ -646,11 +630,6 @@ function foldCompliance(project, manifest, defaultBranch) {
  * narrows: absent, malformed, duplicated and unreadable all leave the switch as
  * the machine set it. No repo layer can turn on what the machine turned off.
  *
- * A switch with two current keys (`curation`: `curation` and `learning`, #529)
- * is a narrow-only union: a literal `false` in either key of a file narrows it,
- * and each key is classified on its own, so a duplicate or a non-boolean value
- * in one key leaves the other readable.
- *
  * @param {any} project
  * @param {any} personal
  * @param {unknown} manifest
@@ -710,8 +689,7 @@ function foldGateLevel(personal, manifest) {
  * The whole-file rule's resolution (D-SETTINGS-LINE): the fail-closed values,
  * naming the layer whose file could not be read, except the compliance lens —
  * a broken file affects only the keys it owns, so the lens stays the fold of
- * every readable layer (D-LENS-UNION) — and the curation switch,
- * which stays as the machine set it. The tracked-area check can narrow it. An unreadable project.json declares
+ * every readable layer (D-LENS-UNION). An unreadable project.json declares
  * nothing readable of its own (repoCompliance null) but reads as a malformed
  * declaration, so its lens is at least `generic`; an unreadable config.json
  * owns no compliance at all, so the worktree project.json's ids still count.
@@ -723,11 +701,8 @@ function foldGateLevel(personal, manifest) {
 function unreadableSettings(layer, inputs) {
   const defaultBranch = inputs.defaultBranch === undefined ? ABSENT_FIELD : inputs.defaultBranch;
   const lens = foldCompliance(inputs.project, inputs.manifest, defaultBranch);
-  /** @param {FeatureSwitch} feature @returns {SwitchState} */
-  const machine = feature => Object.freeze({ on: machineSwitchOn(inputs.manifest, feature), source: 'machine' });
   return Object.freeze({
     ...FAIL_CLOSED_SETTINGS,
-    switches: Object.freeze({ ...FAIL_CLOSED_SETTINGS.switches, curation: machine('curation') }),
     // The level stays `full` with no deciding layer, but a readable manifest still shows its own value.
     gateLevelMachine: machineGateLevel(inputs.manifest),
     compliance: lens.compliance,
@@ -754,7 +729,6 @@ function foldSettings(inputs) {
     reviewPublication: foldPublication(project, personal),
     compliance: lens.compliance,
     switches: Object.freeze({
-      curation: foldSwitch(project, personal, manifest, 'curation'),
       knowledge: foldSwitch(project, personal, manifest, 'knowledge'),
     }),
     ...foldGateLevel(personal, manifest),
@@ -922,16 +896,14 @@ function existsNoFollow(filePath) {
 
 /**
  * The two repository layers under `<root>/.devflow`, each read and classified by
- * readConfigFile. Exported for the hooks' one parser fork (queue_read_gates in
- * scripts/hooks/queue-append, D-FEATURES-NARROW-ONLY): a file the shell fast path
- * hands over is read by exactly the code resolveSettings reads it with, so the two
- * cannot disagree about a symlink, a size, a BOM, a duplicated key — or a
+ * readConfigFile. resolveSettings and sessionKnowledgeOn both read through it, so
+ * the two cannot disagree about a symlink, a size, a BOM, a duplicated key — or a
  * config.json git tracks (D-PERSONAL-UNTRACKED), which is absent to both. Its only
  * subprocess is that tracking check, made only when config.json exists; never
  * throws on a missing or unreadable file. `deps.rootConfirmed` is for a caller
  * that has already had git name `root`: the tracking check then reads a git that
- * answers non-zero as unknown. The hooks do not pass it, and a root outside any
- * repository reads as untracked.
+ * answers non-zero as unknown. Without it, a root outside any repository reads as
+ * untracked.
  *
  * @param {string} root
  * @param {{ exec?: ExecFn, rootConfirmed?: boolean }} [deps]
@@ -1002,176 +974,12 @@ function defaultBranchCompliance(exec, root) {
   return fieldIn(projectConfig.parseProjectBytes(blob.stdout), 'compliance', 'malformed');
 }
 
-// ---------------------------------------------------------------------------
-// Tracked curation data at the ledger root
-// ---------------------------------------------------------------------------
-
-/** What git before 2.31 prints first for `--path-format=absolute`: the flag it does not know, echoed back. */
-const PATH_FORMAT_ECHO = '--path-format=absolute';
-
-/**
- * How the `.git` entry at `root` stands, never followed: `folder`, `absent` (nothing there)
- * or `other` (a file, a link, or an entry that could not be probed).
- *
- * @param {string} root
- * @returns {'folder' | 'absent' | 'other'}
- */
-function gitEntryKind(root) {
-  try {
-    return fs.lstatSync(path.join(root, '.git')).isDirectory() ? 'folder' : 'other';
-  } catch (err) {
-    const code = err && /** @type {{ code?: string }} */ (err).code;
-    return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'other';
-  }
-}
-
-/**
- * Whether the main checkout `main` holds the ledger: it has a `.devflow` folder (links
- * followed), its own `.git` entry, and is not HOME (a repository rooted at HOME is the
- * machine root). The paths are compared physically, as the hooks' df_is_project_root does;
- * an unresolvable `main` holds none, and an unset or unresolvable HOME refuses nothing.
- *
- * @param {string} main
- * @returns {boolean}
- */
-function holdsLedger(main) {
-  try {
-    if (!fs.statSync(path.join(main, '.devflow')).isDirectory()) return false;
-    fs.statSync(path.join(main, '.git'));
-    const mainReal = fs.realpathSync(main);
-    const home = process.env.HOME;
-    if (typeof home !== 'string' || home === '') return true;
-    try {
-      return fs.realpathSync(home) !== mainReal;
-    } catch (_) {
-      return true;
-    }
-  } catch (_) {
-    return false;
-  }
-}
-
-/**
- * Where the curation ledger lives for the checkout whose toplevel git named: the rule the
- * hooks apply (DF_LEDGER_ROOT of df_resolve_roots in hooks/resolve-project-root).
- *   - `<toplevel>/.git` is a folder, or there is none: the toplevel, with no git call. (A
- *     main checkout is its own ledger root; with no entry the leaf lib asks no git call.)
- *   - `<toplevel>/.git` is a file or a link: one `git rev-parse --path-format=absolute
- *     --git-common-dir`. A path ending in `/.git` whose parent holds the ledger
- *     (holdsLedger) names the parent; any other path names the toplevel. A git before 2.31
- *     echoes the flag back as its first line: the toplevel, as the hooks fall back to it.
- *   - any other answer, or none: `unknown` (the caller reads curation as unanswered).
- * Never throws.
- *
- * @param {string} toplevel  an absolute path git named as a work tree's top level
- * @param {{ exec?: ExecFn }} [deps]
- * @returns {{ kind: 'root', root: string } | { kind: 'unknown' }}
- */
-function ledgerRootOf(toplevel, deps) {
-  try {
-    const exec = deps && typeof deps.exec === 'function' ? deps.exec : defaultExec;
-    if (gitEntryKind(toplevel) !== 'other') return { kind: 'root', root: toplevel };
-    const res = runGit(exec, toplevel, ['rev-parse', PATH_FORMAT_ECHO, '--git-common-dir'], LINE_MAX_BUFFER);
-    if (!res.ok) return { kind: 'unknown' };
-    const text = res.stdout.toString('utf8').replace(/\r?\n$/, '');
-    if (text.split('\n', 1)[0] === PATH_FORMAT_ECHO) return { kind: 'root', root: toplevel };
-    if (text === '' || /[\r\n\0]/.test(text) || !path.isAbsolute(text)) return { kind: 'unknown' };
-    if (!text.endsWith('/.git')) return { kind: 'root', root: toplevel };
-    const main = text.slice(0, -'/.git'.length);
-    return { kind: 'root', root: main !== '' && holdsLedger(main) ? main : toplevel };
-  } catch (_) {
-    return { kind: 'unknown' };
-  }
-}
-
-/**
- * @typedef {'tracked' | 'untracked' | 'unknown'} AreaAnswer
- */
-
-/**
- * One area at one root, asked of the injected exec with the leaf lib's call (its pathspecs,
- * its scrub of redirecting variables, its bounds) and mapped by its judge. The leaf asks no
- * call, and answers `untracked`, for a root with no `.git` entry.
- *
- * @param {ExecFn} exec
- * @param {string} root
- * @returns {AreaAnswer}
- */
-function askCurationArea(exec, root) {
-  const call = trackedAreas.trackedAreaCall(root, 'curation');
-  if (!('argv' in call)) return call.answer;
-  return trackedAreas.judgeTrackedAreas(runAreaCall(exec, call, [])).answer;
-}
-
-/**
- * @param {ExecFn} exec
- * @param {{cwd: string, argv: readonly string[], env: NodeJS.ProcessEnv}} call
- * @param {readonly string[]} extraSpecs
- */
-function runAreaCall(exec, call, extraSpecs) {
-  return exec('git', [...call.argv, ...extraSpecs], {
-    cwd: call.cwd,
-    env: call.env,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: trackedAreas.TRACKED_AREAS_GIT_TIMEOUT_MS,
-    maxBuffer: trackedAreas.TRACKED_AREAS_GIT_MAX_BUFFER,
-    windowsHide: true,
-    shell: false,
-  });
-}
-
-const PERSONAL_CONFIG_NAMES = new Set(DEVFLOW_SPELLINGS.flatMap(dir => CONFIG_SPELLINGS.map(file => dir + '/' + file)));
-
-/**
- * Read only the ledger's personal curation refusal. Check its tracking and the
- * curation area in the same index query. A caller reuses the area answer.
- * @param {string} root An already resolved ledger root, distinct from the checkout.
- * @param {ExecFn} [exec]
- * @returns {{off: boolean, area: AreaAnswer | null}}
- */
-function readLedgerCuration(root, exec = defaultExec) {
-  try {
-    if (!fs.lstatSync(path.join(root, '.devflow')).isDirectory()) return { off: false, area: null };
-  } catch (_) {
-    return { off: false, area: null };
-  }
-  const file = readConfigFile(path.join(root, '.devflow', 'config.json'), projectConfig.parsePersonalBytes);
-  if (foldSwitch({ kind: 'absent' }, file, undefined, 'curation').on) return { off: false, area: null };
-  const call = trackedAreas.trackedAreaCall(root, 'curation');
-  if (!('argv' in call)) return { off: false, area: call.answer };
-  const res = runAreaCall(exec, call, PERSONAL_TRACKING_PATHSPECS);
-  const names = (res.stdout ?? '').toString().split('\0').filter(Boolean);
-  const areaNames = names.filter(name => !PERSONAL_CONFIG_NAMES.has(name.replace(/[A-Z]/g, letter => letter.toLowerCase())));
-  const area = trackedAreas.judgeTrackedAreas({ ...res, stdout: areaNames.join('\0') }).answer;
-  return { off: res.status === 0 && !res.error && names.length === 0, area };
-}
-
-/**
- * Turn curation off if the ledger root is unknown or git cannot confirm that
- * its data folders are untracked. Keep the recorded source machine-side.
- *
- * @param {Settings} settings
- * @param {ExecFn} exec
- * @param {string | null} root
- * @param {AreaAnswer | null} [answer]
- * @returns {Settings}
- */
-function narrowByCurationArea(settings, exec, root, answer = null) {
-  if (!settings.switches.curation.on || (root !== null && (answer ?? askCurationArea(exec, root)) === 'untracked')) return settings;
-  const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('machine') });
-  return Object.freeze({ ...settings, switches: Object.freeze({ ...settings.switches, curation }) });
-}
-
 /**
  * Resolve the settings for `opts.dir`. Never throws: a git that cannot say
  * whether `opts.dir` is in a repository, or any internal failure, is the
  * fail-closed resolution, which main() maps to exit 4. A repository file that
- * exists but is unreadable fails every field closed but the compliance lens and
- * the curation switch. It names the unreadable layer and prints the line with exit 0.
- *
- * The tracked-area check uses the ledger root. If the initial git lookup says
- * this is not a repository, the check uses the start directory. With no .git
- * entry there, it needs no further git call.
+ * exists but is unreadable fails every field closed but the compliance lens. It
+ * names the unreadable layer and prints the line with exit 0.
  *
  * @param {ResolveSettingsOptions} opts
  * @param {{ exec?: ExecFn }} [deps]
@@ -1185,8 +993,7 @@ function resolveSettings(opts, deps) {
     if (toplevel.kind === 'unknown') return FAIL_CLOSED_SETTINGS;
     if (toplevel.kind === 'none') {
       const none = projectConfig.parseProjectBytes(null);
-      const folded = foldSettings({ project: none, personal: none, manifest, retiredPolicyFile: false });
-      return narrowByCurationArea(folded, exec, path.resolve(opts.dir));
+      return foldSettings({ project: none, personal: none, manifest, retiredPolicyFile: false });
     }
     const layers = readRepoLayers(toplevel.root, { exec, rootConfirmed: true });
     /** @type {SettingsInputs} */
@@ -1198,21 +1005,7 @@ function resolveSettings(opts, deps) {
       defaultBranch: defaultBranchCompliance(exec, toplevel.root),
       retiredPolicyFile: existsNoFollow(path.join(toplevel.root, '.devflow', 'policy.json')),
     };
-    const folded = settingsOfLayers(inputs);
-    let curationRoot = null;
-    if (folded.switches.curation.on) {
-      const ledger = ledgerRootOf(toplevel.root, { exec });
-      curationRoot = ledger.kind === 'root' ? ledger.root : null;
-    }
-    if (curationRoot !== null && curationRoot !== toplevel.root) {
-      const ledgerConfig = readLedgerCuration(curationRoot, exec);
-      if (ledgerConfig.off) {
-        const curation = Object.freeze({ on: false, source: /** @type {SwitchSource} */ ('personal') });
-        return Object.freeze({ ...folded, switches: Object.freeze({ ...folded.switches, curation }) });
-      }
-      return narrowByCurationArea(folded, exec, curationRoot, ledgerConfig.area);
-    }
-    return narrowByCurationArea(folded, exec, curationRoot);
+    return settingsOfLayers(inputs);
   } catch (_) {
     return FAIL_CLOSED_SETTINGS;
   }
@@ -1249,7 +1042,6 @@ function formatSettingsLine(s) {
     + ' KEY=' + (s.key === null ? 'none' : s.key)
     + ' REVIEW_PUBLICATION=' + s.reviewPublication
     + ' COMPLIANCE=' + complianceToken(s.compliance)
-    + ' CURATION=' + onOff(s.switches.curation)
     + ' KNOWLEDGE=' + onOff(s.switches.knowledge)
     + ' GATE_LEVEL=' + s.gateLevel;
 }
@@ -1445,10 +1237,10 @@ if (require.main === module) {
 }
 
 // ---------------------------------------------------------------------------
-// Exports — the CLI seam (src/core/evidence-policy.ts), the capture hooks' gate read
-// without jq (hooks/queue-append requires machineSwitchOn), the root resolver
-// (resolve-root.cjs takes the git half of its answer from gitToplevel, defaultExec and
-// ledgerRootOf) and the unit tests
+// Exports — the CLI seam (src/core/evidence-policy.ts), the root resolver
+// (resolve-root.cjs takes the git half of its answer from gitToplevel and defaultExec),
+// the session hook's knowledge read (sessionKnowledgeOn, through json-helper.cjs) and
+// the unit tests
 // ---------------------------------------------------------------------------
 
 module.exports = Object.freeze({
@@ -1463,11 +1255,9 @@ module.exports = Object.freeze({
   foldSettings,
   readRepoLayers,
   sessionKnowledgeOn,
-  readLedgerCuration,
   machineSwitchOn,
   defaultExec,
   gitToplevel,
-  ledgerRootOf,
   resolveSettings,
   formatSettingsLine,
   isCoherentSettingsLine,

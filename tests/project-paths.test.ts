@@ -9,7 +9,6 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
@@ -26,7 +25,6 @@ import {
   MOVE_LOCK_PREFIX,
   MOVE_LOCK_SUFFIX,
   MOVE_JOURNAL_SUFFIX,
-  curationMoveMarkerKey,
 } from '../src/core/project-paths.js';
 import * as tsPathsNs from '../src/core/project-paths.js';
 
@@ -94,14 +92,10 @@ describe('CJS project-paths parity', () => {
     expect(cjsPaths.getFeatureConfigPath(ROOT)).toBe('/some/project/.devflow/config.json');
   });
 
-  // A function that only one module holds drifts with no test. The marker key is the
-  // one exception: the shell writes the marker it names, so the CJS layer has no use
-  // for it.
-  const TS_ONLY_FUNCTIONS = ['curationMoveMarkerKey'];
+  // A function that only one module holds drifts with no test.
   it('each TypeScript function has a CJS twin', () => {
     const tsNames = Object.keys(tsPathsNs)
-      .filter(k => typeof (tsPathsNs as Record<string, unknown>)[k] === 'function')
-      .filter(k => !TS_ONLY_FUNCTIONS.includes(k));
+      .filter(k => typeof (tsPathsNs as Record<string, unknown>)[k] === 'function');
     expect(tsNames.length).toBeGreaterThan(0);
     expect(tsNames.filter(k => typeof (cjsPaths as Record<string, unknown>)[k] !== 'function')).toEqual([]);
   });
@@ -131,51 +125,6 @@ describe('curation rename name blocks', () => {
     expect(cjsPaths.CURATION_TUNING_FILE_NAME).toBe(CURATION_TUNING_FILE_NAME);
   });
 
-  it('TP-3: the shell shim holds the same folder names as both mirrors', () => {
-    const shim = path.join(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'curation-move');
-    const names = ['DF_CM_OLD_FOLDER', 'DF_CM_NEW_FOLDER'];
-    const res = spawnSync('/bin/bash', ['-c', 'source "$1"; df_curation_move_names; shift; for n in "$@"; do printf "%s\\n" "${!n}"; done', '_', shim, ...names], {
-      encoding: 'utf-8',
-      env: { PATH: '/nonexistent' },
-    });
-
-    expect(res.status, res.stderr).toBe(0);
-    expect(res.stdout.split('\n').slice(0, names.length)).toEqual([
-      LEGACY_NAMES.folder,
-      CURATION_DIR_NAME,
-    ]);
-    expect(cjsPaths.LEGACY_NAMES).toEqual(LEGACY_NAMES);
-  });
-});
-
-describe('curationMoveMarkerKey', () => {
-  // Expected values come from an independent calculation (a 32-bit multiply-by-33
-  // hash from 5381 over every UTF-8 byte, then the last 60 bytes with each byte
-  // outside letters and digits replaced by an underscore), not from this module.
-  it.each([
-    ['/a', '005970b5__a'],
-    ['/some/project', '9d1d3a6e__some_project'],
-    ['/Users/dean/Sandbox/devflow-rename', 'dee293f6__Users_dean_Sandbox_devflow_rename'],
-  ])('a root shorter than 60 bytes keeps all of its bytes: %s', (root, key) => {
-    expect(curationMoveMarkerKey(root)).toBe(key);
-  });
-
-  it('a non-ASCII root hashes and replaces each UTF-8 byte, not each character', () => {
-    expect(curationMoveMarkerKey('/tmp/ünï/projéct')).toBe('44e2d000__tmp___n___proj__ct');
-  });
-
-  it('a root longer than 60 bytes hashes the whole path but names only its last 60 bytes', () => {
-    const root = `/${'x'.repeat(70)}/end`;
-    expect(curationMoveMarkerKey(root)).toBe(`1db2baaa_${'x'.repeat(56)}_end`);
-  });
-
-  it('two roots that share their last 60 bytes still get different keys', () => {
-    expect(curationMoveMarkerKey('/a/same/tail')).not.toBe(curationMoveMarkerKey('/b/same/tail'));
-  });
-
-  it('is safe to use as a file name: lowercase hex, an underscore, then letters, digits and underscores', () => {
-    expect(curationMoveMarkerKey('/we ird/$(touch x)/"q"')).toMatch(/^[0-9a-f]{8}_[A-Za-z0-9_]{1,60}$/);
-  });
 });
 
 describe('the machine-side move names (CJS only)', () => {
@@ -196,8 +145,7 @@ describe('the machine-side move names (CJS only)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// One source per name (ARCH-5): every helper builds its path from the name constants,
-// and every shell site takes the folder names from the shim.
+// One source per name (ARCH-5): every helper builds its path from the name constants.
 // ---------------------------------------------------------------------------
 
 describe('one source per name', () => {
@@ -242,34 +190,4 @@ describe('one source per name', () => {
     expect(uninstallCode).toContain('MOVE_LOCK_PREFIX');
   });
 
-  describe('the shell sites that apply the creator rule', () => {
-    const SITES = ['queue-append', 'ensure-devflow-init', 'session-start-context'] as const;
-    /** The code lines (no comments) that name a ledger folder: the creator calls, the queue names and the folder variable. */
-    const folderLines = (text: string): string[] =>
-      text.split('\n').filter((line) => !/^\s*#/.test(line) && /\b(df_ledger_folder|df_ledger_queue|df_make_ledger_folder)\b|_qar_(old|new)=|^CURATION_DIR=/.test(line));
-
-    for (const name of SITES) {
-      it(`${name} takes the folder names from the shim and holds no bare folder literal`, () => {
-        const text = read(path.join(HOOKS, name));
-        const lines = folderLines(text);
-        expect(lines.length, 'non-vacuity: the scan finds the sites').toBeGreaterThanOrEqual(2);
-        for (const line of lines) expect(line, line).not.toMatch(/\b(learning|curation)\b/);
-        expect(text).toMatch(/\bdf_curation_move_names\b/);
-        expect(text).toMatch(/\$DF_CM_NEW_FOLDER|"\$DF_CM_NEW_FOLDER"/);
-      });
-    }
-  });
-
-  it('every name the shim sets is read by some hook', () => {
-    const shim = read(path.join(HOOKS, 'curation-move'));
-    const set = [...shim.matchAll(/^ {2}(DF_CM_[A-Z_]+)=/gm)].map((m) => m[1]);
-    expect(set.length, 'non-vacuity: the shim sets names').toBeGreaterThan(0);
-    const hookFiles = fs.readdirSync(HOOKS).filter((f) => fs.statSync(path.join(HOOKS, f)).isFile());
-    for (const variable of set) {
-      const readers = hookFiles.flatMap((f) =>
-        read(path.join(HOOKS, f)).split('\n').filter((line) => !/^\s*#/.test(line) && (line.includes(`$${variable}`) || line.includes(`\${${variable}`))),
-      );
-      expect(readers, `${variable} is set and never read`).not.toEqual([]);
-    }
-  });
 });

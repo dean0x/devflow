@@ -8,7 +8,6 @@ import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeD
 import { getInstallTarget, isDevFlowInstalled, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { getGitRoot } from '../../core/git.js';
-import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
 import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
 import { machineSwitches } from '../../core/curation-variants.js';
@@ -66,7 +65,7 @@ import {
 } from './archive.js';
 import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifest-lock.js';
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
-import { probeTrackedArea, type TrackedAreasAnswer } from '../../core/tracked-areas.js';
+import { probeTrackedArea, type TrackedArea, type TrackedAreasAnswer } from '../../core/tracked-areas.js';
 import { restampInstalledCommands } from '../../targets/claude-code/language-stamp.js';
 import { installCommandsAndAgents } from '../../targets/claude-code/installer.js';
 import { BACKUP_ROOT_NAME, escapeName } from '../../targets/claude-code/install-backup.js';
@@ -520,7 +519,7 @@ const MEMORY_FOLDER_NAME = path.basename(getMemoryDir(path.sep));
  * memory folder. Decided by name alone, whatever the kind of entry, and without regard to
  * ASCII letter case, as the tracked-areas check matches them.
  */
-function projectDataAreaOf(name: string): PausedArea | null {
+function projectDataAreaOf(name: string): TrackedArea | null {
   const lower = name.toLowerCase();
   if (lower === CURATION_DIR_NAME || lower === LEGACY_NAMES.folder || lower.startsWith(LEGACY_NAMES.backupPrefix)) return 'curation';
   if (lower === MEMORY_FOLDER_NAME) return 'memory';
@@ -537,7 +536,7 @@ function projectDataAreaOf(name: string): PausedArea | null {
  */
 export function partitionProjectData(
   entries: ReadonlyArray<ProjectDataEntry>,
-  pausedAreas: ReadonlySet<PausedArea> = new Set(),
+  pausedAreas: ReadonlySet<TrackedArea> = new Set(),
 ): {
   remove: ProjectDataEntry[];
   keep: ProjectDataEntry[];
@@ -558,7 +557,7 @@ export function partitionProjectData(
 }
 
 /** The answer of the tracked-areas check for `area` at `root`: injected for tests. */
-export type ProjectDataAreaProbe = (root: string, area: PausedArea) => Promise<TrackedAreasAnswer>;
+export type ProjectDataAreaProbe = (root: string, area: TrackedArea) => Promise<TrackedAreasAnswer>;
 
 /** The check's own answer, from the package's own copy of it. */
 const probeProjectDataArea: ProjectDataAreaProbe = async (root, area) => (await probeTrackedArea(root, area)).answer;
@@ -573,12 +572,12 @@ async function pausedProjectDataAreas(
   gitRoot: string,
   entries: ReadonlyArray<ProjectDataEntry>,
   probe: ProjectDataAreaProbe,
-): Promise<Set<PausedArea>> {
+): Promise<Set<TrackedArea>> {
   const present = new Set(entries.flatMap((entry) => {
     const area = projectDataAreaOf(entry.name);
     return area === null ? [] : [area];
   }));
-  const answers = await Promise.all([...present].map(async (area): Promise<[PausedArea, TrackedAreasAnswer]> => {
+  const answers = await Promise.all([...present].map(async (area): Promise<[TrackedArea, TrackedAreasAnswer]> => {
     try {
       return [area, await probe(gitRoot, area)];
     } catch {

@@ -27,7 +27,6 @@ import * as path from 'path';
 import { readManifest } from '../../src/core/manifest.js';
 import { readMachineFeature } from '../../src/core/feature-switch.js';
 import { readGateManifest } from '../../src/core/gate-level.js';
-import { AREA_PAUSE_NOTICE } from '../../src/core/area-pause-notice.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -204,8 +203,7 @@ describe('the docs describe a paused data folder in the same words', () => {
     expect(cliCuration).toContain('does not answer');
   });
 
-  it('names the two commands that the fixed notice tells the user to run', () => {
-    for (const step of untrackSteps) expect(AREA_PAUSE_NOTICE.curation.tracked).toContain(step.replace(/`/g, ''));
+  it('names the two commands that untrack the files', () => {
     for (const text of [hooksCuration, cliCuration]) {
       for (const step of untrackSteps) expect(text).toContain(step);
     }

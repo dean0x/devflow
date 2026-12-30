@@ -105,60 +105,15 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'name. The reference table names it so.',
   },
 
-  // ── Migration: the legacy names the move reads, and the shim that probes them ──
+  // ── Retired hook names and legacy folders ──
   {
     path: /^src\/(?:core\/project-paths\.ts|assets\/scripts\/hooks\/lib\/project-paths\.cjs)$/,
     pattern: /(?:folder|backupPrefix|tuningFile): (['"])learning(?:\.backup-|\.json)?\1[,;]/,
     reason:
-      'The LEGACY_NAMES block holds the pre-rename folder, backup prefix and tuning file. The ' +
-      'move reads them to find old data. The TypeScript and CJS copies list the same names. ' +
+      'The LEGACY_NAMES block holds the pre-rename folder, backup prefix and tuning file. ' +
+      'Uninstall matches them. The TypeScript and CJS copies list the same names. ' +
       'The compiled declaration in dist/ holds them too, with double quotes and a semicolon; ' +
       'the dist scan reads it as a copy of the TypeScript source.',
-  },
-  {
-    path: `${HOOKS}curation-move`,
-    pattern: /DF_CM_OLD_FOLDER="learning"|\.devflow\/learning(?= to \.devflow\/curation)/,
-    reason:
-      'The shell shim holds the old folder name that the LEGACY_NAMES block holds, so the ' +
-      'session-start move finds the old folder.',
-  },
-  {
-    path: HOOKS,
-    pattern: /\bold learning\/ (?:ledger )?(?:folder|name)/,
-    reason:
-      'Comments describe the pre-rename folder that the creator rule and the one-time move ' +
-      'still handle until a project has moved.',
-  },
-
-  // ── Readers: the queue gate reads both manifest and repository keys ──────────
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /features\.learning|`learning`, `decisions`\)/,
-    reason:
-      'The comments name the pre-rename key that the gate still reads as a narrow-only union ' +
-      'with the current key.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /"learning"|\|learning(?=[|)])/,
-    reason:
-      'The builtin fast path looks for a literal false under the current key or the pre-rename ' +
-      'key. A match only sends the file to the full parse.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /curation or learning is false|\[\.curation, \.learning\]|\['curation', 'learning'\]/,
-    reason:
-      'The jq and node parses read the manifest under both keys, and a false in either one ' +
-      'turns the feature off.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /\$\{_qs_dir\}\/learning(?:\.backup-\*(?:\/\*\*)?)?"|\.devflow\/learning\/\*\|/,
-    reason:
-      'The tracked-area check lists the pre-rename ledger folder and its backup folders beside ' +
-      'the current folder, and the queue gate maps a queue below the pre-rename folder to the ' +
-      'curation area. The lists are the ones the shared check holds.',
   },
   {
     path: `${HOOKS}session-start-context`,
@@ -241,13 +196,6 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'src/assets/scripts/lib/archive-setup.cjs',
     pattern: /^    const \{ curation, learning: legacyCuration \} = parsed\.features\.value;$/,
     reason: 'The archive respects a committed refusal under either curation key.',
-  },
-  {
-    path: 'src/assets/scripts/resolve-settings.cjs',
-    pattern: /^ \* `learning` \(#529\)\.|\['curation', 'learning'\]|and `learning`, #529/,
-    reason:
-      'The settings resolver reads the curation switch under the current key and the ' +
-      'pre-rename key, the same rule as the TypeScript reader.',
   },
   {
     path: 'scripts/token-audit/report.ts',

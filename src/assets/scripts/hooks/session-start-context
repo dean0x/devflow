@@ -1,18 +1,10 @@
 #!/bin/bash
 
 # SessionStart Hook: Cross-Feature Context Injection
-# Always-on hook that injects curation context as additionalContext. Section
-# 1 is gated by the `features.curation` switch in ~/.devflow/manifest.json,
-# which this checkout's project.json / config.json can only narrow
-# (D-FEATURES-NARROW-ONLY) — this hook itself is never disabled. It and the .gitignore carve-out run only in a git project that is
-# not the home directory (D-HOOKS-GIT-ONLY), and it reads the curation ledger of
-# the main worktree when this is a linked one (D-LEDGER-MAIN-WORKTREE). It is also
-# paused while git tracks files in a curation data folder of that ledger root, or does
-# not answer: the hook then reads no curation file and makes no curation folder, and one
-# fixed notice goes to the user as a systemMessage (Section 4b).
+# Always-on hook that adds context as additionalContext. This hook is never
+# disabled by a feature switch. The .gitignore carve-out runs only in a git project
+# that is not the home directory (D-HOOKS-GIT-ONLY).
 #
-# Section 1: Project decisions TL;DR (decisions.md / pitfalls.md header lines),
-# then the path of the decisions index when it lists entries.
 # Section 3: Tracker setup directive — when the issue tracker in effect for this
 # project is not GitHub and no ~/.devflow/tracker/{provider}.md has been inferred
 # for it yet, instructs the main model to spawn the background Setup agent. The
@@ -21,12 +13,6 @@
 # Section 4: Legacy install notice — one line when this repository still carries
 # a retired project-local devflow install (its .claude/settings.json registers
 # devflow hooks), pointing at `devflow uninstall --scope local`.
-# Section 4b: Curation pause notice — one fixed systemMessage when curation is on and
-# git tracks files in a curation data folder (`tracked`) or did not answer (`unknown`).
-# The answer is the skipped move's (the `curation-move` shim sets DF_CURATION_MOVE_SKIPPED)
-# or, when the move was not skipped, the curation area check's own fresh answer; on a
-# session that starts, resumes or is cleared the message tells the user why curation is
-# paused.
 # Section 5: Compaction resume directive — on a `compact` SessionStart, one fixed
 # line telling the model to re-read the devflow command it was running from the
 # phase in progress (D-COMPACT-RESUME-DIRECTIVE).
@@ -42,7 +28,7 @@
 # Sections 5–8 add NO new exit path: none calls `exit`, a failure in one
 # leaves the other sections and the directive intact, and the hook still exits as it
 # did before (the existing exits are the bad-CWD and re-entrancy returns, the
-# no-JSON-tool return at the top, and the two sourcing failures). With neither jq nor
+# no-JSON-tool return at the top, and a json-parse that cannot be sourced). With neither jq nor
 # node the hook returns before Section 5 can run, so there is no directive then; that
 # is accepted and documented.
 #
@@ -56,12 +42,6 @@
 #     sibling temp file renamed over the stamp. When none of the roots exists there
 #     is nothing to audit: the stamp is written with builtins, and node is not started.
 #
-# Cost of the curation area check (after the move, with curation on in a git project):
-#   - the move already answered `tracked` or `unknown`: its answer is reused, zero forks;
-#   - no `.git` entry at the ledger root: a builtin test, zero forks;
-#   - otherwise ONE node process (json-helper tracked-area), which makes one bounded
-#     `git ls-files` call; without node the shell runs that one call itself, unbounded.
-
 # Safe no-op fallback: must exist before hook-bootstrap is sourced.
 dbg() { :; }
 
@@ -86,8 +66,8 @@ source "$SCRIPT_DIR/json-parse" || { echo "session-start-context: failed to sour
 if [ "$_JSON_AVAILABLE" = "false" ]; then exit 0; fi
 
 # One subprocess yields both fields: the working directory and the SessionStart
-# `source` (startup|resume|clear|compact) that Sections 4b (startup|resume|clear) and 5
-# (compact) gate on, so neither costs a fork of its own. Sections 3 and 4 keep reading
+# `source` (startup|resume|clear|compact) that Sections 5 (compact) and 8
+# (startup|resume|clear) gate on, so neither costs a fork of its own. Sections 3 and 4 keep reading
 # `source` themselves, where they gate (startup|clear), so neither depends on this value.
 _SC_FIELDS=$(printf '%s' "$INPUT" | json_extract_cwd_field "source")
 CWD="${_SC_FIELDS%%$'\001'*}"
@@ -104,22 +84,20 @@ dbg "CWD=$CWD"
 source "$SCRIPT_DIR/hook-log-init" "session-start-context"
 
 # Anchor .devflow/ to the project root (prevents a stray nested .devflow/ when this
-# hook runs with a CWD inside .devflow/...). One git call yields both roots
-# (resolve-project-root): PROJECT_ROOT is this checkout's toplevel, LEDGER_ROOT the
-# main worktree when this is a linked worktree whose main checkout already has a
-# .devflow (D-LEDGER-MAIN-WORKTREE). Empty → fall back to CWD.
+# hook runs with a CWD inside .devflow/...). One git call yields this checkout's
+# toplevel and the common git directory (resolve-project-root). Empty → fall back
+# to CWD.
 source "$SCRIPT_DIR/resolve-project-root" 2>/dev/null || true
 df_resolve_roots "$CWD" 2>/dev/null || true
 PROJECT_ROOT="${DF_ROOT:-$CWD}"
-LEDGER_ROOT="${DF_LEDGER_ROOT:-$PROJECT_ROOT}"
 
-# D-HOOKS-GIT-ONLY (git-marker): per-project work — the .gitignore carve-out and
-# Section 1 — happens only for a git project that is not the home directory.
-# Outside one there is no repository for the carve-out to protect, so writing it
-# would litter whatever directory Claude Code was launched from, and at `~` the
-# project data would land inside the machine root. df_is_project_root is two
-# builtin walks, so this gate forks nothing. Section 3 keeps its own marker gate below: tracker
-# setup is machine-scoped and is not project scaffolding.
+# D-HOOKS-GIT-ONLY (git-marker): per-project work happens only for a git project
+# that is not the home directory. Outside one there is no repository for the
+# carve-out to protect, so writing it would litter whatever directory Claude Code was
+# launched from, and at `~` the project data would land inside the machine root.
+# df_is_project_root is two builtin walks, so this gate forks nothing. Section 3
+# keeps its own marker gate below: tracker setup is machine-scoped and is not
+# project scaffolding.
 source "$SCRIPT_DIR/git-marker" 2>/dev/null || true
 PROJECT_OK=""
 if df_is_project_root "$PROJECT_ROOT" 2>/dev/null; then
@@ -142,18 +120,16 @@ fi
 CONTEXT=""
 
 # The devflow machine root, always $HOME/.devflow (D-ONE-HOME): Section 3's
-# tracker files and the manifest the curation gate reads are machine-wide, not
-# project-scoped (the project's own .devflow is PROJECT_DEVFLOW_DIR below).
+# tracker files are machine-wide, not project-scoped (the project's own .devflow
+# is PROJECT_DEVFLOW_DIR below).
 TRACKER_DEVFLOW_DIR="$HOME/.devflow"
 
 # The shape gate for every path this hook interpolates into a directive.
 #
 # Section 3 embeds $PROJECT_ROOT and $TRACKER_DEVFLOW_DIR, each inside a
 # double-quoted `prompt: "..."` string the model reads out of additionalContext.
-# Section 1's index line embeds $LEDGER_ROOT, as the path the model reads the
-# decisions index from. The provider and model TOKENS in the directive are
-# admitted by positive allowlists, and so are these: the gate is the
-# POSITIVE shape ^[A-Za-z0-9/._+-]+$, expressed as "rejects if any character falls
+# The provider TOKEN in the directive is admitted by a positive allowlist, and so
+# are these: the gate is the POSITIVE shape ^[A-Za-z0-9/._+-]+$, expressed as "rejects if any character falls
 # outside it".
 #
 # Positive, not a denylist of the characters that are known to hurt. A denylist
@@ -180,39 +156,16 @@ TRACKER_DEVFLOW_DIR="$HOME/.devflow"
 # both, so the security property holds either way; only the exact width of the
 # admitted set is locale-dependent, and no rule here rests on it.
 #
-# Checked ONCE, here, where every value is resolved and above every section that
-# interpolates them, so no sink can embed a value no gate saw (the
-# invariant belongs at the convergence point all callers pass through, not in
-# whichever section someone remembered). `case` is a shell builtin, so the GitHub
-# path still forks zero times [DR-10]. The empty arm is explicit: an unset root
-# must not read as "no forbidden character, therefore safe".
-#
-# ONE gate per VALUE, applied to the root each section embeds, not one over their
-# concatenation. Section 1 interpolates $LEDGER_ROOT alone — the main
-# worktree's root in a linked worktree (D-LEDGER-MAIN-WORKTREE), so it is the value
-# checked for it, not the checkout's own; only Section 3 interpolates
-# $PROJECT_ROOT and $TRACKER_DEVFLOW_DIR. Gating values jointly would let a rejected
-# ~/.devflow shape suppress the index line as well, a value Section 1 never embeds. A gate must refuse a sink its value
-# actually reaches and no other, or the fail-closed direction stops being the
-# safe one.
-DIRECTIVE_LEDGER_SAFE="yes"
-case "$LEDGER_ROOT" in
-  ''|*[!A-Za-z0-9/._+-]*)
-    DIRECTIVE_LEDGER_SAFE=""
-    ;;
-esac
-
-DIRECTIVE_ROOT_SAFE="yes"
+# Checked ONCE, here, where both values are resolved and above the section that
+# interpolates them, so no sink can embed a value no gate saw. `case` is a shell
+# builtin, so the GitHub path still forks zero times [DR-10]. The empty arm is
+# explicit: an unset root must not read as "no forbidden character, therefore safe".
+DIRECTIVE_PATHS_SAFE="yes"
 case "$PROJECT_ROOT" in
   ''|*[!A-Za-z0-9/._+-]*)
-    DIRECTIVE_ROOT_SAFE=""
+    DIRECTIVE_PATHS_SAFE=""
     ;;
 esac
-
-# Section 3's flag: BOTH of its values, because Section 3 interpolates both.
-# Seeded from the project-root flag so it can only ever be narrower — a root the
-# section may not embed is not embeddable alongside a second path either.
-DIRECTIVE_PATHS_SAFE="$DIRECTIVE_ROOT_SAFE"
 case "$TRACKER_DEVFLOW_DIR" in
   ''|*[!A-Za-z0-9/._+-]*)
     DIRECTIVE_PATHS_SAFE=""
@@ -220,150 +173,6 @@ case "$TRACKER_DEVFLOW_DIR" in
 esac
 
 PROJECT_DEVFLOW_DIR="$PROJECT_ROOT/.devflow"
-LEDGER_DEVFLOW_DIR="$LEDGER_ROOT/.devflow"
-# The ledger folder's names come from the move shim (curation-move), the one shell place
-# that holds them. Sourcing it only defines functions. The source is guarded by a builtin
-# readability test, because bash 3.2 ends a `set -e` shell at a `source` of a missing file,
-# even inside `|| true`. Without the shim the hook cannot name the folder: the move and the
-# curation sections are skipped, and every other section runs.
-[ -r "$SCRIPT_DIR/curation-move" ] && source "$SCRIPT_DIR/curation-move" 2>/dev/null || true
-CURATION_NAMES_OK="true"
-df_curation_move_names 2>/dev/null || CURATION_NAMES_OK=""
-CURATION_DIR="$LEDGER_DEVFLOW_DIR/$DF_CM_NEW_FOLDER"
-if [ -z "$CURATION_NAMES_OK" ]; then
-  CURATION_DIR=""
-  log "Curation skipped: the ledger folder names are unavailable (curation-move is missing)"
-fi
-
-# --- Curation gate: the machine switch, narrowed by this checkout ---
-# D-FEATURES-NARROW-ONLY (see queue-append): ~/.devflow/manifest.json's
-# features.curation, narrowed by PROJECT_ROOT's project.json / config.json, is
-# read by the same helper the capture hooks use, so the directive and the queue
-# it drains can never disagree about whether curation is on. The manifest lives
-# under the machine root captured above, not the project-scoped
-# PROJECT_DEVFLOW_DIR. Neither file present, or neither holding a `false`, costs
-# no fork (D-GATES-FAST-PATH).
-source "$SCRIPT_DIR/queue-append" || { echo "session-start-context: failed to source queue-append" >&2; exit 1; }
-queue_read_gates "$TRACKER_DEVFLOW_DIR/manifest.json" "$PROJECT_ROOT"
-CURATION_ENABLED="$_QG_CURATION"
-# Curation is project work: off outside a git project (D-HOOKS-GIT-ONLY above), and off
-# where the ledger folder has no name.
-[ -n "$PROJECT_OK" ] || CURATION_ENABLED="false"
-[ -n "$CURATION_NAMES_OK" ] || CURATION_ENABLED="false"
-
-# --- The one-time ledger folder move (curation-move) ---
-# The old learning/ folder moves to curation/ here, at every session start, resume,
-# clear and compact: on the LEDGER root (the main worktree's, in a linked worktree),
-# before Section 1's heal can create a folder, and whether or not the curation
-# switch is on, because the old folder holds the project's decisions either way. The
-# `retry` word clears the four markers of an earlier attempt (refused, busy because a
-# fresh queue claim held the move, tracked and unknown), so a refused, claimed or skipped
-# root is looked at once per session. A held, refused or skipped move leaves the old
-# folder in place. A skipped move (git tracks files in a data folder or a backup folder,
-# or git did not answer) sets DF_CURATION_MOVE_SKIPPED to `tracked` or `unknown`, and
-# the curation area check below pauses curation on it.
-DF_CURATION_MOVE_SKIPPED=""
-if [ -n "$PROJECT_OK" ]; then
-  df_curation_move "$LEDGER_ROOT" retry 2>/dev/null || true
-fi
-
-# --- The curation area check: a pause while git tracks the ledger folders ---
-# A folder that git tracks holds the repository's content, not devflow's data, so while git
-# tracks files in a curation data folder of the LEDGER root (the old ledger folder, the
-# curation folder or a backup folder), or does not answer, curation is off for the rest of
-# this hook: no heal, no Section 1, and no curation folder is made. The
-# move's own answer is reused when it skipped (`tracked` or `unknown`); otherwise
-# queue_tracked_area asks once in node mode, so a git that hangs is cut. The check runs
-# whether or not the folder exists, and on every source, a compaction included. AREA_PAUSE_REASON
-# names why for Section 4b; it stays empty when curation is on.
-AREA_PAUSE_REASON=""
-if [ "$CURATION_ENABLED" = "true" ]; then
-  case "${DF_CURATION_MOVE_SKIPPED:-}" in
-    tracked|unknown)
-      AREA_PAUSE_REASON="$DF_CURATION_MOVE_SKIPPED"
-      ;;
-    *)
-      queue_tracked_area "$LEDGER_ROOT" curation node
-      case "$DF_TRACKED_AREA_CURATION" in
-        untracked) ;;
-        tracked) AREA_PAUSE_REASON="tracked" ;;
-        *) AREA_PAUSE_REASON="unknown" ;;
-      esac
-      ;;
-  esac
-  if [ -n "$AREA_PAUSE_REASON" ]; then
-    CURATION_ENABLED="false"
-    log "Curation paused: git tracks files in a curation data folder, or did not answer (${AREA_PAUSE_REASON}); nothing read or written"
-  fi
-fi
-
-# --- Section 1: Project Decisions TL;DR ---
-if [ "$CURATION_ENABLED" = "true" ]; then
-  # Heal older installs that have .devflow/ but not .devflow/curation/, never
-  # through a symbolic link (D-HOOKS-NO-SYMLINK, git-marker).
-  # The creator rule (git-marker, df_make_ledger_folder): the folder made is the new one
-  # only when the old name is absent, so a new folder never hides an old ledger, and a
-  # creator never makes the old folder. A link on the path is the one refusal logged.
-  if [ -d "$LEDGER_DEVFLOW_DIR" ] && [ ! -d "$CURATION_DIR" ]; then
-    _SC_MAKE_RC=0
-    df_make_ledger_folder "$LEDGER_ROOT" "$LEDGER_DEVFLOW_DIR" "$DF_CM_OLD_FOLDER" "$DF_CM_NEW_FOLDER" || _SC_MAKE_RC=$?
-    if [ "$_SC_MAKE_RC" -eq 2 ]; then
-      log "Skipped: a symbolic link sits on the path to $DF_LEDGER_FOLDER; nothing written"
-    fi
-  fi
-  if [ -d "$CURATION_DIR" ]; then
-    # D-HOOKS-NO-SYMLINK (git-marker): this section and the next read the curation
-    # files into the context, or name them to the model, so
-    # each is read only where no symbolic link sits on its path; a file a link leads
-    # to is treated as absent, and its refusal logged once.
-    DECISIONS_TLDR=""
-    for kf in "$CURATION_DIR"/decisions.md "$CURATION_DIR"/pitfalls.md; do
-      if df_file_below "$LEDGER_ROOT" "$kf"; then
-        TLDR_LINE=$(sed -n '1s/<!-- TL;DR: \(.*\) -->/\1/p' "$kf")
-        if [ -n "$TLDR_LINE" ]; then
-          DECISIONS_TLDR="${DECISIONS_TLDR}${TLDR_LINE}\n"
-        fi
-      fi
-    done
-    # The index line names the decisions index, so the main model can pass it on
-    # as DECISIONS_CONTEXT. It interpolates $LEDGER_ROOT, so it needs that root's
-    # shape gate, and it is left out when the index lists no entry: an empty
-    # corpus renders `(none)`. It is left out too when a link leads to the index,
-    # since the model would read the file the link names and pass that on. The pass rule
-    # tells the model to read the index only while the settings line does not say
-    # CURATION=off; resolve-settings.cjs turns that switch off while git tracks the
-    # curation folder, so a paused project passes nothing on.
-    # Builtins only: no fork, save the log line of a refused index.
-    _SC_INDEX="$CURATION_DIR/index.md"; DECISIONS_INDEX_LINE=""
-    DECISIONS_PASS_RULE="Decisions (direct delegations only — workflow skills load their own): when the settings line does not say CURATION=off, read this index once, then pass each agent that takes DECISIONS_CONTEXT the index lines that touch its work, verbatim, behind a (slice: N of M entries — full index: this index's path) line and with the footer."
-    if [ -n "$DIRECTIVE_LEDGER_SAFE" ] && df_file_below "$LEDGER_ROOT" "$_SC_INDEX" && [ -s "$_SC_INDEX" ]; then
-      _SC_IDX1=""; IFS= read -r _SC_IDX1 < "$_SC_INDEX" || true
-      [ "$_SC_IDX1" != "(none)" ] && DECISIONS_INDEX_LINE="Index: $_SC_INDEX"
-    fi
-    if [ -n "$DECISIONS_TLDR" ] || [ -n "$DECISIONS_INDEX_LINE" ]; then
-      dbg "Decisions TL;DR or index found"
-      DECISIONS_SECTION="--- PROJECT DECISIONS (TL;DR) ---"
-      if [ -n "$DECISIONS_TLDR" ]; then
-        DECISIONS_SECTION="${DECISIONS_SECTION}
-$(printf '%b' "$DECISIONS_TLDR")"
-      fi
-      # The index line goes last among the data lines, and the pass rule follows it.
-      # The pass rule needs an index. Its text is static, and both envelopes use it.
-      if [ -n "$DECISIONS_INDEX_LINE" ]; then
-        DECISIONS_SECTION="${DECISIONS_SECTION}
-${DECISIONS_INDEX_LINE}
-${DECISIONS_PASS_RULE}"
-      fi
-      if [ -n "$CONTEXT" ]; then
-        CONTEXT="${CONTEXT}
-
-${DECISIONS_SECTION}"
-      else
-        CONTEXT="$DECISIONS_SECTION"
-      fi
-    fi
-  fi
-fi
 
 # --- Section 3: Tracker setup directive ---
 # Emitted when the issue tracker in effect for this project is not GitHub and no
@@ -406,8 +215,8 @@ fi
 # conventions file once and only once, so a session started outside a checkout
 # would fix this provider's conventions at the unresolved sentinel for good.
 #
-# Not gated by the curation feature toggle: a user who turned curation off did
-# not turn their issue tracker off.
+# No feature switch gates it: a user who turned a feature off did not turn their
+# issue tracker off.
 TRACKER_SENTINEL="$TRACKER_DEVFLOW_DIR/.tracker.enabled"
 TRACKER_PROJECT_FILE="$PROJECT_DEVFLOW_DIR/project.json"
 TRACKER_PERSONAL_FILE="$PROJECT_DEVFLOW_DIR/config.json"
@@ -477,9 +286,6 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   # spends another's attempts; the claim file stays global — one Setup agent
   # runs at a time on a machine, whichever provider it is inferring.
   TRACKER_ATTEMPTS_MAX=5
-  # Its OWN literal, deliberately NOT shared with Curate's 900 above: one
-  # shared constant would make a change to either feature silently reclassify the
-  # other's live runs as crashed.
   # A long delay slows recovery. A short delay retries a live run and uses an attempt.
   TRACKER_PROCESSING_STALE_SECS=600
 
@@ -794,38 +600,6 @@ ${LEGACY_SECTION}"
   fi
 fi
 
-# --- Section 4b: Curation pause notice ---
-# While curation is on, curation pauses when git tracks files in a curation data folder,
-# or when git does not answer (the curation area check above sets AREA_PAUSE_REASON). The
-# answer is the skipped move's (curation-move sets DF_CURATION_MOVE_SKIPPED at the call
-# above, and the line before that call empties it) or, when the move was not skipped, the
-# area check's own fresh answer. The user cannot see the hook log, so the pause notice says
-# why curation reads and writes nothing, and what to do. It is not model context. It goes
-# to the user as a systemMessage (AREA_PAUSE_MESSAGE, joined to the envelope at the end),
-# on a session that starts, resumes or is cleared, and a compaction repeats nothing. It is
-# a constant: a single-quoted string that interpolates nothing, so no repository content
-# reaches the user through it. Its words are AREA_PAUSE_NOTICE.curation in src/core/area-pause-notice.ts
-# (tests/shell-hooks.test.ts holds the two equal). With curation switched off, devflow
-# shows no curation text at session start: the move still runs, and its skip is told to
-# the user by `devflow init`, not here.
-AREA_PAUSE_MESSAGE=""
-case "$AREA_PAUSE_REASON" in
-  tracked)
-    AREA_PAUSE_MESSAGE='Devflow curation is paused for this project, because git tracks files in a curation data folder. Devflow reads and writes nothing in these folders while git tracks files there. To find the files, run `git ls-files .devflow`. Untrack them with `git rm --cached <file>`, then delete them if you did not make them. Run these commands in the main checkout.'
-    ;;
-  unknown)
-    AREA_PAUSE_MESSAGE='Devflow curation is paused for this project, because git did not answer whether it tracks files in a curation data folder. Devflow reads and writes nothing in these folders until git answers. The check runs again at the next session start. If this notice stays, check that git runs in this project.'
-    ;;
-esac
-case "$SESSION_SOURCE" in
-  startup|resume|clear)
-    if [ -n "$AREA_PAUSE_MESSAGE" ]; then dbg "curation pause notice emitted"; fi
-    ;;
-  *)
-    AREA_PAUSE_MESSAGE=""
-    ;;
-esac
-
 # --- Section 5: Compaction resume directive ---
 # D-COMPACT-RESUME-DIRECTIVE: after a compaction nothing tells the model to re-read
 # the devflow command it was running; Claude Code re-injects a long command only in
@@ -1083,7 +857,7 @@ if [ "$_HAS_NODE" = "true" ] && [ -d "$TRACKER_DEVFLOW_DIR" ]; then
 fi
 
 # --- Section 7: Feature-knowledge rule ---
-# Use the checkout, not the main worktree's ledger root. Do not read the index here.
+# Use this checkout, not the main checkout. Do not read the index here.
 KNOWLEDGE_INDEX="$PROJECT_DEVFLOW_DIR/features/index.md"
 if [ -n "$PROJECT_OK" ] && [ -f "$KNOWLEDGE_INDEX" ] &&
    df_no_symlink_below "$PROJECT_ROOT" "$KNOWLEDGE_INDEX" &&
@@ -1136,17 +910,6 @@ case "$SESSION_SOURCE" in
 esac
 
 # --- Output ---
-
-# The pause notice (Section 4b) leads the systemMessage, ahead of the audit text: both are
-# for the user, and neither enters the context.
-if [ -n "$AREA_PAUSE_MESSAGE" ]; then
-  if [ -n "$SYSTEM_MESSAGE" ]; then
-    SYSTEM_MESSAGE="${AREA_PAUSE_MESSAGE}
-${SYSTEM_MESSAGE}"
-  else
-    SYSTEM_MESSAGE="$AREA_PAUSE_MESSAGE"
-  fi
-fi
 
 # Only output if we have something to inject or to tell the user. The stamp is
 # recorded here too: an audit that found nothing to show still ran, and recording it

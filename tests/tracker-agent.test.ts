@@ -550,8 +550,7 @@ function shellBody(
  * satisfies that trivially — so sequencing cannot DISTINGUISH a claim primitive
  * from a non-exclusive one either. A claim primitive is exclusive or it is not,
  * and only genuinely concurrent claimants can tell the two apart.
- * Shape copied from tests/queue-append.test.ts's parallel-append harness: spawn
- * N, resolve on `close`, `Promise.all`.
+ * The shape: spawn N, resolve on `close`, `Promise.all`.
  *
  * Each run reports the wall-clock window it occupied, because "spawned" is not
  * "raced": the runner may still serialise them under load, and every claimant

@@ -407,7 +407,6 @@ fi
 # SEC-2: create proxy.log with 0600 before the append redirect so the file
 # lands at the correct mode on first creation. If the file already exists,
 # touch is a no-op for mode; the chmod below covers pre-existing wider modes.
-# Follows the queue-append precedent (src/assets/scripts/hooks/queue-append).
 (umask 077 && touch "$LOG_FILE") 2>/dev/null || true
 chmod 600 "$LOG_FILE" 2>/dev/null || true
 

@@ -149,7 +149,8 @@ describe('Guard 6 (pack-install): npm pack produces a working installable packag
     ).resolves.toBeUndefined();
 
     const hooksEntries = await fs.readdir(hooksDir);
-    expect(hooksEntries).toContain('capture-turn');
+    expect(hooksEntries).toContain('session-start-context');
+    expect(hooksEntries).not.toContain('capture-turn');
     expect(hooksEntries).not.toContain('memory-worker');
   });
 

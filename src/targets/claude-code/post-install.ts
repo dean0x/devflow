@@ -1326,8 +1326,7 @@ export async function discoverProjectGitRoots(claudeDir: string): Promise<string
 
 /**
  * Current carve-out marker version. Bump when the block format changes — together
- * with the shell twin's stamp (ensure-root-gitignore) and the ensure-devflow-init
- * fast path, in one commit.
+ * with the shell twin's stamp (ensure-root-gitignore), in one commit.
  *
  * D-GITIGNORE-V6 (#392): v6 adds the `!.devflow/project.json` completion line. A
  * v5-stamped project misses the v6 fast path once, gains that line (and nothing else
@@ -1470,8 +1469,8 @@ async function isDevflowFolderIgnored(gitRoot: string): Promise<boolean> {
  * (D-GITIGNORE-IGNORED-ALREADY, {@link isDevflowFolderIgnored}).
  *
  * Stamps a versioned project-local marker (`.devflow/.root-gitignore-configured-v6`),
- * the claim the hooks' fast path reads: the shell twin and ensure-devflow-init skip
- * the carve-out while it stands. The marker is a claim, not proof, so this function
+ * the claim the shell twin's fast path reads: it skips the carve-out while the marker
+ * stands. The marker is a claim, not proof, so this function
  * never trusts it: every run re-reads .gitignore and re-runs computeDevflowGitignore.
  *
  * Idempotent: computeDevflowGitignore returns null for a converged file, so a

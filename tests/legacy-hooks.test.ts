@@ -1,8 +1,8 @@
-import { promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { removeLegacyHookFiles, removeRetiredHooks } from '../src/cli/commands/legacy-hooks.js';
+import { removeLegacyHookFiles, removeRetiredAmbientFiles, removeRetiredHooks } from '../src/cli/commands/legacy-hooks.js';
 
 const DEVFLOW = '/home/u/.devflow';
 const run = (marker: string): string => `${DEVFLOW}/scripts/hooks/run-hook ${marker}`;
@@ -55,7 +55,12 @@ describe('removeRetiredHooks: the capture hooks', () => {
   });
 });
 
-describe('removeLegacyHookFiles: the capture hook scripts', () => {
+const REMOVED_SCRIPTS = [
+  'capture-prompt', 'capture-turn', 'capture-question',
+  'queue-append', 'ensure-devflow-init', 'curation-move',
+];
+
+describe('removeLegacyHookFiles: the scripts of turn capture and curation', () => {
   let root: string;
 
   beforeEach(async () => {
@@ -66,15 +71,39 @@ describe('removeLegacyHookFiles: the capture hook scripts', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('removes the three capture scripts and keeps a file of the user', async () => {
+  it('removes each script of turn capture and curation, and keeps the other files', async () => {
     const hooksDir = path.join(root, 'scripts', 'hooks');
-    await fs.mkdir(hooksDir, { recursive: true });
-    for (const name of ['capture-prompt', 'capture-turn', 'capture-question', 'my-hook']) {
+    await fs.mkdir(path.join(hooksDir, 'lib'), { recursive: true });
+    const kept = ['lib/mkdir-lock.cjs', 'lib/tracked-areas.cjs', 'my-hook'];
+    for (const name of [...REMOVED_SCRIPTS, ...kept]) {
       await fs.writeFile(path.join(hooksDir, name), 'x\n');
     }
 
     await removeLegacyHookFiles(root, file => fs.rm(file, { force: true }));
 
-    expect(await fs.readdir(hooksDir)).toEqual(['my-hook']);
+    const left = [
+      ...(await fs.readdir(hooksDir)).filter(name => name !== 'lib'),
+      ...(await fs.readdir(path.join(hooksDir, 'lib'))).map(name => `lib/${name}`),
+    ];
+    expect(left.sort()).toEqual(kept);
+  });
+});
+
+describe('the clean-up lists of hook files', () => {
+  const shipped = path.resolve(import.meta.dirname, '../src/assets/scripts/hooks');
+
+  it('name no file that the package ships', async () => {
+    const claude = '/claude';
+    const devflow = '/devflow';
+    const removed: string[] = [];
+    const remove = async (file: string): Promise<void> => { removed.push(file); };
+    await removeLegacyHookFiles(devflow, remove);
+    await removeRetiredAmbientFiles(claude, devflow, remove);
+    const names = removed
+      .filter(file => file.startsWith(path.join(devflow, 'scripts', 'hooks') + path.sep))
+      .map(file => path.relative(path.join(devflow, 'scripts', 'hooks'), file));
+
+    expect(names.length).toBeGreaterThan(REMOVED_SCRIPTS.length);
+    expect(names.filter(name => existsSync(path.join(shipped, name)))).toEqual([]);
   });
 });

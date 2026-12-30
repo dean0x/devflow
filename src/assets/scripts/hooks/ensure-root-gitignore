@@ -35,11 +35,8 @@
 # `dir/*` + `!dir/keep` pair: a bare `.devflow/` excludes the directory outright,
 # so git never descends and later negations are dead. Hence the multi-line block.
 #
-# Sourced by:
-#   - ensure-devflow-init (reached via the capture hooks)
-#   - session-start-context
-# Both reach this one writer so the rule is applied identically everywhere; this
-# decouples git-tracking of .devflow/ from any single feature toggle.
+# Sourced by session-start-context, whatever the feature switches say: git-tracking
+# of .devflow/ is decoupled from any single feature toggle.
 #
 # Idempotent and O(1) after the first run via the .root-gitignore-configured-v6
 # marker under .devflow/ (project-local). The marker is a claim, not proof, so the
@@ -205,7 +202,6 @@ if [ -f "$_ERG_MARKER" ] \
 fi
 
 # The marker lives under .devflow/, so the directory must exist before we touch it.
-# (ensure-devflow-init creates it earlier; session-start-context may reach here first.)
 mkdir -p "$_ERG_DEVFLOW_DIR" 2>/dev/null || return 1
 
 # D-GITIGNORE-IGNORED-ALREADY (above).

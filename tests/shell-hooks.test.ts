@@ -11,11 +11,8 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { showRoutingNotices } from '../src/core/routing-notices.js';
-import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
-import { getCurationMoveMarkerPath } from '../src/core/curation-move-notice.js';
-import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
 import {
-  PROJECT_PATHS, git, makeV2LedgerRow, makeV2LogRow, pathWithFailingGit, snapshotTree, toJsonl, trackInGit,
+  pathWithFailingGit, snapshotTree, trackInGit,
 } from './decisions/curation-fixtures.js';
 import * as p from '@clack/prompts';
 import {
@@ -37,11 +34,6 @@ import {
   spawnWithStdin,
 } from './shell-hooks-helpers.js';
 
-function localDateString(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 const JSON_HELPER = path.join(HOOKS_DIR, 'json-helper.cjs');
 
 /** A hook run that execs node pays the macOS exec stall at most once. */
@@ -55,15 +47,9 @@ const HOOK_SCRIPTS = [
   'git-marker',
   'json-parse',
   'get-mtime',
-  'ensure-devflow-init',
   'ensure-root-gitignore',
   'resolve-project-root',
-  'queue-append',
   'curation-lock',
-  'curation-move',
-  'capture-prompt',
-  'capture-turn',
-  'capture-question',
   'ensure-proxy',
 ];
 
@@ -558,51 +544,6 @@ describe('resolve-project-root: df_resolve_root', () => {
   });
 });
 
-describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)', () => {
-  const STOP_HOOK = path.join(HOOKS_DIR, 'capture-turn');
-
-  it('capture-turn run with a CWD inside .devflow/ writes the queue at the repo root, not a nested .devflow/', () => {
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-anchor-'));
-    // capture-turn sources hook-log-init, whose devflow_log_dir does an
-    // unconditional `mkdir -p "$HOME/.devflow/logs/<slug>"` — one directory per
-    // distinct cwd, so an inherited HOME accumulates them on the developer's real
-    // machine forever. Seeded, never empty, so a green run is not vacuous.
-    const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-anchor-home-'));
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    try {
-      execFileSync('git', ['init', '-q', repo], { stdio: 'pipe' });
-      const real = fs.realpathSync(repo);
-
-      // The hook runs with a CWD deep inside .devflow/ — the stray-nesting scenario.
-      const nestedCwd = path.join(real, '.devflow', 'docs', 'waves', 'w', 'tickets');
-      fs.mkdirSync(nestedCwd, { recursive: true });
-
-      const input = JSON.stringify({
-        cwd: nestedCwd,
-        session_id: 'anchor-test',
-        last_assistant_message: 'hello from a nested cwd',
-      });
-      execSync(`bash "${STOP_HOOK}"`, {
-        input,
-        env: { ...process.env, HOME: homeDir },
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      // Queue written at the repository root ...
-      const rootQueue = path.join(real, '.devflow', 'curation', '.pending-turns.jsonl');
-      expect(fs.existsSync(rootQueue)).toBe(true);
-      const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n').filter(Boolean)[0]);
-      expect(entry.role).toBe('assistant');
-
-      // ... and NO stray nested .devflow/ was scaffolded under the nested cwd.
-      expect(fs.existsSync(path.join(nestedCwd, '.devflow'))).toBe(false);
-    } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
-      fs.rmSync(homeDir, { recursive: true, force: true });
-    }
-  });
-});
-
 // =============================================================================
 // #390 — git-only scaffolding, the worktree ledger at main, detached HEAD
 // =============================================================================
@@ -650,12 +591,6 @@ function collectTree(root: string, exclude: readonly string[] = []): string[] {
 const GIT_FIXTURE_TIMEOUT_MS = 30_000;
 
 describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at HOME (TP-16, TP-50)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
-  /** SessionStart and UserPromptSubmit, every hook installed on either event. */
-  const HOOKS = [
-    'session-start-context',
-    'capture-prompt',
-  ] as const;
-
   /**
    * When the repository IS HOME its .devflow is the machine root, and machine data is not
    * project scaffolding: the logs, and the CLAUDE.md audit's stamp (D-AUDIT-STAMP).
@@ -675,15 +610,9 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     fs.rmSync(base, { recursive: true, force: true });
   });
 
-  function runSessionAndPrompt(cwd: string, home: string): void {
-    for (const hook of HOOKS) {
-      const { exitCode } = runHook(
-        path.join(HOOKS_DIR, hook),
-        { cwd, prompt: 'we chose X over Y', source: 'startup', session_id: 'gitonly' },
-        home,
-      );
-      expect(exitCode, `${hook} exit status`).toBe(0);
-    }
+  function runSession(cwd: string, home: string): void {
+    const { exitCode } = runHook(path.join(HOOKS_DIR, 'session-start-context'), { cwd, source: 'startup', session_id: 'gitonly' }, home);
+    expect(exitCode, 'exit status').toBe(0);
   }
 
   it('a non-git directory is left exactly as it was', () => {
@@ -692,7 +621,7 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     fs.writeFileSync(path.join(nonGit, 'notes.txt'), 'x');
     const before = collectTree(nonGit);
 
-    runSessionAndPrompt(nonGit, homeDir);
+    runSession(nonGit, homeDir);
 
     expect(collectTree(nonGit)).toEqual(before);
   });
@@ -704,7 +633,7 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     fs.mkdirSync(path.join(dotfiles, '.devflow', 'logs'), { recursive: true });
     const before = collectTree(dotfiles, MACHINE_DATA);
 
-    runSessionAndPrompt(dotfiles, dotfiles);
+    runSession(dotfiles, dotfiles);
 
     expect(collectTree(dotfiles, MACHINE_DATA)).toEqual(before);
     expect(fs.existsSync(path.join(dotfiles, '.gitignore'))).toBe(false);
@@ -719,9 +648,9 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     const before = collectTree(realHome, MACHINE_DATA);
 
     // HOME is the link, the session starts in the real directory …
-    runSessionAndPrompt(realHome, linkHome);
+    runSession(realHome, linkHome);
     // … and HOME is real while the session starts through the link.
-    runSessionAndPrompt(linkHome, realHome);
+    runSession(linkHome, realHome);
 
     expect(collectTree(realHome, MACHINE_DATA)).toEqual(before);
   });
@@ -738,36 +667,33 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     }
     const before = collectTree(tmpHome, MACHINE_DATA);
 
-    runSessionAndPrompt(tmpHome, tmpHome);
+    runSession(tmpHome, tmpHome);
 
     expect(collectTree(tmpHome, MACHINE_DATA)).toEqual(before);
   });
 
-  it('non-vacuity: the same hooks in a git project below HOME do scaffold', () => {
+  it('non-vacuity: the same hook in a git project below HOME does scaffold', () => {
     const project = path.join(base, 'project');
     initCommittedRepo(project);
 
-    runSessionAndPrompt(project, homeDir);
+    runSession(project, homeDir);
 
     expect(fs.existsSync(path.join(project, '.gitignore'))).toBe(true);
-    expect(fs.existsSync(path.join(project, '.devflow', 'curation', '.pending-turns.jsonl'))).toBe(true);
+    expect(fs.existsSync(path.join(project, '.devflow', '.root-gitignore-configured-v6'))).toBe(true);
   });
 });
 
-describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
+describe('df_resolve_roots: the checkout and the common git directory, from one git call', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
   const RESOLVE = path.join(HOOKS_DIR, 'resolve-project-root');
   const REAL_GIT = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git', '/bin/git']
     .find(p => fs.existsSync(p)) ?? 'git';
 
   let base: string;
-  let homeDir: string;
   let main: string;
   let wt: string;
 
   beforeEach(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ledger-'));
-    homeDir = path.join(base, 'home');
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-roots-'));
     main = path.join(base, 'main');
     initCommittedRepo(main);
     wt = path.join(base, 'wt');
@@ -780,223 +706,61 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     fs.rmSync(base, { recursive: true, force: true });
   });
 
-  const queueOf = (root: string) => path.join(root, '.devflow', 'curation', '.pending-turns.jsonl');
-  const rowsOf = (file: string): string[] =>
+  const linesOf = (file: string): string[] =>
     fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').split('\n').filter(Boolean) : [];
 
-  /** Source resolve-project-root and print both roots for `cwd`. */
-  function resolveRoots(cwd: string, env: NodeJS.ProcessEnv = process.env): { root: string; ledger: string } {
-    const out = spawnSync('bash', ['-c', 'source "$1"; df_resolve_roots "$2"; printf "%s\\n%s\\n" "$DF_ROOT" "$DF_LEDGER_ROOT"', '_', RESOLVE, cwd], { env, encoding: 'utf-8' });
-    const [root = '', ledger = ''] = out.stdout.split('\n');
-    return { root, ledger };
+  /** Source resolve-project-root and print both answers for `cwd`. */
+  function resolveRoots(cwd: string, env: NodeJS.ProcessEnv = process.env): { root: string; common: string } {
+    const out = spawnSync('bash', ['-c', 'source "$1"; df_resolve_roots "$2"; printf "%s\\n%s\\n" "$DF_ROOT" "$DF_GIT_COMMON_DIR"', '_', RESOLVE, cwd], { env, encoding: 'utf-8' });
+    const [root = '', common = ''] = out.stdout.split('\n');
+    return { root, common };
   }
 
-  it('TP-17: capture in the worktree appends to the main queue', () => {
-    fs.mkdirSync(path.join(main, '.devflow', 'curation'), { recursive: true });
-
-    const { exitCode } = runHook(path.join(HOOKS_DIR, 'capture-prompt'), { cwd: wt, prompt: 'we chose X over Y' }, homeDir);
-    expect(exitCode).toBe(0);
-
-    expect(rowsOf(queueOf(main))).toHaveLength(1);
-    expect(rowsOf(queueOf(wt)), 'the worktree must not start a ledger queue of its own').toHaveLength(0);
-    // ensure-devflow-init scaffolds per-checkout data only: a curation/ in the
-    // worktree would be an empty directory nothing ever writes to.
-    expect(fs.existsSync(path.join(wt, '.devflow', 'curation')), 'no dead ledger dir in the worktree').toBe(false);
-    expect(fs.existsSync(path.join(wt, '.devflow', 'features'))).toBe(true);
-  });
-
-  it('a repository rooted at HOME never lends its main ledger to a linked worktree — that .devflow is the machine root', () => {
-    // A dotfiles repo at HOME always has `<main>/.devflow` (the machine root), so the
-    // existence test alone would anchor the worktree's ledger inside ~/.devflow.
-    // HOME is left unresolved (/var/… on macOS) while git reports /private/var/…:
-    // the refusal must compare physical paths.
-    const dotHome = path.join(base, 'dothome');
-    initCommittedRepo(dotHome);
-    fs.mkdirSync(path.join(dotHome, '.devflow', 'logs'), { recursive: true });
-    const dotWt = path.join(base, 'dotwt');
-    execFileSync('git', ['worktree', 'add', '-q', dotWt, '-b', 'dots'], { cwd: dotHome, stdio: 'pipe' });
-    const dotWtReal = fs.realpathSync(dotWt);
-
-    expect(resolveRoots(dotWt, { ...process.env, HOME: dotHome })).toEqual({ root: dotWtReal, ledger: dotWtReal });
-
-    runHook(path.join(HOOKS_DIR, 'capture-prompt'), { cwd: dotWt, prompt: 'we chose X over Y' }, dotHome);
-    expect(fs.existsSync(path.join(dotHome, '.devflow', 'curation')), 'nothing lands in the machine root').toBe(false);
-    expect(rowsOf(queueOf(dotWtReal))).toHaveLength(1);
-
-    fs.writeFileSync(indexOf(dotWtReal), 'Decisions (1):\n  ADR-001  Worktree decision  [Accepted]\n');
-    const { stdout } = runHook(path.join(HOOKS_DIR, 'session-start-context'), { cwd: dotWt, source: 'startup' }, dotHome);
-    const ctx = JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
-    expect(ctx).toContain(`Index: ${indexOf(dotWtReal)}\n`);
-  });
-
-  it('a non-git directory costs one git call, not a second one that must fail the same way', () => {
-    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-roots-nongit-'));
+  /** A `git` that logs each call, ahead of the real one on PATH. */
+  function loggingGit(): { env: NodeJS.ProcessEnv; log: string } {
     const shim = fs.mkdtempSync(path.join(base, 'git-shim-'));
     const log = path.join(shim, 'git.log');
     fs.writeFileSync(path.join(shim, 'git'), `#!/bin/bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`);
     fs.chmodSync(path.join(shim, 'git'), 0o755);
-    const env = { ...process.env, PATH: `${shim}:${process.env.PATH ?? ''}` };
+    return { env: { ...process.env, PATH: `${shim}:${process.env.PATH ?? ''}` }, log };
+  }
+
+  it('a non-git directory costs one git call, not a second one that must fail the same way', () => {
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-roots-nongit-'));
+    const { env, log } = loggingGit();
     try {
-      expect(resolveRoots(nonGit, env)).toEqual({ root: nonGit, ledger: nonGit });
+      expect(resolveRoots(nonGit, env)).toEqual({ root: nonGit, common: '' });
       const nested = path.join(nonGit, '.devflow', 'docs');
       fs.mkdirSync(nested, { recursive: true });
       expect(resolveRoots(nested, env), 'the .devflow-nesting fallback still applies')
-        .toEqual({ root: nonGit, ledger: nonGit });
-      expect(rowsOf(log)).toHaveLength(2);
+        .toEqual({ root: nonGit, common: '' });
+      expect(linesOf(log)).toHaveLength(2);
     } finally {
       fs.rmSync(nonGit, { recursive: true, force: true });
     }
   });
 
-  // Section 1 names the decisions index so the main model can pass it on as
-  // DECISIONS_CONTEXT. The path is the ledger's — the main checkout's in a linked
-  // worktree — so it is named only when the ledger root passed the shape gate.
-  const SESSION_CONTEXT = path.join(HOOKS_DIR, 'session-start-context');
-  const curationOf = (root: string) => path.join(root, '.devflow', 'curation');
-  const indexOf = (root: string) => path.join(curationOf(root), 'index.md');
-
-  // Pin the text the model receives, independent of the hook source.
-  const PASS_RULE =
-    'Decisions (direct delegations only — workflow skills load their own): ' +
-    'when the settings line does not say CURATION=off, read this index once, then pass each agent that takes DECISIONS_CONTEXT the index lines that touch its work, ' +
-    "verbatim, behind a (slice: N of M entries — full index: this index's path) line and with the footer.";
-
-  /** The PROJECT DECISIONS section of the injected context, up to the blank line that ends it. */
-  function decisionsSection(cwd: string): string {
-    const { stdout, exitCode } = runHook(SESSION_CONTEXT, { cwd, source: 'startup' }, homeDir);
-    expect(exitCode).toBe(0);
-    if (stdout.trim() === '') return '';
-    const ctx = JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
-    const at = ctx.indexOf('--- PROJECT DECISIONS (TL;DR) ---');
-    if (at === -1) return '';
-    const end = ctx.indexOf('\n\n', at);
-    return end === -1 ? ctx.slice(at) : ctx.slice(at, end);
-  }
-
-  /** A rendered ledger at `root`: both TL;DR headers, and the index when given. */
-  function seedRendered(root: string, index?: string): void {
-    fs.mkdirSync(curationOf(root), { recursive: true });
-    fs.writeFileSync(path.join(curationOf(root), 'decisions.md'), '<!-- TL;DR: 3 decisions -->\n# Architectural Decisions\n');
-    fs.writeFileSync(path.join(curationOf(root), 'pitfalls.md'), '<!-- TL;DR: 2 pitfalls -->\n# Known Pitfalls\n');
-    if (index !== undefined) fs.writeFileSync(indexOf(root), index);
-  }
-
-  it('TP-17: in a linked worktree, PROJECT DECISIONS names the main checkout index, then the pass rule', () => {
-    seedRendered(main, 'Decisions (1):\n  ADR-001  Main decision  [Accepted]\n');
-
-    expect(decisionsSection(wt)).toBe(
-      `--- PROJECT DECISIONS (TL;DR) ---\n3 decisions\n2 pitfalls\nIndex: ${indexOf(main)}\n${PASS_RULE}`,
-    );
-  });
-
-  it('PROJECT DECISIONS carries the index line and the pass rule alone when no TL;DR is rendered', () => {
-    fs.mkdirSync(curationOf(main), { recursive: true });
-    fs.writeFileSync(indexOf(main), 'Pitfalls (1):\n  PF-001  Main pitfall  [Active]\n');
-
-    expect(decisionsSection(wt)).toBe(`--- PROJECT DECISIONS (TL;DR) ---\nIndex: ${indexOf(main)}\n${PASS_RULE}`);
-  });
-
-  it('no index line when the index is missing, and no pass rule either: there is nothing to pass', () => {
-    seedRendered(main);
-
-    const section = decisionsSection(wt);
-    expect(section).toBe('--- PROJECT DECISIONS (TL;DR) ---\n3 decisions\n2 pitfalls');
-    expect(section).not.toContain('DECISIONS_CONTEXT');
-  });
-
-  it('no index line when the index lists no entry — (none) — or is empty', () => {
-    seedRendered(main, '(none)\n');
-    expect(decisionsSection(wt)).toBe('--- PROJECT DECISIONS (TL;DR) ---\n3 decisions\n2 pitfalls');
-
-    fs.writeFileSync(indexOf(main), '');
-    expect(decisionsSection(wt)).toBe('--- PROJECT DECISIONS (TL;DR) ---\n3 decisions\n2 pitfalls');
-
-    // With no TL;DR either, there is no section at all.
-    fs.rmSync(path.join(curationOf(main), 'decisions.md'));
-    fs.rmSync(path.join(curationOf(main), 'pitfalls.md'));
-    fs.writeFileSync(indexOf(main), '(none)\n');
-    expect(decisionsSection(wt)).toBe('');
-  });
-
-  it('no index line, and no path, when the ledger root fails the shape gate', () => {
-    const refused = path.join(base, 'proj name');
-    initCommittedRepo(refused);
-    seedRendered(refused, 'Decisions (1):\n  ADR-001  Refused decision  [Accepted]\n');
-
-    // The TL;DR interpolates no path, so it stays; the index line would, so it goes.
-    expect(decisionsSection(refused)).toBe('--- PROJECT DECISIONS (TL;DR) ---\n3 decisions\n2 pitfalls');
-    // Non-vacuity: the same tree at an admitted path does name its index.
-    const admitted = path.join(base, 'proj-name');
-    initCommittedRepo(admitted);
-    seedRendered(admitted, 'Decisions (1):\n  ADR-001  Admitted decision  [Accepted]\n');
-    expect(decisionsSection(admitted)).toContain(`Index: ${fs.realpathSync(indexOf(admitted))}`);
-  });
-
-  it('the decisions section provides the pass rule', () => {
-    const hook = fs.readFileSync(SESSION_CONTEXT, 'utf-8');
-    expect(hook).toContain('--- PROJECT DECISIONS (TL;DR) ---');
-    expect(hook).toContain('DECISIONS_INDEX_LINE="Index: $_SC_INDEX"');
-    expect(hook).toContain(PASS_RULE);
-  });
-
-  it('the rule is appended in the same branch as the Index line, so a section without an index never carries it', () => {
-    // The hook text orders the two: the rule is appended inside the same `if` that appends the index.
-    const hook = fs.readFileSync(SESSION_CONTEXT, 'utf-8');
-    const indexAt = hook.indexOf('${DECISIONS_INDEX_LINE}\n${DECISIONS_PASS_RULE}');
-    expect(indexAt).toBeGreaterThan(-1);
-    expect(hook.slice(Math.max(0, indexAt - 80), indexAt)).toContain('DECISIONS_SECTION="${DECISIONS_SECTION}');
-  });
-
-  describe.each([
-    { name: 'jq', prelude: '' },
-    { name: 'node fallback', prelude: '_HAS_JQ=false &&' },
-  ] as const)('the section reaches the model unchanged through the $name envelope', ({ name, prelude }) => {
-    const hasJq = spawnSync('jq', ['--version'], { encoding: 'utf8' }).status === 0;
-    it.skipIf(name === 'jq' && !hasJq)('em dashes and newlines in the pass rule survive json_session_output', () => {
-      const section = `--- PROJECT DECISIONS (TL;DR) ---\nIndex: /x/.devflow/curation/index.md\n${PASS_RULE}`;
-      const run = spawnSync('bash', [
-        '-c', `source "$1" && ${prelude} json_session_output "$2"`,
-        '_', path.join(HOOKS_DIR, 'json-parse'), section,
-      ], { encoding: 'utf8' });
-      expect(run.status).toBe(0);
-      expect(JSON.parse(run.stdout).hookSpecificOutput.additionalContext).toBe(section);
-    }, 60_000);
-  });
-
-  it('a main checkout that never ran devflow keeps the ledger in the worktree, and is not scaffolded', () => {
-    const { exitCode } = runHook(path.join(HOOKS_DIR, 'capture-prompt'), { cwd: wt, prompt: 'we chose X over Y' }, homeDir);
-    expect(exitCode).toBe(0);
-
-    expect(rowsOf(queueOf(wt))).toHaveLength(1);
-    expect(fs.existsSync(path.join(main, '.devflow'))).toBe(false);
-  });
-
-  it('TP-18: exactly one rev-parse per resolution, in the root, a subdirectory and the worktree', () => {
-    fs.mkdirSync(path.join(main, '.devflow'), { recursive: true });
+  it('exactly one rev-parse per resolution, in the root, a subdirectory and a linked worktree', () => {
     const sub = path.join(main, 'packages', 'app');
     fs.mkdirSync(sub, { recursive: true });
-    const shim = fs.mkdtempSync(path.join(base, 'git-shim-'));
-    const log = path.join(shim, 'git.log');
-    fs.writeFileSync(path.join(shim, 'git'), `#!/bin/bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`);
-    fs.chmodSync(path.join(shim, 'git'), 0o755);
-    const env = { ...process.env, PATH: `${shim}:${process.env.PATH ?? ''}` };
+    const { env, log } = loggingGit();
+    const common = path.join(main, '.git');
 
-    const cases: ReadonlyArray<readonly [string, string, string, string]> = [
-      ['root', main, main, main],
-      ['subdir', sub, main, main],
-      ['worktree', wt, wt, main],
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ['root', main, main],
+      ['subdir', sub, main],
+      ['worktree', wt, wt],
     ];
-    for (const [label, cwd, root, ledger] of cases) {
+    for (const [label, cwd, root] of cases) {
       if (fs.existsSync(log)) fs.rmSync(log);
-      expect(resolveRoots(cwd, env), label).toEqual({ root, ledger });
-      const calls = rowsOf(log);
+      expect(resolveRoots(cwd, env), label).toEqual({ root, common });
+      const calls = linesOf(log);
       expect(calls, `${label}: git calls`).toHaveLength(1);
       expect(calls[0]).toContain('rev-parse --path-format=absolute --show-toplevel --git-common-dir');
     }
   });
 
-  it('TP-19: a pre-2.31 git that echoes the flag falls back to the toplevel for BOTH roots', () => {
-    fs.mkdirSync(path.join(main, '.devflow'), { recursive: true });
+  it('a pre-2.31 git that echoes the flag falls back to the toplevel and names no common directory', () => {
     const shim = fs.mkdtempSync(path.join(base, 'old-git-'));
     // Old git prints an unknown `--path-format=...` back as a line of its own, then
     // the answers — three lines, the first not absolute, the last relative.
@@ -1011,10 +775,10 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     fs.chmodSync(path.join(shim, 'git'), 0o755);
     const env = { ...process.env, PATH: `${shim}:${process.env.PATH ?? ''}` };
 
-    expect(resolveRoots(wt, env)).toEqual({ root: wt, ledger: wt });
+    expect(resolveRoots(wt, env)).toEqual({ root: wt, common: '' });
   });
 
-  it('TP-19: empty and single-line git output fall back the same way', () => {
+  it('empty and single-line git output fall back the same way', () => {
     for (const body of ['exit 128', `printf '%s\\n' ${JSON.stringify(wt)}`]) {
       const shim = fs.mkdtempSync(path.join(base, 'odd-git-'));
       fs.writeFileSync(path.join(shim, 'git'), [
@@ -1026,7 +790,8 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
       ].join('\n') + '\n');
       fs.chmodSync(path.join(shim, 'git'), 0o755);
       const env = { ...process.env, PATH: `${shim}:${process.env.PATH ?? ''}` };
-      expect(resolveRoots(wt, env), body).toEqual({ root: wt, ledger: wt });
+      // With no output at all, the root is the raw cwd: the checkout's own here.
+      expect(resolveRoots(wt, env), body).toEqual({ root: wt, common: '' });
     }
   });
 });
@@ -1042,8 +807,7 @@ describe('hook-log-init: first invocation for a fresh log dir', () => {
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
     const cwdDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-loginit-cwd-'));
     try {
-      // Sourced under `set -e` the way the capture hooks source it:
-      // the caller must keep running past the size guard.
+      // Sourced under `set -e`: the caller must keep running past the size guard.
       const script = [
         'set -e',
         `SCRIPT_DIR="${HOOKS_DIR}"`,
@@ -1341,224 +1105,6 @@ describe('git-marker helper: df_file_below (D-HOOKS-NO-SYMLINK)', () => {
   });
 });
 
-
-describe('ensure-devflow-init behavioral', () => {
-  const ENSURE_DEVFLOW = path.join(HOOKS_DIR, 'ensure-devflow-init');
-
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-features-test-'));
-    // A `.git` marker: ensure-devflow-init scaffolds only inside a git project
-    // (D-HOOKS-GIT-ONLY). An empty directory satisfies df_has_git_marker and is not a
-    // repository to `git rev-parse`, so the root stays tmpDir itself.
-    fs.mkdirSync(path.join(tmpDir, '.git'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it('creates .devflow/features/ directory when absent (no index.json — write-through model)', () => {
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    // Knowledge index is now write-through (written when a KB is created/refreshed in-command)
-    // ensure-devflow-init only creates the directory, not the index file
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'features'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'features', 'index.json'))).toBe(false);
-  });
-
-  it('a root .gitignore linked outside the project is left alone, and capture goes on (D-GITIGNORE-LINK-INSIDE)', () => {
-    // The capture hooks stop when this file returns non-zero
-    // (`|| exit 0`), so a refused carve-out must not refuse the whole scaffold.
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-features-outside-'));
-    try {
-      const target = path.join(outside, 'gitignore');
-      const UNTOUCHED = 'a file outside the project\n';
-      fs.writeFileSync(target, UNTOUCHED);
-      fs.symlinkSync(target, path.join(tmpDir, '.gitignore'));
-      const logFile = path.join(outside, 'hook.log');
-
-      const run = spawnSync(
-        'bash',
-        ['-c', 'set -e; log() { printf "%s\\n" "$1" >> "$HOOK_LOG"; }; source "$0" "$1" || { echo stopped; exit 0; }; echo continued', ENSURE_DEVFLOW, tmpDir],
-        { encoding: 'utf-8', env: sandboxEnv(outside, { HOOK_LOG: logFile }), timeout: NODE_RUN_MS, killSignal: 'SIGKILL' },
-      );
-
-      expect({ status: run.status, out: run.stdout.trim() }).toEqual({ status: 0, out: 'continued' });
-      expect(fs.readFileSync(target, 'utf-8'), 'nothing is written through the link').toBe(UNTOUCHED);
-      expect(fs.existsSync(path.join(tmpDir, '.devflow', 'docs')), 'the scaffold is still made').toBe(true);
-      expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6')), 'no carve-out, no marker').toBe(false);
-      expect(fs.readFileSync(logFile, 'utf-8').trim().split('\n'), 'the skip is logged once').toEqual([expect.stringContaining('symbolic link')]);
-    } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  }, NODE_RUN_MS);
-
-  it('writes the .devflow/ carve-out to the project root .gitignore (creates it when absent)', () => {
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    const lines = fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8').split('\n').map(l => l.trim());
-    // Wholesale .devflow/ replaced by the carve-out: everything local except feature knowledge + conventions
-    expect(lines).toContain('.devflow/*');
-    expect(lines).toContain('!.devflow/features/');
-    expect(lines).toContain('!.devflow/features/*/KNOWLEDGE.md');
-    expect(lines).toContain('!.devflow/conventions.md'); // v3 addition
-    expect(lines).toContain('.claudeignore'); // v4 addition
-    expect(lines).toContain('!.devflow/policy.json'); // v5 addition
-    expect(lines).toContain('!.devflow/project.json'); // v6 addition
-    expect(lines).not.toContain('.devflow/'); // no bare wholesale line
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v5'))).toBe(false);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v4'))).toBe(false);
-    // No nested .devflow/.gitignore is written
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.gitignore'))).toBe(false);
-  });
-
-  it('a v4-marked project with every directory present is not fast-pathed: it gains the policy and project lines and is stamped v6', () => {
-    // The whole installed base sits here: dirs scaffolded, v4 marker stamped, v4 block
-    // written. If the fast path still keyed on -v4, this project would never be upgraded.
-    // The ledger folder has its current name: an old `learning/` would start the one-time
-    // folder move, a node process this test does not check (curation-move has its own tests).
-    for (const d of ['docs', 'curation', 'features']) {
-      fs.mkdirSync(path.join(tmpDir, '.devflow', d), { recursive: true });
-    }
-    fs.writeFileSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v4'), '');
-    const v4Block = [
-      '.devflow/*',
-      '!.devflow/features/',
-      '.devflow/features/*',
-      '!.devflow/features/index.md',
-      '!.devflow/features/*/',
-      '.devflow/features/*/*',
-      '!.devflow/features/*/KNOWLEDGE.md',
-      '!.devflow/conventions.md',
-      '.claudeignore',
-    ].join('\n') + '\n';
-    fs.writeFileSync(path.join(tmpDir, '.gitignore'), v4Block);
-
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    // Inserted inside the block, before its .claudeignore line (D-GITIGNORE-IN-BLOCK).
-    expect(fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8')).toBe(v4Block.replace('!.devflow/conventions.md\n', '!.devflow/conventions.md\n!.devflow/policy.json\n!.devflow/project.json\n'));
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v4'))).toBe(false);
-  });
-
-  it('a v5-marked project with every directory present is not fast-pathed: it gains the project line and is stamped v6', () => {
-    // D-GITIGNORE-V6: the installed base after #400 — dirs scaffolded, v5 marker, v5
-    // block. If the fast path still keyed on -v5, project.json would stay ignored. The
-    // ledger folder has its current name, as in the v4 test above.
-    for (const d of ['docs', 'curation', 'features']) {
-      fs.mkdirSync(path.join(tmpDir, '.devflow', d), { recursive: true });
-    }
-    fs.writeFileSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v5'), '');
-    const v5Block = [
-      '.devflow/*',
-      '!.devflow/features/',
-      '.devflow/features/*',
-      '!.devflow/features/index.md',
-      '!.devflow/features/*/',
-      '.devflow/features/*/*',
-      '!.devflow/features/*/KNOWLEDGE.md',
-      '!.devflow/conventions.md',
-      '!.devflow/policy.json',
-      '.claudeignore',
-    ].join('\n') + '\n';
-    fs.writeFileSync(path.join(tmpDir, '.gitignore'), v5Block);
-
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    // Just before its .claudeignore line, never at EOF (D-GITIGNORE-IN-BLOCK).
-    expect(fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8')).toBe(v5Block.replace('!.devflow/policy.json\n.claudeignore\n', '!.devflow/policy.json\n!.devflow/project.json\n.claudeignore\n'));
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v5'))).toBe(false);
-  });
-
-  it('appends the .devflow/ carve-out to an existing root .gitignore without clobbering it', () => {
-    fs.writeFileSync(path.join(tmpDir, '.gitignore'), 'node_modules/\ndist/\n');
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    const gitignore = fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8');
-    expect(gitignore).toContain('node_modules/');
-    expect(gitignore).toContain('dist/');
-    expect(gitignore.split('\n').map(l => l.trim())).toContain('!.devflow/features/*/KNOWLEDGE.md');
-  });
-
-  it('is idempotent — the carve-out appears exactly once after repeated runs', () => {
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    const gitignore = fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8');
-    const entries = gitignore.split('\n').map(l => l.trim()).filter(l => l === '!.devflow/features/*/KNOWLEDGE.md');
-    expect(entries).toHaveLength(1);
-  });
-
-  it('respects a user-authored /.devflow/ entry — neither duplicates nor forces the carve-out', () => {
-    fs.writeFileSync(path.join(tmpDir, '.gitignore'), '/.devflow/\n');
-    execSync(`bash -c 'source "${ENSURE_DEVFLOW}" "${tmpDir}"'`, { stdio: 'pipe' });
-
-    const gitignore = fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf-8');
-    // A leading-slash entry is treated as the user's own choice: left intact, no carve-out forced
-    expect(gitignore.split('\n').map(l => l.trim()).filter(l => l === '.devflow/')).toHaveLength(0);
-    expect(gitignore).toContain('/.devflow/');
-    expect(gitignore).not.toContain('!.devflow/features/');
-  });
-
-  it('returns non-zero and creates no .devflow/ when called with empty argument (SEC-3 guard)', () => {
-    // The `[ -z "$1" ] && return 1` guard at the top of ensure-devflow-init prevents
-    // accidental directory creation when no project path is supplied.
-    // cwd is tmpDir, never the inherited repo: without the guard, `git -C ""` resolves
-    // the working directory's repository, so a regression writes HERE — where the
-    // assertion looks — instead of into the developer's checkout, where it would pass
-    // unseen. tmpDir must be a repository for that resolution to land on it.
-    execFileSync('git', ['init', '-q', tmpDir], { stdio: 'pipe' });
-    const result = execSync(
-      `bash -c 'source "${ENSURE_DEVFLOW}" ""; echo $?'`,
-      { stdio: 'pipe', cwd: tmpDir },
-    ).toString().trim();
-
-    // return 1 from a sourced script propagates as the last exit status
-    expect(result).toBe('1');
-    // No .devflow/ directory should have been created in the test working directory
-    expect(fs.existsSync(path.join(tmpDir, '.devflow'))).toBe(false);
-  });
-
-  it('returns non-zero and creates nothing where the link points when .devflow is a symbolic link (D-HOOKS-NO-SYMLINK)', () => {
-    // A repository can commit .devflow itself as a link; `mkdir -p` would then create
-    // features/ and docs/ inside the folder the link names, and
-    // the carve-out marker would land there too. The refusal is logged once.
-    const outsideDir = path.join(tmpDir, 'outside');
-    fs.mkdirSync(outsideDir);
-    fs.symlinkSync(outsideDir, path.join(tmpDir, '.devflow'));
-    const logFile = path.join(tmpDir, 'hook.log');
-
-    const result = execSync(
-      `bash -c 'log() { printf "%s\\n" "$1" >> "$HOOK_LOG"; }; source "${ENSURE_DEVFLOW}" "${tmpDir}"; echo "rc=$?"'`,
-      { stdio: 'pipe', env: { ...process.env, HOOK_LOG: logFile } },
-    ).toString().trim();
-
-    expect(result).toBe('rc=1');
-    expect(fs.readdirSync(outsideDir), 'nothing is created in the folder the link names').toEqual([]);
-    const lines = fs.readFileSync(logFile, 'utf-8').trim().split('\n');
-    expect(lines, 'the refusal is logged once').toHaveLength(1);
-    expect(lines[0]).toContain('symbolic link');
-  });
-
-  it('fast-path gates on .root-gitignore-configured-v6 marker with no -v5/-v4/-v3 reference (P0-S13)', () => {
-    // P0-S13 verify clause: the fast-path marker is bumped with each block format change,
-    // in the same commit as both writers' stamps (D-GITIGNORE-V6).
-    // RED: the #400 ensure-devflow-init references .root-gitignore-configured-v5, so
-    //   the first two assertions below fail on that content — confirming -v6 is a
-    //   genuine post-fix invariant, not a pre-existing truth.
-    const hookContent = fs.readFileSync(ENSURE_DEVFLOW, 'utf-8');
-    expect(hookContent, 'fast-path must reference .root-gitignore-configured-v6').toContain('.root-gitignore-configured-v6');
-    expect(hookContent, 'fast-path must not reference -v5 marker').not.toContain('-v5');
-    expect(hookContent, 'fast-path must not reference -v4 marker').not.toContain('-v4');
-    expect(hookContent, 'fast-path must not reference -v3 marker').not.toContain('-v3');
-  });
-});
-
 it('the package repository has a feature knowledge carve-out in its root .gitignore', () => {
   const lines = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf-8').split('\n');
   expect(lines).toContain('.devflow/*');
@@ -1686,11 +1232,10 @@ describe('ensure-root-gitignore behavioral', () => {
   });
 
   it('a `set -e` caller keeps running after the stamping path and the fast path alike', () => {
-    // capture-prompt, capture-turn and the other hooks that reach this file through
-    // ensure-devflow-init run under `set -e`. With no unversioned marker present (the
-    // common case) the legacy-marker helper's last `[ -e ]` test is false, and a
-    // function's non-zero status IS fatal under errexit where an inlined loop's is
-    // not — so the helper's `return 0` is what keeps those hooks alive, on both paths.
+    // With no unversioned marker present (the common case) the legacy-marker helper's
+    // last `[ -e ]` test is false, and a function's non-zero status IS fatal under
+    // errexit where an inlined loop's is not — so the helper's `return 0` is what
+    // keeps a `set -e` caller alive, on both paths.
     const probe = `set -e; source "${ENSURE_ROOT}" "${tmpDir}"; echo reached`;
 
     const stamping = spawnSync('bash', ['-c', probe], { encoding: 'utf-8' });
@@ -3320,6 +2865,23 @@ describe('run-hook behavioral', () => {
     expect(output).toContain('not found');
   });
 
+  // A session that was open during an update still runs the hook registrations it
+  // loaded at start, so each script of turn capture may be asked for after it is gone.
+  // Claude Code reads a UserPromptSubmit hook's stdout as context: it must be empty.
+  it.each(['capture-prompt', 'capture-turn', 'capture-question'])(
+    'an old registration of %s exits 0, with no stdout and one line on stderr',
+    (name) => {
+      const run = spawnSync('bash', [RUN_HOOK, name], {
+        input: JSON.stringify({ cwd: os.tmpdir(), prompt: 'a prompt' }),
+        encoding: 'utf-8',
+        timeout: NODE_RUN_MS,
+      });
+      expect(run.status).toBe(0);
+      expect(run.stdout).toBe('');
+      expect(run.stderr.trim().split('\n')).toEqual([expect.stringContaining(`'${name}' not found`)]);
+    },
+  );
+
   it('still execs a real hook script normally (get-mtime sourced via a no-op wrapper check)', () => {
     // run-hook execs `bash <script> "$@"` — for a script that itself expects to be
     // sourced (like get-mtime) rather than executed, the safest smoke test is a
@@ -3354,7 +2916,7 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('adds .devflow/ to the root .gitignore even when curation is disabled', () => {
+  it('adds .devflow/ to the root .gitignore even when the manifest switches features off', () => {
     fs.mkdirSync(path.join(homeDir, '.devflow'), { recursive: true });
     fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify({ features: { curation: false } }));
     // No root .gitignore present to begin with.
@@ -3397,7 +2959,7 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
     expect(fs.existsSync(path.join(cwd, '.devflow'))).toBe(false);
   });
 
-  it('a linked .devflow gets no carve-out marker and no curation folder where the link points (D-HOOKS-NO-SYMLINK)', () => {
+  it('a linked .devflow gets nothing created where the link points (D-HOOKS-NO-SYMLINK)', () => {
     const outsideDir = path.join(homeDir, 'outside');
     fs.mkdirSync(outsideDir);
     fs.symlinkSync(outsideDir, path.join(tmpDir, '.devflow'));
@@ -3408,9 +2970,9 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
     expect(fs.readdirSync(outsideDir), 'nothing is created in the folder the link names').toEqual([]);
   });
 
-  // With curation off, this hook is the only one that reaches the
-  // carve-out, so its log is the only record of a skip there: the log must be set
-  // up before the carve-out runs, and the skip written with log(), not dbg().
+  // This hook is the only one that reaches the carve-out, so its log is the only
+  // record of a skip there: the log must be set up before the carve-out runs, and
+  // the skip written with log(), not dbg().
   describe('each link skip at the carve-out is logged once per run (D-HOOKS-NO-SYMLINK, D-GITIGNORE-LINK-INSIDE)', () => {
     /** The lines of the hook's own log that report a symbolic link. */
     const linkSkips = (): string[] => {
@@ -3418,13 +2980,6 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
       const log = path.join(homeDir, '.devflow', 'logs', slug, '.session-start-context.log');
       return fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n').filter((l) => l.includes('symbolic link')) : [];
     };
-
-    beforeEach(() => {
-      fs.writeFileSync(
-        path.join(homeDir, '.devflow', 'manifest.json'),
-        JSON.stringify({ version: '2.0.0', features: { learning: false } }),
-      );
-    });
 
     const run = () => runHook(CONTEXT_HOOK, { cwd: tmpDir, source: 'startup' }, homeDir);
 
@@ -3592,29 +3147,24 @@ describe('session-start-context: feature knowledge (TP-58)', { timeout: GIT_FIXT
 });
 
 // =============================================================================
-// The curation switch gates the decisions TL;DR (manifest only)
-//
-// D-FEATURES-NARROW-ONLY: `features.curation` (and its pre-rename copy
-// `features.learning`) false in ~/.devflow/manifest.json switches the TL;DR off
-// in every repository, and no repository file can switch it back on.
+// SessionStart reads nothing from the ledger folders of version 3
 // =============================================================================
 
-describe('session-start-context: the curation switch gates the decisions TL;DR (manifest only)', { timeout: NODE_RUN_MS }, () => {
+describe('session-start-context reads nothing from the curation folders', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
   const CONTEXT_HOOK = path.join(HOOKS_DIR, 'session-start-context');
-  const TLDR = '<!-- TL;DR: 1 decision. Key: ADR-001 Test -->\n# Architectural Decisions';
 
   let tmpDir: string;
   let homeDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-curation-')));
-    // Curation is project work, active only inside a git project (D-HOOKS-GIT-ONLY).
-    // An empty `.git` folder is no repository: git does not answer and curation pauses.
+    tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-ledger-')));
     initEmptyRepo(tmpDir);
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-curation-home-'));
+    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-ledger-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'curation', 'decisions.md'), TLDR);
+    fs.writeFileSync(
+      path.join(homeDir, '.devflow', 'manifest.json'),
+      JSON.stringify({ version: '2.0.0', features: { curation: true, learning: true } }),
+    );
   });
 
   afterEach(() => {
@@ -3622,161 +3172,44 @@ describe('session-start-context: the curation switch gates the decisions TL;DR (
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  const writeRepoConfig = (config: Record<string, unknown>): void =>
-    fs.writeFileSync(path.join(tmpDir, '.devflow', 'config.json'), JSON.stringify(config));
+  function seed(folder: string): string {
+    const dir = path.join(tmpDir, '.devflow', folder);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'decisions.md'), '<!-- TL;DR: 3 decisions -->\n# Architectural Decisions\n');
+    fs.writeFileSync(path.join(dir, 'index.md'), 'Decisions (1):\n  ADR-001  Old decision  [Accepted]\n');
+    return dir;
+  }
 
-  const writeManifestFeatures = (features: Record<string, unknown>): void =>
-    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', features }));
+  const start = () => runHook(CONTEXT_HOOK, { cwd: tmpDir, source: 'startup' }, homeDir);
 
-  const start = (): { stdout: string; exitCode: number } => runHook(CONTEXT_HOOK, { cwd: tmpDir }, homeDir);
-
-  const contextOf = (stdout: string): string => JSON.parse(stdout).hookSpecificOutput.additionalContext;
-
-  it.each([
-    { repo: 'the repo config says true', config: { learning: true } },
-    { repo: 'the repo has no config', config: null },
-  ])('the legacy learning key false in the manifest suppresses the TL;DR where $repo', ({ config }) => {
-    if (config) writeRepoConfig(config);
-    writeManifestFeatures({ learning: false });
+  it.each(['curation', 'learning'])('puts no text of .devflow/%s in the context and leaves the folder as it is', (folder) => {
+    const dir = seed(folder);
+    const before = snapshotTree(dir, { stat: true });
 
     const { stdout, exitCode } = start();
 
     expect(exitCode).toBe(0);
-    expect(stdout.trim()).toBe('');
+    expect(stdout).not.toMatch(/PROJECT DECISIONS|3 decisions|DECISIONS_CONTEXT|CURATION|index\.md/);
+    expect(snapshotTree(dir, { stat: true })).toEqual(before);
+    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'curation'))).toBe(folder === 'curation');
   });
 
-  it('a manifest without a curation switch key leaves the TL;DR on (fail-open)', () => {
-    writeManifestFeatures({ ambient: true });
+  it('shows no notice while git tracks a file in a curation folder', () => {
+    seed('curation');
+    trackInGit(tmpDir, '.devflow/curation/decisions.md');
 
-    expect(contextOf(start().stdout)).toContain('PROJECT DECISIONS');
-  });
-
-  it('a stale repo config with the legacy learning key false does not suppress the TL;DR', () => {
-    writeRepoConfig({ learning: false });
-    writeManifestFeatures({ learning: true });
-
-    expect(contextOf(start().stdout)).toContain('PROJECT DECISIONS');
-  });
-});
-
-// =============================================================================
-// session-start-context never reads through a symbolic link under .devflow into
-// the session (D-HOOKS-NO-SYMLINK)
-// =============================================================================
-//
-// Section 1 reads the curation folder's TL;DR lines into the session context and
-// names the index the model is told to read and pass on to the agents it
-// delegates to. A repository can commit any of these files, or the folder itself, as a symbolic link to a file elsewhere on the machine, so a file
-// a link leads to is treated as absent and each refusal is logged once. MARKER is
-// a made-up string standing in for that file's content.
-
-describe('session-start-context never reads through a symbolic link under .devflow into the session (D-HOOKS-NO-SYMLINK)', { timeout: NODE_RUN_MS }, () => {
-  const CONTEXT_HOOK = path.join(HOOKS_DIR, 'session-start-context');
-  const MARKER = 'made-up-marker-6b2f0e';
-
-  let tmpDir: string;
-  let homeDir: string;
-  let curationDir: string;
-  let outsideDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-nolink-')));
-    // Curation is project work, active only inside a git project (D-HOOKS-GIT-ONLY).
-    initEmptyRepo(tmpDir);
-    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-nolink-home-'));
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    curationDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.mkdirSync(curationDir, { recursive: true });
-    outsideDir = path.join(homeDir, 'outside');
-    fs.mkdirSync(outsideDir);
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(homeDir, { recursive: true, force: true });
-  });
-
-  /** The context the hook injects, or '' when it injects none. */
-  const contextOf = (stdout: string): string =>
-    stdout.trim() === '' ? '' : JSON.parse(stdout).hookSpecificOutput.additionalContext;
-
-  /** The lines of the hook's own log that report a refused file. */
-  const refusals = (): string[] => {
-    const slug = tmpDir.replace(/^\//, '').replace(/\//g, '-');
-    const log = path.join(homeDir, '.devflow', 'logs', slug, '.session-start-context.log');
-    return fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n').filter((l) => l.includes('symbolic link')) : [];
-  };
-
-  /** Write `content` to a file outside the project and link `name` in the curation folder to it. */
-  const linkOutside = (name: string, content: string): string => {
-    const target = path.join(outsideDir, name);
-    fs.writeFileSync(target, content);
-    fs.symlinkSync(target, path.join(curationDir, name));
-    return target;
-  };
-
-  const run = () => runHook(CONTEXT_HOOK, { cwd: tmpDir, source: 'startup' }, homeDir);
-
-  for (const [linked, kept, keptLine] of [
-    ['decisions.md', 'pitfalls.md', '2 pitfalls'],
-    ['pitfalls.md', 'decisions.md', '3 decisions'],
-  ] as const) {
-    it(`a linked ${linked} puts no TL;DR line, and nothing of the file it names, into the context`, () => {
-      linkOutside(linked, `<!-- TL;DR: ${MARKER} -->\n# ${MARKER}\n`);
-      fs.writeFileSync(path.join(curationDir, kept), `<!-- TL;DR: ${keptLine} -->\n# Rendered\n`);
-
-      const { stdout, exitCode } = run();
-
-      expect(exitCode).toBe(0);
-      expect(contextOf(stdout), 'non-vacuity: the section ran and kept the other file').toContain(keptLine);
-      expect(stdout).not.toContain(MARKER);
-      expect(refusals(), 'the refusal is logged once').toHaveLength(1);
-    });
-  }
-
-  it('a linked index.md gets no Index line, so the model is never pointed at the file it names', () => {
-    linkOutside('index.md', `Decisions (1):\n  ${MARKER}\n`);
-    fs.writeFileSync(path.join(curationDir, 'decisions.md'), '<!-- TL;DR: 1 decisions -->\n# Rendered\n');
-
-    const { stdout, exitCode } = run();
+    const { stdout, exitCode } = start();
 
     expect(exitCode).toBe(0);
-    const ctx = contextOf(stdout);
-    expect(ctx, 'non-vacuity: the section ran').toContain('--- PROJECT DECISIONS (TL;DR) ---\n1 decisions');
-    expect(ctx).not.toContain('Index:');
-    expect(stdout).not.toContain(MARKER);
-    expect(refusals(), 'the refusal is logged once').toHaveLength(1);
+    expect(stdout).not.toMatch(/systemMessage|curation/i);
   });
 
-  it('a linked curation folder: no TL;DR, no Index line, and each file read from it refused once', () => {
-    fs.rmSync(curationDir, { recursive: true });
-    fs.writeFileSync(path.join(outsideDir, 'decisions.md'), `<!-- TL;DR: ${MARKER} -->\n`);
-    fs.writeFileSync(path.join(outsideDir, 'index.md'), `Decisions (1):\n  ${MARKER}\n`);
-    fs.symlinkSync(outsideDir, curationDir);
+  it('makes no curation folder in a project that has none', () => {
+    fs.mkdirSync(path.join(tmpDir, '.devflow'));
 
-    const { stdout, exitCode } = run();
+    expect(start().exitCode).toBe(0);
 
-    expect(exitCode).toBe(0);
-    expect(contextOf(stdout)).toBe('');
-    expect(stdout).not.toContain(MARKER);
-    const refused = refusals();
-    for (const name of ['decisions.md', 'index.md']) {
-      expect(refused.filter((l) => l.includes(path.join(curationDir, name))), `${name} is refused once`).toHaveLength(1);
-    }
-    expect(refused).toHaveLength(2);
-  });
-
-  it('a dangling link at the curation folder: the heal refuses it, logs the refusal once, and makes nothing where it points', () => {
-    fs.rmSync(curationDir, { recursive: true });
-    const pointsAt = path.join(outsideDir, 'absent');
-    fs.symlinkSync(pointsAt, curationDir);
-
-    const { exitCode } = run();
-
-    expect(exitCode).toBe(0);
-    expect(fs.existsSync(pointsAt), 'nothing is made where the link points').toBe(false);
-    expect(fs.lstatSync(curationDir).isSymbolicLink(), 'the link is left in place').toBe(true);
-    expect(refusals()).toEqual([expect.stringContaining(`a symbolic link sits on the path to ${curationDir}`)]);
+    expect(fs.existsSync(path.join(tmpDir, '.devflow', 'curation'))).toBe(false);
   });
 });
 
@@ -5155,1150 +4588,6 @@ console.log('0.14.0');
 
 });
 
-// =============================================================================
-// curation-move: the shim that moves the old ledger folder (#529)
-//
-// TP-3 (the shim half is in tests/project-paths.test.ts), TP-9, TP-15 (log half),
-// TP-27 (shim half), TP-33 (the steady states) and TP-36. The shim is a file of
-// sourced functions; each test sources it in /bin/bash (3.2 on macOS) in a temp
-// tree with a temp HOME, so nothing reads or writes the real machine directory.
-// =============================================================================
-
-describe('curation-move: the shim that moves the old ledger folder (#529)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
-  const SHIM = path.join(HOOKS_DIR, 'curation-move');
-  const store = createRequire(import.meta.url)(PROJECT_PATHS) as { curationMoveLockKey(realRoot: string): string };
-  const OLD = LEGACY_NAMES.folder;
-  const NEW = CURATION_DIR_NAME;
-  const QUEUE = '.pending-turns.jsonl';
-  const writeFakeExecutable = useWarmFakeExecutables();
-
-  /** The environment of a run that can fork nothing: bash builtins only. */
-  const NO_FORK = { PATH: '/nonexistent' };
-  const SEEDED: Record<string, string> = { [QUEUE]: '{"role":"user","content":"a","ts":1}\n', 'notes.txt': 'kept\n' };
-
-  let base: string;
-  let homeDir: string;
-  let root: string;
-  let logFile: string;
-
-  beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-')));
-    homeDir = path.join(base, 'home');
-    root = path.join(base, 'project');
-    logFile = path.join(base, 'hook.log');
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    fs.mkdirSync(root);
-  });
-
-  afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  const markerOf = (at: string): string => getCurationMoveMarkerPath(homeDir, at);
-  const busyMarkerOf = (at: string): string => path.join(homeDir, '.devflow', 'logs', `curation-move.${curationMoveMarkerKey(at)}.busy`);
-  const lockOf = (at: string): string => path.join(homeDir, '.devflow', `.curation-move-${store.curationMoveLockKey(at)}.lock`);
-  const logLines = (): string[] => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf-8').split('\n').filter(Boolean) : []);
-  const oldOf = (at: string): string => path.join(at, '.devflow', OLD);
-  const newOf = (at: string): string => path.join(at, '.devflow', NEW);
-
-  /** Write the old ledger folder under `at`, with `files` in it. */
-  function seedOld(at: string, files: Record<string, string> = SEEDED): string {
-    const dir = oldOf(at);
-    fs.mkdirSync(dir, { recursive: true });
-    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content, { mode: 0o600 });
-    return dir;
-  }
-
-  /**
-   * Source the shim, with a log() that writes to the log file, then run `body`. `ROOT` and the
-   * other values reach the script as environment, never as script text. An undefined value
-   * removes the variable.
-   */
-  function run(body: string, env: Record<string, string | undefined> = {}, cwd: string = base): { status: number | null; stdout: string; stderr: string } {
-    const script = `log() { printf '%s\\n' "$1" >> "$LOG_FILE"; }\nsource "$SHIM"\n${body}`;
-    const full: Record<string, string | undefined> = { ...process.env, HOME: homeDir, LOG_FILE: logFile, SHIM, ROOT: root, ...env };
-    for (const key of Object.keys(full)) if (full[key] === undefined) delete full[key];
-    const res = spawnSync('/bin/bash', ['-c', script, '_'], { cwd, encoding: 'utf-8', env: full as NodeJS.ProcessEnv });
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr };
-  }
-
-  describe('the steady state and the refusals fork nothing and write nothing (TP-27, TP-33)', () => {
-    const CLEAN = { status: 0, stdout: '', stderr: '' };
-
-    it('no old folder: it returns at once, with no command run, no log line and no marker', () => {
-      fs.mkdirSync(newOf(root), { recursive: true });
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual(CLEAN);
-
-      expect(logLines()).toEqual([]);
-      expect(fs.existsSync(markerOf(root))).toBe(false);
-    });
-
-    it('only a backup folder: the same, because the backup is the init sweep\'s and not a hook\'s', () => {
-      fs.mkdirSync(path.join(root, '.devflow', `${LEGACY_NAMES.backupPrefix}20261016T123045Z-0123abcd`), { recursive: true });
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual(CLEAN);
-
-      expect(logLines()).toEqual([]);
-    });
-
-    it('no .devflow at all: the same', () => {
-      expect(run('df_curation_move "$ROOT" retry', NO_FORK)).toEqual(CLEAN);
-      expect(fs.existsSync(path.join(root, '.devflow'))).toBe(false);
-    });
-
-    it('an empty root argument does nothing', () => {
-      expect(run('df_curation_move ""', NO_FORK)).toEqual(CLEAN);
-    });
-
-    const refused: Array<[string, () => string]> = [
-      ['the ledger root is the home directory', () => {
-        seedOld(homeDir);
-        return homeDir;
-      }],
-      ['the ledger root is the home directory reached through a link', () => {
-        seedOld(homeDir);
-        const linkedHome = path.join(base, 'linked-home');
-        fs.symlinkSync(homeDir, linkedHome);
-        return linkedHome;
-      }],
-      ['the ledger root is the machine directory', () => {
-        const machine = path.join(homeDir, '.devflow');
-        seedOld(machine);
-        return machine;
-      }],
-      ['the ledger root is a link', () => {
-        seedOld(root);
-        const link = path.join(base, 'linked-root');
-        fs.symlinkSync(root, link);
-        return link;
-      }],
-      ['the root\'s .devflow is a link', () => {
-        const elsewhere = path.join(base, 'elsewhere');
-        seedOld(elsewhere);
-        fs.symlinkSync(path.join(elsewhere, '.devflow'), path.join(root, '.devflow'));
-        return root;
-      }],
-    ];
-
-    for (const [name, arrange] of refused) {
-      it(`${name}: nothing is forked, logged, marked or moved`, () => {
-        const at = arrange();
-        const env = name.includes('through a link') ? { ...NO_FORK, HOME: path.join(base, 'linked-home') } : NO_FORK;
-
-        expect(run('df_curation_move "$ROOT" retry', { ROOT: at, ...env })).toEqual(CLEAN);
-
-        expect(logLines()).toEqual([]);
-        expect(fs.existsSync(markerOf(at))).toBe(false);
-        expect(fs.readdirSync(path.join(at, '.devflow')).filter((n) => n === NEW || n.startsWith('learning.backup-'))).toEqual([]);
-        expect(fs.existsSync(path.join(fs.realpathSync(path.join(at, '.devflow')), OLD)), 'the old folder stays where it was').toBe(true);
-      });
-    }
-  });
-
-  describe('a move that runs', () => {
-    it('moves the folder, logs one line, leaves no marker, and costs nothing at the next event', () => {
-      seedOld(root);
-
-      const res = run('df_curation_move "$ROOT"');
-
-      expect(res.status, res.stderr).toBe(0);
-      expect(res.stdout).toBe('');
-      expect(fs.existsSync(oldOf(root))).toBe(false);
-      expect(fs.readFileSync(path.join(newOf(root), QUEUE), 'utf-8')).toBe(SEEDED[QUEUE]);
-      expect(fs.readFileSync(path.join(newOf(root), 'notes.txt'), 'utf-8')).toBe(SEEDED['notes.txt']);
-      expect(logLines()).toHaveLength(1);
-      expect(logLines()[0]).toContain('Curation move');
-      expect(fs.existsSync(markerOf(root))).toBe(false);
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual({ status: 0, stdout: '', stderr: '' });
-      expect(logLines()).toHaveLength(1);
-    });
-
-    it('passes only the root to node as an argument, and the scripts under set -e go on', () => {
-      seedOld(root);
-      const nodeLog = path.join(base, 'node.log');
-      const shimDir = path.join(base, 'shim');
-      fs.mkdirSync(shimDir);
-      writeFakeExecutable(path.join(shimDir, 'node'), `#!/bin/bash\nprintf '%s|' "$@" >> "${nodeLog}"\nexec "${process.execPath}" "$@"\n`);
-
-      const res = run('set -e; df_curation_move "$ROOT"; echo after', { PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` });
-
-      expect(res.stdout).toBe('after\n');
-      expect(fs.readFileSync(nodeLog, 'utf-8')).toBe(`${path.join(HOOKS_DIR, 'json-helper.cjs')}|move-ledger|${root}|`);
-    });
-
-    it('TP-15: a new folder with a non-empty log wins, and the one log line names the backup folder', () => {
-      const ledgerSet = (tag: string): Record<string, string> => ({
-        'decisions-log.jsonl': toJsonl([makeV2LogRow({ id: `obs_${tag}` })]),
-        'decisions-ledger.jsonl': toJsonl([makeV2LedgerRow({ id: `obs_${tag}`, anchor_id: 'ADR-001', title: `Decision ${tag}` })]),
-      });
-      seedOld(root, { ...ledgerSet('old'), [QUEUE]: '{"role":"user","content":"old turn","ts":1}\n' });
-      const newDir = newOf(root);
-      fs.mkdirSync(newDir, { recursive: true });
-      for (const [name, content] of Object.entries({ ...ledgerSet('new'), [QUEUE]: '{"role":"user","content":"new turn","ts":2}\n' })) {
-        fs.writeFileSync(path.join(newDir, name), content, { mode: 0o600 });
-      }
-
-      const res = run('df_curation_move "$ROOT"');
-
-      expect(res.status, res.stderr).toBe(0);
-      const backups = fs.readdirSync(path.join(root, '.devflow')).filter((n) => n.startsWith(LEGACY_NAMES.backupPrefix));
-      expect(backups).toHaveLength(1);
-      expect(fs.existsSync(oldOf(root))).toBe(false);
-      expect(fs.readFileSync(path.join(newDir, 'decisions-log.jsonl'), 'utf-8')).toBe(ledgerSet('new')['decisions-log.jsonl']);
-      expect(fs.readFileSync(path.join(newDir, QUEUE), 'utf-8').split('\n').filter(Boolean)).toEqual([
-        '{"role":"user","content":"new turn","ts":2}',
-        '{"role":"user","content":"old turn","ts":1}',
-      ]);
-      expect(logLines()).toHaveLength(1);
-      expect(logLines()[0]).toContain(backups[0]);
-    });
-  });
-
-  describe('a move that is held, refused or failed', () => {
-    it('busy: no log line, no marker, nothing changed, no wait, and exactly one node attempt', () => {
-      seedOld(root);
-      fs.mkdirSync(lockOf(root));
-      const nodeLog = path.join(base, 'node.log');
-      const shimDir = path.join(base, 'shim');
-      fs.mkdirSync(shimDir);
-      writeFakeExecutable(path.join(shimDir, 'node'), `#!/bin/bash\necho node >> "${nodeLog}"\nexec "${process.execPath}" "$@"\n`);
-      const started = Date.now();
-
-      const res = run('set -e; df_curation_move "$ROOT"; echo after', { PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` });
-
-      expect(res.stdout).toBe('after\n');
-      expect(Date.now() - started, 'a held lock is never waited on').toBeLessThan(NODE_RUN_MS);
-      expect(fs.readFileSync(nodeLog, 'utf-8').trim().split('\n')).toEqual(['node']);
-      expect(logLines()).toEqual([]);
-      expect(fs.existsSync(markerOf(root))).toBe(false);
-      expect(fs.readFileSync(path.join(oldOf(root), QUEUE), 'utf-8')).toBe(SEEDED[QUEUE]);
-      expect(fs.existsSync(newOf(root))).toBe(false);
-    });
-
-    describe('a fresh queue claim holds the move: one fork, then a busy marker, then no fork until a session start', () => {
-      const CLEAN = { status: 0, stdout: '', stderr: '' };
-      const CLAIM = '.pending-turns.processing';
-      const OWNER = '.pending-turns.owner';
-      const seedClaimed = (): string => seedOld(root, { ...SEEDED, [CLAIM]: '{"role":"user","content":"c","ts":1}\n', [OWNER]: 'aaaaaaaaaaaaaaaa\n' });
-      const makeStale = (): void => {
-        const long = new Date(Date.now() - 3_600_000);
-        fs.utimesSync(path.join(oldOf(root), CLAIM), long, long);
-      };
-
-      /** A PATH whose node counts each call in a file, then runs the real node. */
-      function countingNode(): { env: { PATH: string }; forks: () => number } {
-        const nodeLog = path.join(base, 'node.log');
-        const shimDir = path.join(base, 'shim');
-        fs.mkdirSync(shimDir, { recursive: true });
-        writeFakeExecutable(path.join(shimDir, 'node'), `#!/bin/bash\necho node >> "${nodeLog}"\nexec "${process.execPath}" "$@"\n`);
-        return {
-          env: { PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` },
-          forks: () => (fs.existsSync(nodeLog) ? fs.readFileSync(nodeLog, 'utf-8').split('\n').filter(Boolean).length : 0),
-        };
-      }
-
-      it('the first event forks node once and writes the busy marker; the second forks nothing; no log line and no refusal marker (TP-33)', () => {
-        seedClaimed();
-        const node = countingNode();
-
-        expect(run('set -e; df_curation_move "$ROOT"; echo after', node.env)).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-        expect(node.forks()).toBe(1);
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(true);
-        expect(fs.existsSync(markerOf(root)), 'busy is not a refusal').toBe(false);
-        expect(logLines()).toEqual([]);
-
-        expect(run('df_curation_move "$ROOT"', node.env)).toEqual(CLEAN);
-        expect(node.forks(), 'the second event forks nothing').toBe(1);
-        expect(run('df_curation_move "$ROOT"', NO_FORK), 'and needs no command at all').toEqual(CLEAN);
-        expect(logLines()).toEqual([]);
-        expect(fs.existsSync(markerOf(root))).toBe(false);
-        expect(fs.existsSync(path.join(oldOf(root), QUEUE))).toBe(true);
-        expect(fs.existsSync(newOf(root))).toBe(false);
-      });
-
-      it('a session start clears the marker, and the move runs once the claim is stale', () => {
-        seedClaimed();
-        expect(run('df_curation_move "$ROOT"').status).toBe(0);
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(true);
-        makeStale();
-
-        expect(run('df_curation_move "$ROOT"', NO_FORK), 'an ordinary event does not look again').toEqual(CLEAN);
-        expect(fs.existsSync(oldOf(root))).toBe(true);
-
-        const res = run('df_curation_move "$ROOT" retry');
-
-        expect(res).toEqual(CLEAN);
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(false);
-        expect(fs.existsSync(oldOf(root))).toBe(false);
-        expect(fs.readFileSync(path.join(newOf(root), QUEUE), 'utf-8')).toBe(SEEDED[QUEUE]);
-        expect(logLines()).toHaveLength(1);
-        expect(logLines()[0]).toContain('Curation move');
-      });
-
-      it('a session start while the claim is still fresh looks once more and marks again', () => {
-        seedClaimed();
-        const node = countingNode();
-        run('df_curation_move "$ROOT"', node.env);
-        expect(node.forks()).toBe(1);
-
-        expect(run('df_curation_move "$ROOT" retry', node.env)).toEqual(CLEAN);
-
-        expect(node.forks()).toBe(2);
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(true);
-        expect(fs.existsSync(oldOf(root))).toBe(true);
-        expect(logLines()).toEqual([]);
-      });
-
-      it('a held lock is not marked: every event forks node again', () => {
-        seedOld(root);
-        fs.mkdirSync(lockOf(root));
-        const node = countingNode();
-
-        run('df_curation_move "$ROOT"', node.env);
-        run('df_curation_move "$ROOT"', node.env);
-
-        expect(node.forks()).toBe(2);
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(false);
-        expect(fs.existsSync(markerOf(root))).toBe(false);
-        expect(logLines()).toEqual([]);
-      });
-
-      it('a link at the busy marker name counts as a marker: nothing is forked and nothing is written through it', () => {
-        seedClaimed();
-        const outside = path.join(base, 'outside.txt');
-        fs.writeFileSync(outside, 'untouched\n');
-        fs.symlinkSync(outside, busyMarkerOf(root));
-
-        expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual(CLEAN);
-
-        expect(fs.readFileSync(outside, 'utf-8')).toBe('untouched\n');
-        expect(logLines()).toEqual([]);
-        expect(fs.existsSync(markerOf(root))).toBe(false);
-      });
-
-      it('the busy marker is written under noclobber, and the option is put back as it was', () => {
-        seedClaimed();
-        const report = 'case $- in *C*) echo C_ON;; *) echo C_OFF;; esac';
-
-        expect(run(`set -o noclobber; df_curation_move "$ROOT"; ${report}`).stdout).toBe('C_ON\n');
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(true);
-
-        fs.rmSync(busyMarkerOf(root));
-        expect(run(`df_curation_move "$ROOT"; ${report}`).stdout).toBe('C_OFF\n');
-        expect(fs.existsSync(busyMarkerOf(root))).toBe(true);
-      });
-
-      it('a busy marker that cannot be written (no logs folder) is ignored', () => {
-        seedClaimed();
-        fs.rmSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-
-        expect(run('set -e; df_curation_move "$ROOT"; echo after')).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-        expect(logLines()).toEqual([]);
-      });
-    });
-
-    it('an old folder that is a link is refused once: one log line and a marker, then no fork at the next event, then one more look at a session start', () => {
-      const target = path.join(base, 'elsewhere');
-      fs.mkdirSync(target);
-      fs.mkdirSync(path.join(root, '.devflow'));
-      fs.symlinkSync(target, oldOf(root));
-
-      const first = run('set -e; df_curation_move "$ROOT"; echo after');
-      expect(first).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-      expect(logLines()).toHaveLength(1);
-      expect(fs.existsSync(markerOf(root)), 'the marker key is the TypeScript key').toBe(true);
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual({ status: 0, stdout: '', stderr: '' });
-      expect(logLines(), 'a marked root logs nothing more').toHaveLength(1);
-
-      expect(run('df_curation_move "$ROOT" retry').status).toBe(0);
-      expect(logLines(), 'a session start looks again').toHaveLength(2);
-      expect(fs.existsSync(markerOf(root))).toBe(true);
-      expect(fs.readlinkSync(oldOf(root))).toBe(target);
-      expect(fs.readdirSync(target)).toEqual([]);
-    });
-
-    it('a failed node call is logged once and marked, and the hook goes on', () => {
-      seedOld(root);
-
-      const res = run('set -e; df_curation_move "$ROOT"; echo after', NO_FORK);
-
-      expect(res).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-      expect(logLines()).toHaveLength(1);
-      expect(fs.existsSync(markerOf(root))).toBe(true);
-      expect(fs.existsSync(oldOf(root))).toBe(true);
-    });
-
-    it('a marker that cannot be written (no logs folder) is ignored', () => {
-      seedOld(root);
-      fs.rmSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-
-      const res = run('set -e; df_curation_move "$ROOT"; echo after', NO_FORK);
-
-      expect(res).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-      expect(logLines()).toHaveLength(1);
-    });
-
-    it('the marker is written under noclobber, and the option is put back as it was', () => {
-      seedOld(root);
-      const report = 'case $- in *C*) echo C_ON;; *) echo C_OFF;; esac';
-
-      const on = run(`set -o noclobber; df_curation_move "$ROOT"; ${report}`, NO_FORK);
-      expect(on.stdout).toBe('C_ON\n');
-      expect(fs.existsSync(markerOf(root))).toBe(true);
-
-      fs.rmSync(markerOf(root));
-      const off = run(`df_curation_move "$ROOT"; ${report}`, NO_FORK);
-      expect(off.stdout).toBe('C_OFF\n');
-      expect(fs.existsSync(markerOf(root))).toBe(true);
-    });
-
-    it('a link at the marker name counts as a marker: nothing is forked and nothing is written through it', () => {
-      seedOld(root);
-      const outside = path.join(base, 'outside.txt');
-      fs.writeFileSync(outside, 'untouched\n');
-      fs.symlinkSync(outside, markerOf(root));
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual({ status: 0, stdout: '', stderr: '' });
-
-      expect(fs.readFileSync(outside, 'utf-8')).toBe('untouched\n');
-      expect(logLines()).toEqual([]);
-    });
-  });
-
-  describe('a move that git blocks: tracked files or no answer from git', () => {
-    const CLEAN = { status: 0, stdout: '', stderr: '' };
-    const TRACKED_LOG = 'Curation move skipped: git tracks files in the .devflow data folders; not tried again until the next session start';
-    const UNKNOWN_LOG = 'Curation move skipped: git did not answer (git-exit-status); not tried again until the next session start';
-    const trackedMarkerOf = (at: string): string => getCurationMoveMarkerPath(homeDir, at, 'tracked');
-    const unknownMarkerOf = (at: string): string => getCurationMoveMarkerPath(homeDir, at, 'unknown');
-
-    /** Make `at` a repository that tracks `.devflow/learning/notes.txt`, which `seedOld` wrote. */
-    const trackNotes = (at: string): void => trackInGit(at, `.devflow/${OLD}/notes.txt`);
-
-    /** The data folders as the move could change them: every entry with its content, mode and mtime. */
-    const projectTree = (at: string): Map<string, string> => snapshotTree(path.join(at, '.devflow'), { stat: true });
-
-    it('git tracks a file of the old folder: one fixed log line, the tracked marker, the reason set, nothing in the project changed', () => {
-      seedOld(root);
-      trackNotes(root);
-      const before = projectTree(root);
-
-      const res = run('set -e; df_curation_move "$ROOT"; printf "%s" "$DF_CURATION_MOVE_SKIPPED"');
-
-      expect(res).toEqual({ status: 0, stdout: 'tracked', stderr: '' });
-      expect(logLines()).toEqual([TRACKED_LOG]);
-      expect(fs.existsSync(trackedMarkerOf(root)), 'the marker key is the TypeScript key').toBe(true);
-      expect(fs.existsSync(markerOf(root)), 'a skip is not a refusal').toBe(false);
-      expect(fs.existsSync(unknownMarkerOf(root))).toBe(false);
-      expect(projectTree(root)).toEqual(before);
-      expect(fs.existsSync(path.join(homeDir, '.devflow', `.curation-move-${store.curationMoveLockKey(root)}.lock`))).toBe(false);
-    });
-
-    it('a marked root forks nothing and logs nothing at the next event, and a session start looks once more', () => {
-      seedOld(root);
-      trackNotes(root);
-      run('df_curation_move "$ROOT"');
-
-      expect(run('df_curation_move "$ROOT"; printf "%s" "$DF_CURATION_MOVE_SKIPPED"', NO_FORK)).toEqual({ status: 0, stdout: '', stderr: '' });
-      expect(logLines()).toEqual([TRACKED_LOG]);
-
-      expect(run('df_curation_move "$ROOT" retry; printf "%s" "$DF_CURATION_MOVE_SKIPPED"').stdout).toBe('tracked');
-      expect(logLines()).toEqual([TRACKED_LOG, TRACKED_LOG]);
-      expect(fs.existsSync(trackedMarkerOf(root))).toBe(true);
-    });
-
-    it('a session start moves the folder once git tracks nothing in it', () => {
-      seedOld(root);
-      trackNotes(root);
-      run('df_curation_move "$ROOT"');
-      git(root, ['rm', '-q', '--cached', '--', `.devflow/${OLD}/notes.txt`]);
-
-      expect(run('df_curation_move "$ROOT" retry; printf "%s" "$DF_CURATION_MOVE_SKIPPED"')).toEqual(CLEAN);
-
-      expect(fs.existsSync(trackedMarkerOf(root))).toBe(false);
-      expect(fs.existsSync(oldOf(root))).toBe(false);
-      expect(fs.readFileSync(path.join(newOf(root), 'notes.txt'), 'utf-8')).toBe(SEEDED['notes.txt']);
-    });
-
-    it('a .git entry stands and git does not answer: one fixed log line, the unknown marker, the reason set, nothing changed', () => {
-      seedOld(root);
-      fs.mkdirSync(path.join(root, '.git'));
-      const before = projectTree(root);
-
-      const res = run('set -e; df_curation_move "$ROOT"; printf "%s" "$DF_CURATION_MOVE_SKIPPED"', { PATH: pathWithFailingGit(base, { node: true }) });
-
-      expect(res).toEqual({ status: 0, stdout: 'unknown', stderr: '' });
-      expect(logLines()).toEqual([UNKNOWN_LOG]);
-      expect(fs.existsSync(unknownMarkerOf(root))).toBe(true);
-      expect(fs.existsSync(trackedMarkerOf(root))).toBe(false);
-      expect(fs.existsSync(markerOf(root))).toBe(false);
-      expect(projectTree(root)).toEqual(before);
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual(CLEAN);
-      expect(logLines()).toEqual([UNKNOWN_LOG]);
-    });
-
-    it('a project with no .git entry moves as before and runs no git', () => {
-      seedOld(root);
-      const gitLog = path.join(base, 'git.log');
-      const shimDir = path.join(base, 'shim');
-      fs.mkdirSync(shimDir);
-      writeFakeExecutable(path.join(shimDir, 'git'), `#!/bin/bash\necho git >> "${gitLog}"\nexit 2\n`);
-
-      const res = run('df_curation_move "$ROOT"; printf "%s" "$DF_CURATION_MOVE_SKIPPED"', { PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` });
-
-      expect(res).toEqual(CLEAN);
-      expect(fs.existsSync(gitLog)).toBe(false);
-      expect(fs.existsSync(oldOf(root))).toBe(false);
-      expect(fs.existsSync(newOf(root))).toBe(true);
-    });
-
-    it('the reason is empty at the start of every call', () => {
-      expect(run('DF_CURATION_MOVE_SKIPPED=stale; df_curation_move "$ROOT"; printf "[%s]" "$DF_CURATION_MOVE_SKIPPED"', NO_FORK).stdout).toBe('[]');
-      seedOld(root);
-      expect(run('DF_CURATION_MOVE_SKIPPED=stale; df_curation_move "$ROOT"; printf "[%s]" "$DF_CURATION_MOVE_SKIPPED"').stdout).toBe('[]');
-    });
-
-    it('a link at a skip marker name counts as a marker: nothing is forked and nothing is written through it', () => {
-      seedOld(root);
-      trackNotes(root);
-      const outside = path.join(base, 'outside.txt');
-      fs.writeFileSync(outside, 'untouched\n');
-      fs.symlinkSync(outside, trackedMarkerOf(root));
-
-      expect(run('df_curation_move "$ROOT"', NO_FORK)).toEqual(CLEAN);
-
-      expect(fs.readFileSync(outside, 'utf-8')).toBe('untouched\n');
-      expect(logLines()).toEqual([]);
-    });
-
-    it('a skip marker that cannot be written (no logs folder) is ignored', () => {
-      seedOld(root);
-      trackNotes(root);
-      fs.rmSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-
-      expect(run('set -e; df_curation_move "$ROOT"; echo after')).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-      expect(logLines()).toEqual([TRACKED_LOG]);
-    });
-  });
-
-  describe('the log line holds no control character, whatever node printed', () => {
-    // A name read from the repository can reach node's answer. The json-helper scrubs it; the
-    // shim strips again with builtin expansion, so a node that did not scrub still cannot put an
-    // escape sequence in the hook log. The fake node prints raw bytes with printf octal escapes:
-    // ESC (033), the C1 control U+009B as its UTF-8 bytes (302 233), BEL (007) and DEL (177).
-    // eslint-disable-next-line no-control-regex
-    const CONTROL_CHARACTER = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
-    const RAW = String.raw`\033[31m\302\2332J\007\177`;
-
-    /** Run the shim with a node that prints `printfFormat` and exits `code`. */
-    function runWithNode(printfFormat: string, code: number): void {
-      seedOld(root);
-      const shimDir = path.join(base, 'shim');
-      fs.mkdirSync(shimDir);
-      writeFakeExecutable(path.join(shimDir, 'node'), `#!/bin/bash\nprintf '${printfFormat}'\nexit ${code}\n`);
-      const res = run('set -e; df_curation_move "$ROOT"; echo after', { PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` });
-      expect(res).toEqual({ status: 0, stdout: 'after\n', stderr: '' });
-    }
-
-    it('a refusal line is logged without control characters, and keeps its readable text', () => {
-      runWithNode(`move-ledger: evil${RAW}name is a symbolic link; nothing was changed\\nsecond line\\n`, 1);
-
-      const lines = logLines();
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).not.toMatch(CONTROL_CHARACTER);
-      expect(lines[0]).toContain('Curation move refused: move-ledger: evil');
-      expect(lines[0]).toContain('name is a symbolic link; nothing was changed');
-      expect(lines[0]).not.toContain('second line');
-    });
-
-    it('a move line with a backup folder and notes is logged without control characters', () => {
-      runWithNode(`moved moved-in\\nbackup learning.backup-evil${RAW}\\nnote left in the backup, not moved: evil${RAW}.txt\\n`, 0);
-
-      const lines = logLines();
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).not.toMatch(CONTROL_CHARACTER);
-      expect(lines[0]).toContain('Curation move (moved-in), backup folder learning.backup-evil');
-      expect(lines[0]).toContain('left in the backup, not moved: evil');
-    });
-
-    it('keeps UTF-8 text outside the C1 range, in a name or in a note', () => {
-      runWithNode(String.raw`moved moved-in\nbackup learning.backup-\342\202\254\303\251\nnote caf\303\251 \342\202\254 \303\240\n`, 0);
-
-      const lines = logLines();
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('learning.backup-€é');
-      expect(lines[0]).toContain('café € à');
-    });
-
-    it('puts the locale back as it was', () => {
-      seedOld(root);
-      const res = run('LC_ALL=en_US.UTF-8; df_curation_move "$ROOT"; printf "%s" "$LC_ALL"', { LC_ALL: undefined });
-      expect(res.stdout).toBe('en_US.UTF-8');
-    });
-  });
-
-  describe('the marker key matches the TypeScript function (TP-27)', () => {
-    const ROOTS = [
-      '/a',
-      '/some/project',
-      '/Users/dean/Sandbox/devflow-rename',
-      `/${'x'.repeat(70)}/end`,
-      `/${'y'.repeat(59)}`,
-      `/${'z'.repeat(60)}`,
-      '/tmp/ünï/projéct',
-      '/日本語/プロジェクト/日本語日本語日本語日本語',
-      '/we ird/$(touch x)/"q"',
-      "/it's/`id`/\\back",
-    ];
-    const LOCALES: Array<[string, Record<string, string | undefined>]> = [
-      ['the default locale', {}],
-      ['LC_ALL=en_US.UTF-8', { LC_ALL: 'en_US.UTF-8' }],
-      ['LANG=en_US.UTF-8', { LANG: 'en_US.UTF-8', LC_ALL: undefined }],
-      ['LC_ALL=C', { LC_ALL: 'C' }],
-    ];
-
-    for (const [label, env] of LOCALES) {
-      it(`agrees on short, long and non-ASCII roots under ${label}`, () => {
-        for (const at of ROOTS) {
-          const res = run('df_curation_move_key "$ROOT" && printf %s "$DF_CURATION_MOVE_KEY"', { ...env, ROOT: at, ...NO_FORK });
-          expect({ at, key: res.stdout, status: res.status }).toEqual({ at, key: curationMoveMarkerKey(at), status: 0 });
-        }
-      });
-    }
-
-    for (const [label, env] of LOCALES) {
-      it(`the shim's refusal marker is the file getCurationMoveMarkerPath names, under ${label}`, () => {
-        for (const at of ROOTS) {
-          const res = run('df_curation_move_key "$ROOT" && _df_cm_markers && printf %s "$DF_CM_REFUSED_MARKER"', { ...env, ROOT: at, ...NO_FORK });
-          expect({ at, marker: res.stdout, status: res.status }).toEqual({ at, marker: getCurationMoveMarkerPath(homeDir, at), status: 0 });
-        }
-      });
-    }
-
-    for (const [label, env] of LOCALES) {
-      it(`the shim's skip markers are the files getCurationMoveMarkerPath names, under ${label}`, () => {
-        for (const at of ROOTS) {
-          const res = run('df_curation_move_key "$ROOT" && _df_cm_markers && printf "%s\\n%s" "$DF_CM_TRACKED_MARKER" "$DF_CM_UNKNOWN_MARKER"', { ...env, ROOT: at, ...NO_FORK });
-          expect({ at, markers: res.stdout, status: res.status }).toEqual({
-            at,
-            markers: `${getCurationMoveMarkerPath(homeDir, at, 'tracked')}\n${getCurationMoveMarkerPath(homeDir, at, 'unknown')}`,
-            status: 0,
-          });
-        }
-      });
-    }
-
-    it('puts LC_ALL back as it was, set or unset', () => {
-      expect(run('LC_ALL=en_US.UTF-8; df_curation_move_key "$ROOT"; printf %s "$LC_ALL"', { LC_ALL: undefined, ...NO_FORK }).stdout).toBe('en_US.UTF-8');
-      expect(run('df_curation_move_key "$ROOT"; printf %s "${LC_ALL-unset}"', { LC_ALL: undefined, ...NO_FORK }).stdout).toBe('unset');
-      expect(run('df_curation_move_key "$ROOT"; printf %s "${LC_ALL-unset}"', { LC_ALL: '', ...NO_FORK }).stdout).toBe('');
-    });
-
-    it('refuses a root of more than 4096 bytes and sets no key', () => {
-      const res = run('DF_CURATION_MOVE_KEY=none; df_curation_move_key "$ROOT"; printf "%s|%s" "$?" "$DF_CURATION_MOVE_KEY"', { ROOT: `/${'a'.repeat(5000)}`, ...NO_FORK });
-      expect(res.stdout).toBe('1|none');
-    });
-  });
-
-  it('TP-36: a root whose name holds command-substitution characters runs nothing and moves normally', () => {
-    const evil = path.join(base, 'p$(touch pwned-sub)`touch pwned-tick`"q"\'r\' ;touch pwned-semi');
-    fs.mkdirSync(evil);
-    seedOld(evil);
-
-    const res = run('df_curation_move "$ROOT"', { ROOT: evil });
-
-    expect(res.status, res.stderr).toBe(0);
-    expect(fs.readdirSync(base).filter((n) => n.startsWith('pwned')), 'no name in the root path was run as a command').toEqual([]);
-    expect(fs.existsSync(oldOf(evil))).toBe(false);
-    expect(fs.readFileSync(path.join(newOf(evil), 'notes.txt'), 'utf-8')).toBe(SEEDED['notes.txt']);
-    expect(logLines()).toHaveLength(1);
-  });
-});
-
-// =============================================================================
-// TP-9: the hooks move the old folder before any creator makes the new one
-//
-// Session start and the capture hooks (through ensure-devflow-init) call the shim on
-// the LEDGER root, in the root, subdirectory and linked-worktree cells, with the
-// curation switch on. Session start also moves the ledger when curation is off.
-// While a move is held, no creator makes the new
-// folder beside the old one.
-// =============================================================================
-
-describe('TP-9: the hooks move the old ledger folder before any creator makes the new one (#529)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
-  const OLD = LEGACY_NAMES.folder;
-  const NEW = CURATION_DIR_NAME;
-  const QUEUE = '.pending-turns.jsonl';
-  const SEED_ROW = '{"role":"user","content":"seeded turn","ts":1}';
-  const store = createRequire(import.meta.url)(PROJECT_PATHS) as { curationMoveLockKey(realRoot: string): string };
-  const writeFakeExecutable = useWarmFakeExecutables();
-
-  let base: string;
-  let homeDir: string;
-  let main: string;
-  let wt: string;
-
-  beforeEach(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-hooks-'));
-    homeDir = path.join(base, 'home');
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    main = path.join(base, 'main');
-    initCommittedRepo(main);
-    execFileSync('git', ['worktree', 'add', '-q', path.join(base, 'wt'), '-b', 'feat'], { cwd: main, stdio: 'pipe' });
-    main = fs.realpathSync(main);
-    wt = fs.realpathSync(path.join(base, 'wt'));
-    fs.mkdirSync(path.join(main, 'src', 'deep'), { recursive: true });
-    fs.mkdirSync(path.join(main, '.devflow', OLD), { recursive: true });
-    fs.writeFileSync(path.join(main, '.devflow', OLD, QUEUE), `${SEED_ROW}\n`, { mode: 0o600 });
-    fs.writeFileSync(path.join(main, '.devflow', OLD, 'notes.txt'), 'kept\n', { mode: 0o600 });
-  });
-
-  afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  const rowsOf = (file: string): string[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').split('\n').filter(Boolean) : []);
-  const switchOff = (): void => {
-    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', features: { learning: false, curation: false } }));
-  };
-
-  const CELLS: ReadonlyArray<readonly [string, () => string]> = [
-    ['the root', () => main],
-    ['a subdirectory', () => path.join(main, 'src', 'deep')],
-    ['a linked worktree', () => wt],
-  ];
-  const HOOKS: ReadonlyArray<readonly [string, string, (cwd: string) => object]> = [
-    ['session-start-context', path.join(HOOKS_DIR, 'session-start-context'), (cwd) => ({ cwd, source: 'startup' })],
-    ['capture-prompt', path.join(HOOKS_DIR, 'capture-prompt'), (cwd) => ({ cwd, prompt: 'we chose X over Y' })],
-  ];
-
-  for (const [cellName, cwdOf] of CELLS) {
-    for (const [hookName, hook, input] of HOOKS) {
-      const states = hookName === 'capture-prompt' ? ['on'] : ['on', 'off'];
-      for (const switchState of states) {
-        it(`${hookName} in ${cellName}, curation ${switchState}: the old folder is moved, and no second folder is made`, () => {
-          if (switchState === 'off') switchOff();
-          const cwd = cwdOf();
-
-          const res = runHook(hook, input(cwd), homeDir);
-
-          expect(res.exitCode, res.stderr).toBe(0);
-          expect(fs.existsSync(path.join(main, '.devflow', OLD)), 'the old folder is gone').toBe(false);
-          expect(fs.readFileSync(path.join(main, '.devflow', NEW, 'notes.txt'), 'utf-8')).toBe('kept\n');
-          const queued = rowsOf(path.join(main, '.devflow', NEW, QUEUE));
-          expect(queued[0], 'the seeded row came along').toBe(SEED_ROW);
-          expect(queued).toHaveLength(hookName === 'capture-prompt' ? 2 : 1);
-          if (cwd === wt) {
-            expect(fs.existsSync(path.join(wt, '.devflow', NEW)), 'no dead folder in the worktree').toBe(false);
-            expect(fs.existsSync(path.join(wt, '.devflow', OLD))).toBe(false);
-          }
-        });
-      }
-    }
-  }
-
-  for (const [hookName, hook, input] of HOOKS) {
-    it(`${hookName} while a move is held: the old folder stays, and no creator makes the new one`, () => {
-      fs.mkdirSync(path.join(homeDir, '.devflow', `.curation-move-${store.curationMoveLockKey(main)}.lock`));
-
-      const res = runHook(hook, input(main), homeDir);
-
-      expect(res.exitCode, res.stderr).toBe(0);
-      expect(fs.existsSync(path.join(main, '.devflow', NEW)), 'no new folder beside the old one').toBe(false);
-      expect(fs.readFileSync(path.join(main, '.devflow', OLD, 'notes.txt'), 'utf-8')).toBe('kept\n');
-      expect(rowsOf(path.join(main, '.devflow', OLD, QUEUE))).toHaveLength(hookName === 'capture-prompt' ? 2 : 1);
-    });
-  }
-
-  describe('ensure-devflow-init sourced on its own', () => {
-    const ENSURE = path.join(HOOKS_DIR, 'ensure-devflow-init');
-    /** Source ensure-devflow-init for `main` under `set -e`, the way the capture hooks do. */
-    const source = (env: NodeJS.ProcessEnv = { ...process.env, HOME: homeDir }): { stdout: string; stderr: string } => {
-      const res = spawnSync('bash', ['-c', 'set -e; source "$0" "$1"; echo after', ENSURE, main], { encoding: 'utf-8', env });
-      return { stdout: res.stdout, stderr: res.stderr };
-    };
-
-    it('moves the old folder before the scaffold, and makes the other folders', () => {
-      expect(source().stdout).toBe('after\n');
-
-      expect(fs.existsSync(path.join(main, '.devflow', OLD))).toBe(false);
-      expect(fs.readFileSync(path.join(main, '.devflow', NEW, QUEUE), 'utf-8')).toBe(`${SEED_ROW}\n`);
-      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
-    });
-
-    it('a held move: the scaffold makes the other folders and no new ledger folder, and a repeat run forks no mkdir', () => {
-      fs.mkdirSync(path.join(homeDir, '.devflow', `.curation-move-${store.curationMoveLockKey(main)}.lock`));
-      const mkdirLog = path.join(base, 'mkdir.log');
-      const shimDir = path.join(base, 'shim');
-      fs.mkdirSync(shimDir);
-      const realMkdir = ['/bin/mkdir', '/usr/bin/mkdir'].find((p) => fs.existsSync(p)) ?? 'mkdir';
-      writeFakeExecutable(path.join(shimDir, 'mkdir'), `#!/bin/bash\necho "$@" >> "${mkdirLog}"\nexec "${realMkdir}" "$@"\n`);
-      const env = { ...process.env, HOME: homeDir, PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` };
-
-      expect(source(env).stdout).toBe('after\n');
-      expect(fs.existsSync(path.join(main, '.devflow', NEW)), 'no new ledger folder beside the old one').toBe(false);
-      expect(fs.existsSync(path.join(main, '.devflow', OLD, QUEUE))).toBe(true);
-      fs.rmSync(mkdirLog, { force: true });
-
-      expect(source(env).stdout).toBe('after\n');
-      expect(fs.existsSync(mkdirLog), 'the old folder satisfies the fast path: no mkdir is forked').toBe(false);
-    });
-
-    it('no old folder: the scaffold makes the new folder and not the old one', () => {
-      fs.rmSync(path.join(main, '.devflow', OLD), { recursive: true });
-
-      expect(source().stdout).toBe('after\n');
-
-      expect(fs.existsSync(path.join(main, '.devflow', NEW))).toBe(true);
-      expect(fs.existsSync(path.join(main, '.devflow', OLD))).toBe(false);
-    });
-  });
-
-  describe('a creator never makes the old folder, whichever way a move races it', () => {
-    /**
-     * A copy of the scripts folder whose git-marker answers the creator probe as it
-     * is, then takes the old folder away, as a move would between the probe and the
-     * make. The probe log shows that the stub ran.
-     */
-    const probedScripts = (): { hooks: string; probeLog: string } => {
-      const scripts = path.join(base, 'scripts');
-      fs.cpSync(path.dirname(HOOKS_DIR), scripts, { recursive: true });
-      const hooks = path.join(scripts, 'hooks');
-      const probeLog = path.join(base, 'probe.log');
-      fs.appendFileSync(path.join(hooks, 'git-marker'), [
-        '',
-        'eval "_real_$(declare -f df_ledger_folder)"',
-        `df_ledger_folder() { _real_df_ledger_folder "$@"; echo probed >> "${probeLog}"; rm -rf "$1/${OLD}"; }`,
-        '',
-      ].join('\n'));
-      return { hooks, probeLog };
-    };
-    /** Hold the move, so the old folder is still there at the probe. */
-    const holdMove = (): void => {
-      fs.mkdirSync(path.join(homeDir, '.devflow', `.curation-move-${store.curationMoveLockKey(main)}.lock`));
-    };
-
-    it('ensure-devflow-init: the old folder is gone after the probe, and the scaffold makes no old folder', () => {
-      const { hooks, probeLog } = probedScripts();
-      holdMove();
-
-      const res = spawnSync('bash', ['-c', 'set -e; source "$0" "$1"; echo after', path.join(hooks, 'ensure-devflow-init'), main], {
-        encoding: 'utf-8',
-        env: { ...process.env, HOME: homeDir },
-      });
-
-      expect({ stdout: res.stdout, stderr: res.stderr }).toEqual({ stdout: 'after\n', stderr: '' });
-      expect(fs.existsSync(probeLog), 'non-vacuity: the probe stub ran').toBe(true);
-      expect(fs.existsSync(path.join(main, '.devflow', OLD)), 'no old folder is made again').toBe(false);
-      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
-    });
-
-    it('session-start-context: the old folder is gone after the probe, and the heal makes no old folder', () => {
-      const { hooks, probeLog } = probedScripts();
-      holdMove();
-
-      const res = runHook(path.join(hooks, 'session-start-context'), { cwd: main, source: 'startup' }, homeDir);
-
-      expect(res.exitCode, res.stderr).toBe(0);
-      expect(fs.existsSync(probeLog), 'non-vacuity: the probe stub ran').toBe(true);
-      expect(fs.existsSync(path.join(main, '.devflow', OLD)), 'no old folder is made again').toBe(false);
-    });
-  });
-
-  // macOS /bin/bash 3.2 ends a `set -e` shell when `source` fails on a missing file, even
-  // inside `|| true`, `if` or an outer `|| { ...; exit 1; }`. A broken install without the
-  // shim must still cost a hook no more than the move and the creator step: the hook exits
-  // 0, does its other work, and no creator makes a ledger folder beside the old one.
-  describe('a missing curation-move shim stops no hook (bash 3.2 under set -e)', () => {
-    const BASH = '/bin/bash';
-    /** True when this bash ends a `set -e` shell at a `source` of a missing file, even inside `|| true`. */
-    const BASH_ENDS_AT_MISSING_SOURCE = ((): boolean => {
-      const probe = spawnSync(BASH, ['-c', 'set -e; source ./missing-shim 2>/dev/null || true; echo after'], { encoding: 'utf-8', cwd: os.tmpdir() });
-      return probe.stdout === '' && probe.status === 1;
-    })();
-    const GATE = { version: '2.0.0', features: { learning: true, curation: true, memory: true } };
-
-    /** A copy of the scripts folder without the shim, and its hooks folder. */
-    const hooksWithoutShim = (): string => {
-      const scripts = path.join(base, 'scripts-no-shim');
-      fs.cpSync(path.dirname(HOOKS_DIR), scripts, { recursive: true });
-      fs.rmSync(path.join(scripts, 'hooks', 'curation-move'));
-      return path.join(scripts, 'hooks');
-    };
-    const env = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: homeDir });
-    const runHookNoShim = (name: string, input: object): { stdout: string; stderr: string; status: number | null } => {
-      const res = spawnSync(BASH, [path.join(hooksWithoutShim(), name)], { encoding: 'utf-8', input: JSON.stringify(input), env: env() });
-      return { stdout: res.stdout, stderr: res.stderr, status: res.status };
-    };
-    /** Source `file` of the shim-less hooks folder under `set -e`, then run `after`. */
-    const sourceNoShim = (file: string, args: string, after: string): { stdout: string; stderr: string; status: number | null } => {
-      const hooks = hooksWithoutShim();
-      const script = `set -e; log() { echo "log: $1" >&2; }; dbg() { :; }; source "${hooks}/json-parse"; source "${hooks}/get-mtime"; source "${hooks}/curation-lock"; source "${hooks}/${file}" ${args}; ${after}`;
-      const res = spawnSync(BASH, ['-c', script], { encoding: 'utf-8', env: env() });
-      return { stdout: res.stdout, stderr: res.stderr, status: res.status };
-    };
-    /** Every hook log line written under the machine folder. */
-    const hookLogs = (): string => {
-      const lines: string[] = [];
-      const walk = (dir: string): void => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          if (entry.isDirectory()) walk(path.join(dir, entry.name));
-          else if (entry.isFile()) lines.push(fs.readFileSync(path.join(dir, entry.name), 'utf-8'));
-        }
-      };
-      walk(path.join(homeDir, '.devflow', 'logs'));
-      return lines.join('\n');
-    };
-    const oldFolderIntact = (): void => {
-      expect(fs.readFileSync(path.join(main, '.devflow', OLD, 'notes.txt'), 'utf-8'), 'the old folder is as it was').toBe('kept\n');
-      expect(rowsOf(path.join(main, '.devflow', OLD, QUEUE)), 'no row is added to the old queue').toEqual([SEED_ROW]);
-      expect(fs.existsSync(path.join(main, '.devflow', NEW)), 'no creator makes a ledger folder beside the old one').toBe(false);
-    };
-
-    beforeEach(() => {
-      fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify(GATE));
-    });
-
-    it('non-vacuity: the copy has no shim', () => {
-      expect(fs.existsSync(path.join(hooksWithoutShim(), 'curation-move'))).toBe(false);
-    });
-
-    // Only a bash 3.2 shell ends a `set -e` shell at a `source` of a missing file. A newer
-    // bash (the Linux /bin/bash is 5.x) returns 1 from it, so `|| true` works there, and the
-    // fault half of this check runs only where the bash shows the fault.
-    it.skipIf(!BASH_ENDS_AT_MISSING_SOURCE)('non-vacuity: this bash ends a set -e shell at a source of a missing file', () => {
-      const res = spawnSync(BASH, ['-c', 'set -e; source ./missing-shim 2>/dev/null || true; echo after'], { encoding: 'utf-8', cwd: base });
-      expect({ stdout: res.stdout, status: res.status }, 'this is the fault the guard avoids').toEqual({ stdout: '', status: 1 });
-    });
-
-    it.runIf(process.platform === 'darwin')('non-vacuity: the macOS /bin/bash shows the fault, so the guard tests below are not vacuous there', () => {
-      expect(BASH_ENDS_AT_MISSING_SOURCE).toBe(true);
-    });
-
-    it('queue-append sourced under set -e: it sources, and an append is refused and logged, not an exit', () => {
-      const res = sourceNoShim('queue-append', '', `queue_append_row "${main}" "${path.join(main, '.devflow', 'curation', QUEUE)}" user hi 1; echo after`);
-
-      expect(res.status, res.stderr).toBe(0);
-      expect(res.stdout).toBe('after\n');
-      expect(res.stderr, 'the documented refusal ran').toContain('Queue skipped: the ledger folder names are unavailable; nothing written');
-      oldFolderIntact();
-    });
-
-    it('ensure-devflow-init sourced under set -e: it scaffolds the project folders, and makes no ledger folder', () => {
-      const res = sourceNoShim('ensure-devflow-init', `"${main}"`, 'echo after');
-
-      expect({ stdout: res.stdout, status: res.status }, res.stderr).toEqual({ stdout: 'after\n', status: 0 });
-      for (const folder of ['features', 'docs']) expect(fs.existsSync(path.join(main, '.devflow', folder)), folder).toBe(true);
-      oldFolderIntact();
-    });
-
-    it('session-start-context: exits 0, still does its other work, and curation is skipped', () => {
-      const res = runHookNoShim('session-start-context', { cwd: main, source: 'startup' });
-
-      expect(res.status, res.stderr).toBe(0);
-      expect(res.stderr).not.toContain('failed to source');
-      expect(hookLogs(), 'the hook went on past the shim and said why curation is skipped').toContain('Curation skipped: the ledger folder names are unavailable');
-      expect(fs.existsSync(path.join(main, '.devflow', '.root-gitignore-configured-v6')), 'the gitignore step still ran').toBe(true);
-      oldFolderIntact();
-    });
-
-    const CAPTURES: ReadonlyArray<readonly [string, () => object]> = [
-      ['capture-prompt', () => ({ cwd: main, prompt: 'we chose X over Y' })],
-      ['capture-turn', () => ({ cwd: main, session_id: 't', last_assistant_message: 'a response' })],
-      ['capture-question', () => ({ cwd: main, session_id: 't', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Q?' }] }, tool_response: { answers: { 'Q?': 'A' } } })],
-    ];
-    for (const [name, input] of CAPTURES) {
-      it(`${name}: exits 0, and writes no row and no ledger folder`, () => {
-        const res = runHookNoShim(name, input());
-
-        expect({ status: res.status, stderr: res.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(hookLogs(), 'the hook reached the append and took the documented refusal').toContain('Queue skipped: the ledger folder names are unavailable; nothing written');
-        oldFolderIntact();
-      });
-    }
-  });
-});
-
-// =============================================================================
-// The session start tells the user when the move of the old folder is skipped
-//
-// The move leaves a project alone when git tracks files in a curation data folder, or when
-// git does not answer. The user cannot see the hook log, so the session start puts one
-// fixed notice into the context of a session that starts, resumes or is cleared.
-// =============================================================================
-
-describe('session-start-context: the notice of a skipped move', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
-  const SESSION_CONTEXT = path.join(HOOKS_DIR, 'session-start-context');
-  const OLD = LEGACY_NAMES.folder;
-  const NEW = CURATION_DIR_NAME;
-  const writeFakeExecutable = useWarmFakeExecutables();
-
-  let base: string;
-  let homeDir: string;
-  let main: string;
-
-  beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-notice-')));
-    homeDir = path.join(base, 'home');
-    fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
-    main = path.join(base, 'main');
-    initCommittedRepo(main);
-    fs.mkdirSync(path.join(main, '.devflow', OLD), { recursive: true });
-    fs.writeFileSync(path.join(main, '.devflow', OLD, 'notes.txt'), 'kept\n');
-    fs.writeFileSync(path.join(main, '.devflow', OLD, '.pending-turns.jsonl'), '{"role":"user","content":"a","ts":1}\n');
-  });
-
-  afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  const trackNotes = (): void => trackInGit(main, `.devflow/${OLD}/notes.txt`);
-
-  /** A PATH whose `git` fails for `ls-files` and runs the real git for everything else. */
-  function pathWithGitThatFailsToList(): string {
-    const realGit = execSync('command -v git', { encoding: 'utf-8', shell: '/bin/bash' }).trim();
-    const shimDir = path.join(base, 'git-shim');
-    fs.mkdirSync(shimDir);
-    writeFakeExecutable(path.join(shimDir, 'git'), `#!/bin/bash\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exit 2; fi\ndone\nexec "${realGit}" "$@"\n`);
-    return `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`;
-  }
-
-  /** The additionalContext a session of `source` starts with. */
-  function contextOf(source: string, extraEnv: Record<string, string> = {}): string {
-    const res = runHook(SESSION_CONTEXT, { cwd: main, source }, homeDir, extraEnv);
-    expect(res.exitCode, res.stderr).toBe(0);
-    if (res.stdout.trim() === '') return '';
-    return (JSON.parse(res.stdout).hookSpecificOutput?.additionalContext as string | undefined) ?? '';
-  }
-
-  /** The systemMessage a session of `source` starts with ('' when none). */
-  function messageOf(source: string, extraEnv: Record<string, string> = {}): string {
-    const res = runHook(SESSION_CONTEXT, { cwd: main, source }, homeDir, extraEnv);
-    expect(res.exitCode, res.stderr).toBe(0);
-    return res.stdout.trim() === '' ? '' : ((JSON.parse(res.stdout).systemMessage as string | undefined) ?? '');
-  }
-
-  /** Switch curation off machine-wide: the move still runs, the curation sections do not. */
-  const switchCurationOff = (): void => {
-    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', features: { curation: false } }));
-  };
-
-  const oldFolderIntact = (): void => {
-    expect(fs.readFileSync(path.join(main, '.devflow', OLD, 'notes.txt'), 'utf-8')).toBe('kept\n');
-    expect(fs.existsSync(path.join(main, '.devflow', NEW)), 'no new folder beside the old one').toBe(false);
-  };
-
-  // While curation is on, a skipped move pauses curation, and the pause notice (a
-  // systemMessage) is the user's word on it. With curation switched off nothing is
-  // paused, and the session start says nothing about curation at all.
-  it('git tracks a file of the old folder: the pause notice replaces the move notice, and the old folder stays', () => {
-    trackNotes();
-
-    const res = runHook(SESSION_CONTEXT, { cwd: main, source: 'startup' }, homeDir);
-
-    expect(res.exitCode, res.stderr).toBe(0);
-    expect(JSON.parse(res.stdout)).toEqual({ systemMessage: AREA_PAUSE_NOTICE.curation.tracked });
-    expect(res.stdout).not.toContain('did not move the curation data');
-    oldFolderIntact();
-  });
-
-  it('git does not answer: the other pause notice goes out, and the old folder stays', () => {
-    const PATH = pathWithGitThatFailsToList();
-    expect(messageOf('startup', { PATH })).toBe(AREA_PAUSE_NOTICE.curation.unknown);
-    expect(contextOf('startup', { PATH })).not.toContain('did not move the curation data');
-    oldFolderIntact();
-  });
-
-  it('curation switched off, git tracks a file of the old folder: the session start holds no move notice and no pause notice, and the old folder stays', () => {
-    switchCurationOff();
-    trackNotes();
-
-    expect(contextOf('startup')).not.toContain('did not move the curation data');
-    expect(messageOf('startup')).toBe('');
-    oldFolderIntact();
-  });
-
-  it('curation switched off, git does not answer: the session start holds no move notice, and the old folder stays', () => {
-    switchCurationOff();
-    const PATH = pathWithGitThatFailsToList();
-
-    expect(contextOf('startup', { PATH })).not.toContain('did not move the curation data');
-    expect(messageOf('startup', { PATH })).toBe('');
-    oldFolderIntact();
-  });
-
-  it.each(['startup', 'resume', 'clear', 'compact'])('curation switched off: a session that %s gets no curation text in its context or its message, however the move went', (source) => {
-    switchCurationOff();
-    trackNotes();
-    const failing = pathWithGitThatFailsToList();
-
-    for (const extraEnv of [{}, { PATH: failing }]) {
-      expect(contextOf(source, extraEnv).toLowerCase()).not.toContain('curation');
-      expect(messageOf(source, extraEnv).toLowerCase()).not.toContain('curation');
-    }
-  });
-
-  it.each(['resume', 'clear'])('a session that %s gets the pause notice', (source) => {
-    trackNotes();
-    expect(messageOf(source)).toBe(AREA_PAUSE_NOTICE.curation.tracked);
-  });
-
-  it('a compaction repeats nothing', () => {
-    trackNotes();
-    expect(contextOf('compact')).not.toContain('did not move the curation data');
-    expect(messageOf('compact')).toBe('');
-  });
-
-  it('a project that moves cleanly gets no notice', () => {
-    const context = contextOf('startup');
-
-    expect(context).not.toContain('did not move the curation data');
-    expect(fs.existsSync(path.join(main, '.devflow', OLD))).toBe(false);
-    expect(fs.existsSync(path.join(main, '.devflow', NEW))).toBe(true);
-  });
-
-  it('a session start looks again after the files are untracked, and moves the folder', () => {
-    trackNotes();
-    expect(messageOf('startup')).toBe(AREA_PAUSE_NOTICE.curation.tracked);
-    execFileSync('git', ['rm', '-q', '--cached', '--', `.devflow/${OLD}/notes.txt`], { cwd: main, stdio: 'pipe' });
-
-    const context = contextOf('startup');
-
-    expect(context).not.toContain('did not move the curation data');
-    expect(messageOf('startup')).toBe('');
-    expect(fs.existsSync(path.join(main, '.devflow', OLD))).toBe(false);
-    expect(fs.readFileSync(path.join(main, '.devflow', NEW, 'notes.txt'), 'utf-8')).toBe('kept\n');
-  });
-
-  it('a value of the reason that the environment carries, with no move run, prints no notice', () => {
-    const outside = path.join(base, 'plain');
-    fs.mkdirSync(outside);
-    const res = runHook(SESSION_CONTEXT, { cwd: outside, source: 'startup' }, homeDir, { DF_CURATION_MOVE_SKIPPED: 'tracked' });
-
-    expect(res.exitCode, res.stderr).toBe(0);
-    expect(res.stdout).not.toContain('did not move the curation data');
-  });
-
-  it.each(['tracked', 'unknown'] as const)('holds the words of the curation pause notice for %s as the one single-quoted assignment of its arm, with nothing interpolated', (reason) => {
-    const hook = fs.readFileSync(SESSION_CONTEXT, 'utf-8');
-    const notice = AREA_PAUSE_NOTICE.curation[reason];
-    expect(notice).not.toContain("'");
-    const escaped = notice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    expect(hook).toMatch(new RegExp(`\\n  ${reason}\\)\\n    AREA_PAUSE_MESSAGE='${escaped}'\\n`));
-  });
-
-  it.each(
-    Object.entries(AREA_PAUSE_NOTICE).flatMap(([area, byReason]) => Object.entries(byReason).map(([reason, notice]) => [area, reason, notice] as const)),
-  )('the %s notice for %s holds no path, count or git output: fixed words, and the two commands to run when git tracks files', (_area, reason, notice) => {
-    expect(notice).not.toMatch(/[/\\]|\d/);
-    expect(notice.match(/`[^`]*`/g) ?? []).toEqual(reason === 'tracked' ? ['`git ls-files .devflow`', '`git rm --cached <file>`'] : []);
-  });
-});
-
 describe('session-start-context archive notice', { timeout: 60_000 }, () => {
   it('starts the helper only on eligible events and shows only a single valid code', async () => {
     const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-archive-gate-')));
@@ -6358,7 +4647,8 @@ describe('session-start-context archive notice', { timeout: 60_000 }, () => {
       fs.symlinkSync(linked, code);
       expect(start('clear')).not.toContain(line);
     } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
+      // The detached helper may still write into the tree while it is removed.
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   });
 });

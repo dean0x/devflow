@@ -121,7 +121,6 @@ function readCorpus(dir: string): CorpusEntry[] {
 const REACH_SENTINELS: readonly string[] = [
   'src/targets/claude-code/claude-paths.ts',
   'src/hud/config.ts',
-  'src/assets/scripts/hooks/capture-turn',
   'src/assets/scripts/hooks/session-start-context',
   'src/assets/scripts/resolve-evidence-policy.cjs',
   // A hand-authored agent (resolved, never spelled — AC-0.7).
@@ -181,7 +180,7 @@ describe('one home: no retired root variable in src/ or dist/ (AC-12)', () => {
 // ---------------------------------------------------------------------------
 
 describe('one-home guard: seeded probe', () => {
-  const HOOK = 'src/assets/scripts/hooks/capture-turn';
+  const HOOK = 'src/assets/scripts/hooks/run-hook';
   const TS = 'src/cli/commands/example.ts';
   const EXEMPT = 'src/targets/claude-code/post-install.ts';
 
