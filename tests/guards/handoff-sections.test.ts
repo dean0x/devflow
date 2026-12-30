@@ -24,12 +24,12 @@ import { ensurePrReadyReference, readAgentReference, requireDistFile, resolveAge
 const SECTION_HEADING = '## Phase {N} Implementation Summary'
 
 /**
- * The compliance-off builds of /implement (#648): compliance off with curation on, and with curation off. The handoff
+ * The compliance-off builds of /implement (#648): compliance off with design on, and with design off. The handoff
  * protocol is the same text in every build, so each guard on the paragraph runs over these too. An absent file means the
  * build step did not run, and that is an error, never a skip.
  */
 export function implementComplianceOffBuilds(): Array<readonly [string, string]> {
-  return (['compliance-off', 'both-off'] as const).map(key => {
+  return (['compliance-off', 'compliance-design-off'] as const).map(key => {
     const text = resolveVariantOffSource(key, 'commands', 'implement')
     if (text === null) throw new Error(`the ${key} build of /implement is absent: run \`npm run build:mds\``)
     return [key, text] as const

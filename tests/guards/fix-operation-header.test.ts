@@ -41,7 +41,7 @@ function collectHeaderDefects(body: string): string[] {
   return BULLETS.filter(([, bullet]) => !lines.includes(bullet)).map(([label]) => label)
 }
 
-describe.each(['dist', 'dist/curation-off'])('%s Fix operation header', tree => {
+describe.each(['dist'])('%s Fix operation header', tree => {
   const body = loadFile(`${tree}/agents/fix.md`)
 
   it('sets the mode from the caller header and retains it on resume', () => {
