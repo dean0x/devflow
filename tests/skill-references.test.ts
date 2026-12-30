@@ -18,6 +18,7 @@ import { renderLanguageStamp } from '../src/targets/claude-code/language-stamp.j
 import { requireDistFiles, requireDistFile, resolveAllAgents, resolveAgentSource, walkFiles, parseFrontmatterSkills, seedOnce, sectionBetween } from './helpers.js';
 import { AGENT_CONFIG } from './fixtures/agent-config.js';
 import { FIXTURE_FOLDER } from './fixtures/workflow-folder.js';
+import { RETIRED_SHIPPED } from '../src/core/retired-shipped-names.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -720,9 +721,13 @@ describe('Test infrastructure skill references', () => {
       // compiled commands contain HTML marker strings like devflow:review-summary.
       const skillRefs = filterNonSkillRefs(allRefs, MARKER_REFS);
 
+      // The record of released names keeps each skill a release shipped. A name the build
+      // no longer ships is accepted there, and only when the retired list names it.
+      const retired = relFile === 'fixtures/released-shipped-names.ts' ? RETIRED_SHIPPED.skills : [];
+
       for (const ref of skillRefs) {
         expect(
-          canonicalSkills.has(ref),
+          canonicalSkills.has(ref) || retired.includes(`devflow:${ref}`),
           `tests/${relFile}: devflow:${ref} is not in canonical getAllSkillNames() and not a known command ref`,
         ).toBe(true);
       }

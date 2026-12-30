@@ -1,27 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { variantArm } from '../../src/core/curation-variants.js'
 import { compiledBuilds, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
-type SpawnLine = string | { readonly curationOnly: string }
-
 interface DuplicateOrder {
   readonly removed: string
-  readonly body: readonly SpawnLine[]
+  readonly body: readonly string[]
 }
 
 interface SpawnSpec {
   readonly command: string
   readonly agent: string
   readonly handAuthored?: true
-  readonly kept: readonly SpawnLine[]
+  readonly kept: readonly string[]
   readonly closesWith?: string
   readonly duplicates: readonly DuplicateOrder[]
 }
 
 const TASK_AND_FILES = ['"TASK_DESCRIPTION: {task_description}', 'FILES_CHANGED: {files_changed}']
-const DECISIONS_FIELD = { curationOnly: 'DECISIONS_CONTEXT: {decisions_context}' }
-const DECISIONS_BODY = { curationOnly: 'Use `devflow:apply-decisions` to Read full bodies on demand.' }
 const FEATURE_SKILL = '  - devflow:apply-feature-knowledge'
 
 const SPAWNS: readonly SpawnSpec[] = [
@@ -36,7 +31,7 @@ const SPAWNS: readonly SpawnSpec[] = [
   },
   {
     command: 'self-review', agent: 'Harden',
-    kept: [...TASK_AND_FILES, DECISIONS_FIELD],
+    kept: TASK_AND_FILES,
     closesWith: 'FEATURE_KNOWLEDGE: {feature_knowledge_rules}',
     duplicates: [
       {
@@ -50,10 +45,6 @@ const SPAWNS: readonly SpawnSpec[] = [
         ],
       },
       {
-        removed: 'Follow devflow:apply-decisions to scan DECISIONS_CONTEXT and Read full ADR/PF bodies on demand. Skip if (none).',
-        body: [DECISIONS_BODY, { curationOnly: 'Skip when `DECISIONS_CONTEXT` is empty or `(none)`.' }],
-      },
-      {
         removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE. Skip if (none).',
         body: [FEATURE_SKILL,
           '- **FEATURE_KNOWLEDGE** (optional): Rules bullets and KB path, no heading index. Check each bullet against the changes. Follow `devflow:apply-feature-knowledge`.',
@@ -63,17 +54,10 @@ const SPAWNS: readonly SpawnSpec[] = [
   },
   {
     command: 'bug-analysis', agent: 'Debug',
-    kept: [{ curationOnly: 'Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.' }],
+    kept: [],
     duplicates: [{ removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.', body: [FEATURE_SKILL] }],
   },
 ]
-
-function linesInVariant(lines: readonly SpawnLine[], key: Build['key']) {
-  const curation = variantArm(key, 'curation') === 'on'
-  return lines.map(line => typeof line === 'string'
-    ? { text: line, expected: true }
-    : { text: line.curationOnly, expected: curation })
-}
 
 function spawnBodies(text: string, spec: SpawnSpec): string[] {
   const isCall = (line: string) => line.startsWith(`Agent(subagent_type="${spec.agent}"`) && line.endsWith('):')
@@ -81,10 +65,9 @@ function spawnBodies(text: string, spec: SpawnSpec): string[] {
     ? [lines.slice(index + 1).join('\n').split(/\n(?:\n|```)/, 1)[0] ?? ''] : [])
 }
 
-function collectSpawnDefects(spawn: string, spec: SpawnSpec, key: Build['key']): string[] {
+function collectSpawnDefects(spawn: string, spec: SpawnSpec): string[] {
   const lines = spawn.split('\n')
-  const defects = linesInVariant(spec.kept, key).flatMap(({ text, expected }) =>
-    expected === lines.includes(text) ? [] : [`${expected ? 'missing' : 'unexpected'} kept line: ${text}`])
+  const defects = spec.kept.flatMap(line => lines.includes(line) ? [] : [`missing kept line: ${line}`])
   if (spec.closesWith && !spawn.endsWith(`\n${spec.closesWith}"`)) defects.push(`expected the closing quote after: ${spec.closesWith}`)
   for (const { removed } of spec.duplicates) {
     if (lines.some(line => line === removed || line === `${removed}"`)) defects.push(`duplicate spawn order: ${removed}`)
@@ -97,24 +80,23 @@ function collectBodyOrderDefects(text: string, orders: readonly string[]): strin
 }
 
 describe.each(SPAWNS)('/$command → $agent', spec => {
-  it.each(compiledBuilds('commands', spec.command))('$label keeps the required spawn lines without duplicate orders', ({ key, text }) => {
+  it.each(compiledBuilds('commands', spec.command))('$label keeps the required spawn lines without duplicate orders', ({ text }) => {
     const spawns = spawnBodies(text, spec)
     expect(spawns).toHaveLength(1)
     const [spawn = ''] = spawns
     expect(spawn).not.toBe('')
-    expect(collectSpawnDefects(spawn, spec, key)).toEqual([])
+    expect(collectSpawnDefects(spawn, spec)).toEqual([])
 
     const firstLineEnd = spawn.indexOf('\n') + 1
     const insertLine = (line: string) => `${spawn.slice(0, firstLineEnd)}${line}\n${spawn.slice(firstLineEnd)}`
     for (const { removed } of spec.duplicates) {
-      expect(collectSpawnDefects(insertLine(removed), spec, key)).toContain(`duplicate spawn order: ${removed}`)
+      expect(collectSpawnDefects(insertLine(removed), spec)).toContain(`duplicate spawn order: ${removed}`)
     }
-    for (const { text: line, expected } of linesInVariant(spec.kept, key)) {
-      const bad = expected ? spawn.replace(line, '') : insertLine(line)
-      expect(collectSpawnDefects(bad, spec, key)).toContain(`${expected ? 'missing' : 'unexpected'} kept line: ${line}`)
+    for (const line of spec.kept) {
+      expect(collectSpawnDefects(spawn.replace(line, ''), spec)).toContain(`missing kept line: ${line}`)
     }
     if (spec.closesWith) {
-      expect(collectSpawnDefects(spawn.replace(`${spec.closesWith}"`, spec.closesWith), spec, key))
+      expect(collectSpawnDefects(spawn.replace(`${spec.closesWith}"`, spec.closesWith), spec))
         .toContain(`expected the closing quote after: ${spec.closesWith}`)
     }
   })
@@ -124,10 +106,9 @@ describe.each(SPAWNS)('/$command → $agent', spec => {
     ? [{ label: spec.agent, key: 'on', text: resolveAgentSource(name).content }]
     : compiledBuilds('agents', name)
 
-  it.each(builds)('$label carries each applicable order in its body', ({ key, text }) => {
+  it.each(builds)('$label carries each order in its body', ({ text }) => {
     expect(text).toContain(`# ${spec.agent} Agent`)
-    const lines = spec.duplicates.flatMap(duplicate => duplicate.body)
-    const orders = linesInVariant(lines, key).flatMap(line => line.expected ? [line.text] : [])
+    const orders = spec.duplicates.flatMap(duplicate => duplicate.body)
     expect(orders.length).toBeGreaterThan(0)
     expect(collectBodyOrderDefects(text, orders)).toEqual([])
     for (const order of orders) {

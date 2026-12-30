@@ -140,11 +140,11 @@
     },
     {
       "id": "agent-roster-count",
-      "floor": 22,
-      "pattern": "toBe(22)",
+      "floor": 21,
+      "pattern": "toBe(21)",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-source-resolver.test.ts",
-      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix variant of the Code agent (D-CODE-VARIANTS). Old value: 23. New value: 22. Reason: The roster loses one agent file."
+      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix variant of the Code agent (D-CODE-VARIANTS). Old value: 23. New value: 22. Reason: The roster loses one agent file. Old value: 22. New value: 21. Reason: the Curate agent leaves the roster with curation."
     },
     {
       "id": "seam-op-section-map",
