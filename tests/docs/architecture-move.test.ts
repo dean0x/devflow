@@ -251,7 +251,7 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
   });
 
   it('the manifest keeps the switch under both keys, every write sets both, and false wins', () => {
-    expect(invariants[42]).toBe('43. The manifest keeps the curation switch in `curation` and `learning`. Each write carries both as stored. False wins.');
+    expect(invariants[42]).toBe('43. The manifest keeps the curation switch in `curation` and `learning`. Each write keeps both. False wins.');
     expect(switchRule).toContain('under two keys, `features.curation` and its pre-rename copy `features.learning`');
     expect(switchRule).toContain('each write of the manifest carries both as stored');
     expect(switchRule).toContain('A `false` in either key wins');
