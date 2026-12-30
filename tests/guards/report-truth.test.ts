@@ -4,7 +4,8 @@
  *
  *   - Every /resolve build lists its blocked and deferred findings, with a cap and the path of the file.
  *   - Every /resolve build gives the number of open findings and the file, once.
- *   - A cut or missing security report stops its worktree before Triage, so it never reads as clean.
+ *   - A cut or missing security report does not stop /resolve: it repairs the other findings, and the result
+ *     and resolution-summary.md say first that the security review is missing.
  *   - The Phase 7 Validate spawn names the worktree that it must test.
  *   - Both deferred tables of resolution-summary.md hold a Tracked column, and the next review reads it.
  *   - Each command that loads feature knowledge and knows its files prints the one knowledge line.
@@ -91,29 +92,34 @@ function collectOpenLineDefects(text: string): string[] {
   return out
 }
 
-/** The parts of the security stop whose loss would let a cut security report read as clean. */
-const SECURITY_STOP_PARTS: ReadonlyArray<readonly [string, string]> = [
+/** The parts of the security gap rule: each sign that a report is missing, and the orders that let the run go on. */
+const SECURITY_GAP_PARTS: ReadonlyArray<readonly [string, string]> = [
+  ['gap value', 'Set `SECURITY_GAP` for this worktree if '],
   ['cut report sign', '`security.md.cut`'],
   ['part report sign', '`security.md.part`'],
-  ['missing report sign', 'a review summary that lists `security` with `(no report)`'],
-  ['stop', 'stop that worktree'],
-  ['no Triage order', 'Do not send its findings to Triage.'],
-  ['no summary order', 'Write no `resolution-summary.md`'],
-  ['named cause', 'Say that the security report is cut or missing.'],
-  ['next command', '`/devflow:code-review --full`'],
-  ['other worktrees rule', 'Other worktrees go on.'],
+  ['missing report sign', 'a summary that lists `security` with `(no report)`'],
+  ['chosen folder', '`{TARGET_DIR}` or '],
+  ['newest review', 'the newest `{worktree}/.devflow/docs/reviews/{branch-slug}/` folder with a `review-summary.md`'],
+  ['go-on order', 'Do not stop for it: resolve the findings of the other reports.'],
+  ['early stop rule', 'If such a worktree stops before Phase 5, still run Phases 9c and 10.'],
 ]
+const GAP_SUMMARY_RULE = 'If `SECURITY_GAP` is set, put `**Missing**: complete security review` below the title.'
+const GAP_REPORT_RULE = 'If `SECURITY_GAP` is set, the report opens, before the template, with `Complete security review missing on {branch}. Run /devflow:code-review --full --another-round`. With several worktrees: one line for each, with `--path {worktree}`.'
 
-/** Named collector: how one /resolve build lets a cut or missing security report read as clean. */
-function collectSecurityStopDefects(text: string): string[] {
+/** Named collector: how one /resolve build stops for a cut or missing security report, or hides that it is missing. */
+function collectSecurityGapDefects(text: string): string[] {
   const phase1 = sectionBetween(text, '\n### Phase 1: Parse Issues\n', '\n### Phase 2: Global Triage\n') ?? ''
-  const rules = phase1.split('\n').filter(line => line.startsWith('**Security stop.**'))
-  if (rules.length !== 1) return [`Phase 1 holds ${rules.length} security stop rules, expected 1`]
+  const phase5 = sectionBetween(text, '\n### Phase 5: Write resolution-summary.md\n', '\n### Phase 6: Polish\n') ?? ''
+  const report = sectionBetween(text, '\n### Phase 10: Report\n', '\n## Edge Cases\n') ?? ''
+  const rules = phase1.split('\n').filter(line => line.startsWith('**Security gap.**'))
+  if (rules.length !== 1) return [`Phase 1 holds ${rules.length} security gap rules, expected 1`]
   const [rule] = rules
-  const out = SECURITY_STOP_PARTS.filter(([, part]) => !rule.includes(part)).map(([name]) => `the security stop lacks its ${name}`)
-  const at = text.indexOf(rule)
-  if (!(at < text.indexOf('say "No issues to resolve"'))) out.push('the security stop comes after "No issues to resolve"')
-  if (!(at < text.indexOf('Agent(subagent_type="Triage")'))) out.push('the security stop comes after the Triage spawn')
+  const out = SECURITY_GAP_PARTS.filter(([, part]) => !rule.includes(part)).map(([name]) => `the security gap rule lacks its ${name}`)
+  if (/stop that worktree|Do not send its findings|Write no `resolution-summary/.test(rule)) out.push('the security gap rule stops the worktree')
+  if (!(text.indexOf(rule) < text.indexOf('say "No issues to resolve"'))) out.push('the security gap rule comes after "No issues to resolve"')
+  if (!phase5.split('\n').includes(GAP_SUMMARY_RULE)) out.push('resolution-summary.md does not say that the security review is missing')
+  const at = report.indexOf(GAP_REPORT_RULE)
+  if (at === -1 || at > report.indexOf('\n## Resolution Summary\n')) out.push('the result does not open with the missing security review and its command')
   return out
 }
 
@@ -125,7 +131,7 @@ function collectValidatePathDefects(text: string): string[] {
   return spawns[0].includes('\nWORKTREE_PATH: {worktree_path}  (omit if cwd)') ? [] : ['the Validate spawn gets no worktree path']
 }
 
-describe('/resolve reports what is open and never reads a cut security report as clean', () => {
+describe('/resolve reports what is open and says that a cut or missing security report is missing', () => {
   const builds = compiledBuilds('commands', 'resolve')
 
   it('reads the four builds', () => {
@@ -138,16 +144,18 @@ describe('/resolve reports what is open and never reads a cut security report as
     expect(collectOpenLineDefects(seedOnce(text, '{Deferred + Blocked + Escalated}', '{Deferred}'))).toEqual(['the report does not give the open line once'])
   })
 
-  it.each(builds)('$label stops a worktree with a cut or missing security report before Triage', ({ text }) => {
-    expect(collectSecurityStopDefects(text)).toEqual([])
-    for (const [name, part] of SECURITY_STOP_PARTS) {
-      const rule = text.split('\n').find(line => line.startsWith('**Security stop.**')) ?? ''
-      expect(collectSecurityStopDefects(seedOnce(text, rule, rule.replace(part, ''))), name).toEqual([`the security stop lacks its ${name}`])
+  it.each(builds)('$label repairs the other findings and says first that the security review is missing', ({ text }) => {
+    expect(collectSecurityGapDefects(text)).toEqual([])
+    const rule = text.split('\n').find(line => line.startsWith('**Security gap.**')) ?? ''
+    for (const [name, part] of SECURITY_GAP_PARTS) {
+      expect(collectSecurityGapDefects(seedOnce(text, rule, seedOnce(rule, part, ''))), name).toEqual([`the security gap rule lacks its ${name}`])
     }
-    const rule = `${text.split('\n').find(line => line.startsWith('**Security stop.**'))}\n`
-    expect(collectSecurityStopDefects(seedOnce(text, rule, ''))).toEqual(['Phase 1 holds 0 security stop rules, expected 1'])
-    expect(collectSecurityStopDefects(seedOnce(text, rule, '').replace('say "No issues to resolve" and stop.', m => `${m}\n\n${rule}`)))
-      .toContain('the security stop comes after "No issues to resolve"')
+    expect(collectSecurityGapDefects(seedOnce(text, `${rule}\n`, ''))).toEqual(['Phase 1 holds 0 security gap rules, expected 1'])
+    expect(collectSecurityGapDefects(seedOnce(text, rule, `${rule} Then stop that worktree.`))).toEqual(['the security gap rule stops the worktree'])
+    expect(collectSecurityGapDefects(seedOnce(text, `${rule}\n`, '').replace('say "No issues to resolve" and stop.', m => `${m}\n\n${rule}`)))
+      .toEqual(['the security gap rule comes after "No issues to resolve"'])
+    expect(collectSecurityGapDefects(seedOnce(text, GAP_SUMMARY_RULE, ''))).toEqual(['resolution-summary.md does not say that the security review is missing'])
+    expect(collectSecurityGapDefects(seedOnce(text, GAP_REPORT_RULE, ''))).toEqual(['the result does not open with the missing security review and its command'])
   })
 
   it.each(builds)('$label gives the Validate spawn of Phase 7 its worktree path', ({ text }) => {

@@ -16,12 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The session archive is updated** — it is now `@dean0x/archive` 0.2.4 (from 0.2.3). The archive drops the content of files such as `.env` also when a tool of a connected server reads them, and it stores no line a second time when it reads a changed session again.
 
 ### Fixed
-- **A cut or missing security report stops the run** — `/devflow:resolve` repairs nothing in that worktree and says to run `/devflow:code-review --full`. Before, it went on without the security findings.
+- **A cut or missing security report is named first** — `/devflow:resolve` repairs the findings of the other reports. The first line of the result says that the complete security review is missing and gives the command that makes it again. Before, the result did not make this clear.
 - **A cut report is named** — before, `/devflow:resolve` could miss a report that was cut off.
 - **The checks run in the correct worktree** — with several worktrees, they could run in another one.
 - **A failed repair is undone** — before, its partial edits could stay in your files.
 - **Blocked and escalated findings come back in the next review** while the fault is in the code. Before, the review could leave them out.
-- **A run with open faults is never `READY`** — a blocked or escalated finding, a failed check, a push that did not reach the pull request or a stop for a cut or missing security report gives `NOT_READY (open faults)`.
+- **A run with open faults is never `READY`** — a blocked or escalated finding, a failed check, a push that did not reach the pull request or a cut or missing security report gives `NOT_READY (open faults)`.
 - **Two faults on the same lines stay two findings** — before, one could be lost as a duplicate of the other.
 - **A compliance finding is not dropped with a duplicate** — before, `standard` and `lean` could drop it when it shared one repair with another finding.
 
