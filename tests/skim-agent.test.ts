@@ -116,7 +116,6 @@ describe('Skim fallback file list', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
     const commands = builds.map(({ text }) => listCommands(text));
     expect(commands.map(list => list.length)).toEqual([1]);
     command = commands[0][0];
-    expect(commands[1][0] === command, 'both builds hold the same list command').toBe(true);
     scratch = mkdtempSync(join(tmpdir(), 'skim-list-'));
     repo = join(scratch, 'repo with space');
     mkdirSync(repo);
