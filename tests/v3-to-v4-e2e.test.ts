@@ -569,6 +569,8 @@ describe('version 3 installs', () => {
     const upgraded = readFileSync(manifest, 'utf-8');
     expect(JSON.parse(upgraded).installFormat).toBe(1);
 
+    // The sandbox `which` never finds a trash command, and this test needs one.
+    unlinkSync(join(sb.bin, 'which'));
     for (const name of ['trash', 'trash-put']) {
       writeFileSync(join(sb.bin, name), '#!/bin/sh\nexit 0\n');
       chmodSync(join(sb.bin, name), 0o755);
