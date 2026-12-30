@@ -1,5 +1,5 @@
 /**
- * The converge steps under the backup session: the curation and compliance toggles, the init
+ * The converge steps under the backup session: the tdd and compliance toggles, the init
  * converge and a reference converge keep a file of the user's, move it to the backup folder at the
  * same relative path with the same bytes, and name it. A shipped file is never moved, and a
  * compliance-off converge leaves no posting file under the home or the backup folder.
@@ -59,15 +59,15 @@ afterEach(async () => {
 
 const warn = (message: string): void => { warnings.push(message); };
 const inRun = (run: string, rel: string): string => path.join(run, ...rel.split('/'));
-const SKILL_APPLY = 'skills/devflow:apply-decisions';
+const SKILL_TDD = 'skills/devflow:test-driven-development';
 const SKILL_COMPLIANCE = 'skills/devflow:compliance';
 const REFERENCES = 'skills/devflow:git/references';
 
-async function converge(curation: boolean, compliance: boolean, backups: BackupSession, rules = false): Promise<ConvergeVariantAxesResult> {
+async function converge(tdd: boolean, compliance: boolean, backups: BackupSession, rules = false): Promise<ConvergeVariantAxesResult> {
   return convergeVariantAxes({
     claudeDir: home.claudeDir,
     devflowDir: home.devflowDir,
-    switches: { ...ALL_SWITCHES_ON, curation, compliance },
+    switches: { ...ALL_SWITCHES_ON, tdd, compliance },
     frameworks: [],
     rulesEnabled: rules,
     plugins: DEFAULT_PLUGINS,
@@ -117,7 +117,7 @@ describe('shipped and variant files', () => {
 
   async function seedStaying(): Promise<string> {
     for (const [rel, text] of Object.entries(STAYING)) await put(home, rel, text);
-    const shadow = path.join(home.devflowDir, 'skills', 'apply-decisions');
+    const shadow = path.join(home.devflowDir, 'skills', 'test-driven-development');
     await fs.mkdir(shadow, { recursive: true });
     await fs.writeFile(path.join(shadow, 'SKILL.md'), 'a shadow of mine\n');
     return shadow;
@@ -163,9 +163,9 @@ describe('shipped and variant files', () => {
     await expectStaying(shadow);
   });
 
-  it('curation off then on moves no shipped file and leaves the other files in place', async () => {
+  it('tdd off then on moves no shipped file and leaves the other files in place', async () => {
     await runInstall(home, { shape: 'full' });
-    expect(await exists(at(home, `${SKILL_APPLY}/SKILL.md`)), 'precondition: the curation skill is installed').toBe(true);
+    expect(await exists(at(home, `${SKILL_TDD}/SKILL.md`)), 'precondition: the tdd skill is installed').toBe(true);
     const shadow = await seedStaying();
     await put(home, 'rules/devflow/compliance.md', 'compliance rule bytes\n');
     const backups = await openSession(home);
@@ -173,15 +173,15 @@ describe('shipped and variant files', () => {
     const off = await converge(false, true, backups, true);
 
     expect(off.converged, warnings.join('\n')).toBe(true);
-    expect(off.skill).toBe('removed');
-    expect(await exists(at(home, SKILL_APPLY))).toBe(false);
+    expect(off.tddSkill).toBe('removed');
+    expect(await exists(at(home, SKILL_TDD))).toBe(false);
     expect(backups.snapshot().moved).toEqual([]);
 
     const on = await converge(true, true, backups, true);
 
     expect(on.converged, warnings.join('\n')).toBe(true);
-    expect(on.skill).toBe('installed');
-    expect(await exists(at(home, `${SKILL_APPLY}/SKILL.md`))).toBe(true);
+    expect(on.tddSkill).toBe('installed');
+    expect(await exists(at(home, `${SKILL_TDD}/SKILL.md`))).toBe(true);
     expect(await exists(at(home, 'rules/devflow/compliance.md')), 'the compliance rule stays').toBe(true);
     expect(backups.snapshot().moved).toEqual([]);
     expect(backups.snapshot().failures).toEqual([]);
@@ -251,30 +251,30 @@ describe('each converge keeps one file of the user and names it', () => {
     expect(backupRootOf(home)).toBeNull();
   });
 
-  it('curation disable', async () => {
+  it('tdd disable', async () => {
     await runInstall(home, { shape: 'full' });
-    await put(home, `${SKILL_APPLY}/mine.md`, 'my note on decisions\n');
+    await put(home, `${SKILL_TDD}/mine.md`, 'my note on tests\n');
     const backups = await openSession(home);
 
     const result = await converge(false, true, backups);
 
     expect(result.converged, warnings.join('\n')).toBe(true);
-    expect(result.skill).toBe('removed');
-    expect(await exists(at(home, SKILL_APPLY)), 'the folder is gone').toBe(false);
-    await expectKept(`${SKILL_APPLY}/mine.md`, 'my note on decisions\n', backups);
+    expect(result.tddSkill).toBe('removed');
+    expect(await exists(at(home, SKILL_TDD)), 'the folder is gone').toBe(false);
+    await expectKept(`${SKILL_TDD}/mine.md`, 'my note on tests\n', backups);
   });
 
-  it('curation enable', async () => {
+  it('tdd enable', async () => {
     await runInstall(home, { shape: 'full' });
-    await put(home, `${SKILL_APPLY}/mine.md`, 'my note on decisions\n');
+    await put(home, `${SKILL_TDD}/mine.md`, 'my note on tests\n');
     const backups = await openSession(home);
 
     const result = await converge(true, true, backups);
 
     expect(result.converged, warnings.join('\n')).toBe(true);
-    expect(result.skill).toBe('installed');
-    expect(await exists(at(home, `${SKILL_APPLY}/SKILL.md`))).toBe(true);
-    await expectKept(`${SKILL_APPLY}/mine.md`, 'my note on decisions\n', backups);
+    expect(result.tddSkill).toBe('installed');
+    expect(await exists(at(home, `${SKILL_TDD}/SKILL.md`))).toBe(true);
+    await expectKept(`${SKILL_TDD}/mine.md`, 'my note on tests\n', backups);
   });
 
   it.each([['disable', false], ['enable', true]] as const)('compliance %s', async (_label, enabled) => {
@@ -299,15 +299,15 @@ describe('a switch converge removes the retired command files and names them', (
 
   it.each([
     ['compliance off', true, false],
-    ['curation off', false, true],
+    ['tdd off', false, true],
     ['no switch changed', true, true],
-  ] as const)('%s: the retired command goes, by its exact name, and is named once with no backup copy', async (_label, curation, compliance) => {
+  ] as const)('%s: the retired command goes, by its exact name, and is named once with no backup copy', async (_label, tdd, compliance) => {
     await runInstall(home, { shape: 'full' });
     const retired = await put(home, RETIRED, 'a retired command\n');
     const mine = await put(home, 'commands/devflow/mine-teams.md', 'mine, for teams\n');
     const backups = await openSession(home);
 
-    const result = await converge(curation, compliance, backups);
+    const result = await converge(tdd, compliance, backups);
 
     expect(result.converged, warnings.join('\n')).toBe(true);
     expect(result.posting).toEqual({ kind: 'clear' });
@@ -385,57 +385,57 @@ describe('a file that cannot move', () => {
     ]);
   });
 
-  it('curation enable: the swap is skipped, the shipped files are written into the folder and the file stays', async () => {
+  it('tdd enable: the swap is skipped, the shipped files are written into the folder and the file stays', async () => {
     await runInstall(home, { shape: 'full' });
-    const skill = at(home, `${SKILL_APPLY}/SKILL.md`);
+    const skill = at(home, `${SKILL_TDD}/SKILL.md`);
     const shipped = await fs.readFile(skill, 'utf8');
     await fs.writeFile(skill, 'an old SKILL.md\n');
-    await put(home, `${SKILL_APPLY}/mine.md`, 'my note\n');
+    await put(home, `${SKILL_TDD}/mine.md`, 'my note\n');
     failRenameOf('mine.md');
     const backups = await openSession(home);
 
     const result = await converge(true, true, backups);
 
-    expect(result.skill).toBe('installed');
-    expect(await fs.readFile(at(home, `${SKILL_APPLY}/mine.md`), 'utf8')).toBe('my note\n');
+    expect(result.tddSkill).toBe('installed');
+    expect(await fs.readFile(at(home, `${SKILL_TDD}/mine.md`), 'utf8')).toBe('my note\n');
     expect(await fs.readFile(skill, 'utf8')).toBe(shipped);
     expect((await fs.readdir(home.claudeDir)).filter(entry => entry.startsWith('.devflow-curation-'))).toEqual([]);
   });
 
-  it('curation disable: the shipped files go, the folder and the file stay, and the converge says so', async () => {
+  it('tdd disable: the shipped files go, the folder and the file stay, and the converge says so', async () => {
     await runInstall(home, { shape: 'full' });
-    await put(home, `${SKILL_APPLY}/mine.md`, 'my note\n');
+    await put(home, `${SKILL_TDD}/mine.md`, 'my note\n');
     failRenameOf('mine.md');
     const backups = await openSession(home);
 
     const result = await converge(false, true, backups);
 
-    expect(result.skill).toBe('failed');
+    expect(result.tddSkill).toBe('failed');
     expect(result.converged).toBe(false);
-    expect(warnings.join('\n')).toContain(at(home, SKILL_APPLY));
-    expect(await fs.readFile(at(home, `${SKILL_APPLY}/mine.md`), 'utf8')).toBe('my note\n');
-    expect(await exists(at(home, `${SKILL_APPLY}/SKILL.md`)), 'the shipped file is removed').toBe(false);
+    expect(warnings.join('\n')).toContain(at(home, SKILL_TDD));
+    expect(await fs.readFile(at(home, `${SKILL_TDD}/mine.md`), 'utf8')).toBe('my note\n');
+    expect(await exists(at(home, `${SKILL_TDD}/SKILL.md`)), 'the shipped file is removed').toBe(false);
   });
 
-  it('curation enable over the folder that a failed disable left: the shipped files come back and the file is still kept', async () => {
+  it('tdd enable over the folder that a failed disable left: the shipped files come back and the file is still kept', async () => {
     await runInstall(home, { shape: 'full' });
-    const skill = at(home, `${SKILL_APPLY}/SKILL.md`);
+    const skill = at(home, `${SKILL_TDD}/SKILL.md`);
     const shipped = await fs.readFile(skill, 'utf8');
-    await put(home, `${SKILL_APPLY}/mine.md`, 'my note\n');
+    await put(home, `${SKILL_TDD}/mine.md`, 'my note\n');
     failRenameOf('mine.md');
     const disabled = await converge(false, true, await openSession(home));
-    expect(disabled.skill, 'precondition: the disable failed').toBe('failed');
+    expect(disabled.tddSkill, 'precondition: the disable failed').toBe('failed');
     expect(await exists(skill), 'precondition: the folder is half removed').toBe(false);
-    expect(await fs.readFile(at(home, `${SKILL_APPLY}/mine.md`), 'utf8'), 'precondition: the file stays').toBe('my note\n');
+    expect(await fs.readFile(at(home, `${SKILL_TDD}/mine.md`), 'utf8'), 'precondition: the file stays').toBe('my note\n');
     const backups = await openSession(home);
 
     const result = await converge(true, true, backups);
 
-    expect(result.skill).toBe('installed');
+    expect(result.tddSkill).toBe('installed');
     expect(await fs.readFile(skill, 'utf8'), 'the shipped file is back').toBe(shipped);
-    expect(await fs.readFile(at(home, `${SKILL_APPLY}/mine.md`), 'utf8'), 'the file is still kept').toBe('my note\n');
+    expect(await fs.readFile(at(home, `${SKILL_TDD}/mine.md`), 'utf8'), 'the file is still kept').toBe('my note\n');
     expect(backups.snapshot().failures).toEqual([
-      { path: at(home, `${SKILL_APPLY}/mine.md`), action: 'move', reason: 'EACCES' },
+      { path: at(home, `${SKILL_TDD}/mine.md`), action: 'move', reason: 'EACCES' },
     ]);
     expect((await fs.readdir(home.claudeDir)).filter(entry => entry.startsWith('.devflow-curation-'))).toEqual([]);
 
@@ -443,23 +443,23 @@ describe('a file that cannot move', () => {
     const later = await openSession(home);
     const again = await converge(true, true, later);
 
-    expect(again.skill).toBe('installed');
-    await expectKept(`${SKILL_APPLY}/mine.md`, 'my note\n', later);
+    expect(again.tddSkill).toBe('installed');
+    await expectKept(`${SKILL_TDD}/mine.md`, 'my note\n', later);
     expect(await fs.readFile(skill, 'utf8'), 'the shipped file stays').toBe(shipped);
   });
 
   it('a file in the place of a skill folder moves whole and the skill is installed', async () => {
     await runInstall(home, { shape: 'full' });
-    await fs.rm(at(home, SKILL_APPLY), { recursive: true });
-    await put(home, SKILL_APPLY, 'a file where the folder goes\n');
+    await fs.rm(at(home, SKILL_TDD), { recursive: true });
+    await put(home, SKILL_TDD, 'a file where the folder goes\n');
     const backups = await openSession(home);
 
     const result = await converge(true, true, backups);
 
-    expect(result.skill).toBe('installed');
-    expect(await exists(at(home, `${SKILL_APPLY}/SKILL.md`))).toBe(true);
+    expect(result.tddSkill).toBe('installed');
+    expect(await exists(at(home, `${SKILL_TDD}/SKILL.md`))).toBe(true);
     const run = await onlyRunFolder(home);
-    expect(await fs.readFile(inRun(run, SKILL_APPLY), 'utf8')).toBe('a file where the folder goes\n');
+    expect(await fs.readFile(inRun(run, SKILL_TDD), 'utf8')).toBe('a file where the folder goes\n');
   });
 });
 
@@ -508,7 +508,7 @@ describe('a skills folder that is a link, with an earlier install of devflow bel
     for (const rel of [
       'devflow:git/references/pr/mine-note.md',
       'devflow:git/references/tracker/github/mine-note.md',
-      'devflow:apply-decisions/mine-note.md',
+      'devflow:test-driven-development/mine-note.md',
       'devflow:compliance/mine-note.md',
     ]) {
       const target = path.join(outside, ...rel.split('/'));
@@ -536,20 +536,20 @@ describe('a skills folder that is a link, with an earlier install of devflow bel
   });
 
   it.each([
-    { curation: true, compliance: true },
-    { curation: false, compliance: true },
-    { curation: true, compliance: false },
-    { curation: false, compliance: false },
-  ])('the variant converge changes nothing in the folder the link points to (curation $curation, compliance $compliance)', async ({ curation, compliance }) => {
+    { tdd: true, compliance: true },
+    { tdd: false, compliance: true },
+    { tdd: true, compliance: false },
+    { tdd: false, compliance: false },
+  ])('the variant converge changes nothing in the folder the link points to (tdd $tdd, compliance $compliance)', async ({ tdd, compliance }) => {
     const { slot, outside } = await linkSkillsFolder();
     const before = await treeSnapshot(outside);
     const backups = await openSession(home);
 
-    const result = await converge(curation, compliance, backups);
+    const result = await converge(tdd, compliance, backups);
 
     expect(await treeSnapshot(outside)).toEqual(before);
     expect(result.converged).toBe(false);
-    expect(result.skill).toBe('failed');
+    expect(result.tddSkill).toBe('failed');
     expect(result.compliance.refusedFolders).toContain(slot);
     expect(result.compliance.converged).toBe(false);
     expect(result.references.converged).toBe(false);
