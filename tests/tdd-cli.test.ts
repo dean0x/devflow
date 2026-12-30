@@ -47,22 +47,20 @@ const installedSkill = (): string => path.join(claudeDir, 'skills', `devflow:${T
 const textOf = (result: ApplyTddChangeResult): string => [...result.messages.map(m => m.text), ...warnings].join('\n');
 
 /**
- * A package with the TDD variants of Code, a curation-armed command, the Curate agent,
- * and the two gated skills. The converge checks all axes when TDD changes.
+ * A package with the TDD variants of Code, a compliance-armed command and the gated skill.
+ * The converge checks all axes when TDD changes.
  */
 async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), CODE_ON);
   await write(path.join(pkg, 'dist', 'tdd-off', 'agents', 'code.md'), CODE_TDD_OFF);
-  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: opus\n---\n\nCurate of the package\n');
   await write(path.join(pkg, 'dist', 'commands', 'implement.md'), 'implement ON\n');
-  await write(path.join(pkg, 'dist', 'curation-off', 'commands', 'implement.md'), 'implement CURATION-OFF\n');
+  await write(path.join(pkg, 'dist', 'compliance-off', 'commands', 'implement.md'), 'implement COMPLIANCE-OFF\n');
   await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), 'test-driven-development of the temp package\n');
-  await write(path.join(skillsDir(pkg), 'apply-decisions', 'SKILL.md'), 'apply-decisions of the temp package\n');
   await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({
     version: 1,
     hosts: {
-      'agents/code': { curation: false, compliance: false, tdd: true, design: false },
-      'commands/implement': { curation: true, compliance: false, tdd: false, design: false },
+      'agents/code': { compliance: false, tdd: true, design: false },
+      'commands/implement': { compliance: true, tdd: false, design: false },
     },
   }));
 }
@@ -166,14 +164,14 @@ describe('applyTddChange', () => {
     expect(await recordedSwitch()).toBe(false);
     expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_TDD_OFF);
     expect(await exists(installedSkill())).toBe(false);
-    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: false, design: false });
+    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ compliance: true, tdd: false, design: false });
     expect(result.messages.some(m => m.level === 'error')).toBe(false);
     expect(textOf(result)).toContain('TDD disabled');
     expect(textOf(result)).toContain(`the ${TDD_SKILL} skill removed`);
   });
 
   it('enable restores the on Code file and the skill, and records the variants', async () => {
-    await writeManifest({ tdd: false, design: false }, { installedVariants: { curation: true, compliance: true, tdd: false, design: false } });
+    await writeManifest({ tdd: false, design: false }, { installedVariants: { compliance: true, tdd: false, design: false } });
     await write(installedCode(), CODE_TDD_OFF);
 
     const result = await change(true);
@@ -182,7 +180,7 @@ describe('applyTddChange', () => {
     expect(await recordedSwitch()).toBe(true);
     expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_ON);
     expect(await fs.readFile(path.join(installedSkill(), 'SKILL.md'), 'utf-8')).toBe('test-driven-development of the temp package\n');
-    expect(readInstalledVariants(await recordOf())).toEqual({ curation: true, compliance: true, tdd: true, design: false });
+    expect(readInstalledVariants(await recordOf())).toEqual({ compliance: true, tdd: true, design: false });
     expect(textOf(result)).toContain('TDD enabled');
   });
 
@@ -248,7 +246,7 @@ describe('applyTddChange', () => {
   });
 
   it('known-bad probe: a converge that leaves the skill unconverged exits 1 and keeps the switch', async () => {
-    await writeManifest({ tdd: false, design: false }, { installedVariants: { curation: true, compliance: true, tdd: false, design: false } });
+    await writeManifest({ tdd: false, design: false }, { installedVariants: { compliance: true, tdd: false, design: false } });
     await fs.rm(path.join(skillsDir(pkg), TDD_SKILL), { recursive: true });
 
     const result = await change(true);
@@ -260,15 +258,15 @@ describe('applyTddChange', () => {
     expect(result.messages.some(m => m.level === 'success')).toBe(false);
   });
 
-  it('known-bad probe: the other axes come from the manifest, so a curation-off machine keeps its curation-off state', async () => {
-    await writeManifest({ curation: false, learning: false });
+  it('known-bad probe: the other axes come from the manifest, so a compliance-off machine keeps its compliance-off state', async () => {
+    await writeManifest({ compliance: { enabled: false, frameworks: [] } });
     await installOn();
 
     const result = await change(false);
 
     expect(result.exitCode, textOf(result)).toBe(0);
-    expect(readInstalledVariants(await recordOf())).toEqual({ curation: false, compliance: true, tdd: false, design: false });
-    expect(await fs.readFile(path.join(claudeDir, 'commands', 'devflow', 'implement.md'), 'utf-8')).toBe('implement CURATION-OFF\n');
+    expect(readInstalledVariants(await recordOf())).toEqual({ compliance: false, tdd: false, design: false });
+    expect(await fs.readFile(path.join(claudeDir, 'commands', 'devflow', 'implement.md'), 'utf-8')).toBe('implement COMPLIANCE-OFF\n');
     expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_TDD_OFF);
   });
 });
@@ -288,7 +286,7 @@ describe('readTddStatus', () => {
   });
 
   it('an old two-boolean record reads as on, because the installed prompts of that time carried the TDD text', async () => {
-    await writeManifest({}, { installedVariants: { curation: true, compliance: true } });
+    await writeManifest({}, { installedVariants: { compliance: true } });
     await installOn();
 
     expect(await readTddStatus({ claudeDir, devflowDir })).toEqual({
@@ -309,7 +307,7 @@ describe('readTddStatus', () => {
   });
 
   it('a record that disagrees with the switch is a mismatch', async () => {
-    await writeManifest({ tdd: false, design: false }, { installedVariants: { curation: true, compliance: true, tdd: true, design: false } });
+    await writeManifest({ tdd: false, design: false }, { installedVariants: { compliance: true, tdd: true, design: false } });
 
     const status = await readTddStatus({ claudeDir, devflowDir });
 
@@ -327,7 +325,7 @@ describe('readTddStatus', () => {
 
   it('leaves a legacy manifest that readManifest would rewrite byte for byte', async () => {
     // `kb` is the retired name of `knowledge`, and the pair `curation` without `learning` is a half-healed copy.
-    await writeManifest({ tdd: false, design: false, kb: true, curation: false, learning: undefined }, { installedVariants: { curation: false, compliance: true, tdd: false, design: false } });
+    await writeManifest({ tdd: false, design: false, kb: true, curation: false, learning: undefined }, { installedVariants: { compliance: true, tdd: false, design: false } });
     const file = path.join(devflowDir, 'manifest.json');
     const before = await fs.readFile(file, 'utf-8');
 
@@ -343,7 +341,7 @@ describe('readTddStatus', () => {
 
 describe('variantRecordStatus', () => {
   it('names the four states for any axis', () => {
-    const record = { curation: true, compliance: false, tdd: true, design: false } as const;
+    const record = { compliance: false, tdd: true, design: false } as const;
     expect(variantRecordStatus(record, 'tdd', true)).toBe('on');
     expect(variantRecordStatus(record, 'compliance', false)).toBe('off');
     expect(variantRecordStatus(record, 'compliance', true)).toBe('mismatch');

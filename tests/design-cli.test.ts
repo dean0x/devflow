@@ -38,7 +38,7 @@ async function seedManifest(design: unknown, record: unknown, version = VERSION)
 
 async function seedPrompts(enabled: boolean): Promise<void> {
   const hosts = Object.fromEntries(HOSTS.map(([kind, host]) => [
-    `${kind}/${host}`, { curation: false, compliance: false, tdd: false, design: true },
+    `${kind}/${host}`, { compliance: false, tdd: false, design: true },
   ]));
   await write(path.join(packageRoot, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts }));
   for (const [kind, host] of HOSTS) {
@@ -52,7 +52,7 @@ async function change(enabled: boolean): ReturnType<typeof applyDesignChange> {
   return applyDesignChange({ claudeDir, devflowDir, packageRoot, enabled, warn: () => undefined, backups: await testBackups(home) });
 }
 
-const RECORD = { curation: true, compliance: true, tdd: true };
+const RECORD = { compliance: true, tdd: true };
 const manifest = async (): Promise<unknown> => JSON.parse(await fs.readFile(manifestFile(), 'utf-8'));
 const prompts = (): Promise<string[]> => Promise.all(HOSTS.map(([kind, host]) => fs.readFile(installed(kind, host), 'utf-8')));
 
