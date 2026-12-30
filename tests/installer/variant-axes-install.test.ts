@@ -36,18 +36,18 @@ const MAX_SNAPSHOT_DEPTH = 8;
 
 /** Where each off variant lives, spelled out so a wrong tree in the owner is not copied here. */
 const TREE = {
-  curationOff: 'dist/curation-off',
+  designOff: 'dist/design-off',
   complianceOff: 'dist/compliance-off',
-  bothOff: 'dist/curation-compliance-off',
+  bothOff: 'dist/compliance-design-off',
   tddOff: 'dist/tdd-off',
-  curationTddOff: 'dist/curation-tdd-off',
+  tddDesignOff: 'dist/tdd-design-off',
   complianceTddOff: 'dist/compliance-tdd-off',
-  allOff: 'dist/curation-compliance-tdd-off',
+  allOff: 'dist/compliance-tdd-design-off',
 } as const;
 
 type Variant =
-  | 'ON' | 'CURATION-OFF' | 'COMPLIANCE-OFF' | 'BOTH-OFF'
-  | 'TDD-OFF' | 'CURATION-TDD-OFF' | 'COMPLIANCE-TDD-OFF' | 'ALL-OFF'
+  | 'ON' | 'DESIGN-OFF' | 'COMPLIANCE-OFF' | 'BOTH-OFF'
+  | 'TDD-OFF' | 'TDD-DESIGN-OFF' | 'COMPLIANCE-TDD-OFF' | 'ALL-OFF'
   | 'SRC';
 
 /** The text a fixture file holds: its own name and the variant it stands for. */
@@ -56,16 +56,16 @@ const text = (name: string, variant: Variant): string => `${name} ${variant}\n`;
 const host = (
   kind: 'commands' | 'agents',
   name: string,
-  curation: boolean,
+  design: boolean,
   compliance: boolean,
   tdd = false,
-): VariantManifestHost => ({ kind, name, axes: { curation, compliance, tdd, design: false } });
+): VariantManifestHost => ({ kind, name, axes: { design, compliance, tdd } });
 
 /**
  * The fixture roster, by arms:
  *   commands/implement and agents/code  carry both arms
  *   commands/plan                       carries a compliance arm only
- *   commands/debug                      carries a curation arm only
+ *   commands/debug                      carries a design arm only
  *   agents/fix                          carries none
  * agents/evaluate is hand-authored: it is in src/assets/agents and not in the manifest.
  * Every name is a registry name, because the install sweeps the names the registry lacks.
@@ -119,15 +119,15 @@ async function writeManifest(hosts: readonly VariantManifestHost[] = ROSTER): Pr
 
 /**
  * Seed the package root: the normal file of every roster host, an off file for each variant a
- * host with those arms gets (a curation-only host gets curation-off, a compliance-only host
+ * host with those arms gets (a design-only host gets design-off, a compliance-only host
  * compliance-off, a host with both gets all three), and evaluate under src.
  */
 async function seedPackage(): Promise<void> {
   for (const { kind, name, axes } of ROSTER) {
     await write(inPkg(`dist/${kind}/${name}.md`), text(name, 'ON'));
-    if (axes.curation) await write(inPkg(`${TREE.curationOff}/${kind}/${name}.md`), text(name, 'CURATION-OFF'));
+    if (axes.design) await write(inPkg(`${TREE.designOff}/${kind}/${name}.md`), text(name, 'DESIGN-OFF'));
     if (axes.compliance) await write(inPkg(`${TREE.complianceOff}/${kind}/${name}.md`), text(name, 'COMPLIANCE-OFF'));
-    if (axes.curation && axes.compliance) await write(inPkg(`${TREE.bothOff}/${kind}/${name}.md`), text(name, 'BOTH-OFF'));
+    if (axes.design && axes.compliance) await write(inPkg(`${TREE.bothOff}/${kind}/${name}.md`), text(name, 'BOTH-OFF'));
   }
   await write(inPkg(path.posix.join('src', 'assets', 'agents', 'evaluate.md')), text('evaluate', 'SRC'));
   await writeManifest();
@@ -169,11 +169,10 @@ async function snapshotBoth(): Promise<{ claude: Record<string, string>; devflow
 }
 
 interface Machine {
-  curation: boolean;
+  design: boolean;
   compliance: boolean;
   /** The tdd switch; on when absent. */
   tdd?: boolean;
-  design?: boolean;
   isPartialInstall?: boolean;
   agentSourceDirs?: AgentSourceDirs;
 }
@@ -188,7 +187,7 @@ async function install(machine: Machine): Promise<unknown> {
     agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
     isPartialInstall: machine.isPartialInstall ?? false,
     spinner: noopSpinner,
-    switches: { curation: machine.curation, compliance: machine.compliance, tdd: machine.tdd ?? true, design: machine.design ?? true },
+    switches: { compliance: machine.compliance, tdd: machine.tdd ?? true, design: machine.design },
     packageRoot: pkg,
     agentSourceDirs: machine.agentSourceDirs,
     warn,
@@ -227,41 +226,41 @@ afterEach(async () => {
 describe('the variant each machine installs', () => {
   const MACHINES: ReadonlyArray<{
     readonly label: string;
-    readonly curation: boolean;
+    readonly design: boolean;
     readonly compliance: boolean;
     readonly expected: Readonly<Record<'implement' | 'plan' | 'debug' | 'code' | 'fix' | 'evaluate', Variant>>;
   }> = [
     {
-      label: 'curation on, compliance on',
-      curation: true,
+      label: 'design on, compliance on',
+      design: true,
       compliance: true,
       expected: { implement: 'ON', plan: 'ON', debug: 'ON', code: 'ON', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation off, compliance on',
-      curation: false,
+      label: 'design off, compliance on',
+      design: false,
       compliance: true,
-      expected: { implement: 'CURATION-OFF', plan: 'ON', debug: 'CURATION-OFF', code: 'CURATION-OFF', fix: 'ON', evaluate: 'SRC' },
+      expected: { implement: 'DESIGN-OFF', plan: 'ON', debug: 'DESIGN-OFF', code: 'DESIGN-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation on, compliance off',
-      curation: true,
+      label: 'design on, compliance off',
+      design: true,
       compliance: false,
       expected: { implement: 'COMPLIANCE-OFF', plan: 'COMPLIANCE-OFF', debug: 'ON', code: 'COMPLIANCE-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation off, compliance off',
-      curation: false,
+      label: 'design off, compliance off',
+      design: false,
       compliance: false,
-      expected: { implement: 'BOTH-OFF', plan: 'COMPLIANCE-OFF', debug: 'CURATION-OFF', code: 'BOTH-OFF', fix: 'ON', evaluate: 'SRC' },
+      expected: { implement: 'BOTH-OFF', plan: 'COMPLIANCE-OFF', debug: 'DESIGN-OFF', code: 'BOTH-OFF', fix: 'ON', evaluate: 'SRC' },
     },
   ];
 
-  for (const { label, curation, compliance, expected } of MACHINES) {
+  for (const { label, design, compliance, expected } of MACHINES) {
     // The roster has no tdd arm, so the tdd switch changes no file: the same files come either way.
     for (const tdd of [true, false]) {
       it(`${label}, tdd ${tdd ? 'on' : 'off'}: each prompt comes from the file for the machine's exact switches`, async () => {
-        await install({ curation, compliance, tdd, design: false });
+        await install({ design, compliance, tdd });
 
         for (const name of ['implement', 'plan', 'debug'] as const) {
           expect(await fs.readFile(installedCommand(name), 'utf-8'), `command ${name}`).toBe(text(name, expected[name]));
@@ -300,7 +299,7 @@ describe('installs with an off axis require a valid variant manifest and exact f
     await seedInstalled();
   });
 
-  const axes = ['curation', 'compliance', 'tdd', 'design'] as const;
+  const axes = ['compliance', 'tdd', 'design'] as const;
 
   it.each(axes)('%s off refuses before any write when the manifest is missing', async (axis) => {
     await fs.rm(manifestFile());
@@ -325,19 +324,19 @@ describe('installs with an off axis require a valid variant manifest and exact f
     await fs.rm(manifestFile());
     await fs.mkdir(manifestFile());
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false }));
+    const message = await expectRefused(() => install({ design: true, compliance: false }));
 
     expect(message).toContain('Variant manifest cannot be read');
   });
 
   it.each([
     ['a version other than 1', '{"version":2,"hosts":{}}', 'the version is not 1'],
-    ['a host key that climbs out of the tree', '{"version":1,"hosts":{"agents/../x":{"curation":true,"compliance":true}}}', 'agents/../x'],
-    ['a host with one axis missing', '{"version":1,"hosts":{"agents/code":{"curation":true}}}', 'agents/code'],
+    ['a host key that climbs out of the tree', '{"version":1,"hosts":{"agents/../x":{"design":true,"compliance":true}}}', 'agents/../x'],
+    ['a host with one axis missing', '{"version":1,"hosts":{"agents/code":{"design":true}}}', 'agents/code'],
   ])('known-bad probe: %s refuses the install and writes nothing', async (_label, content, reason) => {
     await write(manifestFile(), content);
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false }));
+    const message = await expectRefused(() => install({ design: true, compliance: false }));
 
     expect(message).toContain('Variant manifest is not valid');
     expect(message).toContain(manifestFile());
@@ -348,7 +347,7 @@ describe('installs with an off axis require a valid variant manifest and exact f
     expect(await exists(inPkg('dist/agents/code.md')), 'the normal file is there to be installed wrongly').toBe(true);
     await fs.rm(inPkg(`${TREE.complianceOff}/agents/code.md`));
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false }));
+    const message = await expectRefused(() => install({ design: true, compliance: false }));
 
     expect(message).toContain(`${TREE.complianceOff}/agents/code.md`);
     expect(message).not.toContain(`${TREE.complianceOff}/commands/implement.md`);
@@ -359,13 +358,13 @@ describe('installs with an off axis require a valid variant manifest and exact f
   it('a partial install is refused the same way', async () => {
     await fs.rm(manifestFile());
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false, isPartialInstall: true }));
+    const message = await expectRefused(() => install({ design: true, compliance: false, isPartialInstall: true }));
 
     expect(message).toContain('Variant manifest does not exist');
   });
 
   it('control: a partial install with the manifest and every file present installs the compliance-off files', async () => {
-    await install({ curation: true, compliance: false, isPartialInstall: true });
+    await install({ design: true, compliance: false, isPartialInstall: true });
 
     expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe(text('implement', 'COMPLIANCE-OFF'));
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'COMPLIANCE-OFF'));
@@ -406,7 +405,7 @@ describe('installs with an off axis require a valid variant manifest and exact f
     const extras = [1, 2, 3, 4, 5, 6, 7].map(n => host('commands', `extra-${n}`, false, true));
     await writeManifest([...ROSTER, ...extras]);
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false }));
+    const message = await expectRefused(() => install({ design: true, compliance: false }));
 
     expect(message).toContain('Variant file not found for 7 prompt(s)');
     expect(message).toContain(`${TREE.complianceOff}/commands/extra-1.md`);
@@ -422,7 +421,7 @@ describe('installs with an off axis require a valid variant manifest and exact f
       await write(inPkg(`${TREE.complianceOff}/commands/${name}.md`), text(name, 'COMPLIANCE-OFF'));
     }
 
-    await install({ curation: true, compliance: false });
+    await install({ design: true, compliance: false });
 
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'COMPLIANCE-OFF'));
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe(text('plan', 'COMPLIANCE-OFF'));
@@ -433,27 +432,27 @@ describe('installs with an off axis require a valid variant manifest and exact f
 // TP-10: a both-off machine finds the file for both axes, or refuses
 // ---------------------------------------------------------------------------
 
-describe('a both-off machine never falls through to the curation-off file (TP-10)', () => {
+describe('a both-off machine never falls through to a one-axis file (TP-10)', () => {
   beforeEach(async () => {
     await seedInstalled();
   });
 
-  it('refuses when a prompt with both arms has no both-off file, though its curation-off file exists', async () => {
-    expect(await exists(inPkg(`${TREE.curationOff}/agents/code.md`)), 'the curation-off file is there to be installed wrongly').toBe(true);
+  it('refuses when a prompt with both arms has no both-off file, though its one-axis files exist', async () => {
+    expect(await exists(inPkg(`${TREE.designOff}/agents/code.md`)), 'the design-off file is there to be installed wrongly').toBe(true);
     expect(await exists(inPkg(`${TREE.complianceOff}/agents/code.md`))).toBe(true);
     await fs.rm(inPkg(`${TREE.bothOff}/agents/code.md`));
 
-    const message = await expectRefused(() => install({ curation: false, compliance: false }));
+    const message = await expectRefused(() => install({ design: false, compliance: false }));
 
     expect(message).toContain(`${TREE.bothOff}/agents/code.md`);
-    expect(message).toContain('curation off, compliance off, tdd on');
-    expect(await fs.readFile(installedAgent('code'), 'utf-8'), 'the curation-off bytes were never installed').toBe('OLD code\n');
+    expect(message).toContain('compliance off, tdd on, design off');
+    expect(await fs.readFile(installedAgent('code'), 'utf-8'), 'no one-axis file was installed').toBe('OLD code\n');
   });
 
   it('refuses the same way for a command with both arms', async () => {
     await fs.rm(inPkg(`${TREE.bothOff}/commands/implement.md`));
 
-    const message = await expectRefused(() => install({ curation: false, compliance: false }));
+    const message = await expectRefused(() => install({ design: false, compliance: false }));
 
     expect(message).toContain(`${TREE.bothOff}/commands/implement.md`);
     expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe('OLD implement\n');
@@ -463,24 +462,24 @@ describe('a both-off machine never falls through to the curation-off file (TP-10
     expect(await exists(inPkg('dist/commands/plan.md'))).toBe(true);
     await fs.rm(inPkg(`${TREE.complianceOff}/commands/plan.md`));
 
-    const message = await expectRefused(() => install({ curation: false, compliance: false }));
+    const message = await expectRefused(() => install({ design: false, compliance: false }));
 
     expect(message).toContain(`${TREE.complianceOff}/commands/plan.md`);
   });
 
-  it('a prompt with only a curation arm installs its curation-off file', async () => {
-    await install({ curation: false, compliance: false });
+  it('a prompt with only a design arm installs its design-off file', async () => {
+    await install({ design: false, compliance: false });
 
-    expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'CURATION-OFF'));
+    expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'DESIGN-OFF'));
   });
 
-  it('known-bad probe: curation alone off refuses when the curation-off file is missing', async () => {
-    await fs.rm(inPkg(`${TREE.curationOff}/agents/code.md`));
+  it('known-bad probe: design alone off refuses when the design-off file is missing', async () => {
+    await fs.rm(inPkg(`${TREE.designOff}/agents/code.md`));
     expect(await exists(inPkg('dist/agents/code.md'))).toBe(true);
 
-    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, curation: false }));
+    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, design: false }));
 
-    expect(message).toContain(`${TREE.curationOff}/agents/code.md`);
+    expect(message).toContain(`${TREE.designOff}/agents/code.md`);
   });
 });
 
@@ -496,55 +495,55 @@ describe('a compliance-armed prompt installs the file the check required', () =>
   /** The same roster with agents/fix made a prompt that carries a compliance arm only. */
   async function writeComplianceOnlyAgentManifest(): Promise<void> {
     await writeManifest(ROSTER.map(({ kind, name, axes }) => (
-      kind === 'agents' && name === 'fix' ? host(kind, name, false, true) : host(kind, name, axes.curation, axes.compliance)
+      kind === 'agents' && name === 'fix' ? host(kind, name, false, true) : host(kind, name, axes.design, axes.compliance)
     )));
     await write(inPkg(`${TREE.complianceOff}/agents/fix.md`), text('fix', 'COMPLIANCE-OFF'));
   }
 
-  it('a both-off machine refuses a command whose compliance-off file is shadowed by a curation-off file', async () => {
-    await write(inPkg(`${TREE.curationOff}/commands/plan.md`), text('plan', 'CURATION-OFF'));
+  it('a both-off machine refuses a command whose compliance-off file is shadowed by a two-axis file', async () => {
+    await write(inPkg(`${TREE.bothOff}/commands/plan.md`), text('plan', 'BOTH-OFF'));
 
-    const message = await expectRefused(() => install({ curation: false, compliance: false }));
+    const message = await expectRefused(() => install({ design: false, compliance: false }));
 
     expect(message).toContain(`${TREE.complianceOff}/commands/plan.md`);
-    expect(message).toContain(`${TREE.curationOff}/commands/plan.md`);
+    expect(message).toContain(`${TREE.bothOff}/commands/plan.md`);
     expect(message).toContain('npm run build:mds');
     expect(message).toContain('no file was written');
     expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe('OLD implement\n');
   });
 
-  it('a both-off machine refuses an agent whose compliance-off file is shadowed by a curation-off file', async () => {
+  it('a both-off machine refuses an agent whose compliance-off file is shadowed by a two-axis file', async () => {
     await writeComplianceOnlyAgentManifest();
-    await write(inPkg(`${TREE.curationOff}/agents/fix.md`), text('fix', 'CURATION-OFF'));
+    await write(inPkg(`${TREE.bothOff}/agents/fix.md`), text('fix', 'BOTH-OFF'));
 
-    const message = await expectRefused(() => install({ curation: false, compliance: false }));
+    const message = await expectRefused(() => install({ design: false, compliance: false }));
 
     expect(message).toContain(`${TREE.complianceOff}/agents/fix.md`);
-    expect(message).toContain(`${TREE.curationOff}/agents/fix.md`);
+    expect(message).toContain(`${TREE.bothOff}/agents/fix.md`);
     expect(message).toContain('npm run build:mds');
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe('OLD code\n');
   });
 
   it('the copy alone refuses a shadowed compliance-off file before it writes', async () => {
-    await write(inPkg(`${TREE.curationOff}/commands/plan.md`), text('plan', 'CURATION-OFF'));
+    await write(inPkg(`${TREE.bothOff}/commands/plan.md`), text('plan', 'BOTH-OFF'));
 
     const message = await expectRefused(() => installCommandsAndAgents({
       plugins: [PLUGIN],
       agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
       claudeDir,
-      switches: { ...ALL_SWITCHES_ON, curation: false, compliance: false },
+      switches: { ...ALL_SWITCHES_ON, design: false, compliance: false },
       packageRoot: pkg,
       trackerServers: TRACKER_MCP_SERVERS_DEFAULT,
       warn,
     }));
 
-    expect(message).toContain(`${TREE.curationOff}/commands/plan.md`);
+    expect(message).toContain(`${TREE.bothOff}/commands/plan.md`);
   });
 
   it('an injected agent list that reaches another file first is refused', async () => {
     const injected: AgentSourceDirs = [inPkg('dist/agents'), inPkg('src/assets/agents')];
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false, agentSourceDirs: injected }));
+    const message = await expectRefused(() => install({ design: true, compliance: false, agentSourceDirs: injected }));
 
     expect(message).toContain(`${TREE.complianceOff}/agents/code.md`);
     expect(message).toContain('dist/agents/code.md');
@@ -553,7 +552,7 @@ describe('a compliance-armed prompt installs the file the check required', () =>
   it('control: an injected agent list that reaches the required file first installs it', async () => {
     const injected: AgentSourceDirs = [inPkg(`${TREE.complianceOff}/agents`), inPkg('dist/agents'), inPkg('src/assets/agents')];
 
-    await install({ curation: true, compliance: false, agentSourceDirs: injected });
+    await install({ design: true, compliance: false, agentSourceDirs: injected });
 
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'COMPLIANCE-OFF'));
     expect(await fs.readFile(installedAgent('evaluate'), 'utf-8')).toBe(text('evaluate', 'SRC'));
@@ -562,7 +561,7 @@ describe('a compliance-armed prompt installs the file the check required', () =>
   it('control: a both-off machine installs the compliance-off files of the prompts that carry only that arm', async () => {
     await writeComplianceOnlyAgentManifest();
 
-    await install({ curation: false, compliance: false });
+    await install({ design: false, compliance: false });
 
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe(text('plan', 'COMPLIANCE-OFF'));
     expect(await fs.readFile(installedAgent('fix'), 'utf-8')).toBe(text('fix', 'COMPLIANCE-OFF'));
@@ -583,7 +582,7 @@ describe('a design-armed Evaluate agent requires the design-off file', () => {
   beforeEach(async () => {
     await seedInstalled();
     await writeManifest([...ROSTER, {
-      kind: 'agents', name: 'evaluate', axes: { curation: false, compliance: false, tdd: false, design: true },
+      kind: 'agents', name: 'evaluate', axes: { compliance: false, tdd: false, design: true },
     }]);
     await write(inPkg(designOn), text('evaluate', 'ON'));
   });
@@ -642,34 +641,34 @@ describe('a design-armed Evaluate agent requires the design-off file', () => {
 // ---------------------------------------------------------------------------
 
 describe('a prompt with no compliance arm falls through with compliance off (TP-11)', () => {
-  it('a curation-only prompt installs its normal file on a machine with curation on', async () => {
-    expect(await exists(inPkg(`${TREE.curationOff}/commands/debug.md`)), 'its curation-off file must not be chosen').toBe(true);
+  it('a design-only prompt installs its normal file on a machine with design on', async () => {
+    expect(await exists(inPkg(`${TREE.designOff}/commands/debug.md`)), 'its design-off file must not be chosen').toBe(true);
 
-    await install({ curation: true, compliance: false });
+    await install({ design: true, compliance: false });
 
     expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'ON'));
   });
 
   it('a prompt with no arm and a hand-authored agent absent from the manifest install their one file', async () => {
-    await install({ curation: true, compliance: false });
+    await install({ design: true, compliance: false });
 
     expect(await fs.readFile(installedAgent('fix'), 'utf-8')).toBe(text('fix', 'ON'));
     expect(await fs.readFile(installedAgent('evaluate'), 'utf-8')).toBe(text('evaluate', 'SRC'));
   });
 
-  it('a manifest with no compliance arm and no compliance tree installs on both curation settings', async () => {
-    const noCompliance = ROSTER.map(({ kind, name, axes }) => host(kind, name, axes.curation, false));
+  it('a manifest with no compliance arm and no compliance tree installs on both design settings', async () => {
+    const noCompliance = ROSTER.map(({ kind, name, axes }) => host(kind, name, axes.design, false));
     await writeManifest(noCompliance);
     await fs.rm(inPkg(TREE.complianceOff), { recursive: true });
     await fs.rm(inPkg(TREE.bothOff), { recursive: true });
 
-    await install({ curation: true, compliance: false });
+    await install({ design: true, compliance: false });
     expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe(text('implement', 'ON'));
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'ON'));
 
-    await install({ curation: false, compliance: false });
-    expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe(text('implement', 'CURATION-OFF'));
-    expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'CURATION-OFF'));
+    await install({ design: false, compliance: false });
+    expect(await fs.readFile(installedCommand('implement'), 'utf-8')).toBe(text('implement', 'DESIGN-OFF'));
+    expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'DESIGN-OFF'));
     expect(await fs.readFile(installedAgent('fix'), 'utf-8')).toBe(text('fix', 'ON'));
   });
 });
@@ -698,15 +697,15 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
   const TREES: ReadonlyArray<{
     readonly tree: string;
     readonly variant: Variant;
-    readonly needs: ReadonlyArray<'curation' | 'compliance' | 'tdd'>;
+    readonly needs: ReadonlyArray<'design' | 'compliance' | 'tdd'>;
   }> = [
-    { tree: TREE.curationOff, variant: 'CURATION-OFF', needs: ['curation'] },
+    { tree: TREE.designOff, variant: 'DESIGN-OFF', needs: ['design'] },
     { tree: TREE.complianceOff, variant: 'COMPLIANCE-OFF', needs: ['compliance'] },
-    { tree: TREE.bothOff, variant: 'BOTH-OFF', needs: ['curation', 'compliance'] },
+    { tree: TREE.bothOff, variant: 'BOTH-OFF', needs: ['design', 'compliance'] },
     { tree: TREE.tddOff, variant: 'TDD-OFF', needs: ['tdd'] },
-    { tree: TREE.curationTddOff, variant: 'CURATION-TDD-OFF', needs: ['curation', 'tdd'] },
+    { tree: TREE.tddDesignOff, variant: 'TDD-DESIGN-OFF', needs: ['design', 'tdd'] },
     { tree: TREE.complianceTddOff, variant: 'COMPLIANCE-TDD-OFF', needs: ['compliance', 'tdd'] },
-    { tree: TREE.allOff, variant: 'ALL-OFF', needs: ['curation', 'compliance', 'tdd'] },
+    { tree: TREE.allOff, variant: 'ALL-OFF', needs: ['design', 'compliance', 'tdd'] },
   ];
 
   type Prompt = 'implement' | 'plan' | 'debug' | 'code' | 'fix' | 'evaluate';
@@ -732,50 +731,50 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
   }> = [
     {
       label: 'every switch on',
-      machine: { curation: true, compliance: true, tdd: true, design: true },
+      machine: { design: true, compliance: true, tdd: true },
       expected: { implement: 'ON', plan: 'ON', debug: 'ON', code: 'ON', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation off',
-      machine: { curation: false, compliance: true, tdd: true, design: true },
-      expected: { implement: 'CURATION-OFF', plan: 'ON', debug: 'ON', code: 'CURATION-OFF', fix: 'ON', evaluate: 'SRC' },
+      label: 'design off',
+      machine: { design: false, compliance: true, tdd: true },
+      expected: { implement: 'DESIGN-OFF', plan: 'ON', debug: 'ON', code: 'DESIGN-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'compliance off',
-      machine: { curation: true, compliance: false, tdd: true, design: true },
+      machine: { design: true, compliance: false, tdd: true },
       expected: { implement: 'COMPLIANCE-OFF', plan: 'COMPLIANCE-OFF', debug: 'ON', code: 'COMPLIANCE-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation and compliance off',
-      machine: { curation: false, compliance: false, tdd: true, design: true },
+      label: 'design and compliance off',
+      machine: { design: false, compliance: false, tdd: true },
       expected: { implement: 'BOTH-OFF', plan: 'COMPLIANCE-OFF', debug: 'ON', code: 'BOTH-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'tdd off',
-      machine: { curation: true, compliance: true, tdd: false, design: true },
+      machine: { design: true, compliance: true, tdd: false },
       expected: { implement: 'TDD-OFF', plan: 'TDD-OFF', debug: 'TDD-OFF', code: 'TDD-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
-      label: 'curation and tdd off',
-      machine: { curation: false, compliance: true, tdd: false, design: true },
-      expected: { implement: 'CURATION-TDD-OFF', plan: 'TDD-OFF', debug: 'TDD-OFF', code: 'CURATION-TDD-OFF', fix: 'ON', evaluate: 'SRC' },
+      label: 'design and tdd off',
+      machine: { design: false, compliance: true, tdd: false },
+      expected: { implement: 'TDD-DESIGN-OFF', plan: 'TDD-OFF', debug: 'TDD-OFF', code: 'TDD-DESIGN-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'compliance and tdd off',
-      machine: { curation: true, compliance: false, tdd: false, design: true },
+      machine: { design: true, compliance: false, tdd: false },
       expected: {
         implement: 'COMPLIANCE-TDD-OFF', plan: 'COMPLIANCE-TDD-OFF', debug: 'TDD-OFF', code: 'COMPLIANCE-TDD-OFF', fix: 'ON', evaluate: 'SRC',
       },
     },
     {
       label: 'every switch off',
-      machine: { curation: false, compliance: false, tdd: false, design: true },
+      machine: { design: false, compliance: false, tdd: false },
       expected: { implement: 'ALL-OFF', plan: 'COMPLIANCE-TDD-OFF', debug: 'TDD-OFF', code: 'ALL-OFF', fix: 'ON', evaluate: 'SRC' },
     },
   ];
 
   it('the table has one row for each of the eight machine states', () => {
-    const states = MACHINES.map(({ machine }) => `${machine.curation}/${machine.compliance}/${machine.tdd}`);
+    const states = MACHINES.map(({ machine }) => `${machine.design}/${machine.compliance}/${machine.tdd}`);
     expect(new Set(states).size).toBe(8);
   });
 
@@ -798,10 +797,10 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
     expect(await exists(inPkg(`${TREE.complianceOff}/commands/plan.md`)), 'a shadowing file must exist').toBe(true);
     expect(await exists(inPkg(`${TREE.tddOff}/commands/plan.md`)), 'a shadowing file must exist').toBe(true);
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false, tdd: false, design: true }));
+    const message = await expectRefused(() => install({ design: true, compliance: false, tdd: false }));
 
     expect(message).toContain(`${TREE.complianceTddOff}/commands/plan.md`);
-    expect(message).toContain('curation on, compliance off, tdd off');
+    expect(message).toContain('compliance off, tdd off, design on');
   });
 
   it('known-bad probe: tdd alone off refuses when the tdd-off file is missing', async () => {
@@ -817,13 +816,13 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
   it('the same missing file does not stop a machine that keeps tdd on, which never reads that tree', async () => {
     await fs.rm(inPkg(`${TREE.complianceTddOff}/commands/plan.md`));
 
-    await install({ curation: true, compliance: false, tdd: true, design: true });
+    await install({ design: true, compliance: false, tdd: true });
 
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe(text('plan', 'COMPLIANCE-OFF'));
   });
 
   it('a machine with tdd off installs the tdd-off file of a prompt whose only arm is tdd, and the normal file of one with none', async () => {
-    await install({ curation: true, compliance: true, tdd: false, design: true });
+    await install({ design: true, compliance: true, tdd: false });
 
     expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'TDD-OFF'));
     expect(await fs.readFile(installedAgent('fix'), 'utf-8')).toBe(text('fix', 'ON'));
@@ -834,7 +833,7 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
       plugins: [PLUGIN],
       agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
       claudeDir,
-      switches: { curation: false, compliance: false, tdd: false, design: true },
+      switches: { design: false, compliance: false, tdd: false },
       packageRoot: pkg,
       trackerServers: TRACKER_MCP_SERVERS_DEFAULT,
       warn,
