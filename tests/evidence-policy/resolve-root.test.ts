@@ -291,7 +291,7 @@ describe('resolve-root.cjs main() with an injected exec', () => {
     const errors = quiet();
     const { exec } = scriptedExec([toplevel(`${linked}\tx\n`)]);
     expect(rootScript.main(argv(linked), { exec })).toEqual({ code: 2, line: '' });
-    expect(errors).toEqual(['resolve-root: a root path holds a control character — failing closed\n']);
+    expect(errors).toEqual(['resolve-root: the root path holds a control character — failing closed\n']);
   });
 
   it('never throws: an exec that throws fails closed with exit 4', () => {

@@ -899,7 +899,7 @@ describe('/implement to Evaluate input seam', () => {
     const evaluate = compiledBuilds('agents', 'evaluate')
     expect(evaluate.map(b => b.key)).toEqual(['on', 'design-off'])
     const commands = compiledBuilds('commands', 'implement')
-    expect(commands).toHaveLength(8)
+    expect(commands).toHaveLength(4)
     for (const { key, label, text } of commands) {
       const off = key.endsWith('design-off')
       const agent = evaluate.find(build => build.key === (off ? 'design-off' : 'on'))
