@@ -14,7 +14,7 @@
  *          evidence file.
  *   AC-23  The report names the summary, result and readiness paths as not posted, and Tracked is `local`.
  *
- * Both off builds are read: compliance off with curation on, and both off. Every guard has a named
+ * The one compliance-off build is read. Every guard has a named
  * collector, a non-empty-corpus assertion and a known-bad probe run through the same collector.
  */
 
@@ -27,12 +27,11 @@ import { collectOrderViolations, countOf, isAgentBlock, parseFences, requireDist
 import { seedOnce } from '../guards/level-guard-helpers.js'
 import { claimCallLines, runClaimCall } from '../evidence/seam.js'
 
-type OffKey = 'compliance-off' | 'both-off'
+type OffKey = 'compliance-off'
 
 /** The compliance-off builds of /resolve, by label. */
 const OFF_BUILDS: ReadonlyArray<readonly [string, OffKey]> = [
   ['compliance off', 'compliance-off'],
-  ['curation and compliance off', 'both-off'],
 ]
 
 function resolveMdOff(key: OffKey): string {
@@ -200,7 +199,7 @@ const ORDER: readonly OrderRule[] = [
 ]
 
 describe('#648 AC-13, AC-19: the compliance-off builds of /resolve post nothing and run the local verify', () => {
-  it('both off builds hold the evidence phases in order and none of the posting text', () => {
+  it('the off build holds the evidence phases in order and none of the posting text', () => {
     for (const [label, key] of OFF_BUILDS) {
       const md = resolveMdOff(key)
       expect(md, `${label}: the off build is the on build, so this proves nothing`).not.toBe(requireDistFile('resolve.md'))
@@ -251,7 +250,7 @@ describe('#648 AC-13, AC-19: the compliance-off builds of /resolve post nothing 
 })
 
 describe('#648 AC-20: Phase 9c of the compliance-off builds runs readiness on every cycle', () => {
-  it('both off builds run one readiness call from the worktree with the approval flag, the evidence flag and the out file', () => {
+  it('the off build runs one readiness call from the worktree with the approval flag, the evidence flag and the out file', () => {
     for (const [label, key] of OFF_BUILDS) {
       const md = resolveMdOff(key)
       expect(sectionOf(md, PHASE9C)?.length ?? 0, `${label}: Phase 9c is empty, so this guard proves nothing`).toBeGreaterThan(800)
@@ -349,7 +348,7 @@ describe('#648 AC-22: Step 9b-0 of the compliance-off builds reads and extends t
 })
 
 describe('#648 AC-23, AC-18: the compliance-off builds report local files as not posted and record the fixed line once', () => {
-  it('both off builds name the three local files as not posted and set Tracked to local', () => {
+  it('the off build names the three local files as not posted and sets Tracked to local', () => {
     for (const [label, key] of OFF_BUILDS) {
       const md = resolveMdOff(key)
       expect(sectionOf(md, PHASE10)?.length ?? 0, `${label}: the report is empty, so this guard proves nothing`).toBeGreaterThan(1_000)
@@ -357,10 +356,9 @@ describe('#648 AC-23, AC-18: the compliance-off builds report local files as not
     }
   })
 
-  it('both off builds hold the fixed line once, under required, before Phase 9b, and no compliance-on build holds it', () => {
+  it('the off build holds the fixed line once, under required, before Phase 9b, and no compliance-on build holds it', () => {
     for (const [label, key] of OFF_BUILDS) expect(collectPolicyLineDefects(resolveMdOff(key)), label).toEqual([])
     expect(requireDistFile('resolve.md')).not.toContain(OFF_POLICY_LINE)
-    expect(resolveVariantOffSource('curation-off', 'commands', 'resolve') ?? '').not.toContain(OFF_POLICY_LINE)
   })
 
   it('known-bad probes: a posted path, a lost Tracked value, a doubled line and an unconditional line are each reported', () => {

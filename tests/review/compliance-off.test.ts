@@ -12,35 +12,26 @@
  *   AC-24  The reviewed-head and analysis-head writes are the on builds' lines, byte for byte. /bug-analysis
  *          joins the local merge-check list: it posts nothing and keeps its summary file.
  *
- * Both off builds are read: compliance off with curation on, and both off. Every guard has a named collector,
+ * The one compliance-off build is read. Every guard has a named collector,
  * a non-empty-corpus assertion and a known-bad probe run through the same collector.
  */
 
 import { describe, it, expect } from 'vitest'
 
-import { collectOrderViolations, countOf, isAgentBlock, parseFences, requireDistFile, resolveCurationOffSource, resolveVariantOffSource, type OrderRule } from '../helpers.js'
+import { collectOrderViolations, countOf, isAgentBlock, parseFences, requireDistFile, resolveVariantOffSource, type OrderRule } from '../helpers.js'
 import { seedOnce } from '../guards/level-guard-helpers.js'
 
-type OffKey = 'compliance-off' | 'both-off'
+type OffKey = 'compliance-off'
 
 /** The compliance-off builds, by label. */
 const OFF_KEYS: ReadonlyArray<readonly [string, OffKey]> = [
   ['compliance off', 'compliance-off'],
-  ['curation and compliance off', 'both-off'],
 ]
 
 function offBuild(key: OffKey, name: string): string {
   const off = resolveVariantOffSource(key, 'commands', name)
   if (off === null) throw new Error(`the ${key} build of /${name} is absent: run \`npm run build:mds\``)
   return off
-}
-
-/** The compliance-on build with the same curation switch as an off key: dist/commands, or dist/curation-off/commands. */
-function onVariant(key: OffKey, name: string): string {
-  if (key === 'compliance-off') return requireDistFile(`${name}.md`)
-  const curationOff = resolveCurationOffSource('commands', name)
-  if (curationOff === null) throw new Error(`the curation-off build of /${name} is absent: run \`npm run build:mds\``)
-  return curationOff
 }
 
 const OFF_POLICY_LINE = 'TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)'
@@ -124,7 +115,7 @@ function collectReviewLocalDefects(md: string, onMd: string): string[] {
 describe('#648 AC-13, AC-23, AC-24: the compliance-off builds of /code-review keep the review summary local', () => {
   const on = requireDistFile('code-review.md')
 
-  it('both off builds hold the local flow in order and none of the posting text', () => {
+  it('the off build holds the local flow in order and none of the posting text', () => {
     for (const [label, key] of OFF_KEYS) {
       const md = offBuild(key, 'code-review')
       expect(md, `${label}: the off build is the on build, so this proves nothing`).not.toBe(on)
@@ -143,12 +134,12 @@ describe('#648 AC-13, AC-23, AC-24: the compliance-off builds of /code-review ke
     expect(on, 'the on build never prints the local report line').not.toContain('(local; not posted)')
   })
 
-  it('the diff and review phases (1 and 2) are the text of the on build of the same curation variant', () => {
+  it('the diff and review phases (1 and 2) are the text of the on build', () => {
     const phases12 = (md: string): string => md.slice(md.indexOf('### Phase 1: Analyze Changed Files'), md.indexOf('### Phase 3: Synthesis'))
     for (const [label, key] of OFF_KEYS) {
       const off = phases12(offBuild(key, 'code-review'))
       expect(off.length, `${label}: Phases 1 and 2 are empty, so this proves nothing`).toBeGreaterThan(5_000)
-      expect(off, `${label}: Phases 1 and 2 differ from the on build's`).toBe(phases12(onVariant(key, 'code-review')))
+      expect(off, `${label}: Phases 1 and 2 differ from the on build's`).toBe(phases12(requireDistFile('code-review.md')))
     }
   })
 
@@ -163,7 +154,7 @@ describe('#648 AC-13, AC-23, AC-24: the compliance-off builds of /code-review ke
     expect(collectReviewLocalDefects(md.replace('Agent(subagent_type="Synthesize", run_in_background=false)', 'Agent(subagent_type="Git", run_in_background=false)'), on)).toContain('the one Phase 3 spawn is not the Synthesize agent')
   })
 
-  it('the fixed local line is recorded under the required policy before the PR-opening spawn, in both off builds', () => {
+  it('the fixed local line is recorded under the required policy before the PR-opening spawn, in the off build', () => {
     for (const [label, key] of OFF_KEYS) {
       const md = offBuild(key, 'code-review')
       expect(countOf(md, OFF_POLICY_LINE), label).toBe(1)
@@ -222,7 +213,7 @@ function collectBugLocalDefects(md: string, onMd: string): string[] {
 describe('#648 AC-13, AC-24: the compliance-off builds of /bug-analysis post nothing and keep the local flow', () => {
   const on = requireDistFile('bug-analysis.md')
 
-  it('both off builds hold the local flow and none of the posting text', () => {
+  it('the off build holds the local flow and none of the posting text', () => {
     for (const [label, key] of OFF_KEYS) {
       const md = offBuild(key, 'bug-analysis')
       expect(md, `${label}: the off build is the on build, so this proves nothing`).not.toBe(on)
@@ -238,12 +229,12 @@ describe('#648 AC-13, AC-24: the compliance-off builds of /bug-analysis post not
     expect(on, 'the on build never prints the local line').not.toContain(OFF_POLICY_LINE)
   })
 
-  it('Phases 2 to 6 are the text of the on build of the same curation variant: the analysis flow is unchanged', () => {
+  it('Phases 2 to 6 are the text of the on build: the analysis flow is unchanged', () => {
     const middle = (md: string): string => md.slice(md.indexOf(BUG_PHASE2), md.indexOf(BUG_PHASE7))
     for (const [label, key] of OFF_KEYS) {
       const off = middle(offBuild(key, 'bug-analysis'))
       expect(off.length, `${label}: the analysis phases are empty, so this proves nothing`).toBeGreaterThan(5_000)
-      expect(off, `${label}: the analysis phases differ from the on build`).toBe(middle(onVariant(key, 'bug-analysis')))
+      expect(off, `${label}: the analysis phases differ from the on build`).toBe(middle(requireDistFile('bug-analysis.md')))
     }
   })
 
@@ -261,7 +252,7 @@ describe('#648 AC-13, AC-24: the compliance-off builds of /bug-analysis post not
 
 // ── The local merge-check list (AC-24) ───────────────────────────────────────────────────────────────
 
-/** Each command's local result files, named in both builds, and what an off build reports as not posted. */
+/** Each command's local result files, named in both builds, and what the off build reports as not posted. */
 describe('#648 AC-24: the local merge-check files of /code-review and /bug-analysis', () => {
   const FILES: ReadonlyArray<readonly [command: string, files: readonly string[]]> = [
     ['code-review', ['review-summary.md', '.last-review-head']],
