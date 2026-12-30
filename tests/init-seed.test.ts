@@ -33,7 +33,6 @@ function makeManifest(overrides: Partial<ManifestData> = {}): ManifestData {
     features: {
       hud: true,
       knowledge: true,
-      curation: true,
       rules: true,
       proxy: false,
       tdd: true,
@@ -60,7 +59,6 @@ const MOCK_FLAGS: ClaudeCodeFlag[] = [
 const expectedFeatureDefaults = {
   hud: true,
   knowledge: true,
-  curation: false,
   rules: true,
   proxy: false,
   behavior: false,
@@ -87,7 +85,7 @@ describe('resolveSeedFeatures', () => {
     expect(resolveInitSeed(prior, '{}', DEVFLOW_PLUGINS).features.design).toBe(design === true);
   });
 
-  it('the defaults table starts with curation off', () => {
+  it('the defaults table is as stated', () => {
     expect(FEATURE_DEFAULTS).toEqual(expectedFeatureDefaults);
   });
 
@@ -95,24 +93,18 @@ describe('resolveSeedFeatures', () => {
     expect(resolveSeedFeatures(null)).toEqual(expectedFeatureDefaults);
   });
 
-  it('keeps curation on for a legacy manifest with neither curation key', async () => {
-    const { features: { curation, ...features }, ...manifest } = makeManifest();
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-legacy-seed-'));
-    try {
-      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, features }));
-      const prior = await readManifest(dir, { heal: false });
-      expect(resolveSeedFeatures(prior)).toMatchObject({ curation: true });
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
+  it('seeds no curation switch, whatever the manifest holds', () => {
+    const prior = makeManifest({ features: { ...makeManifest().features, curation: true, learning: true, decisions: true } });
+    for (const seed of [resolveSeedFeatures(prior), applyCliToggles(resolveSeedFeatures(prior), {})]) {
+      for (const key of ['curation', 'learning', 'decisions']) expect(seed).not.toHaveProperty(key);
     }
   });
 
-  it('manifest present, no config → reads hud/rules/proxy and knowledge/curation from manifest', () => {
+  it('manifest present, no config → reads hud/rules/proxy and knowledge from manifest', () => {
     const manifest = makeManifest({
       features: {
         hud: false,
         knowledge: false,
-        curation: false,
         rules: false,
         proxy: false,
         flags: [],
@@ -122,7 +114,6 @@ describe('resolveSeedFeatures', () => {
     expect(result).toEqual({
       hud: false,
       knowledge: false,
-      curation: false,
       rules: false,
       proxy: false,
       behavior: false,
@@ -133,12 +124,11 @@ describe('resolveSeedFeatures', () => {
     });
   });
 
-  it('curation and knowledge come from the manifest like every other feature (D-FEATURES-NARROW-ONLY)', () => {
+  it('knowledge comes from the manifest like every other feature (D-FEATURES-NARROW-ONLY)', () => {
     const manifest = makeManifest({
       features: {
         hud: false,
         knowledge: false,
-        curation: true,
         rules: false,
         proxy: true,
         flags: [],
@@ -146,16 +136,15 @@ describe('resolveSeedFeatures', () => {
     });
     const result = resolveSeedFeatures(manifest);
     expect(result).toMatchObject({
-      hud: false, knowledge: false, curation: true, rules: false, proxy: true,
+      hud: false, knowledge: false, rules: false, proxy: true,
     });
   });
 
   it('a machine-wide off is re-seeded as off — a re-init never re-enables it (#378)', () => {
     const manifest = makeManifest({
-      features: { ...makeManifest().features, curation: false, knowledge: false },
+      features: { ...makeManifest().features, knowledge: false },
     });
     const result = resolveSeedFeatures(manifest);
-    expect(result.curation).toBe(false);
     expect(result.knowledge).toBe(false);
   });
 });
@@ -413,7 +402,6 @@ describe('resolveInitSeed', () => {
       features: {
         hud: true,
         knowledge: false,
-        curation: true,
         rules: false,
         proxy: false,
         tdd: true,
@@ -440,7 +428,6 @@ describe('applyCliToggles', () => {
   const base: FeatureSeed = {
     hud: true,
     knowledge: true,
-    curation: true,
     rules: true,
     proxy: false,
     behavior: false,
@@ -469,13 +456,12 @@ describe('applyCliToggles', () => {
     expect(result.knowledge).toBe(false);
     // other keys untouched
     expect(result.hud).toBe(true);
-    expect(result.curation).toBe(true);
   });
 
   it('explicit true overrides base false', () => {
     const allFalse: FeatureSeed = {
       hud: false, knowledge: false,
-      curation: false, rules: false, proxy: false, behavior: false, tdd: false, design: false,
+      rules: false, proxy: false, behavior: false, tdd: false, design: false,
       gateLevel: undefined,
       compliance: { enabled: false, frameworks: [] },
       tracker: { provider: 'jira' },

@@ -16,32 +16,11 @@ import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
-import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
   level: 'success' | 'info' | 'warn';
   message: string;
-}
-
-/** Report moved defaults from the feature snapshot the run saved. */
-export function formatDefaultSwitchLines(input: {
-  readonly priorReadable: boolean;
-  readonly reset: boolean;
-  readonly manifestWritten: boolean;
-  readonly saved: ManifestData['features'];
-}): SummaryLine[] {
-  if (input.reset || !input.manifestWritten) return [];
-
-  const lines: SummaryLine[] = [];
-  if (input.priorReadable) {
-    for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
-      if (input.saved[key]) {
-        lines.push({ level: 'info', message: `${label} is on. New installs now start with it off. To turn it off: ${disable}` });
-      }
-    }
-  }
-  return lines;
 }
 
 const shortPluginName = (name: string): string => name.replace('devflow-', '');
@@ -87,7 +66,6 @@ export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
 const UNSAVED_SWITCH_LABELS = {
   hud: 'HUD',
   knowledge: 'Knowledge',
-  curation: 'Curation',
   rules: 'Rules',
   behavior: 'Behavior',
   tdd: 'TDD',

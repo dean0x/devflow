@@ -273,6 +273,25 @@ describe('version 3 installs', () => {
     }
   }, 120_000);
 
+  it.each<[string, Record<string, unknown>]>([
+    ['all three absent', {}],
+    ['two different values', { curation: true, learning: false }],
+    ['two different values, the other way round', { curation: false, learning: true }],
+    ['the oldest key alone', { decisions: false }],
+  ])('keeps the stored curation choices through two inits: %s', (_label, stored) => {
+    const keys = ['curation', 'learning', 'decisions'];
+    const data = readManifestJson(manifest);
+    for (const key of keys) delete data.features[key];
+    Object.assign(data.features, stored);
+    writeFileSync(manifest, JSON.stringify(data));
+
+    for (const args of [INIT, INIT]) {
+      runCliOk(sb, args);
+      const features = readManifestJson(manifest).features;
+      expect(Object.fromEntries(Object.entries(features).filter(([key]) => keys.includes(key)))).toEqual(stored);
+    }
+  }, 120_000);
+
   it('removes retired hooks and files and preserves project data and user hooks', () => {
     const retiredScripts = [
       'background-memory-update', 'memory-worker', 'memory-permission',
@@ -604,9 +623,7 @@ describe('version 3 installs', () => {
 
     expect(status).toBe(1);
     expect(output).toContain('fixture rename failure');
-    // The move is not repeated, so the stopped run is the only one that can tell the user about it.
-    expect(existsSync(oldFolder)).toBe(false);
-    expect(output).toContain('.devflow/curation');
+    expect(existsSync(oldFolder), 'init leaves the project entries where they are').toBe(true);
     expect(output).toContain('devflow init');
     expect(readFileSync(manifest, 'utf-8')).toBe(old);
     allPartialsRefuse(sb);

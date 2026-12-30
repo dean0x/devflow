@@ -636,15 +636,13 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^  \.addOption\(new Option\('--memory'\)\.hideHelp\(\)\)$/,
         /^  \.addOption\(new Option\('--no-memory'\)\.hideHelp\(\)\)$/,
         /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory\b/,
-        /^\s*: Object\.hasOwn\(priorChoices\.features, 'memory'\)/,
       ],
       'src/cli/commands/retired-commands.ts': [
         /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
         /^\s*memoryStopped: 'Working memory was removed in 4\.0\.0\./,
       ],
       'src/core/manifest.ts': [
-        /^ \* - features\.memory passes through as stored for downgrade compatibility$/,
-        /^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
+        /^ \* - features\.memory, curation, learning and decisions pass through as stored \(no heal\)$/,
       ],
       'src/targets/claude-code/hooks.ts': [
         /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)/,

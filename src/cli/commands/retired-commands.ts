@@ -17,6 +17,7 @@ export const RETIRED_COMMAND_LINES = {
   version3: 'The version 3 parts still run until you run: devflow init',
   version3HudOnly: 'The version 3 parts still run until you run: devflow init --hud-only',
   initFlag: (flag: string) => `${flag} was removed in 4.0.0 and has no effect. init goes on.`,
+  archiveForSessions: 'For sessions, use --archive.',
   agent: (name: string) => `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
   partialInit: 'This install is from devflow 3, or its update did not finish. Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.',
   partialUninstall: 'This install is from devflow 3, or its update did not finish. Run devflow init one time, then run this command again. Nothing was changed.',

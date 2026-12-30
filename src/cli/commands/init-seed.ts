@@ -37,7 +37,6 @@ import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/t
 export interface FeatureSeed {
   hud: boolean;
   knowledge: boolean;
-  curation: boolean;
   rules: boolean;
   /** External model routing. Advanced-init only; never part of Recommended defaults. */
   proxy: boolean;
@@ -77,15 +76,10 @@ export interface FeatureSeed {
   gateLevel: unknown;
 }
 
-/**
- * D-CURATION-OPT-IN: New installs and `--reset` start with curation off.
- * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
- * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
- */
+/** The seed of a new install and of `--reset`. A re-init keeps each saved value. */
 export const FEATURE_DEFAULTS: FeatureSeed = {
   hud: true,
   knowledge: true,
-  curation: false,
   rules: true,
   proxy: false,
   behavior: false,
@@ -95,10 +89,6 @@ export const FEATURE_DEFAULTS: FeatureSeed = {
   tracker: { provider: DEFAULT_TRACKER_PROVIDER },
   gateLevel: undefined,
 };
-
-export const MOVED_DEFAULT_SWITCHES = [
-  { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
-] as const;
 
 /** The complete initial state passed from the hoisted-reads block to init prompts. */
 export interface InitSeed {
@@ -115,9 +105,9 @@ export interface InitSeed {
  * Resolve feature booleans for the init seed: every feature comes from
  * manifest.features, with registry defaults when the manifest is absent.
  *
- * D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): the machine switches for
- * curation and knowledge are recorded in the manifest alone (a repository
- * only narrows them at read time), so the seed takes no per-repo input at all. Seeding from whatever repo init happens to run in
+ * D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): the machine switch for
+ * knowledge is recorded in the manifest alone (a repository only narrows it at
+ * read time), so the seed takes no per-repo input at all. Seeding from whatever repo init happens to run in
  * would flip the switch for EVERY repo as a side effect — a stale per-repo
  * `true` would silently re-enable a feature the user turned off. State-aware
  * re-init preserves the prior machine-wide choice, the manifest's.
@@ -142,14 +132,13 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
   const tracker = { ...rawTracker };
 
   const knowledge = manifest?.features.knowledge ?? FEATURE_DEFAULTS.knowledge;
-  const curation = manifest?.features.curation ?? FEATURE_DEFAULTS.curation;
   // The raw stored level, with no default operator: `??` would turn a stored `null`
   // into the default, and init would then write the default over a value the
   // fold reads as the strictest level.
   const gateLevel = manifest?.features.gateLevel;
 
   const design = isOptInFeatureOn(manifest, 'design');
-  return { hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
+  return { hud, knowledge, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
 /**
@@ -441,7 +430,6 @@ export function applyCliToggles(
   return {
     hud: toggles.hud ?? base.hud,
     knowledge: toggles.knowledge ?? base.knowledge,
-    curation: toggles.curation ?? base.curation,
     rules: toggles.rules ?? base.rules,
     proxy: toggles.proxy ?? base.proxy,
     behavior: toggles.behavior ?? base.behavior,

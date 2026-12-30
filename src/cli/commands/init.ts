@@ -14,15 +14,10 @@ import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
 import { clackNote, clackSelect, clackSpinner } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
-import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
-import { formatCurationStoreUnavailable } from '../../core/curation-store.js';
-import { loadCurationMove, type MoveSkipReason } from '../../core/curation-move.js';
-import { describeMoveText, describeOutcome, runInitCurationMove, shownSkipAt, type InitCurationMoveReport } from './curation-move-step.js';
-import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move-io.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -66,14 +61,13 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
-import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, carriedChoices, NEW_INSTALL_CHOICES, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { INSTALL_FORMAT, inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
-import { addContextHook, removeContextHook, hasContextHook } from './context.js';
+import { addContextHook, removeContextHook, renewContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
-import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
 import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall, resolveUnaskedPlugins } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
@@ -155,7 +149,7 @@ export type { MigrationLogger };
  *      migrations are vacuously applied per D37 semantics).
  *
  * Migrations are a one-time cleanup pass over ~/.devflow runtime data
- * (curation, knowledge). They never touch the installer's
+ * (knowledge). They never touch the installer's
  * copy targets (skills, agents, rules, commands, scripts), so ordering
  * relative to installViaFileCopy carries no data dependency.
  *
@@ -315,6 +309,9 @@ export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'will t
   return present.every(Boolean) ? 'already present' : 'will try to create';
 }
 
+/** The longest path init echoes in a summary line. */
+const MAX_ECHOED_PATH = 4096;
+
 export function formatClaudeignoreStatus(results: readonly { readonly root: string; readonly outcome: ClaudeignoreResult }[]): SummaryLine[] {
   if (results.length === 0) return [];
   const created = results.filter(result => result.outcome === 'created');
@@ -328,7 +325,7 @@ export function formatClaudeignoreStatus(results: readonly { readonly root: stri
     const files = created.length === 1 ? 'file' : 'files';
     lines.push({ level: 'success', message: `.claudeignore:   created ${created.length} ${files}` });
     for (const { root } of created) {
-      lines.push({ level: 'info', message: describeMoveText(path.join(root, '.claudeignore')) });
+      lines.push({ level: 'info', message: describeEchoedValue(path.join(root, '.claudeignore'), MAX_ECHOED_PATH) });
     }
     lines.push({ level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' });
   }
@@ -726,9 +723,9 @@ interface InitOptions {
   plugin?: string;
   ambient?: boolean;
   memory?: boolean;
+  curation?: boolean;
   hud?: boolean;
   knowledge?: boolean;
-  curation?: boolean;
   rules?: boolean;
   /** External model routing. Advanced-only; never part of Recommended defaults. */
   proxy?: boolean;
@@ -766,119 +763,6 @@ interface InitOptions {
   reset?: boolean;
 }
 
-/**
- * The curation move step (#529): rename the global tuning file, then move each target
- * project's ledger folder from the old name to the new one. The targets are the
- * discovered projects (else the current repository) plus the current repository's own
- * ledger root, which the step lists once. State-checked on every run, with no run-once
- * record. Never throws: a project that cannot move is a line, not an exit code.
- *
- * Init runs it after the legacy sweep and BEFORE the manifest is persisted and the
- * disabled-feature queues drain, so the drain sees the moved folder.
- *
- * The own ledger root is looked up within the shared budget (`lookupOwnLedgerRoot`). A
- * lookup that times out is no ledger root: the step moves the other targets, and one
- * skipped line names the repository, unless the repository is itself a project root,
- * where the step's own lookup reports it.
- */
-export async function moveCurationData(
-  opts: {
-    discoveredProjects: readonly string[];
-    gitRoot: string | null;
-    homeDir: string;
-    devflowDir: string;
-  },
-  lookup: LedgerRootLookupFn = lookupLedgerRoot,
-): Promise<InitCurationMoveReport> {
-  const loaded = loadCurationMove();
-  const roots = projectRoots([...opts.discoveredProjects], opts.gitRoot);
-  const own = await lookupOwnLedgerRoot(opts.gitRoot, lookup);
-  const report = await runInitCurationMove(
-    {
-      projectRoots: roots,
-      ownLedgerRoot: own.root,
-      homeDir: opts.homeDir,
-      machineDir: opts.devflowDir,
-    },
-    {
-      ledger: loaded.ok ? realProjectLedgerMoveIO(loaded.value) : { unavailable: formatCurationStoreUnavailable(loaded.error) },
-      tuning: realGlobalTuningMoveIO(),
-    },
-  );
-  if (!own.timedOut || opts.gitRoot === null || roots.includes(opts.gitRoot)) return report;
-  const skipped = describeOutcome({ kind: 'skipped', root: opts.gitRoot, reason: 'git-root-timed-out' });
-  return { ...report, lines: [...report.lines, ...skipped] };
-}
-
-/** The ledger root lookup init takes, injectable for tests. */
-export type LedgerRootLookupFn = typeof lookupLedgerRoot;
-
-/**
- * The ledger root of the current repository for init's own move and drain
- * (D-LEDGER-MAIN-WORKTREE): one lookup from the working directory, bounded by
- * LEDGER_ROOT_TIMEOUT_MS like the HUD's and the step's lookups, so a repository on a
- * hung mount costs a bounded wait and never stalls init. A lookup that timed out is no
- * root (`root` null, `timedOut` true), so the caller acts on nothing and says so.
- * Outside a git repository (`gitRoot` null) nothing is asked.
- */
-export async function lookupOwnLedgerRoot(
-  gitRoot: string | null,
-  lookup: LedgerRootLookupFn = lookupLedgerRoot,
-): Promise<{ readonly root: string | null; readonly timedOut: boolean }> {
-  if (gitRoot === null) return { root: null, timedOut: false };
-  const found = await lookup(undefined, { timeoutMs: LEDGER_ROOT_TIMEOUT_MS });
-  return { root: found.kind === 'root' ? found.root : null, timedOut: found.kind === 'timed-out' };
-}
-
-/**
- * The ledger root init's disabled-feature drain acts on, and the one line to print when
- * there is none because git did not answer in time. Asks only when the drain can run: curation
- * is off, in a git repository, and the manifest holding the switch was written. With curation
- * on there is nothing to drain, and with no manifest written the drain does not run, so a
- * line that says it was not drained for want of the root would name the wrong cause.
- */
-export async function lookupDrainLedgerRoot(
-  opts: { readonly gitRoot: string | null; readonly curationEnabled: boolean; readonly manifestWritten: boolean },
-  lookup: LedgerRootLookupFn = lookupLedgerRoot,
-): Promise<{ readonly ledgerRoot: string | null; readonly warning: string | null }> {
-  if (opts.curationEnabled || opts.gitRoot === null || !opts.manifestWritten) return { ledgerRoot: null, warning: null };
-  const own = await lookupOwnLedgerRoot(opts.gitRoot, lookup);
-  const warning = own.timedOut
-    ? `The curation queue was not drained for ${describeMoveText(opts.gitRoot)}: git did not answer in time. The next init tries again.`
-    : null;
-  return { ledgerRoot: own.root, warning };
-}
-
-/** The queue drains `drainDisabledFeatureQueues` performs — injected for tests. */
-export interface DisabledQueueDrainIO {
-  drainCurationQueue(ledgerRoot: string): Promise<CurationQueueDrain>;
-}
-
-const defaultQueueDrainIO: DisabledQueueDrainIO = { drainCurationQueue: drainDisabledCurationQueue };
-
-/**
- * Drain the ledger's curation queue after the manifest records that curation is off.
- * A linked worktree uses the ledger in the main checkout.
- */
-export async function drainDisabledFeatureQueues(
-  opts: {
-    ledgerRoot: string | null;
-    curationEnabled: boolean;
-    manifestWritten: boolean;
-    shownSkip?: MoveSkipReason | null;
-  },
-  io: DisabledQueueDrainIO = defaultQueueDrainIO,
-): Promise<readonly string[]> {
-  if (!opts.manifestWritten) return [];
-  const refused: string[] = [];
-  if (!opts.curationEnabled && opts.ledgerRoot !== null) {
-    const curation = await io.drainCurationQueue(opts.ledgerRoot);
-    if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
-    else if (curation.warning !== undefined) refused.push(curation.warning);
-  }
-  return refused;
-}
-
 export type ManifestLockResult<T> = Awaited<ReturnType<typeof withProxyUpdateLock<T | null>>>;
 
 interface ManifestSettlementIO {
@@ -886,22 +770,15 @@ interface ManifestSettlementIO {
   warn(message: string): void;
   error(message: string): void;
   setExitCode(code: number): void;
-  lookupDrainLedgerRoot: (input: Parameters<typeof lookupDrainLedgerRoot>[0]) => ReturnType<typeof lookupDrainLedgerRoot>;
-  drain: DisabledQueueDrainIO;
 }
 
-/** Report the write outcome after the lock. Defer the drain until its place in the summary. */
-export async function settleManifestStep<T>(input: {
+/** Report the write outcome after the lock. */
+export function settleManifestStep<T>(input: {
   readonly lock: ManifestLockResult<T>;
   readonly state: Readonly<InitManifestState>;
   readonly prior: ManifestSwitchSnapshot | null;
-  readonly gitRoot: string | null;
-  readonly curationEnabled: boolean;
-  readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
-}, io: ManifestSettlementIO): Promise<
-  { kind: 'stop' } | { kind: 'continue'; value: T; runDrain: () => Promise<void> }
-> {
-  const { lock, state, prior, gitRoot, curationEnabled, curationMove } = input;
+}, io: ManifestSettlementIO): { kind: 'stop' } | { kind: 'continue'; value: T } {
+  const { lock, state, prior } = input;
   const { persisted, intended } = state;
 
   const value = lock.ok ? lock.value : null;
@@ -915,20 +792,7 @@ export async function settleManifestStep<T>(input: {
   for (const line of unsavedManifestLines({ persisted, prior, intended })) {
     io.warn(line.message);
   }
-  if (value === null) return { kind: 'stop' };
-
-  return {
-    kind: 'continue', value,
-    runDrain: async () => {
-      const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
-      if (drainRoot.warning !== null) io.warn(drainRoot.warning);
-      const refused = await drainDisabledFeatureQueues({
-        ledgerRoot: drainRoot.ledgerRoot, curationEnabled, manifestWritten: persisted,
-        shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
-      }, io.drain);
-      for (const line of refused) io.warn(line);
-    },
-  };
+  return value === null ? { kind: 'stop' } : { kind: 'continue', value };
 }
 
 /**
@@ -959,8 +823,9 @@ export function buildHudOnlyManifest(
     plugins: [],
     scope: 'user',
     features: {
-      ambient: false, memory: false, hud: true, knowledge: false,
-      curation: false, rules: false, flags: {}, proxy: false,
+      ambient: false, hud: true, knowledge: false,
+      ...NEW_INSTALL_CHOICES,
+      rules: false, flags: {}, proxy: false,
       behavior: false,
       tdd: true,
       design: false,
@@ -1098,8 +963,8 @@ export const initCommand = new Command('init')
   .option('--no-hud', 'Disable HUD status line')
   .option('--knowledge', 'Enable feature knowledge bases')
   .option('--no-knowledge', 'Disable feature knowledge bases')
-  .option('--curation', 'Enable curation (decision/pitfall tracking)')
-  .option('--no-curation', 'Disable curation (decision/pitfall tracking)')
+  .addOption(new Option('--curation').hideHelp())
+  .addOption(new Option('--no-curation').hideHelp())
   .option('--rules', 'Enable rules (always-on engineering principles)')
   .option('--no-rules', 'Disable rules')
   .option('--proxy', 'Enable external model routing (GPT models via your OpenAI/Codex subscription)')
@@ -1210,6 +1075,10 @@ export const initCommand = new Command('init')
     if (options.memory !== undefined) {
       console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
     }
+    if (options.curation !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initFlag(options.curation ? '--curation' : '--no-curation'));
+      console.log(RETIRED_COMMAND_LINES.archiveForSessions);
+    }
     const existingManifest = prior.ok ? prior.value : null;
     if (updateState.needsUpdate) {
       if (existingManifest?.features.memory === true) p.log.info(RETIRED_COMMAND_LINES.memoryStopped);
@@ -1303,7 +1172,7 @@ export const initCommand = new Command('init')
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
-    // per-project migration or queue drain.
+    // per-project migration.
     const cwdGitRoot = await getGitRoot();
     const homeRootedRepo = cwdGitRoot !== null && await isSameLocation(cwdGitRoot, homeDir);
     const gitRoot = homeRootedRepo ? null : cwdGitRoot;
@@ -1525,7 +1394,7 @@ export const initCommand = new Command('init')
     }
 
     if (!useRecommended && !process.stdin.isTTY) {
-      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-curation).');
+      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-rules).');
       process.exit(1);
     }
 
@@ -1549,7 +1418,6 @@ export const initCommand = new Command('init')
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
     let hudEnabled = seed.features.hud;
     let knowledgeEnabled = seed.features.knowledge;
-    let curationEnabled = seed.features.curation;
     let rulesEnabled = seed.features.rules;
     // proxy: Advanced-only; Recommended path carries seed value unchanged.
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
@@ -1739,7 +1607,6 @@ export const initCommand = new Command('init')
       const effectiveFeatures = applyCliToggles(seed.features, {
         hud: options.hud,
         knowledge: options.knowledge,
-        curation: options.curation,
         rules: options.rules,
         proxy: options.proxy,
         behavior: options.behavior,
@@ -1749,7 +1616,6 @@ export const initCommand = new Command('init')
       });
       hudEnabled = effectiveFeatures.hud;
       knowledgeEnabled = effectiveFeatures.knowledge;
-      curationEnabled = effectiveFeatures.curation;
       rulesEnabled = effectiveFeatures.rules;
       proxyEnabled = effectiveFeatures.proxy;
       behaviorEnabled = effectiveFeatures.behavior;
@@ -1772,7 +1638,6 @@ export const initCommand = new Command('init')
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
-        `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
         `Knowledge bases: ${knowledgeEnabled ? 'enabled' : 'disabled'}`,
@@ -1835,26 +1700,6 @@ export const initCommand = new Command('init')
           process.exit(0);
         }
         knowledgeEnabled = knowledgeChoice;
-      }
-
-      if (options.curation !== undefined) {
-        curationEnabled = options.curation;
-      } else {
-        clackNote(
-          'Detects architectural decisions and pitfalls from your session\n' +
-          'dialogs. Runs a background agent on session stop that consumes\n' +
-          'additional tokens. Applies to every project.',
-          'Curation (Decision/Pitfall Tracking)',
-        );
-        const curationChoice = await p.confirm({
-          message: 'Enable curation?',
-          initialValue: seed.features.curation,
-        });
-        if (p.isCancel(curationChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        curationEnabled = curationChoice;
       }
 
       if (options.rules !== undefined) {
@@ -2440,15 +2285,8 @@ export const initCommand = new Command('init')
     // moved aside, ahead of the summary below. A throw before this point prints it on the way out.
     backupReport.print();
 
-    // The curation move (#529): after the legacy sweep, before the manifest persist and
-    // the disabled-feature drain below, so the drain sees the moved folder. Its lines
-    // and its one notice print with the install warnings, after the spinner stops.
-    const curationMove = await moveCurationData({ discoveredProjects, gitRoot, homeDir, devflowDir });
-    // The move is done once, so each exit below prints its lines: the next init has nothing to tell.
-    const reportInstallAndMove = (): void => {
+    const reportInstallWarnings = (): void => {
       for (const warning of installWarnings) p.log.warn(warning);
-      for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
-      if (curationMove.notice !== null) p.log.info(curationMove.notice);
     };
 
     // === Settings & hooks (all automatic based on collected choices) ===
@@ -2457,9 +2295,9 @@ export const initCommand = new Command('init')
     // This step is best effort. The final settings pass reports its own read, parse, and write failures.
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
-    // Write .devflow/config.json — facts about this repo. The machine switches for
-    // curation and knowledge are the manifest's; a hand-written `features`
-    // object here only narrows them and is carried, never written
+    // Write .devflow/config.json — facts about this repo. The machine switch for
+    // knowledge is the manifest's; a hand-written `features`
+    // object here only narrows the switches and is carried, never written
     // (D-FEATURES-NARROW-ONLY; the managed write drops the retired top-level
     // per-repo keys). A managed
     // read-modify-write, not a whole-file write: init owns only reviewPublication,
@@ -2604,7 +2442,6 @@ export const initCommand = new Command('init')
       ambient: seedManifest?.features.ambient ?? false,
       hud: hudEnabled,
       knowledge: knowledgeEnabled,
-      curation: curationEnabled,
       rules: rulesEnabled,
     };
     const additionalFeatures = {
@@ -2720,12 +2557,10 @@ export const initCommand = new Command('init')
           : removeHudStatusLine(content);
 
         // Context hook — always-on, remove-then-add for upgrade safety
-        const cleanedForContext = removeContextHook(content);
-        content = addContextHook(cleanedForContext, devflowDir);
+        content = renewContextHook(content, devflowDir);
 
         // Legacy dream-worker hook cleanup — strip any stale spawn-dream-worker entry
-        // left in settings.json by a prior install (session-start-context now spawns
-        // the Curate agent via directive).
+        // left in settings.json by a prior install.
         content = removeDreamHook(content);
 
         // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
@@ -2799,8 +2634,7 @@ export const initCommand = new Command('init')
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
         features: {
           ...coreFeatures,
-          ...(priorChoices === null || options.reset ? { memory: false }
-            : Object.hasOwn(priorChoices.features, 'memory') ? { memory: priorChoices.features.memory } : {}),
+          ...(priorChoices === null || options.reset ? NEW_INSTALL_CHOICES : carriedChoices(priorChoices.features)),
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
@@ -2853,36 +2687,30 @@ export const initCommand = new Command('init')
         agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks),
         trackerLifecycle,
         installRecord,
-        savedFeatures: manifestData.features,
       };
     });
-    const settlement = await settleManifestStep({
+    const settlement = settleManifestStep({
       lock: proxyUpdate,
       state: manifestState,
       prior: existingManifest?.features ?? null,
-      gitRoot,
-      curationEnabled,
-      curationMove,
     }, {
       stopSpinner: () => { if (!waitedForProxyUpdate) s.stop(''); },
       warn: p.log.warn,
       error: p.log.error,
       setExitCode: code => { process.exitCode = code; },
-      lookupDrainLedgerRoot,
-      drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') {
-      reportInstallAndMove();
+      reportInstallWarnings();
       return;
     }
-    const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
+    const { agentMappingLinks, trackerLifecycle, installRecord } = settlement.value;
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
       else p.log.info(msg.text);
     }
     if (!trackerLifecycle.manifestWritten) {
       if (!waitedForProxyUpdate) s.stop('');
-      reportInstallAndMove();
+      reportInstallWarnings();
       process.exitCode = 1;
       return;
     }
@@ -2975,7 +2803,7 @@ export const initCommand = new Command('init')
       isPluginListUnchanged(existingManifest?.plugins ?? null, effectivePluginNames);
     logSummaryLines(formatSkillScopeSummary(installReport, pluginListUnchanged));
 
-    reportInstallAndMove();
+    reportInstallWarnings();
 
     const installedSet = new Set(pluginsToInstall.flatMap(p => p.commands).filter(c => c.length > 0));
     const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));
@@ -3014,9 +2842,6 @@ export const initCommand = new Command('init')
       p.log.info(POSTING_OFF_NOTICE);
     }
 
-    // Drain only if the machine-wide switch is on disk (D-INIT-DRAIN-AFTER-SWITCH).
-    await settlement.runDrain();
-
     // The hooks' per-directory log folders, capped (D-LOG-DIR-CAP): one pass
     // clears every folder it scans beyond the cap; only a backlog beyond the
     // scan bound (MAX_LOG_DIRS_SCANNED, 100,000) waits for the next init.
@@ -3049,13 +2874,6 @@ export const initCommand = new Command('init')
       kept: gateDecision.carried && carriedGate.origin === 'rejected',
       manifestWritten: trackerLifecycle.manifestWritten,
     }));
-    logSummaryLines(formatDefaultSwitchLines({
-      priorReadable: existingManifest !== null,
-      reset: !!options.reset,
-      manifestWritten: trackerLifecycle.manifestWritten,
-      saved: savedFeatures,
-    }));
-
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
     // both paths, through claudeMdAuditStep. Global roots always; the project's roots when init
     // runs inside a git repository that is not HOME, at its toplevel. The stamp is written here,

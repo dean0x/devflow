@@ -173,6 +173,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
   },
   {
+    path: 'src/cli/commands/retired-commands.ts',
+    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
+    reason: 'The line of the removed command names each folder that can hold old entries, which stay.',
+  },
+  {
     path: 'src/cli/commands/legacy-hooks.ts',
     pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
     reason:
@@ -212,10 +217,10 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   {
     path: 'src/core/manifest.ts',
     pattern:
-      /renamed from learning \(and, before that, decisions\)|pre-rename (?:copy|key) `learning`|features\.learning|Any `learning` the input|key === 'learning'|mirrored\.learning/,
+      /\[(['"])memory\1, \1curation\1, \1learning\1, \1decisions\1\]|curation: false, learning: false|^\s+(?:readonly )?learning(?:\?: unknown|: false);|curation, learning and decisions pass through/,
     reason:
-      'The manifest keeps the pre-rename key equal to the current one, so a downgrade reads ' +
-      'the same answer. The heal and the mirror write and read that key.',
+      'The manifest carries the stored key of the curation switch under its pre-rename name, ' +
+      'so a return to devflow 3 reads the choice.',
   },
   {
     path: 'src/core/retired-shipped-names.ts',
@@ -375,14 +380,9 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'the new one and the uninstall removes.',
   },
   {
-    path: /^tests\/(?:cli-unknown-command|decisions\/cli-subcommands)\.test\.ts$/,
+    path: 'tests/cli-unknown-command.test.ts',
     pattern: /\bdevflow learning\b/,
     reason: 'The title names the retired command, which the CLI no longer registers and rejects as unknown.',
-  },
-  {
-    path: 'tests/decisions/cli-subcommands.test.ts',
-    pattern: /"learning"/,
-    reason: 'The title quotes the retired command name that the curation command must not register or alias.',
   },
   {
     path: 'tests/decisions/index-content.test.ts',

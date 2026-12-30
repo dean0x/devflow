@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { loadArchiveConsent } from '../src/core/archive-consent.js'
 import type { Sandbox } from './install-snapshot-helpers.js'
 
-export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--curation'] as const
+export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user'] as const
 
 /** One allowlist entry for the built prompt-variant roster. */
 export const PROMPT_VARIANT_SURFACE = '<PROMPT-VARIANT-SURFACE>'

@@ -41,7 +41,7 @@ import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI_PATH = requireBuiltCli();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
-const MINIMAL_INIT = ['init', '--recommended', '--no-curation', '--no-knowledge', '--no-rules'];
+const MINIMAL_INIT = ['init', '--recommended', '--no-knowledge', '--no-rules'];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -850,6 +850,54 @@ function runCli(
   if (r.error) throw r.error;
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 }
+
+describe('init --curation and --no-curation are retired', () => {
+  it.each(['--curation', '--no-curation'])('%s prints its two lines, init goes on and the stored choices stay', async (flag) => {
+    expect(runInit(tmpHome).status).toBe(0);
+    const manifestPath = path.join(tmpHome, '.devflow', 'manifest.json');
+    const prior = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+    prior.features.curation = true;
+    prior.features.learning = false;
+    await fs.writeFile(manifestPath, JSON.stringify(prior));
+
+    const run = runInit(tmpHome, [flag]);
+
+    expect(run.status, run.stderr).toBe(0);
+    const lines = run.stdout.split('\n');
+    const first = lines.indexOf(`${flag} was removed in 4.0.0 and has no effect. init goes on.`);
+    expect(first, run.stdout).toBeGreaterThanOrEqual(0);
+    expect(lines[first + 1]).toBe('For sessions, use --archive.');
+    expect((await readManifest(tmpHome)).features).toMatchObject({ curation: true, learning: false });
+  });
+
+  it('init --help names neither flag', () => {
+    const run = runCli(['init', '--help'], tmpHome, { cwd: os.tmpdir() });
+    expect(run.status).toBe(0);
+    expect(run.out).toContain('--knowledge');
+    expect(run.out).not.toContain('curation');
+  });
+});
+
+describe('a second init over a new install', () => {
+  it('leaves settings.json byte for byte', async () => {
+    const settingsPath = path.join(tmpHome, '.claude', 'settings.json');
+    expect(runInit(tmpHome).status).toBe(0);
+    const first = await fs.readFile(settingsPath, 'utf-8');
+    expect(first).toContain('session-start-context');
+
+    expect(runInit(tmpHome).status).toBe(0);
+
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(first);
+  });
+});
+
+describe('init takes no flag under the pre-rename feature name', () => {
+  it.each(['--learning', '--no-learning'])('%s fails with the unknown option error', (flag) => {
+    const run = runInit(tmpHome, [flag]);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(`unknown option '${flag}'`);
+  });
+});
 
 describe('resolveRetiredScopeOption (D-SCOPE-RETIRED)', () => {
   it('no flag and `user` in any case proceed', () => {

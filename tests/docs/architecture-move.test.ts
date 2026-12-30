@@ -141,8 +141,8 @@ describe('the curation move and switch paragraphs state the same rules', () => {
   });
 
   it('says which commands heal the manifest and which write nothing', () => {
-    const heals = 'The first `devflow` command that loads the whole manifest (for example `devflow init` or `devflow flags --status`) heals it.';
-    const quiet = 'The `--status` commands of curation, knowledge and gates write nothing.';
+    const heals = 'The first `devflow` command that loads the whole manifest (for example `devflow init` or `devflow flags --status`) heals a legacy `kb` key.';
+    const quiet = 'The `--status` commands of knowledge and gates write nothing.';
     for (const text of [switchRule, hooksPipeline]) {
       expect(text).toContain(heals);
       expect(text).toContain(quiet);
@@ -265,24 +265,25 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
 describe('the manifest heal that the docs describe holds in code', () => {
   const unhealed = JSON.stringify({
     version: '3.7.0', plugins: [], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    features: { ambient: true, memory: true, hud: false, knowledge: true, rules: true, flags: {}, proxy: false, learning: false },
+    features: { ambient: true, memory: true, hud: false, kb: false, rules: true, flags: {}, proxy: false, learning: false },
   });
 
-  it('the status readers of curation, knowledge and gates leave an unhealed manifest as it is, and the full reader heals it', async () => {
+  it('the status readers of knowledge and gates leave an unhealed manifest as it is, and the full reader heals the kb key alone', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'devflow-heal-doc-'));
     const file = path.join(dir, 'manifest.json');
     try {
       writeFileSync(file, unhealed, 'utf8');
-      await readMachineFeature(dir, 'curation');
       await readMachineFeature(dir, 'knowledge');
       await readGateManifest(dir);
       expect(readFileSync(file, 'utf8')).toBe(unhealed);
 
       const manifest = await readManifest(dir);
-      expect(manifest?.features.curation).toBe(false);
+      expect(manifest?.features.knowledge).toBe(false);
       const healed = (JSON.parse(readFileSync(file, 'utf8')) as { features: Record<string, unknown> }).features;
-      expect(healed.curation).toBe(false);
+      expect(healed.knowledge).toBe(false);
+      expect(healed).not.toHaveProperty('kb');
       expect(healed.learning).toBe(false);
+      expect(healed).not.toHaveProperty('curation');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

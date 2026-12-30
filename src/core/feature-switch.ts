@@ -9,9 +9,9 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  *
  * D-FEATURES-NARROW-ONLY (#392, superseding the machine-only rule of #378):
  * `features.curation` and `features.knowledge` in
- * `~/.devflow/manifest.json` are the MACHINE switch — `devflow init` and
- * `devflow curation|knowledge --enable/--disable` write that one value,
- * and {@link readMachineFeature} reads it. The curation switch is stored under
+ * `~/.devflow/manifest.json` are the MACHINE switches. `devflow init` and
+ * `devflow knowledge --enable/--disable` write the knowledge one; no command
+ * sets the curation one, which the settings line reads. The curation switch is stored under
  * TWO current keys, `features.curation` and its pre-rename copy `features.learning`
  * (a 3.7.0 CLI still reads only the copy): every write sets both to the same value,
  * and a false in either key turns the switch off (see {@link isMachineFeatureOn}).
@@ -252,7 +252,7 @@ export async function readOptInFeature(devflowDir: string, feature: OptInMachine
  * D-NOOP-TOGGLE: a toggle to the value the manifest already records writes
  * nothing. The only bytes such a write could change are `updatedAt`, and that
  * field means "the manifest's content last changed", so a no-op must not move
- * it. This is the one write point of `devflow curation|knowledge|behavior|tdd|design
+ * it. This is the one write point of `devflow knowledge|behavior|tdd|design
  * --enable/--disable`.
  *
  * The read and the write run under the manifest lock (manifest-lock.ts), so the

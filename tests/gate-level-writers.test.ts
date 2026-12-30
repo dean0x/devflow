@@ -104,7 +104,6 @@ const WRITERS: ReadonlyArray<{ name: string; args: readonly string[] }> = [
   { name: 'init --hud-only', args: ['init', '--hud-only'] },
   { name: 'tracker --set', args: ['tracker', '--set', 'jira'] },
   { name: 'hud --enable', args: ['hud', '--enable'] },
-  { name: 'curation --enable', args: ['curation', '--enable'] },
   { name: 'knowledge --disable', args: ['knowledge', '--disable'] },
   { name: 'compliance --enable', args: ['compliance', '--enable'] },
   { name: 'flags --enable', args: ['flags', '--enable', 'lsp'] },

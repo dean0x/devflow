@@ -12,11 +12,9 @@ const SUBPROCESS_TIMEOUT_MS = 60_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
 const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, knowledge: true, memory: false };
 const ALL_ON_FLAGS = [
-  '--recommended', '--curation', '--hud', '--knowledge',
+  '--recommended', '--hud', '--knowledge',
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
 ] as const;
-
-const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
 
 let home: string;
 let repo: string;
@@ -106,17 +104,16 @@ describe('init defaults and saved choices', () => {
     await expectDefaultSwitches();
   }, SCENARIO_TIMEOUT_MS);
 
-  it('resets the switches and drains pending turns but keeps ledger records', async () => {
+  it('resets the switches and leaves every curation file of the project as it is', async () => {
     const userHook = { hooks: [{ type: 'command', command: 'echo preamble' }] };
     await fs.writeFile(settingsFile(), JSON.stringify({ hooks: { UserPromptSubmit: [userHook] } }));
     runInit(repo, ...ALL_ON_FLAGS);
-    const { queue, backupQueue, records } = await seedPendingCuration();
+    await storeFeatures({ curation: true, learning: true });
+    const files = await seedCurationFiles();
 
     runInit(repo, '--reset');
 
-    expect(existsSync(queue)).toBe(false);
-    expect(existsSync(backupQueue)).toBe(false);
-    for (const { file, text } of records) expect(await fs.readFile(file, 'utf-8')).toBe(text);
+    for (const { file, text } of files) expect(await fs.readFile(file, 'utf-8')).toBe(text);
     await expectDefaultSwitches();
     await expectNoAmbientHooks();
     expect(await readJson(settingsFile())).toMatchObject({
@@ -127,6 +124,7 @@ describe('init defaults and saved choices', () => {
   it('keeps every saved switch on re-init', async () => {
     runInit(repo, ...ALL_ON_FLAGS);
     expect(runCli(repo, 'design', '--enable')).toMatchObject({ status: 0 });
+    await storeFeatures({ curation: true, learning: true });
     const prior = await readJson(manifestFile());
     expect(prior).toMatchObject({ features: {
       ambient: false, curation: true, learning: true, proxy: false, memory: false, hud: true,
@@ -135,58 +133,40 @@ describe('init defaults and saved choices', () => {
 
     const out = runInit(repo);
 
-    expect(defaultNotes(out)).toEqual([CURATION_NOTE]);
     expect(out).not.toMatch(/Setup mode|Step [12] — .*plugins|press Enter through prompts/i);
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
     });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('keeps the legacy memory value, HUD off and TDD off without a default-change note for them', async () => {
-    runInit(repo, '--recommended', '--no-hud', '--no-curation');
+  it('keeps the legacy memory value, HUD off and TDD off', async () => {
+    runInit(repo, '--recommended', '--no-hud');
     const prior = JSON.parse(await fs.readFile(manifestFile(), 'utf-8'));
     await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: true } }));
     expect(runCli(repo, 'tdd', '--disable')).toMatchObject({ status: 0 });
 
-    const out = runInit(repo);
+    runInit(repo);
 
     expect(await readJson(manifestFile())).toMatchObject({ features: { memory: true, hud: false, tdd: false } });
-    expect(out).not.toContain('New installs now start with');
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('prints the disabled curation row and its command within 72 characters', () => {
-    const out = runInit(repo, '--recommended');
-    const rows = out.split('\n').map(line => line.replace(/^[│ ]+|[│ ]+$/g, ''))
-      .filter(line => /^(Ambient mode|Curation):/.test(line));
-
-    expect(rows).toEqual([
-      'Curation:        disabled (turn on: devflow curation --enable)',
-    ]);
-    for (const row of rows) expect(row.length).toBeLessThanOrEqual(72);
   }, SCENARIO_TIMEOUT_MS);
 });
 
-function defaultNotes(out: string): string[] {
-  return out.split('\n').map(line => line.replace(/^[│●▲ ]+|[│ ]+$/g, ''))
-    .filter(line => line.includes('New installs now start with'));
-}
-
-describe('init default notices', () => {
+describe('init over a manifest without one choice', () => {
   it('defaults only the missing ambient choice on re-init', async () => {
     await fs.mkdir(devflowDir());
     const prior = makeManifest();
     await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, ambient: undefined, curation: true } }));
 
-    expect(defaultNotes(runInit(repo))).toEqual([CURATION_NOTE]);
+    runInit(repo);
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('keeps a readable legacy manifest without memory and prints no unreadable notice', async () => {
+  it('keeps a readable legacy manifest without memory', async () => {
     await fs.mkdir(devflowDir());
     const prior = makeManifest();
     await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: undefined } }));
 
-    expect(defaultNotes(runInit(repo))).toEqual([CURATION_NOTE]);
+    runInit(repo);
     expect((await readJson(manifestFile()) as { features: object }).features).not.toHaveProperty('memory');
   }, SCENARIO_TIMEOUT_MS);
 });
@@ -207,11 +187,10 @@ it('keeps the user hook and registers no capture hook after a failed fresh write
   expect(out.match(/Failed to write installation manifest/g)).toHaveLength(1);
   expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
   expect(out).not.toContain('Settings were not saved');
-  expect(defaultNotes(out)).toEqual([]);
   await expectUserHookAlone();
 
   await fs.rmdir(manifestFile());
-  expect(defaultNotes(runInit(repo))).toEqual([]);
+  runInit(repo);
   await expectUserHookAlone();
 }, SCENARIO_TIMEOUT_MS);
 
@@ -222,24 +201,23 @@ function savedFeatures(manifest: unknown): { features: unknown } {
   return { features: manifest.features };
 }
 
-async function seedPendingCuration(): Promise<{
-  queue: string;
-  backupQueue: string;
-  records: readonly { file: string; text: string }[];
-}> {
+async function storeFeatures(choices: Record<string, unknown>): Promise<void> {
+  const prior = JSON.parse(await fs.readFile(manifestFile(), 'utf-8'));
+  await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, ...choices } }));
+}
+
+async function seedCurationFiles(): Promise<readonly { file: string; text: string }[]> {
   const ledger = path.join(repo, '.devflow', 'curation');
   const backup = path.join(repo, '.devflow', 'learning.backup-20261017T020304Z-ab12cd34');
-  const queue = path.join(ledger, '.pending-turns.jsonl');
-  const backupQueue = path.join(backup, '.pending-turns.jsonl');
   const turn = `${JSON.stringify({ role: 'user', content: 'Keep the chosen test value.' })}\n`;
   await fs.mkdir(ledger, { recursive: true });
-  await fs.writeFile(queue, turn);
   await fs.mkdir(backup);
-  await fs.writeFile(backupQueue, turn);
-  const records = [
+  const files = [
+    { file: path.join(ledger, '.pending-turns.jsonl'), text: turn },
+    { file: path.join(backup, '.pending-turns.jsonl'), text: turn },
     { file: path.join(ledger, 'decisions.md'), text: '## Keep the saved choice\n' },
     { file: path.join(ledger, 'pitfalls.md'), text: '## Check the saved choice\n' },
   ];
-  for (const { file, text } of records) await fs.writeFile(file, text);
-  return { queue, backupQueue, records };
+  for (const { file, text } of files) await fs.writeFile(file, text);
+  return files;
 }

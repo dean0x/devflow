@@ -4,23 +4,11 @@
  * behaviour is pinned in init-machine-switch-e2e.test.ts; these cover the arms a
  * sandboxed CLI run cannot reach cheaply.
  */
-import { describe, it, expect, vi } from 'vitest';
-import { readFileSync, promises as fs } from 'fs';
-import * as os from 'os';
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'fs';
 import * as path from 'path';
-import {
-  buildHudOnlyManifest,
-  drainDisabledFeatureQueues,
-  formatHudOnlySkew,
-  lookupDrainLedgerRoot,
-  lookupOwnLedgerRoot,
-  moveCurationData,
-  type DisabledQueueDrainIO,
-} from '../src/cli/commands/init.js';
-import { LEDGER_ROOT_TIMEOUT_MS, type LedgerRootLookup } from '../src/core/ledger-root.js';
+import { buildHudOnlyManifest, formatHudOnlySkew } from '../src/cli/commands/init.js';
 import { installedVersionMatches } from '../src/targets/claude-code/curation-install.js';
-import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
-import { initGitRepo, pathWithFailingGit, snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import type { ManifestData } from '../src/core/manifest.js';
 
 const NOW = '2026-09-26T00:00:00.000Z';
@@ -50,6 +38,18 @@ describe('buildHudOnlyManifest', () => {
     expect(result).toEqual({ ...prior, features: { ...prior.features, hud: true }, updatedAt: NOW });
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['absent keys', {}],
+    ['two different values', { curation: true, learning: false, decisions: true }],
+  ])('over a prior install keeps the stored choices: %s', (_label, choices) => {
+    const prior = fullInstall();
+    delete prior.features.memory;
+    delete prior.features.curation;
+    Object.assign(prior.features, choices);
+    const result = buildHudOnlyManifest(prior, '9.9.9', NOW);
+    expect(result.features).toStrictEqual({ ...prior.features, hud: true });
+  });
+
   it('keeps the prior version — --hud-only reinstalls no plugin', () => {
     expect(buildHudOnlyManifest(fullInstall(), '9.9.9', NOW).version).toBe('3.1.0');
   });
@@ -65,13 +65,14 @@ describe('buildHudOnlyManifest', () => {
     const result = buildHudOnlyManifest(null, '9.9.9', NOW);
     expect(result).toMatchObject({
       version: '9.9.9',
-      installFormat: 1,
+      installFormat: 2,
       plugins: [],
       scope: 'user',
       installedAt: NOW,
       updatedAt: NOW,
-      features: { hud: true, ambient: false, memory: false, curation: false, knowledge: false, rules: false, proxy: false, design: false },
+      features: { hud: true, ambient: false, memory: false, curation: false, learning: false, knowledge: false, rules: false, proxy: false, design: false },
     });
+    expect(result.features).not.toHaveProperty('decisions');
     expect(result.features.tracker.provider).toBe('github');
     expect(result.features.compliance).toEqual({ enabled: false, frameworks: [] });
   });
@@ -150,221 +151,6 @@ describe('formatHudOnlySkew', () => {
   });
 });
 
-describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
-  const ROOT = '/repo';
-
-  function recorder(): { calls: string[]; io: DisabledQueueDrainIO } {
-    const calls: string[] = [];
-    return {
-      calls,
-      io: {
-        drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: true }; },
-      },
-    };
-  }
-
-  it('drains the curation queue once the off switch is saved, with nothing to report', async () => {
-    const { calls, io } = recorder();
-    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`curation:${ROOT}`]);
-    expect(refused).toEqual([]);
-  });
-
-  it('returns one warning per drain refused at a linked folder, naming the queue and the link (D-CLI-NO-SYMLINK)', async () => {
-    const io: DisabledQueueDrainIO = {
-      drainCurationQueue: async (r) => ({ drained: false, linkedFolder: `${r}/.devflow` }),
-    };
-    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
-    expect(refused).toEqual([
-      expect.stringMatching(/curation queue.*\/repo\/\.devflow is a symbolic link/),
-    ]);
-  });
-
-  it('returns the warning of a curation drain that could not list the backups', async () => {
-    const calls: string[] = [];
-    const io: DisabledQueueDrainIO = {
-      drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: true, warning: 'The queue files of the backup folders were not drained: EACCES' }; },
-    };
-    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`curation:${ROOT}`]);
-    expect(refused).toEqual(['The queue files of the backup folders were not drained: EACCES']);
-  });
-
-  it.skipIf(process.getuid?.() === 0)('with the real drains: a backup folder that cannot be read gives a warning, and the live queue is still drained', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-unreadable-'));
-    vi.stubEnv('HOME', path.join(tmp, 'home'));
-    const backup = path.join(tmp, 'repo', '.devflow', 'learning.backup-20261017T020304Z-ab12cd34');
-    try {
-      const repo = path.join(tmp, 'repo');
-      const live = path.join(repo, '.devflow', 'curation', '.pending-turns.jsonl');
-      await fs.mkdir(backup, { recursive: true });
-      await fs.writeFile(path.join(backup, '.pending-turns.jsonl'), '{"role":"user"}\n');
-      await fs.mkdir(path.dirname(live), { recursive: true });
-      await fs.writeFile(live, '{"role":"user"}\n');
-      await fs.chmod(backup, 0o000);
-
-      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
-
-      expect(refused).toHaveLength(1);
-      expect(refused[0]).toMatch(/backup folders were not drained/);
-      await expect(fs.lstat(live), 'the live queue is drained').rejects.toThrow(/ENOENT/);
-    } finally {
-      await fs.chmod(backup, 0o755).catch(() => undefined);
-      vi.unstubAllEnvs();
-      await fs.rm(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it('with the real drains: a linked curation folder loses nothing and init warns (D-CLI-NO-SYMLINK)', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-linked-'));
-    vi.stubEnv('HOME', path.join(tmp, 'home'));
-    try {
-      const repo = path.join(tmp, 'repo');
-      const outside = path.join(tmp, 'outside');
-      const queue = path.join(outside, '.pending-turns.jsonl');
-      await fs.mkdir(path.join(repo, '.devflow'), { recursive: true });
-      await fs.mkdir(outside);
-      await fs.writeFile(queue, 'a file outside the project\n');
-      await fs.symlink(outside, path.join(repo, '.devflow', 'curation'));
-
-      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
-
-      expect(await fs.readFile(queue, 'utf-8'), 'nothing is deleted through the link').toBe('a file outside the project\n');
-      expect(refused).toHaveLength(1);
-      expect(refused[0]).toContain(`${path.join(repo, '.devflow', 'curation')} is a symbolic link`);
-    } finally {
-      vi.unstubAllEnvs();
-      await fs.rm(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it('with the real drains: curation off also removes the pending rows of the backups a move left, and keeps their ledger', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-backup-'));
-    vi.stubEnv('HOME', path.join(tmp, 'home'));
-    try {
-      const repo = path.join(tmp, 'repo');
-      const backup = path.join(repo, '.devflow', 'learning.backup-20261017T020304Z-ab12cd34');
-      await fs.mkdir(backup, { recursive: true });
-      const pending = ['.pending-turns.jsonl', '.pending-turns.jsonl.overflow-20261017T020304Z-00000001'];
-      for (const file of [...pending, 'decisions-ledger.jsonl']) await fs.writeFile(path.join(backup, file), '{"role":"user"}\n');
-
-      const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
-
-      expect(refused).toEqual([]);
-      expect(await fs.readdir(backup)).toEqual(['decisions-ledger.jsonl']);
-    } finally {
-      vi.unstubAllEnvs();
-      await fs.rm(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it('returns the fixed notice of a curation drain that left the project alone', async () => {
-    const calls: string[] = [];
-    const io: DisabledQueueDrainIO = {
-      drainCurationQueue: async (r) => { calls.push(`curation:${r}`); return { drained: false, skipped: 'tracked' }; },
-    };
-    const refused = await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([`curation:${ROOT}`]);
-    expect(refused).toEqual([expect.stringContaining(AREA_PAUSE_NOTICE.curation.tracked)]);
-  });
-
-  it.each(['tracked', 'unknown'] as const)('prints only the short sentence when the move step has just printed the %s notice', async (reason) => {
-    const io: DisabledQueueDrainIO = {
-      drainCurationQueue: async () => ({ drained: false, skipped: reason }),
-    };
-    const refused = await drainDisabledFeatureQueues(
-      { ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true, shownSkip: reason },
-      io,
-    );
-    expect(refused).toEqual(['The curation queue was not drained.']);
-  });
-
-  it('prints the whole notice when the move step printed the notice of another reason', async () => {
-    const io: DisabledQueueDrainIO = {
-      drainCurationQueue: async () => ({ drained: false, skipped: 'tracked' }),
-    };
-    const refused = await drainDisabledFeatureQueues(
-      { ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true, shownSkip: 'unknown' },
-      io,
-    );
-    expect(refused).toEqual([`The curation queue was not drained. ${AREA_PAUSE_NOTICE.curation.tracked}`]);
-  });
-
-  describe.each(['tracked', 'unknown'] as const)('with the real drains: the tracked-folder check answers %s', (reason) => {
-    it('curation off deletes no curation file and returns the fixed notice', async () => {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-drain-skip-'));
-      vi.stubEnv('HOME', path.join(tmp, 'home'));
-      try {
-        const repo = path.join(tmp, 'repo');
-        await fs.mkdir(repo);
-        initGitRepo(repo);
-        const queue = '.pending-turns.jsonl';
-        for (const dir of ['learning', 'curation']) {
-          await fs.mkdir(path.join(repo, '.devflow', dir), { recursive: true });
-          await fs.writeFile(path.join(repo, '.devflow', dir, queue), '{"role":"user"}\n');
-        }
-        if (reason === 'tracked') trackInGit(repo, `.devflow/learning/${queue}`);
-        else vi.stubEnv('PATH', pathWithFailingGit(tmp));
-        const curationFolders = (): Map<string, string> => new Map([
-          ...snapshotTree(path.join(repo, '.devflow', 'learning')),
-          ...[...snapshotTree(path.join(repo, '.devflow', 'curation'))].map(([k, v]) => [`curation/${k}`, v] as const),
-        ]);
-        const before = curationFolders();
-
-        const refused = await drainDisabledFeatureQueues({ ledgerRoot: repo, curationEnabled: false, manifestWritten: true });
-
-        expect(curationFolders()).toEqual(before);
-        expect(refused).toEqual([expect.stringContaining(AREA_PAUSE_NOTICE.curation[reason])]);
-      } finally {
-        vi.unstubAllEnvs();
-        await fs.rm(tmp, { recursive: true, force: true });
-      }
-    });
-  });
-
-  it('drains only when curation is off', async () => {
-    const curationOn = recorder();
-    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: true, manifestWritten: true }, curationOn.io);
-    expect(curationOn.calls).toEqual([]);
-
-    const curationOff = recorder();
-    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: true }, curationOff.io);
-    expect(curationOff.calls).toEqual([`curation:${ROOT}`]);
-  });
-
-  it('drains curation at the ledger root (D-LEDGER-MAIN-WORKTREE)', async () => {
-    const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ ledgerRoot: '/repo', curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual(['curation:/repo']);
-  });
-
-  it('drains nothing when the manifest was not written — the switch is still on, so the turns are live', async () => {
-    const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ ledgerRoot: ROOT, curationEnabled: false, manifestWritten: false }, io);
-    expect(calls).toEqual([]);
-  });
-
-  it('drains nothing outside a git repository', async () => {
-    const { calls, io } = recorder();
-    await drainDisabledFeatureQueues({ ledgerRoot: null, curationEnabled: false, manifestWritten: true }, io);
-    expect(calls).toEqual([]);
-  });
-
-  it('init calls it only after the manifest write, never before (a concurrent session could refill the queue)', () => {
-    const src = readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
-    const persistAt = src.indexOf('await persistManifestFailClosed({');
-    const settleAt = src.indexOf('await settleManifestStep({');
-    const drainCalls = [...src.matchAll(/await settlement\.runDrain\(/g)];
-    expect(persistAt).toBeGreaterThan(-1);
-    expect(settleAt).toBeGreaterThan(persistAt);
-    expect(drainCalls).toHaveLength(1);
-    expect(drainCalls[0].index).toBeGreaterThan(settleAt);
-    // Only the deferred drain may call the queue helper.
-    expect(src.match(/await drainDisabledFeatureQueues\(/g)).toHaveLength(1);
-    expect(src.slice(0, persistAt)).not.toMatch(/await drain(Memory|Curation)Queue\(gitRoot\)/);
-  });
-});
-
 describe('init --security none clears the managed deny list too', () => {
   // The managed-settings path is a root-owned system file with no env seam, so
   // the e2e re-init covers only the user-settings arm; this pins the managed arm.
@@ -388,126 +174,5 @@ describe('init --security none clears the managed deny list too', () => {
   it('the detection guard is set from the managed file\'s parse-safe deny state', () => {
     expect(src).toMatch(/detectDenyState\(userSettingsJson, managedExists, managedContentJson\)/);
     expect(src).toContain('managedDenyDetected = detected.managed;');
-  });
-});
-
-describe("init asks for its own repository's ledger root within the shared budget", () => {
-  const timedOut = async (): Promise<LedgerRootLookup> => ({ kind: 'timed-out' });
-
-  describe('lookupOwnLedgerRoot', () => {
-    it('asks nothing outside a git repository', async () => {
-      const lookup = vi.fn(async (): Promise<LedgerRootLookup> => ({ kind: 'root', root: '/repo' }));
-      expect(await lookupOwnLedgerRoot(null, lookup)).toEqual({ root: null, timedOut: false });
-      expect(lookup).not.toHaveBeenCalled();
-    });
-
-    it('passes the shared timeout to the lookup, so a hung mount cannot stall init', async () => {
-      const lookup = vi.fn(async (): Promise<LedgerRootLookup> => ({ kind: 'root', root: '/main' }));
-      expect(await lookupOwnLedgerRoot('/repo-wt', lookup)).toEqual({ root: '/main', timedOut: false });
-      expect(lookup).toHaveBeenCalledTimes(1);
-      expect(lookup.mock.calls[0][1]).toEqual({ timeoutMs: LEDGER_ROOT_TIMEOUT_MS });
-    });
-
-    it('a timeout is no ledger root, and says it timed out', async () => {
-      expect(await lookupOwnLedgerRoot('/repo', timedOut)).toEqual({ root: null, timedOut: true });
-    });
-
-    it('an answer of no work tree is no ledger root, and no timeout', async () => {
-      expect(await lookupOwnLedgerRoot('/repo', async () => ({ kind: 'no-root' }))).toEqual({ root: null, timedOut: false });
-    });
-  });
-
-  describe('lookupDrainLedgerRoot', () => {
-    it('asks nothing while curation is on: there is nothing to drain', async () => {
-      const lookup = vi.fn(timedOut);
-      expect(await lookupDrainLedgerRoot({ gitRoot: '/repo', curationEnabled: true, manifestWritten: true }, lookup)).toEqual({ ledgerRoot: null, warning: null });
-      expect(lookup).not.toHaveBeenCalled();
-    });
-
-    it('asks nothing, and prints nothing, when the manifest was not written: the drain does not run', async () => {
-      const lookup = vi.fn(timedOut);
-      expect(await lookupDrainLedgerRoot({ gitRoot: '/repo', curationEnabled: false, manifestWritten: false }, lookup)).toEqual({ ledgerRoot: null, warning: null });
-      expect(lookup).not.toHaveBeenCalled();
-    });
-
-    it('asks nothing outside a git repository', async () => {
-      const lookup = vi.fn(timedOut);
-      expect(await lookupDrainLedgerRoot({ gitRoot: null, curationEnabled: false, manifestWritten: true }, lookup)).toEqual({ ledgerRoot: null, warning: null });
-      expect(lookup).not.toHaveBeenCalled();
-    });
-
-    it('answers the ledger root, with the shared timeout', async () => {
-      const lookup = vi.fn(async (): Promise<LedgerRootLookup> => ({ kind: 'root', root: '/main' }));
-      expect(await lookupDrainLedgerRoot({ gitRoot: '/repo-wt', curationEnabled: false, manifestWritten: true }, lookup)).toEqual({ ledgerRoot: '/main', warning: null });
-      expect(lookup.mock.calls[0][1]).toEqual({ timeoutMs: LEDGER_ROOT_TIMEOUT_MS });
-    });
-
-    it('a timeout drains nothing and prints one line that names the repository', async () => {
-      const answer = await lookupDrainLedgerRoot({ gitRoot: '/repo', curationEnabled: false, manifestWritten: true }, timedOut);
-      expect(answer.ledgerRoot).toBeNull();
-      expect(answer.warning).toBe('The curation queue was not drained for /repo: git did not answer in time. The next init tries again.');
-    });
-
-    it('prints the repository name with its control characters replaced', async () => {
-      const answer = await lookupDrainLedgerRoot({ gitRoot: '/re\u001b[31mpo\n', curationEnabled: false, manifestWritten: true }, timedOut);
-      expect([...(answer.warning ?? '')].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)).toBe(false);
-    });
-  });
-
-  describe('moveCurationData', () => {
-    async function withDirs<T>(body: (dirs: { base: string; home: string; devflowDir: string }) => Promise<T>): Promise<T> {
-      const base = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-init-own-root-'));
-      try {
-        const home = path.join(base, 'home');
-        const devflowDir = path.join(home, '.devflow');
-        await fs.mkdir(devflowDir, { recursive: true });
-        return await body({ base, home, devflowDir });
-      } finally {
-        await fs.rm(base, { recursive: true, force: true });
-      }
-    }
-
-    it('an own-root lookup that times out moves nothing, and prints one skipped line for the repository', async () => {
-      await withDirs(async ({ base, home, devflowDir }) => {
-        const repo = path.join(base, 'repo');
-        const other = path.join(base, 'other');
-        await fs.mkdir(path.join(repo, '.devflow', 'learning'), { recursive: true });
-        await fs.mkdir(other);
-
-        const report = await moveCurationData({ discoveredProjects: [other], gitRoot: repo, homeDir: home, devflowDir }, timedOut);
-
-        expect(report.movedCount).toBe(0);
-        expect(report.lines.filter((line) => line.includes(repo))).toEqual([
-          `Ledger move skipped for ${repo}: git did not answer in time. Nothing was moved. The next init or session start tries again.`,
-        ]);
-        await expect(fs.stat(path.join(repo, '.devflow', 'learning'))).resolves.toBeTruthy();
-      });
-    });
-
-    it('does not print the line twice when the step already covers the repository as a project root', async () => {
-      await withDirs(async ({ base, home, devflowDir }) => {
-        const repo = path.join(base, 'repo');
-        await fs.mkdir(repo);
-
-        const report = await moveCurationData({ discoveredProjects: [], gitRoot: repo, homeDir: home, devflowDir }, timedOut);
-
-        expect(report.lines.filter((line) => line.includes('git did not answer in time'))).toHaveLength(0);
-      });
-    });
-
-    it('asks for no own root outside a git repository', async () => {
-      await withDirs(async ({ home, devflowDir }) => {
-        const lookup = vi.fn(timedOut);
-        const report = await moveCurationData({ discoveredProjects: [], gitRoot: null, homeDir: home, devflowDir }, lookup);
-        expect(lookup).not.toHaveBeenCalled();
-        expect(report.lines).toEqual([]);
-      });
-    });
-  });
-
-  it('init.ts never asks for a ledger root without a time budget', () => {
-    const src = readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
-    expect(src).not.toMatch(/\bgetLedgerRoot\(\s*\)/);
-    expect(src).toMatch(/timeoutMs:\s*LEDGER_ROOT_TIMEOUT_MS/);
   });
 });

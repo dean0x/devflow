@@ -120,13 +120,12 @@ describe('init keeps user hooks that mention Devflow marker words (#391)', () =>
     // The older install's memory-worker left the shared group; its siblings stayed, in order.
     expect(hooks.Stop).toContainEqual(SHARED_STOP_AFTER);
     expect(JSON.stringify(hooks)).not.toContain(OLD_RUN_HOOK);
-    // Non-vacuity: init did register devflow's own hooks, each exactly once.
+    // Non-vacuity: init did register devflow's own hook, exactly once.
+    expect(commandsOn(hooks, 'SessionStart').filter((c) => c === ours('session-start-context'))).toHaveLength(1);
     for (const [event, marker] of [
-      ['UserPromptSubmit', 'capture-prompt'],
-      ['PostToolUse', 'capture-question'], ['Stop', 'capture-turn'],
-      ['SessionStart', 'session-start-context'],
+      ['UserPromptSubmit', 'capture-prompt'], ['PostToolUse', 'capture-question'], ['Stop', 'capture-turn'],
     ] as const) {
-      expect(commandsOn(hooks, event).filter((c) => c === ours(marker)), `${event} ${marker}`).toHaveLength(1);
+      expect(commandsOn(hooks, event), `${event} ${marker}`).not.toContain(ours(marker));
     }
 
     expect(commandsOn(hooks, 'Stop')).not.toContain(ours('memory-worker'));

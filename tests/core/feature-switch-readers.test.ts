@@ -2,11 +2,11 @@
  * The curation switch under its two current keys, read by every reader (#529).
  *
  * A machine manifest and a repository file can both name the switch `curation`
- * or `learning` (its pre-rename key). Four readers decide the switch, and they
+ * or `learning` (its pre-rename key). These readers decide the switch, and they
  * must reach the same answer on every input:
  *
- *   - TypeScript:  isMachineFeatureOn (src/core/feature-switch.ts) and
- *                  readManifest (src/core/manifest.ts), the machine layer
+ *   - TypeScript:  isMachineFeatureOn (src/core/feature-switch.ts), the machine
+ *                  layer
  *   - the settings resolver, loaded through the TypeScript seam
  *                  (src/core/evidence-policy.ts loadSettingsModule): the machine
  *                  and the repository layers, parsed by lib/project-config.cjs
@@ -32,7 +32,6 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { isMachineFeatureOn } from '../../src/core/feature-switch.js';
-import { readManifest } from '../../src/core/manifest.js';
 import { loadSettingsModule, type SettingsModule } from '../../src/core/evidence-policy.js';
 
 const HOOKS_DIR = path.resolve(__dirname, '..', '..', 'src', 'assets', 'scripts', 'hooks');
@@ -223,16 +222,6 @@ describe('the grids', () => {
 describe('TypeScript readers: the machine layer', () => {
   it('isMachineFeatureOn follows the rule', () => {
     for (const c of MACHINE_CASES) expect(isMachineFeatureOn(c.manifest, 'curation'), c.name).toBe(c.expected);
-  });
-
-  it('readManifest follows the rule', async () => {
-    const dir = fs.mkdtempSync(path.join(tmp, 'read-manifest-'));
-    for (const c of MACHINE_CASES) {
-      fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(c.manifest));
-      const read = await readManifest(dir);
-      expect(read, c.name).not.toBeNull();
-      expect(read!.features.curation, c.name).toBe(c.expected);
-    }
   });
 });
 
