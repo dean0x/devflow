@@ -176,7 +176,7 @@ export interface ConvergeCurationVariantsOptions {
   /** The effective plugin selection: the skill is installed on switch-on only if its closure holds it. */
   plugins: readonly PluginDefinition[];
   warn: (msg: string) => void;
-  /** Package root the variants and sources, the apply-decisions skill included, are read from. Injectable for a temp tree; defaults to this package. */
+  /** Package root the variants and sources are read from. Injectable for a temp tree; defaults to this package. */
   packageRoot?: string;
   /** The backup session of the run, for the skill folders this converge removes or swaps. */
   backups: BackupSession;
@@ -947,9 +947,7 @@ export function workflowFoldersPosting(folders: ConvergeWorkflowFoldersResult, c
  *   - {@link convergePromptVariants}: the commands and agents, for every axis;
  *   - {@link sweepLegacyDevflowFiles}: the retired command and rule files, by exact name, on every
  *     converge (a retired command that stays makes a compliance-off `posting` `left`);
- *   - the gated skills: apply-decisions follows the curation switch and test-driven-development
- *     the tdd switch;
- *   - {@link convergeGatedAgents}: the Curate agent follows the curation switch;
+ *   - the gated skills: test-driven-development follows the tdd switch;
  *   - {@link convergeFromManifest}: the compliance skill and rule, the one place the manifest
  *     becomes compliance options;
  *   - {@link convergeReferences}: the `devflow:git` references, which follow the compliance switch

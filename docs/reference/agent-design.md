@@ -53,7 +53,7 @@ tools: ["Bash", "Read"]
 
 When an agent only needs a subset of tools, prefer platform-enforced restriction over prompt instructions. An agent holds one tool policy, never both:
 
-- **Allowlist (`tools:`)** — the agent holds exactly the tools named. This is the default for an agent that needs no user-environment MCP or web access. A whole-server entry `mcp__<server>` grants every tool that server exposes, deferred behind `ToolSearch`; an entry for a server that is not connected grants nothing and does not block launch. Git and Tracker list only built-in tools in source, and the installer appends one `mcp__<name>` per configured tracker server.
+- **Allowlist (`tools:`)** — the agent holds exactly the tools named. This is the default for an agent that needs no user-environment MCP or web access. A whole-server entry `mcp__<server>` grants every tool that server exposes, deferred behind `ToolSearch`; an entry for a server that is not connected grants nothing and does not block launch. Git and Track list only built-in tools in source, and the installer appends one `mcp__<name>` per configured tracker server.
 - **Denylist (`disallowedTools:`)** — the agent keeps every tool except the ones named, MCP and web tools included. Use it where the agent must keep that access (Code, Fix, Research). Code, Fix, Research, Harden and Polish also deny `Monitor`, `TaskStop`, `Workflow`, `Artifact`, `ListAgents` and `ReportFindings`, because no path of these agents uses them, and each start pays tokens for every tool it lists. They start, stop and message no agent and publish no page. None of them starts a background run: Harden runs only the test files it changed, and Polish runs no build, test or lint command. The end notice re-invokes a spawned subagent whose foreground call passes its timeout, so none needs `Monitor`. None of them uses `ReportFindings`. Harden and Research return their findings in their final messages. Research also denies `Write` and `Edit`. `/research` saves the reports from the replies. Harden and Polish also deny `mcp__*`, which drops every MCP tool and keeps web access, so code scanning runs in Code alone. Spell every other name out: a wildcard removes every name it matches.
 
 Add a new key as a YAML block list, with one name per line. Agent overrides change only `model:`, `provider:`, and `effort:`. The tracker-server stamp is the only installer edit to a `tools:` line.
@@ -65,7 +65,7 @@ An agent that has Bash is given no Grep or Glob tool in Claude Code, even when i
 ## Effort and Project Context
 
 - `effort:` (`low`, `medium`, `high`, `xhigh` or `max`) is the agent's shipped reasoning effort, set on the line after `model:`. Lower effort on a mechanical agent is a deliberate saving. An agent with no `effort:` line follows the session.
-- `omitClaudeMd: true` keeps CLAUDE.md (user, project, local) and the rule files under `~/.claude/rules/` out of the agent's context. Thirteen agents ship it: Validate, Git, Triage, Evaluate, Test, Research, Knowledge, Tracker, Curate, Skim, Synthesize, Explore, Plan. Each restates the core rules it works by under `## Core rules`, exactly its `CORE_RULES_DIGEST` row (`tests/fixtures/agent-config.ts`, held by `tests/guards/core-rules-digest.test.ts`). An agent that needs more reads it: Curate reads the root CLAUDE.md and the installed devflow rules before its first already-encoded comparison. Code, Fix, Harden, Polish, Review, Design and Debug keep CLAUDE.md.
+- `omitClaudeMd: true` keeps CLAUDE.md (user, project, local) and the rule files under `~/.claude/rules/` out of the agent's context. Thirteen agents ship it: Validate, Git, Triage, Evaluate, Test, Research, Knowledge, Setup, Skim, Synthesize, Explore, Plan. Each restates the core rules it works by under `## Core rules`, exactly its `CORE_RULES_DIGEST` row (`tests/fixtures/agent-config.ts`, held by `tests/guards/core-rules-digest.test.ts`). Code, Fix, Harden, Polish, Review, Design and Debug keep CLAUDE.md.
 
 ## Length Guidelines
 
@@ -157,7 +157,7 @@ Devflow writes the rule name to `model:` only if the routing file contains the e
 
 All agents live in `src/assets/agents/` — there is no separate per-plugin agent directory. For an agent used by only one plugin, add it to `src/assets/agents/` and declare it in only that plugin's `agents` array in DEVFLOW_PLUGINS.
 
-**Hook-spawned agents.** `curate` and `tracker` are spawned by session-start directives, never by a command. `tracker` sits in `devflow-core-skills`, whose empty `commands: []` is what makes the registry's reverse spawn check skip it structurally rather than by exemption.
+**Hook-spawned agents.** `setup` is spawned by a session-start directive, never by a command. It sits in `devflow-core-skills`, whose empty `commands: []` is what makes the registry's reverse spawn check skip it structurally rather than by exemption.
 
 **Note:** `src/assets/agents/` holds the source for every agent. A hand-authored `{name}.md` (for example, `test.md`) installs directly with `node dist/cli.js init`. Compile an `.mds` generator host (for example, `evaluate.mds`, `git.mds` or `code.mds`) with `npm run build:mds`. The installer checks the compiled sources first, then `src/assets/agents/`. If neither has the agent, the installer reports an error. Evaluate uses the variant for the machine's [UI design check](../cli-reference.md#design).
 

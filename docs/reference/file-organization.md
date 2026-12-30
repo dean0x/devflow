@@ -72,7 +72,7 @@ devflow/
 │       │   ├── track.mds               # Issue tracker operations
 │       │   ├── setup.md                # Background tracker conventions
 │       │   ├── code.mds                # Code host; fix.mds is the other variant
-│       │   ├── _partials/_code.mds     # Partial the three Code hosts import (no output-dir:, never compiled directly)
+│       │   ├── _partials/_code.mds     # Partial the two Code hosts import (no output-dir:, never compiled directly)
 │       │   ├── synthesize.md
 │       │   └── ...
 │       ├── rules/                    # 15 rules (flat .md files)
@@ -105,7 +105,7 @@ devflow/
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
 │           ├── resolve-settings.cjs  # Local settings resolver: folds project.json, config.json and the machine manifest into one settings line, the gate level included; no network, writes nothing
-│           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) and the ledger root (`LEDGER=`) a command works from; it requires resolve-settings.cjs for the git call and the ledger rule; no network, writes nothing
+│           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) a command works from; it requires resolve-settings.cjs for the git call; no network, writes nothing
 │           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect <run-dir> [--head <commit>] <name>=<value> ...` checks and saves each report by its pair, and with a commit marks each finding whose location is not in it. `locate <commit> <file>:<line> ...` tests locations. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
 │           ├── review-verdict.cjs    # Prints the merge verdict from the Blocking counts and the security report flag
 │           ├── pr-evidence.cjs       # Pure core of test-plan evidence: grammars, markers, the state ladder
@@ -289,7 +289,7 @@ The installer resolves each declared agent over `agentSourceDirs()` in `src/core
 
 The curation, compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the four switch commands use `convergeVariantAxes`. The switch commands update the installed prompt variants without adding prompts for unrelated plugins. A repository can narrow curation at run time but cannot change the installed files.
 
-With the machine's curation switch off, init omits Curate and `devflow:apply-decisions`. With curation on, Devflow installs Curate if a selected plugin owns it. `devflow curation --enable` and `devflow init --curation` restore it and apply any saved Curate model choice again. The Curate removal step affects only `agents/devflow/curate.md` in the Claude Code config directory. It removes a link at that path without following it. It refuses a linked `agents/devflow` folder and leaves user agents elsewhere alone.
+The install holds no Curate agent and no `devflow:apply-decisions` skill. An update removes an installed copy of each.
 
 The manifest records `installedVariants` (`{ curation, compliance, tdd, design }`) only after a clean update. If the Curate step fails, that run skips its path in every model update pass. The failure does not stop model updates for other agents. See [Architecture](architecture.md) for the update and status rules.
 

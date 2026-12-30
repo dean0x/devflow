@@ -1877,7 +1877,7 @@ export interface FileCopyOptions {
    * D-LEARNING-VARIANT-INSTALL: an axis that is off installs the off variant of every
    * command and agent that carries an arm on it (the trees of consultedOffKeys first, then
    * the normal order) and leaves the skills that axis gates out (omitGatedSkills:
-   * apply-decisions with curation off, test-driven-development with tdd off); all on
+   * test-driven-development with tdd off); all on
    * installs the normal files and every skill. A repository that narrows curation off
    * (`features.curation: false` in its project.json) does not reach this option: the on
    * variant's runtime gate covers the narrowed repository.
@@ -2379,7 +2379,7 @@ async function requireVariantFiles(opts: {
  * after it removed a retired agent.
  *
  * Commands come from dist/commands/{name}.md, or — with an axis off — the off variant of
- * the host when it has one, such as dist/curation-off/commands/{name}.md
+ * the host when it has one, such as dist/tdd-off/commands/{name}.md
  * (D-LEARNING-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
  * with no compiled source file is a hard error, not a skip. The copy checks that it will
  * take the exact file for each prompt with an arm on an off axis. If not, it refuses before
@@ -2428,8 +2428,8 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
     for (const name of commandsSourceNames) {
       const srcFile = await firstExisting(commandDirs.map(dir => path.join(dir, mdFileName(name))));
       if (srcFile === undefined) {
-        // The error names the curation-ON path: that file exists for every declared
-        // command, while a curation-off file exists only for a host with an arm.
+        // The error names the all-on path: that file exists for every declared
+        // command, while an off-variant file exists only for a host with an arm.
         throw new Error(
           `Command source not found for declared command "${name}": ${path.join(commandSourceDirs(ALL_SWITCHES_ON, packageRoot)[0], mdFileName(name))}. ` +
           `Ensure build:mds ran successfully before install.`,

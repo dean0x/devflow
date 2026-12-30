@@ -21,8 +21,8 @@
  *   - `devflow uninstall --plugin` removes a language plugin's skill but no command, so its name would
  *     stay in the stamped copy; the selective phase re-stamps from the plugins that remain, through
  *     {@link restampInstalledCommands} like the install.
- *   - Composition with the curation converge (D-LEARNING-VARIANT-INSTALL), pinned: the converge rewrites
- *     installed command files from dist or dist/curation-off, and those files carry the shipped `(none)`
+ *   - Composition with the variant converge (D-LEARNING-VARIANT-INSTALL), pinned: the converge rewrites
+ *     installed command files from dist or an off variant, and those files carry the shipped `(none)`
  *     line. It therefore applies {@link carryLanguageStamp} inside its own write path, putting the stamp
  *     it finds on the installed copy into the variant it writes ({@link stampForConverge}); a copy with no
  *     list to carry, one installed before the stamp existed, is stamped from the converge's selection

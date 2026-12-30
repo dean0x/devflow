@@ -228,9 +228,7 @@ export const SETTINGS_BLOCK_HOSTS_CURATION_OFF = [
  * Generator hosts: .mds sources outside src/assets/commands/ that compile to a
  * destination other than dist/commands. All are agents:
  * src/assets/agents/{name}.mds → dist/agents/{name}.md. Evaluate has a design arm.
- * The agents that declare curation input, plus Skim, are hosts so the build can
- * produce their curation-off variants. Code is three hosts
- * (D-CODE-VARIANTS): `code` and `fix`, which share
+ * Code is two hosts (D-CODE-VARIANTS): `code` and `fix`, which share
  * `src/assets/agents/_partials/_code.mds`. Design is two hosts (D-DESIGN-VARIANTS):
  * `design` and `architect`, which share `src/assets/agents/_partials/_design.mds`. The rest of the agents stay hand-authored,
  * and an agent never has both an .md and an .mds source.

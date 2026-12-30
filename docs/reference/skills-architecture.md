@@ -106,11 +106,10 @@ skills:
   - devflow:test-driven-development
   - devflow:worktree-support
   - devflow:apply-feature-knowledge
-  - devflow:apply-decisions
 ---
 ```
 
-All six listed skills load for Code (`implement`, `issue-fix`). Code and Fix compile from one shared partial. Fix preloads `git`, `testing`, `worktree-support` and `apply-decisions` for its four gate repair modes.
+All five listed skills load for Code (`implement`, `issue-fix`). Code and Fix compile from one shared partial. Fix preloads `git`, `testing` and `worktree-support` for its four gate repair modes.
 
 ## Skill File Template
 

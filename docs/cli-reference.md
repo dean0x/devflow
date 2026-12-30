@@ -19,7 +19,7 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | Option | Description |
 |--------|-------------|
 | `--plugin <names>` | Comma-separated plugin names (e.g., `implement,code-review`) |
-| `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
+| `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). The installed prompts are the same with either value. |
 | `--archive` | Turn on the [session archive](#session-archive) for this computer without a prompt. Set up the current project if it permits the archive. |
 | `--no-archive` | Turn off the session archive without a prompt. Keep the stores. |
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
@@ -109,8 +109,8 @@ Curation is off on new installs. `devflow curation --enable` or `devflow init --
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit curation --enable` | Install the curation-on prompts, Curate, and the apply-decisions skill |
-| `npx devflow-kit curation --disable` | Install the curation-off prompts, remove Curate and the skill, and drain the current project's queue |
+| `npx devflow-kit curation --enable` | Turn curation on for this machine |
+| `npx devflow-kit curation --disable` | Turn curation off and drain the current project's queue |
 | `npx devflow-kit curation --status` | Show status and entry counts |
 | `npx devflow-kit curation --list` | List entries, inactive entries with their notes, and observations |
 | `npx devflow-kit curation --show <id>` | Print one entry (ADR-NNN or PF-NNN) or observation as JSON |
