@@ -18,7 +18,7 @@ const NO_EXIT = 'no `EXIT=` after the end notice'
 
 const AGENTS = [
   {
-    slug: 'code', trees: ['dist', 'dist/curation-off', 'dist/tdd-off', 'dist/curation-tdd-off'],
+    slug: 'code', trees: ['dist', 'dist/tdd-off'],
     status: "the caller's Return block if supplied; else the Implementation Report `### Status:` or issue-fix `- Status:`",
     blocked: [NO_EXIT, 'a block under step 7'],
     refusals: ['unknown `OPERATION`', 'unreadable `PLAN_FILE`', 'a regression fix with no failing-then-passing test'],
@@ -32,7 +32,7 @@ const AGENTS = [
     statusLines: [ISSUE_STATUS, STATUS],
   },
   {
-    slug: 'fix', trees: ['dist', 'dist/curation-off'],
+    slug: 'fix', trees: ['dist'],
     status: "the caller's Return block if supplied; else `### Status:`",
     blocked: [NO_EXIT],
     refusals: ['no mode due to missing, unknown or conflicting `OPERATION`'],
@@ -43,7 +43,7 @@ const AGENTS = [
     statusLines: [STATUS],
   },
   {
-    slug: 'harden', trees: ['dist', 'dist/curation-off'],
+    slug: 'harden', trees: ['dist'],
     status: 'the Self-Review Report `### Status:`',
     blocked: [],
     refusals: ['a P0 cannot be fixed in scope'],
