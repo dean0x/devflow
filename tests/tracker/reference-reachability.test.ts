@@ -33,7 +33,6 @@ import * as path from 'path';
 import { compiledSkillRefsDir } from '../../src/core/assets.js';
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../src/core/compliance-off-files.js';
 import {
-  BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
   VARIANT_MANIFEST_REL_PATH,
   machineVariantKey,
@@ -1092,9 +1091,8 @@ describe('compliance-off prompts: every operation and reference they name is in 
     }
   });
 
-  it('serves a machine with curation also off from the same Git agent file, and lists the both-off command files', () => {
-    expect(agentPaths.filter(rel => rel.endsWith('/git.md')), 'the Git agent has no curation arm, so no both-off Git agent exists').toEqual([gitAgentPath]);
-    expect(commandPaths.some(rel => rel.startsWith(`${BOTH_OFF_OUTPUT_DIR}/commands/`)), 'a command with both arms has a both-off file').toBe(true);
+  it('serves a compliance-off machine from the same Git agent file, and lists its command files', () => {
+    expect(agentPaths.filter(rel => rel.endsWith('/git.md')), 'the Git agent has no compliance arm, so no off-tree Git agent exists').toEqual([gitAgentPath]);
     expect(commandPaths.some(rel => rel.startsWith(`${COMPLIANCE_OFF_OUTPUT_DIR}/commands/`))).toBe(true);
   });
 

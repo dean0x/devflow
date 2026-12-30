@@ -150,7 +150,6 @@ describe('Triage defers work that a stated known limit names (#756)', () => {
 
 interface ResolveBuild extends Build {
   /** True when the build keeps the curation arms: the Phase 4 Requires list then names DECISIONS_CONTEXT. */
-  readonly curationOn: boolean
   /** True when the build keeps the compliance arms: a FIX_SEPARATE issue then becomes a ticket. */
   readonly complianceOn: boolean
 }
@@ -159,7 +158,6 @@ interface ResolveBuild extends Build {
 function resolveBuilds(): ResolveBuild[] {
   return compiledBuilds('commands', 'resolve').map(build => ({
     ...build,
-    curationOn: variantArm(build.key, 'curation') === 'on',
     complianceOn: variantArm(build.key, 'compliance') === 'on',
   }))
 }
@@ -294,12 +292,12 @@ function collectFenceDefects(label: string, text: string): string[] {
 }
 
 /** Phase 4 Requires names PR_DESCRIPTION in both arms: the curation-on arm also names DECISIONS_CONTEXT. */
-function collectRequiresDefects({ label, text, curationOn }: ResolveBuild): string[] {
+function collectRequiresDefects({ label, text }: ResolveBuild): string[] {
   const start = text.indexOf('\n### Phase 4: Fix')
   if (start < 0) return [`${label}: Phase 4 is absent`]
   const end = text.indexOf('\n### ', start + 1)
   const requires = text.slice(start, end < 0 ? undefined : end).split('\n').filter(line => line.startsWith('**Requires:**'))
-  const want = `**Requires:** BATCHES, ${curationOn ? 'DECISIONS_CONTEXT, ' : ''}FEATURE_KNOWLEDGE, PR_DESCRIPTION`
+  const want = '**Requires:** BATCHES, FEATURE_KNOWLEDGE, PR_DESCRIPTION'
   return requires.length === 1 && requires[0] === want ? [] : [`${label}: Phase 4 Requires is ${JSON.stringify(requires)}, expected ["${want}"]`]
 }
 
@@ -500,21 +498,13 @@ describe('/resolve hands the PR body Known limits to Triage and to the issue-fix
     expect(probe(early)).toEqual([`${label}: the Code issue-fix fence data sentence comes before the KNOWN_LIMITS line`])
   })
 
-  it('known-bad probes: a Phase 4 Requires arm without PR_DESCRIPTION is reported, in each curation arm', () => {
-    const builds = resolveBuilds()
-    const curationOn = builds.find(b => b.curationOn)
-    const curationOff = builds.find(b => !b.curationOn)
-    if (curationOn === undefined || curationOff === undefined) throw new Error('the /resolve builds hold no curation-on or no curation-off build')
-    const arms: ReadonlyArray<readonly [ResolveBuild, string]> = [
-      [curationOn, '**Requires:** BATCHES, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE'],
-      [curationOff, '**Requires:** BATCHES, FEATURE_KNOWLEDGE'],
-    ]
-    for (const [build, arm] of arms) {
-      const dropped = seedOnce(build.text, `${arm}, PR_DESCRIPTION`, arm)
-      expect(collectResolveKnownLimitsDefects({ ...build, text: dropped }), build.label).toEqual([
-        `${build.label}: Phase 4 Requires is ${JSON.stringify([arm])}, expected ["${arm}, PR_DESCRIPTION"]`,
-      ])
-    }
+  it('known-bad probe: a Phase 4 Requires arm without PR_DESCRIPTION is reported', () => {
+    const [build] = resolveBuilds()
+    const arm = '**Requires:** BATCHES, FEATURE_KNOWLEDGE'
+    const dropped = seedOnce(build.text, `${arm}, PR_DESCRIPTION`, arm)
+    expect(collectResolveKnownLimitsDefects({ ...build, text: dropped }), build.label).toEqual([
+      `${build.label}: Phase 4 Requires is ${JSON.stringify([arm])}, expected ["${arm}, PR_DESCRIPTION"]`,
+    ])
   })
 
   it('known-bad probes: with compliance on, a dropped ticket step or bullet and a text that exempts a stated limit are each reported', () => {
