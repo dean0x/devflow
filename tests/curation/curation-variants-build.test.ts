@@ -1,26 +1,26 @@
 /**
- * The build's curation-variant wiring (D-LEARNING-VARIANTS; AC-127, AC-132,
+ * The build's prompt-variant wiring (D-PROMPT-VARIANTS; AC-127, AC-132,
  * AC-133, AC-135, AC-136).
  *
  * Two halves:
  *
  *   1. A FIXTURE host with arms, built under a throwaway DEVFLOW_MDS_ROOT, proves
- *      the wiring itself: the curation-on variant lands at today's path, the
- *      curation-off variant under dist/curation-off/ only for a host with an arm,
- *      no marker reaches either, the orphan prune is keyed on the files written,
- *      and a refusal (a bad arm, a marker in a reference module) fails the build.
- *      The real src/ and dist/ trees are only ever read.
+ *      the wiring itself: the tdd-on variant lands at the host path, the tdd-off
+ *      variant under dist/tdd-off/ only for a host with an arm, no marker reaches
+ *      either, the orphan prune is keyed on the files written, and a refusal (a bad
+ *      arm, a marker in a reference module) fails the build. The real src/ and
+ *      dist/ trees are only ever read.
  *
- *   2. The REAL built dist/ is held to the manifest roster and to the invariant
- *      "Markdown prompts carry no markers": the files under dist/curation-off/ are
- *      CURATION_VARIANT_HOSTS in both directions, each has its curation-on
- *      counterpart, and no dist/**\/*.md carries a marker. The roster is the
- *      hosts that carry an arm (all 10 commands, and 11 agents); the arms themselves
- *      are held in tests/curation/curation-variants-arms.test.ts.
+ *   2. The REAL built dist/ is held to the manifest rosters and to the invariant
+ *      "Markdown prompts carry no markers": the files under dist/compliance-off/
+ *      and dist/tdd-off/ are their rosters in both directions, each has its on
+ *      counterpart, and no dist/**\/*.md carries a marker. The arms themselves are
+ *      held in tests/curation/curation-variants-arms.test.ts.
  *
- * The compliance axis (TP-6) is held the same way: a fixture with compliance and both-arm
- * hosts proves the compliance-off and both-off trees, the variant manifest at
- * dist/variant-axes.json, the prune of each new tree and the refusals that name the axis.
+ * The compliance axis (TP-6) is held the same way: a fixture with compliance and
+ * two-axis hosts proves the compliance-off and compliance-tdd-off trees, the variant
+ * manifest at dist/variant-axes.json, the prune of each tree and the refusals that
+ * name the axis.
  *
  * Every build this file spawns is scoped by DEVFLOW_MDS_ROOT, which the
  * scenario-12 self-scan in tests/build-mds-generator-hosts.test.ts also checks for
@@ -34,11 +34,17 @@ import * as path from 'path';
 import { spawnSync } from 'child_process';
 
 import { ROOT, walkFiles, type BuildRun } from '../helpers.js';
-import { CURATION_OFF_FILES, CURATION_VARIANT_HOSTS } from '../fixtures/mds-manifest.js';
 import {
-  LEGACY_OFF_OUTPUT_DIR,
+  COMPLIANCE_OFF_FILES,
+  COMPLIANCE_VARIANT_HOSTS,
+  DESIGN_VARIANT_HOSTS,
+  TDD_OFF_FILES,
+  TDD_VARIANT_HOSTS,
+} from '../fixtures/mds-manifest.js';
+import {
+  RETIRED_OFF_OUTPUT_DIRS,
   OFF_VARIANT_KEYS,
-  containsCurationMarker,
+  containsTddMarker,
   containsVariantMarker,
   parseVariantManifest,
   requiredVariantFiles,
@@ -48,12 +54,14 @@ import {
 
 vi.setConfig({ testTimeout: 120_000 });
 
+const LEGACY_OFF_OUTPUT_DIR = 'dist/learning-off';
+
 const TSX_BIN = path.join(ROOT, 'node_modules', '.bin', 'tsx');
 const SCRIPT = path.join(ROOT, 'scripts', 'build-mds.ts');
 
-const ON = '<!-- curation:on -->';
-const OFF = '<!-- curation:off -->';
-const END = '<!-- curation:end -->';
+const ON = '<!-- tdd:on -->';
+const OFF = '<!-- tdd:off -->';
+const END = '<!-- tdd:end -->';
 
 /** Run the real build script against an isolated fake root. */
 function runBuild(fakeRoot: string): BuildRun {
@@ -68,7 +76,7 @@ function runBuild(fakeRoot: string): BuildRun {
 }
 
 async function withFakeRoot<T>(fn: (fakeRoot: string) => Promise<T>): Promise<T> {
-  const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-curation-variants-'));
+  const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-tdd-variants-'));
   try {
     return await fn(fakeRoot);
   } finally {
@@ -96,7 +104,7 @@ function sharedBuild(seed: (fakeRoot: string) => Promise<void>): () => Promise<S
   let pending: Promise<SharedBuild> | null = null;
   return () => {
     pending ??= (async (): Promise<SharedBuild> => {
-      const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-curation-variants-shared-'));
+      const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-tdd-variants-shared-'));
       sharedBuildRoots.push(fakeRoot);
       await seed(fakeRoot);
       return { fakeRoot, run: runBuild(fakeRoot) };
@@ -129,10 +137,10 @@ function prunedPaths(combined: string): string[] {
   return found;
 }
 
-/** Named collector: the count the build prints for the curation-off variants it wrote. */
+/** Named collector: the count the build prints for the tdd-off variants it wrote. */
 function printedVariantCount(combined: string): number {
-  const match = /^\s*(\d+) curation-off variant\(s\) written/m.exec(combined);
-  if (!match) throw new Error(`build output has no "N curation-off variant(s) written" line:\n${combined}`);
+  const match = /^\s*(\d+) tdd-off variant\(s\) written/m.exec(combined);
+  if (!match) throw new Error(`build output has no "N tdd-off variant(s) written" line:\n${combined}`);
   return Number(match[1]);
 }
 
@@ -214,7 +222,7 @@ function beta(form: Form, name = 'beta'): string {
     'description: a fixture agent',
     'skills:',
     '  - devflow:git',
-    ...arm(form, ['  - devflow:apply-decisions'], null),
+    ...arm(form, ['  - devflow:test-driven-development'], null),
     '---',
     '',
     `# ${name}`,
@@ -241,19 +249,19 @@ async function seedFixture(fakeRoot: string): Promise<void> {
 
 const seededBuild = sharedBuild(seedFixture);
 
-describe('a fixture host with arms (D-LEARNING-VARIANTS)', () => {
-  it('writes the curation-on variant at the host path and the curation-off variant under dist/curation-off/', async () => {
+describe('a fixture host with arms (D-PROMPT-VARIANTS)', () => {
+  it('writes the tdd-on variant at the host path and the tdd-off variant under dist/tdd-off/', async () => {
     const { fakeRoot, run } = await seededBuild();
     expect(run.status, run.combined).toBe(0);
 
     const alphaOn = await readIfPresent(fakeRoot, 'dist/commands/alpha.md');
-    const alphaOff = await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha.md');
+    const alphaOff = await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha.md');
     const betaOn = await readIfPresent(fakeRoot, 'dist/agents/beta.md');
-    const betaOff = await readIfPresent(fakeRoot, 'dist/curation-off/agents/beta.md');
-    expect(alphaOn, 'the curation-on command').not.toBeNull();
-    expect(alphaOff, 'the curation-off command').not.toBeNull();
-    expect(betaOn, 'the curation-on agent').not.toBeNull();
-    expect(betaOff, 'the curation-off agent').not.toBeNull();
+    const betaOff = await readIfPresent(fakeRoot, 'dist/tdd-off/agents/beta.md');
+    expect(alphaOn, 'the tdd-on command').not.toBeNull();
+    expect(alphaOff, 'the tdd-off command').not.toBeNull();
+    expect(betaOn, 'the tdd-on agent').not.toBeNull();
+    expect(betaOff, 'the tdd-off agent').not.toBeNull();
 
     // The arms themselves: which text each variant keeps.
     expect(alphaOn).toContain('  - decisions item');
@@ -266,23 +274,23 @@ describe('a fixture host with arms (D-LEARNING-VARIANTS)', () => {
 
     // The agent: the skill line in the frontmatter and the input bullet are the arms.
     expect(betaOn!.startsWith('---\nname: beta\n')).toBe(true);
-    expect(betaOn).toContain('  - devflow:apply-decisions');
+    expect(betaOn).toContain('  - devflow:test-driven-development');
     expect(betaOn).toContain('- **DECISIONS_CONTEXT**');
     expect(betaOff!.startsWith('---\nname: beta\n')).toBe(true);
-    expect(betaOff).not.toContain('apply-decisions');
+    expect(betaOff).not.toContain('test-driven-development');
     expect(betaOff).not.toContain('DECISIONS_CONTEXT');
     expect(betaOff).toContain('  - devflow:git');
   });
 
-  it('the curation-off agent frontmatter is the curation-on frontmatter minus the arm line (AC-131 shape)', async () => {
+  it('the tdd-off agent frontmatter is the tdd-on frontmatter minus the arm line (AC-131 shape)', async () => {
     const { fakeRoot, run } = await seededBuild();
     expect(run.status, run.combined).toBe(0);
 
     const frontmatter = (text: string): string[] => (/^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '').split('\n');
     const on = frontmatter((await readIfPresent(fakeRoot, 'dist/agents/beta.md'))!);
-    const off = frontmatter((await readIfPresent(fakeRoot, 'dist/curation-off/agents/beta.md'))!);
+    const off = frontmatter((await readIfPresent(fakeRoot, 'dist/tdd-off/agents/beta.md'))!);
     expect(on.length, 'the on frontmatter was not found').toBeGreaterThan(3);
-    expect(on.filter(l => !off.includes(l))).toEqual(['  - devflow:apply-decisions']);
+    expect(on.filter(l => !off.includes(l))).toEqual(['  - devflow:test-driven-development']);
     expect(off.filter(l => !on.includes(l))).toEqual([]);
   });
 
@@ -305,29 +313,29 @@ describe('a fixture host with arms (D-LEARNING-VARIANTS)', () => {
         expect(a, `${built} must equal ${reference}`).toBe(b);
       };
       await equal('dist/commands/alpha.md', 'dist/commands/alpha-on-ref.md');
-      await equal('dist/curation-off/commands/alpha.md', 'dist/commands/alpha-off-ref.md');
+      await equal('dist/tdd-off/commands/alpha.md', 'dist/commands/alpha-off-ref.md');
       // The agent references differ from the hosts in their name line only, so the
       // comparison normalises it. Everything else must match byte for byte.
       const named = async (rel: string): Promise<string> =>
         ((await readIfPresent(fakeRoot, rel)) ?? '').replace(/^name: .*$/m, 'name: X').replace(/^# .*$/m, '# X');
       expect(await named('dist/agents/beta.md')).toBe(await named('dist/agents/beta-on-ref.md'));
-      expect(await named('dist/curation-off/agents/beta.md')).toBe(await named('dist/agents/beta-off-ref.md'));
+      expect(await named('dist/tdd-off/agents/beta.md')).toBe(await named('dist/agents/beta-off-ref.md'));
       // And the references are not themselves variants.
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha-on-ref.md')).toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha-on-ref.md')).toBeNull();
     });
   });
 
-  it('writes a curation-off variant only for a host that has an arm, and prints the count', async () => {
+  it('writes a tdd-off variant only for a host that has an arm, and prints the count', async () => {
     const { fakeRoot, run } = await seededBuild();
     expect(run.status, run.combined).toBe(0);
 
     expect(await readIfPresent(fakeRoot, 'dist/commands/plain.md')).not.toBeNull();
     expect(await readIfPresent(fakeRoot, 'dist/agents/gamma.md')).not.toBeNull();
-    expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/plain.md')).toBeNull();
-    expect(await readIfPresent(fakeRoot, 'dist/curation-off/agents/gamma.md')).toBeNull();
+    expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/plain.md')).toBeNull();
+    expect(await readIfPresent(fakeRoot, 'dist/tdd-off/agents/gamma.md')).toBeNull();
     expect(printedVariantCount(run.combined)).toBe(2);
-    const off = walkFiles(path.join(fakeRoot, 'dist', 'curation-off'), f => f.endsWith('.md'))
-      .map(f => path.relative(path.join(fakeRoot, 'dist', 'curation-off'), f).split(path.sep).join('/'))
+    const off = walkFiles(path.join(fakeRoot, 'dist', 'tdd-off'), f => f.endsWith('.md'))
+      .map(f => path.relative(path.join(fakeRoot, 'dist', 'tdd-off'), f).split(path.sep).join('/'))
       .sort();
     expect(off).toEqual(['agents/beta.md', 'commands/alpha.md']);
   });
@@ -338,13 +346,13 @@ describe('a fixture host with arms (D-LEARNING-VARIANTS)', () => {
 
     const built = walkFiles(path.join(fakeRoot, 'dist'), f => f.endsWith('.md'));
     expect(built.length, 'the fixture build wrote nothing').toBeGreaterThanOrEqual(6);
-    const survivors = built.filter(f => containsCurationMarker(readFileSync(f, 'utf-8')));
+    const survivors = built.filter(f => containsTddMarker(readFileSync(f, 'utf-8')));
     expect(survivors, 'a marker survived into a built file').toEqual([]);
     // Control: the partial's source does carry them, so the scan above has something to miss.
-    expect(containsCurationMarker(PARTIAL)).toBe(true);
+    expect(containsTddMarker(PARTIAL)).toBe(true);
   });
 
-  it('a host without a curation-off variant reports no variant for it, and an unchanged rebuild prunes nothing', async () => {
+  it('a host without a tdd-off variant reports no variant for it, and an unchanged rebuild prunes nothing', async () => {
     await withFakeRoot(async fakeRoot => {
       await seedFixture(fakeRoot);
       const first = runBuild(fakeRoot);
@@ -357,22 +365,22 @@ describe('a fixture host with arms (D-LEARNING-VARIANTS)', () => {
   });
 });
 
-describe('the orphan prune over dist/curation-off/ is keyed on the files written (AC-132)', () => {
+describe('the orphan prune over dist/tdd-off/ is keyed on the files written (AC-132)', () => {
   it('removes the variant of a host that lost its last arm, and keeps the others', async () => {
     await withFakeRoot(async fakeRoot => {
       await seedFixture(fakeRoot);
       expect(runBuild(fakeRoot).status).toBe(0);
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha.md')).not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha.md')).not.toBeNull();
 
       // alpha drops every arm (its partial call is replaced by plain text too).
       await write(fakeRoot, 'src/assets/commands/alpha.mds', PLAIN_COMMAND.replace('plain', 'alpha'));
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
 
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha.md'), 'its old variant must go').toBeNull();
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/agents/beta.md'), 'a host that kept its arm keeps its variant').not.toBeNull();
-      expect(prunedPaths(run.combined)).toEqual(['dist/curation-off/commands/alpha.md']);
-      expect(run.combined, 'the reason must be stated').toContain('(no curation arm)');
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha.md'), 'its old variant must go').toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/agents/beta.md'), 'a host that kept its arm keeps its variant').not.toBeNull();
+      expect(prunedPaths(run.combined)).toEqual(['dist/tdd-off/commands/alpha.md']);
+      expect(run.combined, 'the reason must be stated').toContain('(no tdd arm)');
       expect(printedVariantCount(run.combined)).toBe(1);
     });
   });
@@ -380,34 +388,34 @@ describe('the orphan prune over dist/curation-off/ is keyed on the files written
   it('removes a file nothing wrote, in either subtree or in a subdirectory of its own', async () => {
     await withFakeRoot(async fakeRoot => {
       await seedFixture(fakeRoot);
-      await write(fakeRoot, 'dist/curation-off/commands/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-off/agents/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-off/skills/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-off/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/commands/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/agents/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/skills/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/stale.md', 'old\n');
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
 
       expect(prunedPaths(run.combined).sort()).toEqual([
-        'dist/curation-off/agents/stale.md',
-        'dist/curation-off/commands/stale.md',
-        'dist/curation-off/skills/stale.md',
-        'dist/curation-off/stale.md',
+        'dist/tdd-off/agents/stale.md',
+        'dist/tdd-off/commands/stale.md',
+        'dist/tdd-off/skills/stale.md',
+        'dist/tdd-off/stale.md',
       ]);
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha.md'), 'a written variant is never pruned').not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha.md'), 'a written variant is never pruned').not.toBeNull();
     });
   });
 
   it('prunes a tree with no host arm at all, and leaves a non-.md entry alone', async () => {
     await withFakeRoot(async fakeRoot => {
       await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
-      await write(fakeRoot, 'dist/curation-off/commands/old.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/commands/old.md', 'old\n');
       // A concurrent build's staging file: deleting it would fail that build's rename.
-      await write(fakeRoot, 'dist/curation-off/commands/old.md.99999.tmp', 'staged\n');
+      await write(fakeRoot, 'dist/tdd-off/commands/old.md.99999.tmp', 'staged\n');
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
 
-      expect(prunedPaths(run.combined)).toEqual(['dist/curation-off/commands/old.md']);
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/old.md.99999.tmp')).not.toBeNull();
+      expect(prunedPaths(run.combined)).toEqual(['dist/tdd-off/commands/old.md']);
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/old.md.99999.tmp')).not.toBeNull();
       expect(printedVariantCount(run.combined)).toBe(0);
     });
   });
@@ -416,10 +424,10 @@ describe('the orphan prune over dist/curation-off/ is keyed on the files written
     await withFakeRoot(async fakeRoot => {
       await seedFixture(fakeRoot);
       await write(fakeRoot, 'src/assets/commands/bad.mds', `---\ndescription: bad\noutput-dir: dist/commands\n---\n\n${ON}\nx\n${END}\n${END}\n`);
-      await write(fakeRoot, 'dist/curation-off/commands/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/tdd-off/commands/stale.md', 'old\n');
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/stale.md'), 'a refused build leaves dist/ as it found it').not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/stale.md'), 'a refused build leaves dist/ as it found it').not.toBeNull();
       expect(prunedPaths(run.combined)).toEqual([]);
     });
   });
@@ -439,7 +447,7 @@ describe('the retired off tree is removed by the build (TP-4)', () => {
       await expect(fs.lstat(path.join(fakeRoot, ...LEGACY_OFF_OUTPUT_DIR.split('/')))).rejects.toMatchObject({ code: 'ENOENT' });
       expect(prunedPaths(run.combined)).toEqual([LEGACY_OFF_OUTPUT_DIR]);
       expect(run.combined, 'the reason must be stated').toContain('(retired off tree)');
-      expect(await readIfPresent(fakeRoot, 'dist/curation-off/commands/alpha.md'), 'the live tree is written').not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/tdd-off/commands/alpha.md'), 'the live tree is written').not.toBeNull();
       expect(printedVariantCount(run.combined)).toBe(2);
     });
   });
@@ -489,7 +497,7 @@ describe('the retired off tree is removed by the build (TP-4)', () => {
 /**
  * A reference module may carry compliance arms (AC-39), so a compliance marker there is
  * split, not refused wholesale; only a malformed one is refused, as a compliance split.
- * The curation refusals below are never this text.
+ * The tdd refusals below are never this text.
  */
 const MODULE_COMPLIANCE_SPLIT_REFUSAL = 'compliance-variant split refused';
 
@@ -504,7 +512,7 @@ describe('what the build refuses (AC-134, AC-135)', () => {
       );
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-      expect(run.combined).toContain('src/assets/commands/bad.mds: curation-variant split refused');
+      expect(run.combined).toContain('src/assets/commands/bad.mds: tdd-variant split refused');
       expect(run.combined).toContain('arms do not nest');
       expect(run.combined, 'the quoted neighbour above the second marker').toContain('(below "first")');
       expect(run.combined).toContain('Line numbers count the compiled output');
@@ -515,10 +523,10 @@ describe('what the build refuses (AC-134, AC-135)', () => {
 
   it('refuses each kind of bad arm at build time: unopened end, unclosed arm, empty arm, stray marker', async () => {
     const cases: ReadonlyArray<readonly [string, string, string]> = [
-      ['unopened', `text\n${END}\n`, 'a curation:end marker with no open arm'],
-      ['unclosed', `${ON}\ntext\n`, 'is never closed with curation:end'],
+      ['unopened', `text\n${END}\n`, 'a tdd:end marker with no open arm'],
+      ['unclosed', `${ON}\ntext\n`, 'is never closed with tdd:end'],
       ['empty', `${ON}\n\n${END}\n`, 'holds no line with content'],
-      ['stray', `text ${ON}\n`, 'names a curation marker but is not one'],
+      ['stray', `text ${ON}\n`, 'names a tdd marker but is not one'],
     ];
     await withFakeRoot(async fakeRoot => {
       for (const [name, bodyText] of cases) {
@@ -527,7 +535,7 @@ describe('what the build refuses (AC-134, AC-135)', () => {
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
       for (const [name, , message] of cases) {
-        expect(run.combined, `${name}: the host is named`).toContain(`src/assets/commands/${name}.mds: curation-variant split refused`);
+        expect(run.combined, `${name}: the host is named`).toContain(`src/assets/commands/${name}.mds: tdd-variant split refused`);
         expect(run.combined, `${name}: the reason is stated`).toContain(message);
       }
     });
@@ -547,11 +555,11 @@ describe('what the build refuses (AC-134, AC-135)', () => {
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
       for (const index of spellings.keys()) {
-        expect(run.combined, `${index}: the host is named`).toContain(`src/assets/commands/retired${index}.mds: curation-variant split refused`);
+        expect(run.combined, `${index}: the host is named`).toContain(`src/assets/commands/retired${index}.mds: variant split refused`);
         expect(await readIfPresent(fakeRoot, `dist/commands/retired${index}.md`), `${index}: nothing is written`).toBeNull();
       }
-      expect(run.combined).toContain('uses the retired learning marker');
-      expect(run.combined, 'the replacement is named').toContain('<!-- curation:on -->');
+      expect(run.combined).toContain('uses a retired marker');
+      expect(run.combined, 'the fix is named').toContain('delete the marker');
     });
   });
 
@@ -565,13 +573,13 @@ describe('what the build refuses (AC-134, AC-135)', () => {
       await write(fakeRoot, 'src/assets/mds/tracker/_mcp.mds', marked);
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-      expect(run.combined).toContain('src/assets/mds/tracker/_mcp.mds: a reference module may not carry curation-variant markers');
-      expect(run.combined, 'the curation refusal is not a compliance split refusal').not.toContain(MODULE_COMPLIANCE_SPLIT_REFUSAL);
+      expect(run.combined).toContain("src/assets/mds/tracker/_mcp.mds: variant split refused in the '_mcp' section");
+      expect(run.combined, 'the retired-marker refusal is not a compliance split refusal').not.toContain(MODULE_COMPLIANCE_SPLIT_REFUSAL);
       expect(await readIfPresent(fakeRoot, 'dist/skills/git/references/tracker/_mcp.md'), 'nothing is written for a refused module').toBeNull();
     });
   });
 
-  it('refuses a reference module that carries a curation marker, and builds the same module without one (AC-135)', async () => {
+  it('refuses a reference module that carries a tdd marker, and builds the same module without one (AC-135)', async () => {
     const source = readFileSync(path.join(ROOT, 'src', 'assets', 'mds', 'tracker', '_mcp.mds'), 'utf-8');
     const opLine = /^<!-- op: _mcp -->$/m.exec(source)?.[0];
     expect(opLine, 'the _mcp module no longer opens with its op marker — the probe is inert').toBeDefined();
@@ -588,8 +596,8 @@ describe('what the build refuses (AC-134, AC-135)', () => {
       await write(fakeRoot, 'src/assets/mds/tracker/_mcp.mds', marked);
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-      expect(run.combined).toContain('src/assets/mds/tracker/_mcp.mds: a reference module may not carry curation-variant markers');
-      expect(run.combined, 'the curation refusal is not a compliance split refusal').not.toContain(MODULE_COMPLIANCE_SPLIT_REFUSAL);
+      expect(run.combined).toContain('src/assets/mds/tracker/_mcp.mds: a reference module may not carry tdd-variant markers');
+      expect(run.combined, 'the tdd refusal is not a compliance split refusal').not.toContain(MODULE_COMPLIANCE_SPLIT_REFUSAL);
       expect(await readIfPresent(fakeRoot, 'dist/skills/git/references/tracker/_mcp.md'), 'nothing is written for a refused module').toBeNull();
     });
   });
@@ -605,7 +613,7 @@ const CON = '<!-- compliance:on -->';
 const COFF = '<!-- compliance:off -->';
 const CEND = '<!-- compliance:end -->';
 
-type Axis = 'curation' | 'compliance' | 'tdd';
+type Axis = 'compliance' | 'tdd';
 
 /** An arm of one axis in one of the three forms: kept verbatim between markers, or resolved. */
 function axisArm(axis: Axis, form: Form, onLines: readonly string[], offLines: readonly string[] | null): string[] {
@@ -618,11 +626,11 @@ function axisArm(axis: Axis, form: Form, onLines: readonly string[], offLines: r
 }
 
 /**
- * A prompt host with a curation arm, a compliance arm, or both, each in a form of its
- * own: `none` leaves the axis out. The compliance arm nests inside the curation arm,
+ * A prompt host with a tdd arm, a compliance arm, or both, each in a form of its
+ * own: `none` leaves the axis out. The compliance arm nests inside the tdd arm,
  * which is the shape the splitter allows for two axes, and a second one stands alone.
  */
-function prompt(kind: 'commands' | 'agents', name: string, curation: Form | 'none', compliance: Form | 'none'): string {
+function prompt(kind: 'commands' | 'agents', name: string, tdd: Form | 'none', compliance: Form | 'none'): string {
   const head =
     kind === 'commands'
       ? ['---', `description: ${name} command`, 'output-dir: dist/commands', '---']
@@ -630,7 +638,7 @@ function prompt(kind: 'commands' | 'agents', name: string, curation: Form | 'non
   const nested = compliance === 'none' ? [] : axisArm('compliance', compliance, ['Nested compliance line.'], null);
   const standalone = compliance === 'none' ? [] : axisArm('compliance', compliance, ['Compliance gate is on.'], ['Compliance gate is off.']);
   const decisions =
-    curation === 'none' ? [] : axisArm('curation', curation, ['Decisions line.', ...nested], ['Decisions are not loaded.']);
+    tdd === 'none' ? [] : axisArm('tdd', tdd, ['Decisions line.', ...nested], ['Decisions are not loaded.']);
   return [...head, '', `# ${name}`, '', 'Intro.', ...decisions, ...standalone, 'Outro.', ''].join('\n');
 }
 
@@ -655,7 +663,7 @@ function treeOf(fakeRoot: string, sub: string): string[] {
 
 interface ManifestShape {
   version: number;
-  hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
+  hosts: Record<string, { tdd: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
 }
 
 async function manifestOf(fakeRoot: string): Promise<{ text: string; manifest: ManifestShape }> {
@@ -671,10 +679,10 @@ describe('a host with a compliance arm (TP-6)', () => {
 
     expect(treeOf(fakeRoot, 'dist/commands')).toEqual(['delta.md', 'kappa.md', 'plain.md', 'theta.md']);
     expect(treeOf(fakeRoot, 'dist/agents')).toEqual(['iota.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-off')).toEqual(['agents/iota.md', 'commands/kappa.md', 'commands/theta.md']);
+    expect(treeOf(fakeRoot, 'dist/tdd-off')).toEqual(['agents/iota.md', 'commands/kappa.md', 'commands/theta.md']);
     expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual(['agents/iota.md', 'commands/delta.md', 'commands/theta.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual(['agents/iota.md', 'commands/theta.md']);
-    expect(printedVariantCount(run.combined), 'the curation count is the hosts with a curation arm').toBe(3);
+    expect(treeOf(fakeRoot, 'dist/compliance-tdd-off')).toEqual(['agents/iota.md', 'commands/theta.md']);
+    expect(printedVariantCount(run.combined), 'the tdd count is the hosts with a tdd arm').toBe(3);
   });
 
   it('each variant keeps the text of the arms its axes select, and no marker reaches a built file', async () => {
@@ -683,17 +691,17 @@ describe('a host with a compliance arm (TP-6)', () => {
 
     const text = async (rel: string): Promise<string> => (await readIfPresent(fakeRoot, rel)) ?? '';
     const on = await text('dist/commands/theta.md');
-    const curationOff = await text('dist/curation-off/commands/theta.md');
+    const tddOff = await text('dist/tdd-off/commands/theta.md');
     const complianceOff = await text('dist/compliance-off/commands/theta.md');
-    const bothOff = await text('dist/curation-compliance-off/commands/theta.md');
+    const bothOff = await text('dist/compliance-tdd-off/commands/theta.md');
 
     expect(on).toContain('Decisions line.');
     expect(on).toContain('Nested compliance line.');
     expect(on).toContain('Compliance gate is on.');
-    expect(curationOff).toContain('Decisions are not loaded.');
-    expect(curationOff).not.toContain('Decisions line.');
-    expect(curationOff).not.toContain('Nested compliance line.');
-    expect(curationOff).toContain('Compliance gate is on.');
+    expect(tddOff).toContain('Decisions are not loaded.');
+    expect(tddOff).not.toContain('Decisions line.');
+    expect(tddOff).not.toContain('Nested compliance line.');
+    expect(tddOff).toContain('Compliance gate is on.');
     expect(complianceOff).toContain('Decisions line.');
     expect(complianceOff).not.toContain('Nested compliance line.');
     expect(complianceOff).toContain('Compliance gate is off.');
@@ -739,9 +747,9 @@ describe('a host with a compliance arm (TP-6)', () => {
       for (const kind of ['commands', 'agents'] as const) {
         const name = kind === 'commands' ? 'theta' : 'iota';
         await equal(`dist/${kind}/${name}.md`, `dist/${kind}/${name}-on-on-ref.md`);
-        await equal(`dist/curation-off/${kind}/${name}.md`, `dist/${kind}/${name}-cur-off-ref.md`);
+        await equal(`dist/tdd-off/${kind}/${name}.md`, `dist/${kind}/${name}-cur-off-ref.md`);
         await equal(`dist/compliance-off/${kind}/${name}.md`, `dist/${kind}/${name}-comp-off-ref.md`);
-        await equal(`dist/curation-compliance-off/${kind}/${name}.md`, `dist/${kind}/${name}-both-off-ref.md`);
+        await equal(`dist/compliance-tdd-off/${kind}/${name}.md`, `dist/${kind}/${name}-both-off-ref.md`);
       }
       await equal('dist/commands/delta.md', 'dist/commands/delta-on-ref.md');
       await equal('dist/compliance-off/commands/delta.md', 'dist/commands/delta-off-ref.md');
@@ -759,11 +767,11 @@ describe('the variant manifest (TP-6)', () => {
     const { text, manifest } = await manifestOf(fakeRoot);
     expect(manifest.version).toBe(1);
     expect(manifest.hosts).toEqual({
-      'agents/iota': { curation: true, compliance: true, tdd: false, design: false },
-      'commands/delta': { curation: false, compliance: true, tdd: false, design: false },
-      'commands/kappa': { curation: true, compliance: false, tdd: false, design: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
-      'commands/theta': { curation: true, compliance: true, tdd: false, design: false },
+      'agents/iota': { compliance: true, tdd: true, design: false },
+      'commands/delta': { compliance: true, tdd: false, design: false },
+      'commands/kappa': { compliance: false, tdd: true, design: false },
+      'commands/plain': { compliance: false, tdd: false, design: false },
+      'commands/theta': { compliance: true, tdd: true, design: false },
     });
     expect(Object.keys(manifest.hosts), 'the hosts are listed in sorted order').toEqual([
       'agents/iota',
@@ -781,13 +789,13 @@ describe('the variant manifest (TP-6)', () => {
 
     const { manifest } = await manifestOf(fakeRoot);
     expect(manifest.hosts).toEqual({
-      'agents/beta': { curation: true, compliance: false, tdd: false, design: false },
-      'agents/gamma': { curation: false, compliance: false, tdd: false, design: false },
-      'commands/alpha': { curation: true, compliance: false, tdd: false, design: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
+      'agents/beta': { compliance: false, tdd: true, design: false },
+      'agents/gamma': { compliance: false, tdd: false, design: false },
+      'commands/alpha': { compliance: false, tdd: true, design: false },
+      'commands/plain': { compliance: false, tdd: false, design: false },
     });
     expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual([]);
-    expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual([]);
+    expect(treeOf(fakeRoot, 'dist/compliance-tdd-off')).toEqual([]);
   });
 
   it('lists no reference module: its sections are not prompts', async () => {
@@ -830,11 +838,11 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
       await write(fakeRoot, 'dist/compliance-off/commands/stale.md', 'old\n');
       await write(fakeRoot, 'dist/compliance-off/agents/deep/stale.md', 'old\n');
       await write(fakeRoot, 'dist/compliance-off/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-compliance-off/commands/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-compliance-off/skills/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/compliance-tdd-off/commands/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/compliance-tdd-off/skills/stale.md', 'old\n');
       // A concurrent build's staging file: deleting it would fail that build's rename.
       await write(fakeRoot, 'dist/compliance-off/commands/theta.md.99999.tmp', 'staged\n');
-      await write(fakeRoot, 'dist/curation-compliance-off/commands/theta.md.99999.tmp', 'staged\n');
+      await write(fakeRoot, 'dist/compliance-tdd-off/commands/theta.md.99999.tmp', 'staged\n');
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
 
@@ -842,24 +850,22 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
         'dist/compliance-off/agents/deep/stale.md',
         'dist/compliance-off/commands/stale.md',
         'dist/compliance-off/stale.md',
-        'dist/curation-compliance-off/commands/stale.md',
-        'dist/curation-compliance-off/skills/stale.md',
+        'dist/compliance-tdd-off/commands/stale.md',
+        'dist/compliance-tdd-off/skills/stale.md',
       ]);
       expect(run.combined, 'the compliance-off reason must be stated').toContain('(no compliance arm)');
-      expect(run.combined, 'the both-off reason must be stated').toContain('(no host with arms on both axes)');
+      expect(run.combined, 'the two-axis reason must be stated').toContain('(no host with arms on compliance and tdd)');
       expect(await readIfPresent(fakeRoot, 'dist/compliance-off/commands/theta.md'), 'a written variant is never pruned').not.toBeNull();
-      expect(await readIfPresent(fakeRoot, 'dist/curation-compliance-off/commands/theta.md'), 'a written variant is never pruned').not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/compliance-tdd-off/commands/theta.md'), 'a written variant is never pruned').not.toBeNull();
       expect(await readIfPresent(fakeRoot, 'dist/compliance-off/commands/theta.md.99999.tmp')).not.toBeNull();
-      expect(await readIfPresent(fakeRoot, 'dist/curation-compliance-off/commands/theta.md.99999.tmp')).not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/compliance-tdd-off/commands/theta.md.99999.tmp')).not.toBeNull();
     });
   });
 
   it('sweeps the tree of every off variant key', async () => {
     expect(OFF_VARIANT_KEYS).toEqual([
-      'curation-off', 'compliance-off', 'both-off',
-      'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
-      'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
-      'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
+      'compliance-off', 'tdd-off', 'compliance-tdd-off',
+      'design-off', 'compliance-design-off', 'tdd-design-off', 'compliance-tdd-design-off',
     ]);
     await withFakeRoot(async fakeRoot => {
       await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
@@ -875,22 +881,22 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
     await withFakeRoot(async fakeRoot => {
       await seedComplianceFixture(fakeRoot);
       expect(runBuild(fakeRoot).status).toBe(0);
-      expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual(['agents/iota.md', 'commands/theta.md']);
+      expect(treeOf(fakeRoot, 'dist/compliance-tdd-off')).toEqual(['agents/iota.md', 'commands/theta.md']);
 
-      // theta drops its compliance arm, so it keeps curation-off and loses compliance-off and both-off.
+      // theta drops its compliance arm, so it keeps tdd-off and loses compliance-off and both-off.
       await write(fakeRoot, 'src/assets/commands/theta.mds', prompt('commands', 'theta', 'arms', 'none'));
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
 
       expect(prunedPaths(run.combined).sort()).toEqual([
         'dist/compliance-off/commands/theta.md',
-        'dist/curation-compliance-off/commands/theta.md',
+        'dist/compliance-tdd-off/commands/theta.md',
       ]);
-      expect(treeOf(fakeRoot, 'dist/curation-off')).toEqual(['agents/iota.md', 'commands/kappa.md', 'commands/theta.md']);
+      expect(treeOf(fakeRoot, 'dist/tdd-off')).toEqual(['agents/iota.md', 'commands/kappa.md', 'commands/theta.md']);
       expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual(['agents/iota.md', 'commands/delta.md']);
-      expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual(['agents/iota.md']);
+      expect(treeOf(fakeRoot, 'dist/compliance-tdd-off')).toEqual(['agents/iota.md']);
       const { manifest } = await manifestOf(fakeRoot);
-      expect(manifest.hosts['commands/theta']).toEqual({ curation: true, compliance: false, tdd: false, design: false });
+      expect(manifest.hosts['commands/theta']).toEqual({ compliance: false, tdd: true, design: false });
     });
   });
 
@@ -898,10 +904,10 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
     await withFakeRoot(async fakeRoot => {
       await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
       await write(fakeRoot, 'dist/compliance-off/commands/old.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-compliance-off/agents/old.md', 'old\n');
+      await write(fakeRoot, 'dist/compliance-tdd-off/agents/old.md', 'old\n');
       const run = runBuild(fakeRoot);
       expect(run.status, run.combined).toBe(0);
-      expect(prunedPaths(run.combined).sort()).toEqual(['dist/compliance-off/commands/old.md', 'dist/curation-compliance-off/agents/old.md']);
+      expect(prunedPaths(run.combined).sort()).toEqual(['dist/compliance-off/commands/old.md', 'dist/compliance-tdd-off/agents/old.md']);
     });
   });
 
@@ -922,11 +928,11 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
       await seedComplianceFixture(fakeRoot);
       await write(fakeRoot, 'src/assets/commands/bad.mds', `---\ndescription: bad\noutput-dir: dist/commands\n---\n\n${CON}\nx\n${CEND}\n${CEND}\n`);
       await write(fakeRoot, 'dist/compliance-off/commands/stale.md', 'old\n');
-      await write(fakeRoot, 'dist/curation-compliance-off/commands/stale.md', 'old\n');
+      await write(fakeRoot, 'dist/compliance-tdd-off/commands/stale.md', 'old\n');
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
       expect(await readIfPresent(fakeRoot, 'dist/compliance-off/commands/stale.md'), 'a refused build leaves dist/ as it found it').not.toBeNull();
-      expect(await readIfPresent(fakeRoot, 'dist/curation-compliance-off/commands/stale.md'), 'a refused build leaves dist/ as it found it').not.toBeNull();
+      expect(await readIfPresent(fakeRoot, 'dist/compliance-tdd-off/commands/stale.md'), 'a refused build leaves dist/ as it found it').not.toBeNull();
       expect(prunedPaths(run.combined)).toEqual([]);
     });
   });
@@ -944,7 +950,7 @@ describe('what the build refuses on the compliance axis (TP-6)', () => {
       const run = runBuild(fakeRoot);
       expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
       expect(run.combined).toContain('src/assets/commands/bad.mds: compliance-variant split refused');
-      expect(run.combined).not.toContain('src/assets/commands/bad.mds: curation-variant split refused');
+      expect(run.combined).not.toContain('src/assets/commands/bad.mds: tdd-variant split refused');
       expect(run.combined).toContain('a compliance:on marker inside the on arm');
       expect(run.combined, 'the quoted neighbour above the second marker').toContain('(below "first")');
       // The other hosts still compiled: one refusal does not abandon the rest.
@@ -952,7 +958,7 @@ describe('what the build refuses on the compliance axis (TP-6)', () => {
     });
   });
 
-  it('the neighbour of a refusal skips a compliance marker line, as it skips a curation one', async () => {
+  it('the neighbour of a refusal skips a compliance marker line, as it skips a tdd one', async () => {
     await withFakeRoot(async fakeRoot => {
       await write(
         fakeRoot,
@@ -970,7 +976,7 @@ describe('what the build refuses on the compliance axis (TP-6)', () => {
       ['stray', `text ${CON}\n`, 'compliance-variant split refused', 'names a compliance marker but is not one'],
       ['unopened', `text\n${CEND}\n`, 'compliance-variant split refused', 'a compliance:end marker with no open arm'],
       ['unclosed', `${CON}\ntext\n`, 'compliance-variant split refused', 'is never closed with compliance:end'],
-      ['overlap', `${ON}\ntext\n${CON}\nmore\n${END}\n${CEND}\n`, 'curation-variant split refused', 'arms of different axes may nest but not overlap'],
+      ['overlap', `${ON}\ntext\n${CON}\nmore\n${END}\n${CEND}\n`, 'tdd-variant split refused', 'arms of different axes may nest but not overlap'],
     ];
     await withFakeRoot(async fakeRoot => {
       for (const [name, bodyText] of cases) {
@@ -995,7 +1001,7 @@ describe('what the build refuses on the compliance axis (TP-6)', () => {
 
 /** The line each arm of each axis keeps, so a variant can be read back by the arms it holds. */
 const ARM_LINES: Readonly<Record<Axis, readonly [string, string]>> = {
-  curation: ['Curation is on.', 'Curation is off.'],
+  tdd: ['Curation is on.', 'Curation is off.'],
   compliance: ['Compliance is on.', 'Compliance is off.'],
   tdd: ['Tdd is on.', 'Tdd is off.'],
 };
@@ -1012,162 +1018,13 @@ function threeAxisCommand(name: string, forms: Readonly<Partial<Record<Axis, For
 
 async function seedTddFixture(fakeRoot: string): Promise<void> {
   await write(fakeRoot, 'src/assets/commands/tau.mds', threeAxisCommand('tau', { tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/sigma.mds', threeAxisCommand('sigma', { curation: 'arms', tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/rho.mds', threeAxisCommand('rho', { curation: 'arms', compliance: 'arms', tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/kappa.mds', threeAxisCommand('kappa', { curation: 'arms' }));
+  await write(fakeRoot, 'src/assets/commands/sigma.mds', threeAxisCommand('sigma', { tdd: 'arms', tdd: 'arms' }));
+  await write(fakeRoot, 'src/assets/commands/rho.mds', threeAxisCommand('rho', { tdd: 'arms', compliance: 'arms', tdd: 'arms' }));
+  await write(fakeRoot, 'src/assets/commands/kappa.mds', threeAxisCommand('kappa', { tdd: 'arms' }));
   await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
 }
 
 const tddBuild = sharedBuild(seedTddFixture);
-
-describe('a host with a tdd arm (#758)', () => {
-  it('writes a tree for each combination of off axes that a host has arms on, and nothing more', async () => {
-    const { fakeRoot, run } = await tddBuild();
-    expect(run.status, run.combined).toBe(0);
-
-    expect(treeOf(fakeRoot, 'dist/commands')).toEqual(['kappa.md', 'plain.md', 'rho.md', 'sigma.md', 'tau.md']);
-    expect(treeOf(fakeRoot, 'dist/tdd-off')).toEqual(['commands/rho.md', 'commands/sigma.md', 'commands/tau.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-off')).toEqual(['commands/kappa.md', 'commands/rho.md', 'commands/sigma.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-tdd-off')).toEqual(['commands/rho.md', 'commands/sigma.md']);
-    expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual(['commands/rho.md']);
-    expect(treeOf(fakeRoot, 'dist/compliance-tdd-off')).toEqual(['commands/rho.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual(['commands/rho.md']);
-    expect(treeOf(fakeRoot, 'dist/curation-compliance-tdd-off')).toEqual(['commands/rho.md']);
-    expect(run.combined).toContain('3 tdd-off variant(s) written');
-  });
-
-  it('each variant of a three-axis host keeps the arms of its own axes, and no marker reaches a built file', async () => {
-    const { fakeRoot, run } = await tddBuild();
-    expect(run.status, run.combined).toBe(0);
-
-    const dirOf: Readonly<Record<string, string>> = {
-      '': 'dist/commands',
-      c: 'dist/curation-off/commands',
-      p: 'dist/compliance-off/commands',
-      cp: 'dist/curation-compliance-off/commands',
-      t: 'dist/tdd-off/commands',
-      ct: 'dist/curation-tdd-off/commands',
-      pt: 'dist/compliance-tdd-off/commands',
-      cpt: 'dist/curation-compliance-tdd-off/commands',
-    };
-    expect(Object.keys(dirOf), 'one directory for each of the eight states').toHaveLength(8);
-    for (const [off, dir] of Object.entries(dirOf)) {
-      const text = (await readIfPresent(fakeRoot, `${dir}/rho.md`)) ?? '';
-      expect(text, `${dir}/rho.md exists`).not.toBe('');
-      expect(text.includes(ARM_LINES.curation[off.includes('c') ? 1 : 0]), `${dir}: curation arm`).toBe(true);
-      expect(text.includes(ARM_LINES.compliance[off.includes('p') ? 1 : 0]), `${dir}: compliance arm`).toBe(true);
-      expect(text.includes(ARM_LINES.tdd[off.includes('t') ? 1 : 0]), `${dir}: tdd arm`).toBe(true);
-      expect(text.includes(ARM_LINES.curation[off.includes('c') ? 0 : 1]), `${dir}: no other curation arm`).toBe(false);
-      expect(text.includes(ARM_LINES.compliance[off.includes('p') ? 0 : 1]), `${dir}: no other compliance arm`).toBe(false);
-      expect(text.includes(ARM_LINES.tdd[off.includes('t') ? 0 : 1]), `${dir}: no other tdd arm`).toBe(false);
-    }
-
-    const built = walkFiles(path.join(fakeRoot, 'dist'), f => f.endsWith('.md'));
-    expect(built.length, 'the fixture build wrote nothing').toBeGreaterThanOrEqual(15);
-    expect(built.filter(f => containsVariantMarker(readFileSync(f, 'utf-8')))).toEqual([]);
-  });
-
-  it('each variant equals the same host compiled with its arms resolved by hand', async () => {
-    await withFakeRoot(async fakeRoot => {
-      await write(fakeRoot, 'src/assets/commands/rho.mds', threeAxisCommand('rho', { curation: 'arms', compliance: 'arms', tdd: 'arms' }));
-      const form = (isOff: boolean): Form => (isOff ? 'off' : 'on');
-      const states = ['', 'c', 'p', 'cp', 't', 'ct', 'pt', 'cpt'];
-      for (const off of states) {
-        await write(fakeRoot, `src/assets/commands/rho-ref-${off === '' ? 'on' : off}.mds`, threeAxisCommand('rho', {
-          curation: form(off.includes('c')), compliance: form(off.includes('p')), tdd: form(off.includes('t')),
-        }));
-      }
-      const run = runBuild(fakeRoot);
-      expect(run.status, run.combined).toBe(0);
-      const trees: Readonly<Record<string, string>> = {
-        '': 'dist/commands/rho.md',
-        c: 'dist/curation-off/commands/rho.md',
-        p: 'dist/compliance-off/commands/rho.md',
-        cp: 'dist/curation-compliance-off/commands/rho.md',
-        t: 'dist/tdd-off/commands/rho.md',
-        ct: 'dist/curation-tdd-off/commands/rho.md',
-        pt: 'dist/compliance-tdd-off/commands/rho.md',
-        cpt: 'dist/curation-compliance-tdd-off/commands/rho.md',
-      };
-      for (const off of states) {
-        const built = await readIfPresent(fakeRoot, trees[off] as string);
-        const reference = await readIfPresent(fakeRoot, `dist/commands/rho-ref-${off === '' ? 'on' : off}.md`);
-        expect(built, trees[off]).not.toBeNull();
-        expect(reference, `reference ${off}`).not.toBeNull();
-        expect(built, `${trees[off]} must equal its resolved reference`).toBe(reference);
-      }
-    });
-  });
-
-  it('a host with no tdd arm gets no tdd tree, and the variants it already had are unchanged by the axis', async () => {
-    await withFakeRoot(async fakeRoot => {
-      await seedComplianceFixture(fakeRoot);
-      const run = runBuild(fakeRoot);
-      expect(run.status, run.combined).toBe(0);
-      for (const sub of ['tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off']) {
-        expect(treeOf(fakeRoot, `dist/${sub}`), sub).toEqual([]);
-      }
-      expect(run.combined).toContain('0 tdd-off variant(s) written');
-    });
-  });
-
-  it('the manifest records the tdd axis of each host', async () => {
-    const { fakeRoot, run } = await tddBuild();
-    expect(run.status, run.combined).toBe(0);
-    const { manifest } = await manifestOf(fakeRoot);
-    expect(manifest.hosts).toEqual({
-      'commands/kappa': { curation: true, compliance: false, tdd: false, design: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
-      'commands/rho': { curation: true, compliance: true, tdd: true, design: false },
-      'commands/sigma': { curation: true, compliance: false, tdd: true, design: false },
-      'commands/tau': { curation: false, compliance: false, tdd: true, design: false },
-    });
-  });
-
-  it('removes the tdd trees of a host that lost its tdd arm, and sweeps a stray file from each', async () => {
-    await withFakeRoot(async fakeRoot => {
-      await seedTddFixture(fakeRoot);
-      expect(runBuild(fakeRoot).status).toBe(0);
-      await write(fakeRoot, 'dist/curation-compliance-tdd-off/commands/stray.md', 'old\n');
-      await write(fakeRoot, 'dist/tdd-off/commands/deep/stray.md', 'old\n');
-      await write(fakeRoot, 'src/assets/commands/tau.mds', PLAIN_COMMAND.replace('plain', 'tau'));
-      const run = runBuild(fakeRoot);
-      expect(run.status, run.combined).toBe(0);
-      expect(prunedPaths(run.combined).sort()).toEqual([
-        'dist/curation-compliance-tdd-off/commands/stray.md',
-        'dist/tdd-off/commands/deep/stray.md',
-        'dist/tdd-off/commands/tau.md',
-      ]);
-      expect(treeOf(fakeRoot, 'dist/tdd-off')).toEqual(['commands/rho.md', 'commands/sigma.md']);
-    });
-  });
-
-  it('refuses a tdd arm that is stray, unopened or unclosed, naming the tdd axis', async () => {
-    const TON = '<!-- tdd:on -->';
-    const TEND = '<!-- tdd:end -->';
-    const cases: ReadonlyArray<readonly [string, string, string]> = [
-      ['stray', `text ${TON}\n`, 'names a tdd marker but is not one'],
-      ['unopened', `text\n${TEND}\n`, 'a tdd:end marker with no open arm'],
-      ['unclosed', `${TON}\ntext\n`, 'is never closed with tdd:end'],
-    ];
-    await withFakeRoot(async fakeRoot => {
-      for (const [name, bodyText] of cases) {
-        await write(fakeRoot, `src/assets/commands/${name}.mds`, `---\ndescription: ${name}\noutput-dir: dist/commands\n---\n\n# ${name}\n\n${bodyText}`);
-      }
-      const run = runBuild(fakeRoot);
-      expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-      for (const [name, , message] of cases) {
-        expect(run.combined, `${name}: the host and axis are named`).toContain(`src/assets/commands/${name}.mds: tdd-variant split refused`);
-        expect(run.combined, `${name}: the reason is stated`).toContain(message);
-        expect(await readIfPresent(fakeRoot, `dist/commands/${name}.md`), `${name}: nothing is written`).toBeNull();
-      }
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// The real built tree
-// ---------------------------------------------------------------------------
 
 const DIST = path.join(ROOT, 'dist');
 
@@ -1189,24 +1046,29 @@ describe('the built dist/ tree', () => {
     }
   });
 
-  it('dist/curation-off/ holds exactly the manifest roster, both directions (AC-136)', () => {
+  it.each([
+    ['compliance-off', COMPLIANCE_OFF_FILES],
+    ['tdd-off', TDD_OFF_FILES],
+  ] as const)('dist/%s/ holds exactly its manifest roster, both directions (AC-136)', (tree, roster) => {
     expect(
-      distMarkdown('curation-off'),
-      'the curation-off files on disk differ from CURATION_VARIANT_HOSTS in tests/fixtures/mds-manifest.ts: ' +
+      distMarkdown(tree).filter(rel => !rel.startsWith('skills/')),
+      `the ${tree} files on disk differ from the roster in tests/fixtures/mds-manifest.ts: ` +
       'a host gained or lost an arm, or dist/ is stale — run `npm run build:mds`',
-    ).toEqual([...CURATION_OFF_FILES].sort());
+    ).toEqual([...roster].sort());
   });
 
-  it('every curation-off variant has its curation-on counterpart at the host path', () => {
-    for (const rel of distMarkdown('curation-off')) {
-      expect(
-        distMarkdown(path.posix.dirname(rel)),
-        `dist/curation-off/${rel} has no dist/${rel} beside the other prompts`,
-      ).toContain(path.posix.basename(rel));
+  it('every off variant has its on counterpart at the host path', () => {
+    for (const tree of ['compliance-off', 'tdd-off']) {
+      for (const rel of distMarkdown(tree).filter(f => !f.startsWith('skills/'))) {
+        expect(
+          distMarkdown(path.posix.dirname(rel)),
+          `dist/${tree}/${rel} has no dist/${rel} beside the other prompts`,
+        ).toContain(path.posix.basename(rel));
+      }
     }
   });
 
-  it('no dist Markdown file carries a curation or compliance marker (AC-133)', () => {
+  it('no dist Markdown file carries a tdd or compliance marker (AC-133)', () => {
     const files = walkFiles(DIST, f => f.endsWith('.md')).map(f => ({
       name: path.relative(ROOT, f).split(path.sep).join('/'),
       content: readFileSync(f, 'utf-8'),
@@ -1227,25 +1089,23 @@ describe('the built dist/ tree', () => {
   it('known-bad probe: the collector reports a surviving marker, valid or malformed, and not a clean file', () => {
     const seeded = [
       { name: 'dist/commands/a.md', content: `text\n${ON}\nmore\n` },
-      { name: 'dist/agents/b.md', content: 'text <!--curation:end--> more\n' },
-      { name: 'dist/agents/c.md', content: 'curation is on here; <!-- an ordinary comment -->\n' },
+      { name: 'dist/agents/b.md', content: 'text <!--tdd:end--> more\n' },
+      { name: 'dist/agents/c.md', content: 'tdd is on here; <!-- an ordinary comment -->\n' },
       { name: 'dist/commands/d.md', content: `text\n${CON}\nmore\n` },
       { name: 'dist/agents/e.md', content: 'compliance:on is a setting here; <!-- an ordinary comment -->\n' },
     ];
     expect(collectSurvivingMarkers(seeded)).toEqual(['dist/commands/a.md', 'dist/agents/b.md', 'dist/commands/d.md']);
   });
 
-  it('Triage requires the built file for its off arms, even with compliance on', () => {
+  it('Triage requires the built file for its off arms', () => {
     const parsed = parseVariantManifest(readFileSync(path.join(ROOT, VARIANT_MANIFEST_REL_PATH), 'utf-8'));
     if (!parsed.ok) throw new Error(`The built variant manifest is invalid: ${parsed.error.kind}`);
     const triage = parsed.value.filter(h => h.kind === 'agents' && h.name === 'triage');
-    expect(triage.map(h => h.axes), 'Triage carries all three arms').toEqual([{ curation: true, compliance: true, tdd: true, design: false }]);
+    expect(triage.map(h => h.axes), 'Triage carries a compliance arm and a tdd arm').toEqual([{ compliance: true, tdd: true, design: false }]);
     const expected = [
-      [{ curation: false, compliance: true, tdd: true, design: true }, 'dist/curation-off/agents/triage.md'],
-      [{ curation: true, compliance: true, tdd: false, design: true }, 'dist/tdd-off/agents/triage.md'],
-      [{ curation: true, compliance: false, tdd: false, design: false }, 'dist/compliance-tdd-off/agents/triage.md'],
-      [{ curation: false, compliance: false, tdd: false, design: false }, 'dist/curation-compliance-tdd-off/agents/triage.md'],
-      [{ curation: true, compliance: false, tdd: true, design: false }, 'dist/compliance-off/agents/triage.md'],
+      [{ compliance: true, tdd: false, design: true }, 'dist/tdd-off/agents/triage.md'],
+      [{ compliance: false, tdd: false, design: false }, 'dist/compliance-tdd-off/agents/triage.md'],
+      [{ compliance: false, tdd: true, design: false }, 'dist/compliance-off/agents/triage.md'],
     ] as const;
     for (const [machine, file] of expected) {
       expect(requiredVariantFiles(machine, triage), JSON.stringify(machine)).toEqual([file]);
@@ -1253,10 +1113,12 @@ describe('the built dist/ tree', () => {
     }
   });
 
-  it('CURATION_VARIANT_HOSTS names each host as <kind>/<name> with a known kind and no duplicate', () => {
-    expect(new Set(CURATION_VARIANT_HOSTS).size).toBe(CURATION_VARIANT_HOSTS.length);
-    for (const host of CURATION_VARIANT_HOSTS) {
-      expect(host, `${host}: not <commands|agents>/<name>`).toMatch(/^(commands|agents)\/[a-z0-9][a-z0-9._-]*$/);
+  it('each variant roster names each host as <kind>/<name> with a known kind and no duplicate', () => {
+    for (const roster of [COMPLIANCE_VARIANT_HOSTS, TDD_VARIANT_HOSTS, DESIGN_VARIANT_HOSTS]) {
+      expect(new Set(roster).size).toBe(roster.length);
+      for (const host of roster) {
+        expect(host, `${host}: not <commands|agents>/<name>`).toMatch(/^(commands|agents)\/[a-z0-9][a-z0-9._-]*$/);
+      }
     }
   });
 });
