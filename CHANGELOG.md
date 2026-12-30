@@ -18,7 +18,7 @@ After you update Devflow, run `devflow init`, then start a new Claude Code sessi
 - **Routing relay pin: 0.19.0.** Devflow restarts the relay only when its version is not the installed one.
 
 ### Removed
-- **BREAKING: Composer and all other Cursor models.** Agents set to one of them use their default model. The saved choice stays on disk, and Devflow shows one notice. To use Grok again, install Grok Build, choose a Grok model in `devflow agents`, and start a new session. A saved off for Cursor does not turn Grok off. See [Removed Cursor route](docs/reference/proxy.md#removed-cursor-route).
+- **BREAKING: Composer and all other Cursor models.** Agents set to one of them use their default model. The saved choice stays on disk, and Devflow shows one notice. Run `devflow init` immediately after the package update: until then, a relay that starts again can send an agent with an old Grok name to Grok Build. To use Grok again, install Grok Build, choose a Grok model in `devflow agents`, and start a new session. A saved off for Cursor does not turn Grok off. See [Removed Cursor route](docs/reference/proxy.md#removed-cursor-route).
 - **The Cursor quota row of the status line**, and the paid mark in the model picker. No provider uses them now.
 
 ---

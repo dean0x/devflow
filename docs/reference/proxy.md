@@ -130,7 +130,8 @@ The HUD can still show Gemini quotas. They do not depend on the route.
 ### Removed Cursor route
 
 - Agents set to Composer or a Cursor model use their default model. The saved choice stays on disk, but Devflow does not use it. `devflow agents --list` shows it as `(route removed)`.
-- Devflow resets the installed agent files that name the old route before it updates the relay. If a reset fails, the old relay stays, `~/.devflow/proxy.log` gives the reason, and `devflow proxy --enable` stops with a message.
+- Devflow resets the installed agent files that name the old route before it updates the relay. If a reset fails, the old relay stays, `~/.devflow/logs/proxy.log` gives the reason, and `devflow proxy --enable` stops with a message.
+- Run `devflow init` immediately after you update the package. Until then, a relay that starts after a computer restart can read an old Grok name as Grok Build. This can occur when Devflow cannot verify the Node.js path, for example with Node.js from Homebrew.
 - Start a new session after the update. An open session can keep the old model name, and the new relay reads an old Grok name as Grok Build.
 - Devflow resets only its own agents. If your own agent file says `model: grok`, its requests go to Grok Build. Change that file if you do not want this.
 - To use Grok, install Grok Build, start `grok`, and sign in. Run `devflow agents` and choose a Grok model. Then start a new session.
