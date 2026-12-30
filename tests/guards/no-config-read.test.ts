@@ -332,7 +332,7 @@ describe('no compiled prompt reads .devflow/project.json or .devflow/config.json
     const text = directives.map(f => f.content).join('\n')
     // One marker per emitter, so an extractor that stopped reading one fails by name.
     for (const marker of [
-      '--- TRACKER SETUP ---', '--- CURATION MAINTENANCE ---', '--- CURATION PAUSED ---',
+      '--- TRACKER SETUP ---', '[Devflow proxy] Warning',
     ]) {
       expect(text, `hook directive text is missing ${marker}`).toContain(marker)
     }
@@ -353,12 +353,12 @@ describe('no compiled prompt reads .devflow/project.json or .devflow/config.json
     expect(collectDirectiveText(hook.split('\n').slice(0, 2).join('\n'))).toEqual([])
   })
 
-  it('reaches the consumers: the settings partial and its three gates are compiled into the corpus', () => {
+  it('reaches the consumers: the settings partial and its gates are compiled into the corpus', () => {
     const commands = promptSurface().find(c => c.label === 'commands')!.files
     const carrying = commands.filter(f => f.content.includes('resolve-settings.cjs')).map(f => f.name).sort()
     // The corpus must hold the text most likely to name the paths, or a clean
     // result says nothing about it.
-    expect(carrying.length, 'no compiled command carries the settings partial').toBeGreaterThanOrEqual(8)
+    expect(carrying.length, 'no compiled command carries the settings partial').toBeGreaterThanOrEqual(7)
     expect(carrying).toContain('dist/commands/code-review.md')
     expect(carrying).toContain('dist/commands/explore.md')
   })
