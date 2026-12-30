@@ -117,8 +117,8 @@ const seedNoDenyList = (sb: Sandbox): void => {
  */
 export const FENCE_ROWS: readonly FenceRow[] = [
 
-  { args: ['curation', '--disable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
-  { args: ['curation', '--enable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
+  { args: ['curation', '--disable'], allow: [MANIFEST], mustWrite: true },
+  { args: ['curation', '--enable'], allow: [MANIFEST], mustWrite: true },
   { args: ['curation', '--restore', FENCE_ENTRY], allow: [REPO_CURATION], mustWrite: true, seed: seedRetiredEntry },
   { args: ['curation', '--list'], allow: NONE, mustWrite: false },
   { args: ['curation', '--show', FENCE_ENTRY], allow: NONE, mustWrite: false },

@@ -13,7 +13,7 @@
  * stopped writing fails too, and the table leaves every toggle flipped
  * back to its installed state, so each row starts from a known one.
  *
- * D-LEARNING-VARIANT-FENCE: The curation, compliance, tdd and design switches
+ * D-LEARNING-VARIANT-FENCE: The compliance, tdd and design switches
  * converge the installed prompt variants (D-LEARNING-VARIANT-INSTALL). Their rows
  * allow the manifest, the compliance rule and skill where the row writes them, and
  * one shared surface. The surface covers the built prompt roster, gated skill
@@ -43,10 +43,10 @@ import {
   FENCE_INIT_ARGS, FENCE_ROWS, MANIFEST, NONE, PROMPT_VARIANT_SURFACE,
   RULES_DIR, SETTINGS, rowName, type FenceRow,
 } from './write-set-fence-rows.js'
-import { bothOffDir, complianceOffDir, curationOffDir, variantOffDir } from '../src/core/assets.js'
+import { complianceOffDir, variantOffDir } from '../src/core/assets.js'
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../src/core/compliance-off-files.js'
 import { generatedReferenceManifest, SKILL_REFS_SKILL_NAME } from '../src/core/mds-variants.js'
-import { CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
+import { TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
 import { initCommand } from '../src/cli/commands/init.js'
 import { uninstallCommand } from '../src/cli/commands/uninstall.js'
 import { skillsCommand } from '../src/cli/commands/skills.js'
@@ -77,23 +77,18 @@ const PROMPT_VARIANT_KINDS = ['commands', 'agents'] as const
 
 /** The directory of each off tree the converge reads its roster from, by kind. */
 const OFF_TREE_DIRS: ReadonlyArray<(kind: (typeof PROMPT_VARIANT_KINDS)[number]) => string> = [
-  kind => curationOffDir(kind),
   kind => complianceOffDir(kind),
-  kind => bothOffDir(kind),
   // Every prompt with a design arm has a file here. Combined design trees hold subsets.
   kind => variantOffDir('design-off', kind),
 ]
 
 /**
- * The tdd trees that hold files, agents only: the Code agent (curation arm, no compliance
- * arm) and Triage (curation and compliance arms) are the hosts with tdd arms, so all four
- * tdd trees hold an agent.
+ * The tdd trees that hold files, agents only: the Code agent (no compliance arm) and
+ * Triage (compliance arm) are the hosts with tdd arms.
  */
 const TDD_AGENT_TREE_DIRS: readonly string[] = [
   variantOffDir('tdd-off', 'agents'),
-  variantOffDir('curation-tdd-off', 'agents'),
   variantOffDir('compliance-tdd-off', 'agents'),
-  variantOffDir('curation-compliance-tdd-off', 'agents'),
 ]
 
 /** The installed path of every `.md` file in one off tree directory; an absent directory throws. */
@@ -109,7 +104,7 @@ function offTreeFiles(dir: string, kind: (typeof PROMPT_VARIANT_KINDS)[number]):
 
 /**
  * The surfaces a variant toggle's converge may write (D-LEARNING-VARIANT-FENCE): each
- * roster file's installed path, each curation-gated agent file and each gated skill directory.
+ * roster file's installed path and each gated skill directory.
  *
  * The roster is the union of the `.md` files in the off trees, read through the
  * converge's directory helpers. Each host has one installed path, even if files
@@ -121,9 +116,8 @@ function promptVariantAllow(): string[] {
   const prompts = [
     ...PROMPT_VARIANT_KINDS.flatMap(kind => OFF_TREE_DIRS.flatMap(dirOf => offTreeFiles(dirOf(kind), kind))),
     ...TDD_AGENT_TREE_DIRS.flatMap(dir => offTreeFiles(dir, 'agents')),
-    ...CURATION_GATED_AGENTS.map(agent => `<HOME>/.claude/agents/devflow/${agent}.md`),
   ]
-  const skills = [...CURATION_GATED_SKILLS, ...TDD_GATED_SKILLS].map(skill => `<HOME>/.claude/skills/${prefixSkillName(skill)}/**`)
+  const skills = TDD_GATED_SKILLS.map(skill => `<HOME>/.claude/skills/${prefixSkillName(skill)}/**`)
   return [...new Set([...prompts, ...skills, ...referenceVariantAllow()])]
 }
 
@@ -248,28 +242,24 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     PROMPT_VARIANT_PATHS.filter(entry => entry.startsWith(`<HOME>/.claude/${kind}/devflow/`))
   const treeFiles = (dir: string): string[] => readdirSync(dir).filter(name => name.endsWith('.md'))
 
-  it('is the off-tree union plus the Curate agent file and the gated skill directories', () => {
+  it('is the off-tree union plus the gated skill directories', () => {
     // Non-vacuity: the roster really was read, and carries both kinds.
     expect(roster('commands').length).toBeGreaterThan(0)
     expect(roster('agents').length).toBeGreaterThan(0)
     for (const kind of PROMPT_VARIANT_KINDS) {
       const files = OFF_TREE_DIRS.flatMap(dirOf => treeFiles(dirOf(kind)))
-      if (kind === 'agents') files.push('curate.md')
+      if (kind === 'agents') files.push(...TDD_AGENT_TREE_DIRS.flatMap(treeFiles))
       expect(roster(kind).map(entry => path.posix.basename(entry)).sort()).toEqual([...new Set(files)].sort())
     }
-    expect(PROMPT_VARIANT_PATHS).toContain('<HOME>/.claude/skills/devflow:apply-decisions/**')
     expect(PROMPT_VARIANT_PATHS).toContain('<HOME>/.claude/skills/devflow:test-driven-development/**')
     expect(roster('agents')).toContain('<HOME>/.claude/agents/devflow/code.md')
   })
 
-  it('covers the compliance-armed hosts, including the Git agent that no curation tree holds', () => {
-    expect(treeFiles(curationOffDir('agents')), 'non-vacuity: the Git agent has no curation arm').not.toContain('git.md')
+  it('covers the compliance-armed hosts, including the Git agent that no design tree holds', () => {
+    expect(treeFiles(variantOffDir('design-off', 'agents')), 'non-vacuity: the Git agent has no design arm').not.toContain('git.md')
     expect(treeFiles(complianceOffDir('agents'))).toContain('git.md')
     expect(roster('agents')).toContain('<HOME>/.claude/agents/devflow/git.md')
     for (const name of treeFiles(complianceOffDir('commands'))) {
-      expect(roster('commands'), name).toContain(`<HOME>/.claude/commands/devflow/${name}`)
-    }
-    for (const name of treeFiles(bothOffDir('commands'))) {
       expect(roster('commands'), name).toContain(`<HOME>/.claude/commands/devflow/${name}`)
     }
   })
@@ -277,7 +267,6 @@ describe('write-set fence: the prompt-variant allowlist', () => {
   it('admits no subtree of the commands, agents or skills directories', () => {
     const subtrees = PROMPT_VARIANT_PATHS.filter(entry => entry.endsWith('/**'))
     expect(subtrees).toEqual([
-      '<HOME>/.claude/skills/devflow:apply-decisions/**',
       '<HOME>/.claude/skills/devflow:test-driven-development/**',
     ])
   })
@@ -287,9 +276,8 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     const [command] = roster('commands')
     const admitted = [
       agent, command,
-      '<HOME>/.claude/agents/devflow/curate.md',
-      '<HOME>/.claude/skills/devflow:apply-decisions',
-      '<HOME>/.claude/skills/devflow:apply-decisions/SKILL.md',
+      '<HOME>/.claude/skills/devflow:test-driven-development',
+      '<HOME>/.claude/skills/devflow:test-driven-development/SKILL.md',
       '<HOME>/.devflow/manifest.json',
     ]
     expect(fenceViolations(admitted, ROW_ALLOW)).toEqual([])
@@ -302,8 +290,8 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     expect(fenceViolations([stray], ROW_ALLOW)).toEqual([stray])
   })
 
-  it('rejects a write to the user-level Curate file', () => {
-    const userAgent = '<HOME>/.claude/agents/curate.md'
+  it('rejects a write to the user-level file of a roster agent', () => {
+    const userAgent = '<HOME>/.claude/agents/code.md'
     expect(fenceViolations([userAgent], ROW_ALLOW)).toEqual([userAgent])
   })
 
@@ -311,7 +299,7 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     const strayCommand = '<HOME>/.claude/commands/devflow/not-in-the-roster.md'
     const otherSkill = '<HOME>/.claude/skills/devflow:testing/SKILL.md'
     // Joined so the skill-reference scan over tests/**/*.ts does not read the neighbour as a skill name.
-    const neighbourSkill = ['<HOME>/.claude/skills/devflow', 'apply-decisions-x/SKILL.md'].join(':')
+    const neighbourSkill = ['<HOME>/.claude/skills/devflow', 'test-driven-development-x/SKILL.md'].join(':')
     expect(fenceViolations([strayCommand, otherSkill, neighbourSkill], ROW_ALLOW))
       .toEqual([strayCommand, neighbourSkill, otherSkill].sort())
   })
@@ -377,13 +365,10 @@ describe('write-set fence coverage', () => {
 
   it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
     const surfaceRows = FENCE_ROWS.filter(row => row.allow.includes(PROMPT_VARIANT_SURFACE))
-    const curationRows = surfaceRows.filter(row => row.args[0] === 'curation')
     const complianceRows = surfaceRows.filter(row => row.args[0] === 'compliance')
     const tddRows = surfaceRows.filter(row => row.args[0] === 'tdd')
     const designRows = surfaceRows.filter(row => row.args[0] === 'design')
-    // Non-vacuity: the surface really is in the table, in both curation toggles and in every compliance action
-    // that converges the prompts.
-    expect(curationRows.map(rowName)).toEqual(['devflow curation --disable', 'devflow curation --enable'])
+    // Non-vacuity: the surface really is in the table, in every compliance action that converges the prompts.
     expect(complianceRows.map(rowName)).toEqual([
       'devflow compliance --set hipaa',
       'devflow compliance --set ""',
@@ -393,10 +378,10 @@ describe('write-set fence coverage', () => {
     ])
     expect(tddRows.map(rowName)).toEqual(['devflow tdd --disable', 'devflow tdd --enable'])
     expect(designRows.map(rowName)).toEqual(['devflow design --enable', 'devflow design --disable'])
-    expect(surfaceRows).toHaveLength(curationRows.length + complianceRows.length + tddRows.length + designRows.length)
-    expect(allowlistSize([...curationRows, ...tddRows, ...designRows])).toBe(2) // the manifest and the surface
+    expect(surfaceRows).toHaveLength(complianceRows.length + tddRows.length + designRows.length)
+    expect(allowlistSize([...tddRows, ...designRows])).toBe(2) // the manifest and the surface
     // The posting axis adds the compliance rule and skill, and nothing for the prompts: they ride the surface.
-    expect(allowlistSize([...curationRows, ...complianceRows])).toBe(4) // manifest, surface, rule, skill
+    expect(allowlistSize(complianceRows)).toBe(4) // manifest, surface, rule, skill
     // The compliance rows derive their prompt paths from the surface: none lists a command or an agent by hand.
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
