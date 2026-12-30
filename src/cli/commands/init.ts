@@ -44,7 +44,7 @@ import { DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, p
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
-import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
+import { removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
@@ -61,7 +61,7 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
-import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, carriedChoices, NEW_INSTALL_CHOICES, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, carriedChoices, storedCurationOn, NEW_INSTALL_CHOICES, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { INSTALL_FORMAT, inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
@@ -132,7 +132,6 @@ import * as os from 'os';
 
 // Re-export pure functions for tests (canonical source is post-install.ts)
 export { substituteSettingsTemplate, mergeDenyList, discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
-export { removeDreamHook, hasDreamHook } from './legacy-hooks.js';
 export { addHudStatusLine, removeHudStatusLine, hasHudStatusLine } from './hud.js';
 import { type RunMigrationsResult, type AnyMigration, type MigrationLogger, reportMigrationResult } from '../../core/migrations.js';
 import { getPackageRoot } from '../../core/paths.js';
@@ -1069,6 +1068,9 @@ export const initCommand = new Command('init')
       p.log.error(RETIRED_COMMAND_LINES.unreadableManifest(prior.error));
       process.exit(1);
     }
+    if (options.scope !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initScope);
+    }
     if (options.ambient !== undefined) {
       console.log(RETIRED_COMMAND_LINES.initFlag(options.ambient ? '--ambient' : '--no-ambient'));
     }
@@ -1082,6 +1084,9 @@ export const initCommand = new Command('init')
     const existingManifest = prior.ok ? prior.value : null;
     if (updateState.needsUpdate) {
       if (existingManifest?.features.memory === true) p.log.info(RETIRED_COMMAND_LINES.memoryStopped);
+      if (existingManifest !== null && storedCurationOn(existingManifest.features)) {
+        p.log.info(RETIRED_COMMAND_LINES.curationStopped);
+      }
       if (existingManifest?.features.ambient === true) p.log.info(RETIRED_COMMAND_LINES.ambientStopped);
     }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
@@ -2558,10 +2563,6 @@ export const initCommand = new Command('init')
 
         // Context hook — always-on, remove-then-add for upgrade safety
         content = renewContextHook(content, devflowDir);
-
-        // Legacy dream-worker hook cleanup — strip any stale spawn-dream-worker entry
-        // left in settings.json by a prior install.
-        content = removeDreamHook(content);
 
         // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
         content = stripDevflowTeammateModeFromJson(content);

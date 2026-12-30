@@ -378,9 +378,12 @@ describe('version 3 installs', () => {
 
   it.each([true, false])('says once which stored features stopped, with switches %s', enabled => {
     const data = readManifestJson(manifest);
-    writeFileSync(manifest, JSON.stringify({ ...data, features: { ...data.features, memory: enabled, ambient: enabled } }));
+    writeFileSync(manifest, JSON.stringify({
+      ...data, features: { ...data.features, memory: enabled, ambient: enabled, curation: enabled, learning: enabled },
+    }));
     const stopped = [
       'Working memory was removed in 4.0.0. Your files stay in .devflow/memory/ of each project.',
+      'Curation was removed in 4.0.0. Your entries stay in .devflow/curation/ or .devflow/learning/ of each project.',
       'Ambient mode was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
     ];
     const shown = (output: string) => stopped.filter(line => output.includes(line));

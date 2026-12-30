@@ -55,6 +55,15 @@ describe('removeRetiredHooks: the capture hooks', () => {
   });
 });
 
+describe('removeRetiredHooks: the dream worker hook', () => {
+  it('removes the hook also on the paths that call only this function, and keeps a hook of the user', () => {
+    const user = hook('echo spawn-dream-worker');
+    const before = text({ hooks: { SessionStart: [{ hooks: [hook(run('spawn-dream-worker')), user] }] } });
+
+    expect(JSON.parse(removeRetiredHooks(before)).hooks).toEqual({ SessionStart: [{ hooks: [user] }] });
+  });
+});
+
 const REMOVED_SCRIPTS = [
   'capture-prompt', 'capture-turn', 'capture-question',
   'queue-append', 'ensure-devflow-init', 'curation-move', 'curation-lock',

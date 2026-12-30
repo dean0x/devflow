@@ -959,6 +959,9 @@ describe('init --scope is retired (TP-9, TP-10)', () => {
       const without = runCli(MINIMAL_INIT, plainHome, { cwd: os.tmpdir() });
       expect(withFlag.status, withFlag.out).toBe(0);
       expect(without.status, without.out).toBe(0);
+      const scopeLine = '--scope was removed in 4.0.0. init goes on.';
+      expect(withFlag.out.split('\n')).toContain(scopeLine);
+      expect(without.out).not.toContain(scopeLine);
 
       expect(treePaths(tmpHome)).toEqual(treePaths(plainHome));
       const settingsOf = async (home: string): Promise<string> =>

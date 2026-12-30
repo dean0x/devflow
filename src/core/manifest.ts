@@ -37,6 +37,15 @@ export function carriedChoices(features: object): Partial<Record<(typeof CARRIED
   return Object.fromEntries(CARRIED_CHOICE_KEYS.filter(key => Object.hasOwn(stored, key)).map(key => [key, stored[key]]));
 }
 
+/**
+ * Whether the stored choices say that devflow 3 ran curation: a key says true and no
+ * current key says false. Pure.
+ */
+export function storedCurationOn(features: object): boolean {
+  const { curation, learning, decisions } = features as Record<string, unknown>;
+  return curation !== false && learning !== false && [curation, learning, decisions].includes(true);
+}
+
 /** What a new install and a reset record for them: each removed feature off. */
 export const NEW_INSTALL_CHOICES = { memory: false, curation: false, learning: false } as const;
 

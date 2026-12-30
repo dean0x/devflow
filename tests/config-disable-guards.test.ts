@@ -240,56 +240,23 @@ describe('context hook registration', () => {
 // ─── Part A: dream hook upgrade cleanup (spawn-dream-worker) ────────────────
 //
 // The spawn-dream-worker SessionStart hook belonged to the retired detached
-// dream worker. removeDreamHook/hasDreamHook exist for upgrade cleanup only:
-// init and uninstall strip any stale entry left by a prior install.
+// dream worker. init and uninstall strip any stale entry left by a prior install.
 
 describe('dream hook upgrade cleanup', () => {
-  const SETTINGS_WITH_DREAM_HOOK = JSON.stringify({
-    hooks: {
-      SessionStart: [
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-memory' }] },
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] },
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook spawn-dream-worker', timeout: 10 }] },
-      ],
-    },
+  const context = { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] };
+  const dream = { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook spawn-dream-worker', timeout: 10 }] };
+
+  it('removes a stale spawn-dream-worker entry and keeps the context hook', () => {
+    const removed = removeRetiredHooks(JSON.stringify({ hooks: { SessionStart: [context, dream] } }));
+
+    expect(JSON.parse(removed).hooks.SessionStart).toEqual([context]);
   });
 
-  it('removeDreamHook removes a stale spawn-dream-worker entry from settings', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const removed = removeDreamHook(SETTINGS_WITH_DREAM_HOOK);
-    const settings = JSON.parse(removed);
-    const hookPresent = settings.hooks?.SessionStart?.some(
-      (m: { hooks: { command: string }[] }) =>
-        m.hooks.some((h: { command: string }) => h.command.includes('spawn-dream-worker')),
-    ) ?? false;
-    expect(hookPresent).toBe(false);
-  });
+  it('returns settings unchanged when no stale entry exists', () => {
+    const input = JSON.stringify({ hooks: { SessionStart: [context] } });
 
-  it('removeDreamHook preserves other SessionStart hooks (session-start-memory, session-start-context)', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const removed = removeDreamHook(SETTINGS_WITH_DREAM_HOOK);
-    const settings = JSON.parse(removed);
-    expect(settings.hooks?.SessionStart).toHaveLength(2);
-    const commands = settings.hooks.SessionStart.map((m: { hooks: { command: string }[] }) => m.hooks[0].command);
-    expect(commands.some((c: string) => c.includes('session-start-memory'))).toBe(true);
-    expect(commands.some((c: string) => c.includes('session-start-context'))).toBe(true);
-  });
-
-  it('removeDreamHook returns settings unchanged when no stale entry exists', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const input = JSON.stringify({
-      hooks: {
-        SessionStart: [{ hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] }],
-      },
-    });
-    expect(removeDreamHook(input)).toBe(input);
-    expect(removeDreamHook('{}')).toBe('{}');
-  });
-
-  it('hasDreamHook detects a stale entry and its absence', async () => {
-    const { hasDreamHook } = await import('../src/cli/commands/init.js');
-    expect(hasDreamHook(SETTINGS_WITH_DREAM_HOOK)).toBe(true);
-    expect(hasDreamHook('{}')).toBe(false);
+    expect(removeRetiredHooks(input)).toBe(input);
+    expect(removeRetiredHooks('{}')).toBe('{}');
   });
 });
 
@@ -312,17 +279,16 @@ describe('context and dream hook ownership is exact (#391)', () => {
   ] };
   const userSettings = (): string => JSON.stringify({ hooks: { SessionStart: [USER_GROUP] } }, null, 2) + '\n';
 
-  it('user hooks that contain a marker word are neither the context nor the dream hook', async () => {
-    const { hasContextHook, hasDreamHook } = await import('../src/cli/commands/init.js');
+  it('a user hook that contains a marker word is not the context hook', async () => {
+    const { hasContextHook } = await import('../src/cli/commands/init.js');
     expect(hasContextHook(userSettings())).toBe(false);
-    expect(hasDreamHook(userSettings())).toBe(false);
   });
 
   it('remove on settings holding only the user group is a byte-identical no-op', async () => {
-    const { removeContextHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { removeContextHook } = await import('../src/cli/commands/init.js');
     const input = userSettings();
     expect(removeContextHook(input)).toBe(input);
-    expect(removeDreamHook(input)).toBe(input);
+    expect(removeRetiredHooks(input)).toBe(input);
   });
 
   it('add registers the context hook after the byte-identical user group; init (remove-then-add) and uninstall keep it', async () => {
@@ -336,7 +302,7 @@ describe('context and dream hook ownership is exact (#391)', () => {
   });
 
   it('removes only devflow\'s hook from a shared group and keeps the siblings in order', async () => {
-    const { removeContextHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { removeContextHook } = await import('../src/cli/commands/init.js');
     const input = JSON.stringify({ hooks: { SessionStart: [{ hooks: [
       { type: 'command', command: 'say hello' },
       { type: 'command', command: run('session-start-context'), timeout: 10 },
@@ -344,7 +310,7 @@ describe('context and dream hook ownership is exact (#391)', () => {
       { type: 'command', command: 'say ready' },
     ] }] } });
 
-    const settings = JSON.parse(removeDreamHook(removeContextHook(input)));
+    const settings = JSON.parse(removeRetiredHooks(removeContextHook(input)));
 
     expect(settings.hooks.SessionStart).toEqual([{ hooks: [
       { type: 'command', command: 'say hello' },
@@ -356,14 +322,13 @@ describe('context and dream hook ownership is exact (#391)', () => {
     ['another directory', '/srv/old/.devflow/scripts/hooks/run-hook'],
     ['a Windows path', 'C:\\Users\\u\\.devflow\\scripts\\hooks\\run-hook'],
   ])('still recognises and removes devflow\'s hooks registered under %s', async (_label, runHook) => {
-    const { hasContextHook, removeContextHook, hasDreamHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { hasContextHook, removeContextHook } = await import('../src/cli/commands/init.js');
     const input = JSON.stringify({ hooks: { SessionStart: [
       { hooks: [{ type: 'command', command: `${runHook} session-start-context` }] },
       { hooks: [{ type: 'command', command: `${runHook} spawn-dream-worker` }] },
     ] } });
     expect(hasContextHook(input)).toBe(true);
-    expect(hasDreamHook(input)).toBe(true);
-    expect(JSON.parse(removeDreamHook(removeContextHook(input))).hooks).toBeUndefined();
+    expect(JSON.parse(removeRetiredHooks(removeContextHook(input))).hooks).toBeUndefined();
   });
 });
 
@@ -410,7 +375,7 @@ describe('retired hook registrations', () => {
   const cases = [
     ['UserPromptSubmit', ['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt']],
     ['Stop', ['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture']],
-    ['SessionStart', ['session-start-memory', 'session-start-orchestrator', 'session-start-classification']],
+    ['SessionStart', ['session-start-memory', 'session-start-orchestrator', 'session-start-classification', 'spawn-dream-worker']],
     ['PreCompact', ['pre-compact-memory']],
     ['SessionEnd', ['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']],
   ] as const;
