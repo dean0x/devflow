@@ -28,7 +28,7 @@ import * as path from 'path'
 
 import {
   ROOT, agentReferencePath, isAgentBlock, parseFences, requireDistFile, requireDistFiles, resolveAgentSource,
-  resolveAllAgents, resolveCurationOffSource, sectionBetween, walkFiles,
+  resolveAllAgents, sectionBetween, walkFiles,
 } from '../helpers.js'
 
 /** The Validate agent body, as resolveAgentSource reads it, in bytes. Registered as `validate-body-max`. */

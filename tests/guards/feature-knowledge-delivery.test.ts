@@ -42,7 +42,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 
-import { ROOT, collectCodeSpawnSites, compiledBuilds, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, collectCodeSpawnSites, compiledBuilds, requireDistFile, requireDistFiles, resolveAgentSource } from '../helpers.js'
 
 const LOAD_HEADING = '### Load Feature Knowledge'
 

@@ -71,7 +71,6 @@ import {
   requireDistFile,
   requireDistFiles,
   resolveAllAgents,
-  resolveCurationOffSource,
   seedOnce,
 } from '../helpers.js'
 import { RESOLVE_BASE_SCRIPT, SUBPROCESS_TIMEOUT_MS } from '../evidence/seam.js'

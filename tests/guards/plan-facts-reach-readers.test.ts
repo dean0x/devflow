@@ -33,7 +33,7 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'fs'
 import * as path from 'path'
-import { ROOT, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
+import { ROOT, requireDistFile, resolveAgentSource, resolveVariantOffSource } from '../helpers.js'
 
 const readSrc = (...parts: string[]): string => readFileSync(path.join(ROOT, 'src', 'assets', ...parts), 'utf-8')
 

@@ -46,17 +46,13 @@ import {
   TRACKER_PARTIAL_ADOPTERS,
   DIST_COMMAND_FILES,
   MDS_GENERATOR_HOSTS,
-  CURATION_VARIANT_HOSTS,
   COMPLIANCE_VARIANT_HOSTS,
   COMPLIANCE_ARMED_REFERENCES,
-  DECISIONS_COMMAND_HOSTS,
   DESIGN_OFF_TREES,
   DESIGN_VARIANT_HOSTS,
   TDD_VARIANT_HOSTS,
   TDD_OFF_FILES,
-  CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
-  CURATION_COMPLIANCE_TDD_OFF_FILES,
 } from './fixtures/mds-manifest.js';
 import { ISSUE_CAPTURE_CONTRACT, type IssueCaptureEntry } from './fixtures/issue-capture-contract.js';
 import {
@@ -671,30 +667,10 @@ describe('silent-migration guards: no escape leak and no lost helper expansion i
 });
 
 // ---------------------------------------------------------------------------
-// 3b. decisions_load host adoption — all knowledge hosts compile the index.md read
+// 3b. Knowledge command hosts name no retired index script
 // ---------------------------------------------------------------------------
 
-describe('decisions_load adoption in compiled knowledge command outputs', () => {
-  it('all 9 knowledge command outputs contain the .devflow/curation/index.md read (decisions_load expansion)', async () => {
-    let scanned = 0;
-    for (const basename of KNOWLEDGE_HOSTS) {
-      const outputPath = path.join(BUILT_COMMANDS, `${basename}.md`);
-      let content: string;
-      try {
-        content = await fs.readFile(outputPath, 'utf-8');
-      } catch {
-        // file missing — covered by the command-set guard above; skip here
-        continue;
-      }
-      scanned++;
-      expect(
-        content,
-        `${DIST_COMMANDS}/${basename}.md must contain .devflow/curation/index.md (decisions_load expansion)`,
-      ).toContain('.devflow/curation/index.md');
-    }
-    expect(scanned, 'scanned zero dist commands — guard is vacuous').toBeGreaterThan(0);
-  });
-
+describe('compiled knowledge command outputs', () => {
   it('no compiled knowledge command contains a bare decisions-index.cjs reference (retired)', async () => {
     let scanned = 0;
     for (const basename of KNOWLEDGE_HOSTS) {
@@ -712,47 +688,6 @@ describe('decisions_load adoption in compiled knowledge command outputs', () => 
       ).not.toContain('decisions-index.cjs');
     }
     expect(scanned, 'scanned zero dist commands — guard is vacuous').toBeGreaterThan(0);
-  });
-
-  // D-DECISIONS-LEARNING-GATE: the CURATION=off sentence must come before the
-  // ledger-locate git call and before the index read, so curation off locates no
-  // ledger and reads no index. Every command host loads decisions behind it.
-  // Named collector, shared by the live scan and the known-bad probe below.
-  const GATE_SENTENCE = 'When the settings line says `CURATION=off`';
-  // The decisions step's own locate sentence, then the first root call after it: a docs or knowledge
-  // step earlier in the host can run the shared root call before the gate, which locates no ledger.
-  const LOCATE_STEP = 'The decisions ledger belongs to the repository';
-  const ROOT_CALL = 'resolve-root.cjs';
-  const INDEX_READ = '/.devflow/curation/index.md`';
-
-  function collectGateOrderProblems(basename: string, content: string): string[] {
-    const gate = content.indexOf(GATE_SENTENCE);
-    const step = content.indexOf(LOCATE_STEP);
-    const locate = step === -1 ? -1 : content.indexOf(ROOT_CALL, step);
-    const read = content.indexOf(INDEX_READ);
-    if (gate === -1 || locate === -1 || read === -1) {
-      return [`${basename}: missing ${[gate, locate, read].map((at, i) => (at === -1 ? ['gate', 'locate', 'read'][i] : null)).filter(Boolean).join(', ')}`];
-    }
-    return gate < locate && locate < read ? [] : [`${basename}: gate@${gate} locate@${locate} read@${read} are not in that order`];
-  }
-
-  it('the CURATION=off gate precedes the ledger-locate call and the index read in all 10 decisions hosts', async () => {
-    let scanned = 0;
-    for (const basename of DECISIONS_COMMAND_HOSTS) {
-      const content = await fs.readFile(path.join(BUILT_COMMANDS, `${basename}.md`), 'utf-8');
-      scanned++;
-      expect(collectGateOrderProblems(basename, content), basename).toEqual([]);
-    }
-    expect(scanned, 'the gate-order scan is vacuous').toEqual(10);
-  });
-
-  it('known-bad probe: moving the gate sentence after the index read is reported', async () => {
-    const real = await fs.readFile(path.join(BUILT_COMMANDS, 'research.md'), 'utf-8');
-    const gateLine = real.split('\n').find(l => l.startsWith(GATE_SENTENCE)) ?? '';
-    expect(gateLine, 'the research host carries the gate sentence').not.toBe('');
-    const moved = real.replace(`${gateLine}\n`, '').replace('The index is one direct file read', `${gateLine}\n\nThe index is one direct file read`);
-    expect(moved).not.toBe(real);
-    expect(collectGateOrderProblems('research', moved)).toHaveLength(1);
   });
 });
 
@@ -884,7 +819,7 @@ describe('expected-command-set guard (C2)', () => {
 describe('variant manifest', () => {
   interface Manifest {
     version: number;
-    hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
+    hosts: Record<string, { compliance: boolean; tdd: boolean, design: boolean }>;
   }
 
   /** Named collector: the manifest a build of the committed sources wrote, parsed. */
@@ -893,7 +828,7 @@ describe('variant manifest', () => {
   }
 
   /** Named collector: the hosts the manifest reports with an arm on one axis, sorted. */
-  function hostsWithArm(manifest: Manifest, axis: 'curation' | 'compliance' | 'tdd' | 'design'): string[] {
+  function hostsWithArm(manifest: Manifest, axis: 'compliance' | 'tdd' | 'design'): string[] {
     return Object.entries(manifest.hosts).filter(([, axes]) => axes[axis]).map(([host]) => host).sort();
   }
 
@@ -931,23 +866,13 @@ describe('variant manifest', () => {
     expect(parsed.value.map(host => `${host.kind}/${host.name}`)).toEqual(Object.keys(manifest.hosts));
   });
 
-  it('reports the hosts with a curation arm exactly as CURATION_VARIANT_HOSTS names them', async () => {
-    const manifest = await builtManifest();
-    expect(CURATION_VARIANT_HOSTS.length, 'the roster is empty: the comparison is vacuous').toBeGreaterThan(0);
-    expect(hostsWithArm(manifest, 'curation')).toEqual([...CURATION_VARIANT_HOSTS].sort());
-  });
-
   it('reports the hosts with a compliance arm exactly as COMPLIANCE_VARIANT_HOSTS names them', async () => {
     const manifest = await builtManifest();
     expect(hostsWithArm(manifest, 'compliance')).toEqual([...COMPLIANCE_VARIANT_HOSTS].sort());
   });
 
-  it('the compliance trees hold exactly the files its hosts call for, and the both-off tree the hosts with both arms', async () => {
-    const manifest = await builtManifest();
-    const both = Object.entries(manifest.hosts).filter(([, axes]) => axes.curation && axes.compliance).map(([host]) => host).sort();
+  it('the compliance-off tree holds exactly the hosts with a compliance arm', async () => {
     expect(builtPrompts('dist/compliance-off')).toEqual([...COMPLIANCE_VARIANT_HOSTS].sort());
-    expect(builtPrompts('dist/curation-compliance-off')).toEqual(both);
-    expect(builtPrompts('dist/curation-off')).toEqual([...CURATION_VARIANT_HOSTS].sort());
   });
 
   it('reports the hosts with a tdd arm exactly as TDD_VARIANT_HOSTS names them', async () => {
@@ -965,9 +890,7 @@ describe('variant manifest', () => {
   it('the tdd trees hold exactly the files the rosters call for, and a tree with no host holds none', () => {
     const files = (names: readonly string[]): string[] => names.map(f => f.replace(/\.md$/, '')).sort();
     expect(builtPrompts('dist/tdd-off')).toEqual(files(TDD_OFF_FILES));
-    expect(builtPrompts('dist/curation-tdd-off')).toEqual(files(CURATION_TDD_OFF_FILES));
     expect(builtPrompts('dist/compliance-tdd-off')).toEqual(files(COMPLIANCE_TDD_OFF_FILES));
-    expect(builtPrompts('dist/curation-compliance-tdd-off')).toEqual(files(CURATION_COMPLIANCE_TDD_OFF_FILES));
     expect(builtPrompts('dist/tdd-off').length, 'the tdd-off tree is empty: the comparison is vacuous').toBeGreaterThan(0);
   });
 });
@@ -1035,21 +958,21 @@ describe('the compliance-off references tree (AC-39)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6c. A reference module may carry compliance arms and no curation marker (TP-12, AC-39)
+// 6c. A reference module may carry compliance arms and no tdd marker (TP-12, AC-39)
 //
 // A reference module fans out into operation sections. Its compliance axis selects
 // between the compliance-on reference and the compliance-off one, so a whole-line
-// compliance arm is split and no marker reaches either. Its curation axis has nothing
-// to select: a curation marker would reach the installed reference as text, so the
-// build refuses it. A compliance marker that is not a whole-line one is refused as a
+// compliance arm is split and no marker reaches either. Its other axes have nothing
+// to select: a tdd marker would reach the installed reference as text, so the build
+// refuses it. A compliance marker that is not a whole-line one is refused as a
 // malformed arm, naming the operation.
 // ---------------------------------------------------------------------------
 
-describe('a reference module may carry compliance arms and no curation marker (TP-12)', () => {
+describe('a reference module may carry compliance arms and no tdd marker (TP-12)', () => {
   const MODULE_REL = 'src/assets/mds/tracker/_mcp.mds';
   const BUILT_REL = 'dist/skills/git/references/tracker/_mcp.md';
   const BUILT_OFF_REL = 'dist/compliance-off/skills/git/references/tracker/_mcp.md';
-  const CURATION_REFUSAL = `${MODULE_REL}: a reference module may not carry curation-variant markers`;
+  const RETIRED_REFUSAL = `${MODULE_REL}: variant split refused in the '_mcp' section`;
   const COMPLIANCE_SPLIT_REFUSAL = `${MODULE_REL}: compliance-variant split refused in the '_mcp' section`;
 
   /** The real `_mcp` module, and the op line a probe line can be put right after. */
@@ -1119,17 +1042,18 @@ describe('a reference module may carry compliance arms and no curation marker (T
     expect(run.off, 'nothing is written for a refused module').toBeNull();
   });
 
-  // The unmodified-module control, a whole-line curation arm and the retired marker are held
+  // The unmodified-module control, a whole-line tdd arm and the retired marker are held
   // in tests/curation/curation-variants-build.test.ts. The split itself, the omitted
   // references and the prune are held in tests/build-mds-reference-arms.test.ts.
-  it('keeps refusing a reference module that carries a curation marker with odd spacing and case', async () => {
+  it('keeps refusing a reference module that carries a retired marker with odd spacing and case', async () => {
     const { source, opLine } = mcpSource();
     const marked = source.replace(opLine, `${opLine}\n<!--  Curation : off  -->\nA fallback line.`);
     expect(marked).not.toBe(source);
     const run = await buildModule(marked);
     expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-    expect(run.combined).toContain(CURATION_REFUSAL);
-    expect(run.combined, 'the curation refusal is not a compliance split refusal').not.toContain('compliance-variant split refused');
+    expect(run.combined).toContain(RETIRED_REFUSAL);
+    expect(run.combined).toContain('uses a retired marker');
+    expect(run.combined, 'the retired-marker refusal is not a compliance split refusal').not.toContain('compliance-variant split refused');
     expect(run.written, 'nothing is written for a refused module').toBe(false);
   });
 
@@ -1147,12 +1071,12 @@ describe('a reference module may carry compliance arms and no curation marker (T
     expect(run.written, 'nothing is written for a refused module').toBe(false);
   });
 
-  it('refuses a reference module that carries a marker of each axis, because of the curation one', async () => {
+  it('refuses a reference module that carries a marker of each axis, because of the tdd one', async () => {
     const { source, opLine } = mcpSource();
-    const marked = source.replace(opLine, `${opLine}\n<!-- curation:on -->\nA.\n<!-- curation:end -->\n<!-- compliance:on -->\nB.\n<!-- compliance:end -->`);
+    const marked = source.replace(opLine, `${opLine}\n<!-- tdd:on -->\nA.\n<!-- tdd:end -->\n<!-- compliance:on -->\nB.\n<!-- compliance:end -->`);
     const run = await buildModule(marked);
     expect(run.status, `expected exit 1.\n${run.combined}`).toBe(1);
-    expect(run.combined).toContain(CURATION_REFUSAL);
+    expect(run.combined).toContain(`${MODULE_REL}: a reference module may not carry tdd-variant markers`);
     expect(run.written, 'nothing is written for a refused module').toBe(false);
   });
 

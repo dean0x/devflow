@@ -20,7 +20,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, parseFrontmatterSkills, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
+import { ROOT, parseFrontmatterSkills, requireDistFile, resolveAgentSource, resolveVariantOffSource } from '../helpers.js'
 
 /** The two mode skills. Each variant preloads exactly one of them. */
 const MODE_SKILLS: readonly string[] = ['gap-analysis', 'design-review']

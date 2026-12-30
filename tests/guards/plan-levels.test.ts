@@ -38,7 +38,7 @@ import { existsSync, readFileSync } from 'fs'
 import * as path from 'path'
 
 import { GATE_LEVELS } from '../../src/core/gate-level.js'
-import { BUILT_IN_SPAWN_TYPES, ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, agentReferencePath, compiledBuilds, readAgentReference, requireDistFile, resolveAllAgents, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { BUILT_IN_SPAWN_TYPES, ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, agentReferencePath, compiledBuilds, readAgentReference, requireDistFile, resolveAllAgents, resolveVariantOffSource, sectionBetween, tableRows } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
 
 // ---------------------------------------------------------------------------
