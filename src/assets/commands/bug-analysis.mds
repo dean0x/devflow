@@ -6,7 +6,6 @@ output-dir: dist/commands
 @import { notes_load } from "./_partials/_notes.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
-@import "./_partials/_settings.mds" as settings
 @import "./_partials/_report_save.mds" as save
 # Bug Analysis Command
 

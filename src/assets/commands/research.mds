@@ -6,7 +6,6 @@ output-dir: dist/commands
 @import "./_partials/_report_save.mds" as save
 @import { notes_load } from "./_partials/_notes.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
-@import "./_partials/_settings.mds" as settings
 # Research Command
 
 ## Usage

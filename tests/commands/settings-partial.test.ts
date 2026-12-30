@@ -4,11 +4,11 @@
  *
  *   wiring    Only the hosts in `SETTINGS_BLOCK_HOSTS` import it. Each uses an
  *             alias import. No partial imports it: the gates
- *             (`_compliance`, `_knowledge`, `_publication`, `_decisions`) take the
- *             line their host resolved above. A host expands the block ONCE
+ *             (`_compliance`, `_knowledge`, `_publication`) take the line their
+ *             host resolved above. A host expands the block ONCE
  *             (D-SETTINGS-LINE), immediately before the earliest of its consumers:
- *             its decisions gate, compliance lens, publication gate, knowledge
- *             write-back Step 1 or a Skim spawn that takes `CURATION`.
+ *             its compliance lens, publication gate or knowledge write-back Step 1.
+ *             A compiled command outside the roster carries no consumer.
  *   grammar   The accepted line written out in the prompt names the fields of the
  *             script's SETTINGS_LINE_RE in the same order, with the same closed
  *             value sets, and the fallback is SETTINGS_FAIL_CLOSED_LINE byte for
@@ -42,12 +42,9 @@ const INVOCATION = 'node "$HOME/.devflow/scripts/resolve-settings.cjs" "{root}" 
 
 /** The consumers of the line, by the sentence each compiles to. A host's block precedes the earliest it carries. */
 const CONSUMER_ANCHORS: ReadonlyArray<readonly [string, string]> = [
-  ['the decisions gate', 'When the settings line says `CURATION=off`'],
   ['the compliance lens', '**Resolve the compliance lens**'],
   ['the publication gate', '**Resolve `REVIEW_PUBLICATION` per worktree:**'],
   ['the write-back Step 1', 'take the settings line resolved above for that root'],
-  ['a Skim spawn taking CURATION', '`CURATION` from the settings line'],
-  ['a fenced Skim spawn taking CURATION', 'CURATION: {CURATION from the settings line}'],
 ]
 
 function source(rel: string): string {
@@ -181,7 +178,12 @@ describe('settings partial wiring', () => {
 
   it('every settings host carries one block, before every consumer it carries', () => {
     const outside = requireDistFiles().filter(f => !(SETTINGS_BLOCK_HOSTS as readonly string[]).includes(f.replace(/\.md$/, '')))
-    expect(outside, 'the compiled commands outside the SETTINGS_BLOCK_HOSTS roster').toEqual([])
+    expect(outside.length, 'non-vacuity: some compiled command resolves no settings line').toBeGreaterThan(0)
+    for (const file of outside) {
+      const text = requireDistFile(file)
+      const reads = CONSUMER_ANCHORS.filter(([, anchor]) => text.includes(anchor)).map(([label]) => label)
+      expect(reads, `${file} reads a settings line it never resolves`).toEqual([])
+    }
     for (const host of SETTINGS_BLOCK_HOSTS) {
       expect(collectBlockProblems(`${host}.md`, requireDistFile(`${host}.md`)), host).toEqual([])
     }
@@ -196,9 +198,9 @@ describe('settings partial wiring', () => {
 
   it('known-bad probes: a second block, a block after its consumer and a host with no block are each reported', () => {
     const block = `${OPENING} once per worktree root`
-    const gate = 'When the settings line says `CURATION=off`'
+    const gate = '**Resolve the compliance lens**'
     expect(collectBlockProblems('p.md', `${block}\n${gate}\n${block}`)).toEqual(['p.md: 2 settings blocks (expected 1)'])
-    expect(collectBlockProblems('p.md', `${gate}\n${block}`)).toEqual(['p.md: the block follows "the decisions gate"'])
+    expect(collectBlockProblems('p.md', `${gate}\n${block}`)).toEqual(['p.md: the block follows "the compliance lens"'])
     expect(collectBlockProblems('p.md', gate)).toEqual(['p.md: 0 settings blocks (expected 1)'])
     expect(collectBlockProblems('p.md', `${block}\n${gate}`)).toEqual([])
   })
@@ -206,10 +208,6 @@ describe('settings partial wiring', () => {
   it('exactly the SETTINGS_BLOCK_HOSTS roster carries the block (both directions)', () => {
     const carrying = requireDistFiles().filter(f => requireDistFile(f).includes(OPENING)).map(f => f.replace(/\.md$/, '')).sort()
     expect(carrying).toEqual([...SETTINGS_BLOCK_HOSTS].sort())
-    // release carries the block beside the commands that load decisions.
-    for (const host of ['release', 'bug-analysis', 'research']) {
-      expect(carrying, host).toContain(host)
-    }
   })
 
   it('every compiled block invokes the resolver with the same bytes', () => {
@@ -217,7 +215,7 @@ describe('settings partial wiring', () => {
       .flatMap(f => requireDistFile(f).split('\n'))
       .filter(l => l.includes('resolve-settings.cjs'))
     // One invocation per host: the count is the roster's, restated here on purpose.
-    expect(lines.length).toBe(10)
+    expect(lines.length).toBe(7)
     expect([...new Set(lines)]).toEqual([INVOCATION])
   })
 })
@@ -373,9 +371,7 @@ describe('the accept rule keeps its four strict clauses', () => {
   })
 })
 
-describe('the curation gate keeps its rationale out of the expanded prompt', () => {
-  const DECISIONS = 'src/assets/commands/_partials/_decisions.mds'
-
+describe('the fallback settings line', () => {
   it('an unresolvable settings line reads CURATION=off, so a failed resolution loads no decisions', () => {
     const fields = SETTINGS.SETTINGS_FAIL_CLOSED_LINE.split(' ')
     expect(fields).toContain('CURATION=off')
@@ -384,27 +380,5 @@ describe('the curation gate keeps its rationale out of the expanded prompt', () 
   it('the prompt fallback turns curation and knowledge off', () => {
     const body = defineBody(source(PARTIAL), 'settings_resolve')
     expect(body).toContain('CURATION=off KNOWLEDGE=off GATE_LEVEL=full` instead.')
-  })
-
-  it('the _decisions.mds header, before its first define, holds the rationale', () => {
-    const text = source(DECISIONS)
-    const header = text.slice(0, text.indexOf('@define'))
-    for (const phrase of [
-      'D-DECISIONS-LEARNING-GATE',
-      'D-FEATURES-NARROW-ONLY',
-      'while git tracks the curation folders, or does not answer for them',
-      'An unresolvable settings line reads `CURATION=off`',
-    ]) {
-      expect(header, phrase).toContain(phrase)
-    }
-    expect(header).not.toContain('`CURATION=on`')
-  })
-
-  it('the expanded gate is the one sentence: no rationale, no fail-closed wording', () => {
-    const gate = defineBody(source(DECISIONS), 'decisions_gate')
-    expect(gate).toBe(
-      'When the settings line says `CURATION=off`, set `DECISIONS_CONTEXT` to `(none)` and skip this step, reading no index.',
-    )
-    expect(gate).not.toMatch(/fail-closed|advisory|NARROW/)
   })
 })

@@ -6,7 +6,6 @@ output-dir: dist/commands
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import { knowledge_load } from "./_partials/_knowledge.mds"
-@import "./_partials/_settings.mds" as settings
 
 # Release Command
 
