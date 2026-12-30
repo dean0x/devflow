@@ -38,7 +38,6 @@ const TRACKER_SENTINEL = '<HOME>/.devflow/.tracker.enabled'
 const SKILL_SHADOWS = '<HOME>/.devflow/skills/**'
 const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
 const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
-const REPO_CURATION = '<REPO>/.devflow/curation/**'
 const ARCHIVE_CONSENT = '<HOME>/.devflow/archive/consent.json'
 
 export const NONE: readonly string[] = []
@@ -47,35 +46,6 @@ function seedFile(sb: Sandbox, rel: string, content: string): void {
   const abs = path.join(sb.repo, rel)
   mkdirSync(path.dirname(abs), { recursive: true })
   writeFileSync(abs, content)
-}
-
-const seedCurationState = (sb: Sandbox): void => {
-  seedFile(sb, '.devflow/curation/decisions-log.jsonl', `${JSON.stringify({ id: 'obs_fence', type: 'decision' })}\n`)
-  seedFile(sb, '.devflow/curation/.pending-turns.jsonl', `${JSON.stringify({ role: 'user', content: 'fence', ts: 1 })}\n`)
-}
-
-/** The fenced entry: a v2 pitfall, retired, with the observation it projects. */
-const FENCE_ENTRY = 'PF-001'
-const FENCE_CONTENT = {
-  type: 'pitfall',
-  title: 'Fenced entry',
-  rule: 'A curation command writes only inside the curation directory.',
-  why: 'A write anywhere else is a write nothing reads back.',
-  scope: ['area:fence'],
-  provenance: 'write-set fence',
-}
-
-/** A retired entry and its observation, for --restore to bring back; --list and --show then read what it left. */
-const seedRetiredEntry = (sb: Sandbox): void => {
-  seedFile(sb, '.devflow/curation/decisions-log.jsonl', `${JSON.stringify({
-    schema: 2, id: 'obs_fence_entry', ...FENCE_CONTENT,
-    observations: 1, first_seen: '2026-01-01T00:00:00.000Z', last_seen: '2026-01-01T00:00:00.000Z',
-  })}\n`)
-  seedFile(sb, '.devflow/curation/decisions-ledger.jsonl', `${JSON.stringify({
-    schema: 2, id: 'obs_fence_entry', type: 'pitfall', anchor_id: FENCE_ENTRY, decisions_status: 'Retired',
-    title: FENCE_CONTENT.title, rule: FENCE_CONTENT.rule, why: FENCE_CONTENT.why, scope: FENCE_CONTENT.scope,
-    provenance: FENCE_CONTENT.provenance, date: '2026-01-01', status_note: 'fence', retired_on: '2026-01-02',
-  })}\n`)
 }
 
 function rewriteHomeJson(sb: Sandbox, rel: string, edit: (json: Record<string, unknown>) => void): void {
@@ -116,17 +86,6 @@ const seedNoDenyList = (sb: Sandbox): void => {
  * leaves the install where it found it.
  */
 export const FENCE_ROWS: readonly FenceRow[] = [
-
-  { args: ['curation', '--disable'], allow: [MANIFEST], mustWrite: true },
-  { args: ['curation', '--enable'], allow: [MANIFEST], mustWrite: true },
-  { args: ['curation', '--restore', FENCE_ENTRY], allow: [REPO_CURATION], mustWrite: true, seed: seedRetiredEntry },
-  { args: ['curation', '--list'], allow: NONE, mustWrite: false },
-  { args: ['curation', '--show', FENCE_ENTRY], allow: NONE, mustWrite: false },
-  { args: ['curation', '--clear'], allow: [REPO_CURATION], mustWrite: true, seed: seedCurationState },
-  { args: ['curation', '--reset'], allow: [REPO_CURATION], mustWrite: true, seed: seedCurationState },
-  // The reset above left no curation directory: a reset with nothing to reset writes nothing.
-  { args: ['curation', '--reset'], allow: NONE, mustWrite: false, label: 'with no curation data' },
-  { args: ['curation', '--status'], allow: NONE, mustWrite: false },
 
   { args: ['knowledge', '--disable'], allow: [MANIFEST], mustWrite: true },
   { args: ['knowledge', '--enable'], allow: [MANIFEST], mustWrite: true },

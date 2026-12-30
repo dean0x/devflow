@@ -72,17 +72,6 @@ it.each([
   expect(lstatSync(root).mode & 0o777).toBe(0o700);
 });
 
-it('creates a private machine folder when it saves global curation options under umask 002', async () => {
-  vi.spyOn(p, 'select').mockResolvedValueOnce('sonnet').mockResolvedValueOnce('global');
-  vi.spyOn(p, 'confirm').mockResolvedValueOnce(false);
-  const { curationCommand } = await import('../src/cli/commands/curation.js');
-
-  await curationCommand.parseAsync(['--configure'], { from: 'user' });
-
-  expect(lstatSync(join(root, 'curation.json')).isFile()).toBe(true);
-  expect(lstatSync(root).mode & 0o777).toBe(0o700);
-});
-
 it.each([
   ['log-paths', 'devflow_log_dir', '/fixture', 'logs/fixture'],
   ['debug-trace', 'devflow_debug_init', 'fixture', 'logs'],

@@ -193,7 +193,7 @@ describe('HUD-only upgrades', () => {
   it('names the HUD-only remedy and accepts a plugin after the upgrade', () => {
     seedHudOnly(true);
     const before = readSandbox(sb);
-    for (const args of [PARTIALS[0], PARTIALS[2], ['memory', '--status'], ['ambient', '--status']]) {
+    for (const args of [PARTIALS[0], PARTIALS[2], ['memory', '--status'], ['ambient', '--status'], ['curation', '--status']]) {
       const { status, output } = runCli(sb, args);
 
       expect(status, output).toBe(1);

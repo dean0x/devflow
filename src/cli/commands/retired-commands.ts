@@ -10,6 +10,7 @@ export const INSTALL_FORMAT = 2;
 
 export const RETIRED_COMMAND_LINES = {
   memory: 'devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status',
+  curation: 'devflow curation was removed in 4.0.0. Your entries stay in .devflow/curation/ or .devflow/learning/. The archive can read them if git does not track the folder. To turn it on, run: devflow archive --enable. Then check this project: devflow archive --status',
   ambient: 'devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
   memoryStopped: 'Working memory was removed in 4.0.0. Your files stay in .devflow/memory/ of each project.',
   ambientStopped: 'Ambient mode was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
@@ -59,7 +60,7 @@ export async function inspectInstallUpdate(
   return { needsUpdate: hasHud || hasPrompts, hudOnly: hasHud && !hasPrompts };
 }
 
-export function createRetiredCommand(name: 'memory' | 'ambient'): Command {
+export function createRetiredCommand(name: 'memory' | 'ambient' | 'curation'): Command {
   return new Command(name)
     .allowUnknownOption()
     .allowExcessArguments()

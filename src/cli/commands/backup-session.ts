@@ -2,7 +2,7 @@
  * The backup session of one command run: made once, before the command changes anything, and its
  * record printed once when the command ends.
  *
- * `devflow init`, `devflow curation`, `devflow compliance` and `devflow rules` each make one
+ * `devflow init`, `devflow compliance` and `devflow rules` each make one
  * session with {@link openBackupSession} and wrap the steps that may move or remove files in
  * {@link runWithBackupReport}. The wrapper prints the record after the steps return or throw, so a
  * run that moved a file and then failed still names where the file went.

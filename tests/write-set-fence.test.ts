@@ -53,7 +53,6 @@ import { skillsCommand } from '../src/cli/commands/skills.js'
 import { hudCommand } from '../src/cli/commands/hud.js'
 import { flagsCommand } from '../src/cli/commands/flags.js'
 import { knowledgeCommand } from '../src/cli/commands/knowledge/index.js'
-import { curationCommand } from '../src/cli/commands/curation.js'
 import { rulesCommand } from '../src/cli/commands/rules.js'
 import { debugCommand } from '../src/cli/commands/debug.js'
 import { securityCommand } from '../src/cli/commands/security.js'
@@ -160,7 +159,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
 /** The command objects the CLI registers, for their option definitions. */
 const COMMANDS: readonly Command[] = [
   initCommand, uninstallCommand, skillsCommand, hudCommand, flagsCommand,
-  knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
+  knowledgeCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
   proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand, archiveCommand,
   createDesignCommand(ROOT),
 ]
@@ -386,9 +385,9 @@ describe('write-set fence coverage', () => {
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
     }
-    // One more entry takes the footprint to 14, above the ceiling.
-    const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json'], mustWrite: false }
-    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 1)
+    // Two more entries take the footprint to 14, above the ceiling.
+    const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json', '<HOME>/.claude/second.json'], mustWrite: false }
+    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 2)
     expect(allowlistSize([...FENCE_ROWS, extra])).toBe(14)
     expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(13)).toThrow()
   })
