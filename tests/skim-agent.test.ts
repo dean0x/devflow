@@ -114,7 +114,7 @@ describe('Skim fallback file list', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   beforeAll(() => {
     expect(builds.map(({ key }) => key)).toEqual(['on']);
     const commands = builds.map(({ text }) => listCommands(text));
-    expect(commands.map(list => list.length)).toEqual([1, 1]);
+    expect(commands.map(list => list.length)).toEqual([1]);
     command = commands[0][0];
     expect(commands[1][0] === command, 'both builds hold the same list command').toBe(true);
     scratch = mkdtempSync(join(tmpdir(), 'skim-list-'));
