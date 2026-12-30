@@ -261,9 +261,9 @@ describe('curation rename name blocks', () => {
     expect(getGlobalCurateTuningConfigPath(ROOT)).not.toBe(getCurateTuningConfigPath(ROOT));
   });
 
-  it('TP-3: the shell shim holds the same folder and tuning-file names as both mirrors', () => {
+  it('TP-3: the shell shim holds the same folder names as both mirrors', () => {
     const shim = path.join(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'curation-move');
-    const names = ['DF_CM_OLD_FOLDER', 'DF_CM_NEW_FOLDER', 'DF_CM_NEW_TUNING_FILE'];
+    const names = ['DF_CM_OLD_FOLDER', 'DF_CM_NEW_FOLDER'];
     const res = spawnSync('/bin/bash', ['-c', 'source "$1"; df_curation_move_names; shift; for n in "$@"; do printf "%s\\n" "${!n}"; done', '_', shim, ...names], {
       encoding: 'utf-8',
       env: { PATH: '/nonexistent' },
@@ -273,7 +273,6 @@ describe('curation rename name blocks', () => {
     expect(res.stdout.split('\n').slice(0, names.length)).toEqual([
       LEGACY_NAMES.folder,
       CURATION_DIR_NAME,
-      CURATION_TUNING_FILE_NAME,
     ]);
     expect(cjsPaths.LEGACY_NAMES).toEqual(LEGACY_NAMES);
   });

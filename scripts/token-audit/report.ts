@@ -26,7 +26,7 @@ import type { AuditError, CapNotice, Limits, Result, SkipCounts, TimeWindow } fr
 export { inWindow };
 export type { TimeWindow };
 
-const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = { ...LEGACY_AGENT_KEYS, 'code-edit': 'refactor' };
+const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = { ...LEGACY_AGENT_KEYS, 'code-edit': 'refactor', 'learning': 'curate' };
 
 /**
  * A transcript names a spawn as the agent was spelled the day it ran and the audit never rewrites
