@@ -152,7 +152,7 @@ describe('HUD-only upgrades', () => {
       expect(output.split('\n').filter(line => line.includes(keptHud))).toHaveLength(notice ? 1 : 0);
       expect(output).not.toContain('The installed prompts come from');
       expect(readManifestJson(manifest)).toEqual({
-        ...old, installFormat: 1, version: readPackageVersion(), updatedAt: expect.any(String),
+        ...old, installFormat: 2, version: readPackageVersion(), updatedAt: expect.any(String),
       });
       expectOnlyHud();
     }
@@ -160,7 +160,7 @@ describe('HUD-only upgrades', () => {
 
   it('updates the recorded version of a current HUD-only install without a prompt version line', () => {
     seedHudOnly(true);
-    const old = { ...readManifestJson(manifest), installFormat: 1 };
+    const old = { ...readManifestJson(manifest), installFormat: 2 };
     writeFileSync(manifest, JSON.stringify(old));
 
     const { status, output } = runCli(sb, HUD);
@@ -174,7 +174,7 @@ describe('HUD-only upgrades', () => {
     runCliOk(sb, HUD);
 
     expect(readManifestJson(manifest)).toMatchObject({
-      installFormat: 1, version: readPackageVersion(), plugins: [], features: { hud: true },
+      installFormat: 2, version: readPackageVersion(), plugins: [], features: { hud: true },
     });
     expect(readFileSync(hud, 'utf-8')).not.toBe('version 3 HUD');
   });
@@ -230,7 +230,7 @@ describe('version 3 installs', () => {
   });
   afterEach(() => removeSandbox(sb));
 
-  it.for(['version 3', 'missing manifest', 'missing version', 'unreadable manifest', 'missing features', 'permission denied', 'old mark'])(
+  it.for(['version 3', 'missing manifest', 'missing version', 'unreadable manifest', 'missing features', 'permission denied', 'old mark', 'mark of an install with capture hooks'])(
     'refuses partial commands before any writes: %s', (state, ctx) => {
       if (state === 'permission denied' && process.getuid?.() === 0) ctx.skip();
       const data = readManifestJson(manifest);
@@ -238,18 +238,21 @@ describe('version 3 installs', () => {
         case 'missing manifest': unlinkSync(manifest); break;
         case 'missing version':
           delete data.version;
-          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 2 }));
           break;
         case 'unreadable manifest': writeFileSync(manifest, 'not JSON'); break;
         case 'missing features':
           delete data.features;
-          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 2 }));
           break;
         case 'permission denied':
-          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 2 }));
           allPartialsRefuse(sb, unreadableManifestReader(sb, manifest));
           return;
         case 'old mark': writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 0 })); break;
+        case 'mark of an install with capture hooks':
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          break;
       }
       allPartialsRefuse(sb);
     }, 120_000,
@@ -427,7 +430,7 @@ describe('version 3 installs', () => {
 
     expect(status).toBe(0);
     expect(output.split('\n')).toContain(`${flag} was removed in 4.0.0 and has no effect. init goes on.`);
-    expect(readManifestJson(manifest).installFormat).toBe(1);
+    expect(readManifestJson(manifest).installFormat).toBe(2);
     expect(readManifestJson(manifest).features.memory).toBe(true);
   }, 120_000);
 
@@ -529,7 +532,7 @@ describe('version 3 installs', () => {
   it('allows partial commands after a full init without a package version change', () => {
     runCliOk(sb, INIT);
     const upgraded = readManifestJson(manifest);
-    expect(upgraded.installFormat).toBe(1);
+    expect(upgraded.installFormat).toBe(2);
     expect(upgraded.version).toBe(readPackageVersion());
 
     runCliOk(sb, PARTIALS[0]);
@@ -538,8 +541,8 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest).features.hud).toBe(true);
     const settings = join(sb.home, '.claude', 'settings.json');
     const installed = readManifestJson(settings);
-    installed.hooks.Stop.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook memory-worker' }] });
-    installed.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook preamble' }] });
+    (installed.hooks.Stop ??= []).push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook memory-worker' }] });
+    (installed.hooks.UserPromptSubmit ??= []).push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook preamble' }] });
     const staleFiles = [
       join(sb.home, '.devflow', 'scripts', 'hooks', 'preamble'),
       join(sb.home, '.claude', 'rules', 'devflow', 'commands.md'),
@@ -559,7 +562,7 @@ describe('version 3 installs', () => {
   it('keeps the manifest and its mark when safe-delete changes', () => {
     runCliOk(sb, INIT);
     const upgraded = readFileSync(manifest, 'utf-8');
-    expect(JSON.parse(upgraded).installFormat).toBe(1);
+    expect(JSON.parse(upgraded).installFormat).toBe(2);
 
     // The sandbox `which` never finds a trash command, and this test needs one.
     unlinkSync(join(sb.bin, 'which'));
@@ -608,7 +611,7 @@ describe('version 3 installs', () => {
     allPartialsRefuse(sb);
     runCliOk(sb, INIT);
     const upgraded = readManifestJson(manifest);
-    expect(upgraded).toMatchObject({ installFormat: 1, version: readPackageVersion() });
+    expect(upgraded).toMatchObject({ installFormat: 2, version: readPackageVersion() });
     const installedTree = () => readTree(sb.root, (rel, name) =>
       excludeGit(rel, name) || rel === 'home/.devflow/manifest.json', true);
     const before = installedTree();
@@ -630,7 +633,7 @@ describe('version 3 installs', () => {
     expect(earlier?.features).toMatchObject(choices);
     runCliOk(sb, INIT);
     const upgraded = readManifestJson(manifest);
-    expect(upgraded.installFormat).toBe(1);
+    expect(upgraded.installFormat).toBe(2);
 
     const downgraded = await frozen.readManifest(dir);
     expect(downgraded).toMatchObject({ plugins: upgraded.plugins });
@@ -678,7 +681,7 @@ it.each([{ args: PARTIALS[0] }, { args: PARTIALS[1] }])('marks a first partial i
   const sb = createSandbox();
   try {
     runCliOk(sb, args);
-    expect(readManifestJson(join(sb.home, '.devflow', 'manifest.json')).installFormat).toBe(1);
+    expect(readManifestJson(join(sb.home, '.devflow', 'manifest.json')).installFormat).toBe(2);
   } finally {
     removeSandbox(sb);
   }

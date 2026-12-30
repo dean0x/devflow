@@ -425,7 +425,7 @@ describe('write-set fence: every toggle writes only inside its allowlist', () =>
       if (row.mustWrite) expect(changed.length, `${rowName(row)} changed nothing`).toBeGreaterThan(0)
       if (changed.includes(MANIFEST)) {
         const manifest: unknown = JSON.parse(readFileSync(path.join(s.home, '.devflow', 'manifest.json'), 'utf-8'))
-        expect(manifest, `${rowName(row)} changed the install format`).toHaveProperty('installFormat', 1)
+        expect(manifest, `${rowName(row)} changed the install format`).toHaveProperty('installFormat', 2)
       }
     }, SUBPROCESS_TIMEOUT_MS)
   }

@@ -614,7 +614,7 @@ describe('S11: legacy manifest with devflow-compliance → pruned on init', () =
     // Use a current install record with a retired plugin name.
     const legacyManifest = {
       version: '2.0.0',
-      installFormat: 1,
+      installFormat: 2,
       scope: 'user',
       installedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

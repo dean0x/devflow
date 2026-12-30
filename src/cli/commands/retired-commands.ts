@@ -6,7 +6,7 @@ import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths
 import { isDevFlowInstalled } from '../../targets/claude-code/install-targets.js';
 
 /** Increase this when a full init must remove more retired hooks. */
-export const INSTALL_FORMAT = 1;
+export const INSTALL_FORMAT = 2;
 
 export const RETIRED_COMMAND_LINES = {
   memory: 'devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status',
