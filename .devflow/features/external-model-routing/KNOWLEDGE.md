@@ -6,7 +6,7 @@ description: "Use when working on the proxy lifecycle (enable, disable, status, 
 tags: [architecture]
 directories: [src/core/proxy-state.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts, src/core/relay-identity.ts, src/core/doctor-json.ts, src/core/proxy-update-lock.ts, src/core/relay-upgrade.ts, src/core/private-folder.ts, src/core/provider-refresh.ts, src/core/proxy-providers-override.ts, src/cli/commands/proxy.ts, src/cli/commands/init.ts]
 created: 2026-07-24
-updated: 2026-12-27
+updated: 2026-12-31
 ---
 
 # External Model Routing & Per-Agent Model Config
@@ -202,7 +202,7 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 - **KB-AP-8** — `resolveProxyBin()` resolves the relay from Devflow's dependencies, not the user's project.
 - **KB-INV-25** — The repair exists so that a widened cache folder gets fixed instead of a silent unknown catalog. The check compares device and inode before and after.
 - **KB-INV-26** — Adoption of the listener's pid would let a later disable signal a relay that Devflow never started.
-- **KB-AP-9** — Reap stub relays with `afterEach`/`onTestFinished`, SIGTERM then SIGKILL, and confirm death with `process.kill(pid, 0)`. Orphans once caused spurious failures in unrelated memory and capture-hook tests.
+- **KB-AP-9** — Reap stub relays with `afterEach`/`onTestFinished`, SIGTERM then SIGKILL, and confirm death with `process.kill(pid, 0)`. Orphans once caused spurious failures in unrelated tests.
 - **KB-AP-11** — `readProxyState` errors have fixed text that tests pin, so callers can print them. A caller that wants defaults must not treat `Err` as absent. A hand-damaged `proxy.json` shows as proxy-on in the Code Mode checks.
 - **KB-AP-14, KB-INV-18** — `stillHeld()` compares the folder identity, so a replaced folder would break a live writer's handle without a sign.
 - **KB-INV-19** — A deferred or failed outcome in any scope exits 1 and runs no cleanup phase.

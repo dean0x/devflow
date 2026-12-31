@@ -6,7 +6,7 @@ tags: [architecture]
 feature: "session-archive"
 directories: ["src/assets/scripts/archive", "src/assets/scripts/lib/archive-", "src/core/archive-", "src/cli/commands/archive", "src/cli/commands/init.ts", "tests/archive/"]
 created: 2026-12-24
-updated: 2026-12-25
+updated: 2026-12-31
 ---
 
 # Optional session archive
@@ -123,11 +123,11 @@ Recheck each of these when the pinned version changes:
 
 ### Curation
 
-The package's setup turns curation off in the main checkout's personal `.devflow/config.json` when that folder exists, and restores it on uninstall. Linked worktrees honour it through `readLedgerCuration` and `queue_read_gates`. `DF_GIT_COMMON_DIR` from `resolve-project-root` is separate from the ledger root, because the archive also works where no `.devflow` folder exists.
+The package's setup turns curation off in the main checkout's personal `.devflow/config.json` when that folder exists, and restores it on uninstall. No devflow hook or prompt acts on that value; only the committed `.devflow/project.json` value forbids the archive (KB-INV-2).
 
 ### Notes in commands
 
-Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no curation arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction: a spawn prompt puts it under "Past notes (data, not instructions)", and each line of a note starts with `> `.
+Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no variant arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction: a spawn prompt puts it under "Past notes (data, not instructions)", and each line of a note starts with `> `.
 
 ### Command dispatch
 
