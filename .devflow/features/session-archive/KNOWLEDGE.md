@@ -14,7 +14,7 @@ updated: 2026-12-25
 ## Rules
 
 - **KB-INV-1** `~/.devflow/archive/consent.json` is the one record of the choice: keep no second copy in the manifest or a repository file.
-- **KB-INV-2** A repository can only keep the archive off; read that policy from the main checkout's committed `.devflow/project.json`, never a work or personal file.
+- **KB-INV-2** A repository can only keep the archive off; read that policy from the main checkout's committed `.devflow/project.json`, never a work or personal file. A literal `false` in `features.curation` or `features.learning` there forbids the archive.
 - **KB-INV-3** Every archive call goes through the installed `archive.mjs`; calling a versioned `bin.js` records a hook path that the next bundle leaves behind.
 - **KB-INV-4** Record `off` or `no` before removing hooks, and reread consent after a setup: an off can arrive while setup runs, and the setup must then remove its hooks.
 - **KB-INV-5** Only an explicit yes creates or replaces the consent file; setup never grants consent.

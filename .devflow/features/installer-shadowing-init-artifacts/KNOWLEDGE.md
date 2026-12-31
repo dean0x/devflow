@@ -27,6 +27,7 @@ updated: 2026-12-29
 - **KB-INV-4** A linked root `.gitignore` is written only when it resolves inside the project and outside any `.git` (any letter case); init creates the marker exclusively (`wx`) and writes or removes nothing under a `.devflow` or marker that is a symbolic link.
 - **KB-INV-5** The audit step never changes init's exit code and is decided AFTER the install; the audit logic lives once in `claude-md-audit.cjs`, and the typed facade loads the package's own copy, never the installed `~/.devflow/scripts` one.
 - **KB-INV-6** Uninstall classifies the audit stamp and its temp-prefix sibling as install artifacts, not user content.
+- **KB-INV-7** `session-start-context` writes the block only where `df_no_symlink_below` admits `.devflow`. That helper and `df_file_below` (`hooks/git-marker`) check the path below the project root, never the root or a folder above it, and are predicates: call them in an `if` or `||`, never as a plain statement under `set -e`.
 
 ## Overview
 
