@@ -29,6 +29,8 @@ An empty `COMMAND_INPUT` means: use the conversation context.
 
 ### Phase 1: Resolve Settings
 
+**Produces:** KNOWLEDGE
+
 {{settings.settings_resolve()}}
 
 {{notes_load()}}

@@ -886,19 +886,19 @@
     },
     {
       "id": "command-debug-max",
-      "ceiling": 17699,
-      "pattern": "['debug', 'on', 17_699],",
+      "ceiling": 17746,
+      "pattern": "['debug', 'on', 17_746],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents. Old value: 16467. New value: 16440. Reason: The settings line omits the retired memory field. Old value: 16440. New value: 19609. Reason: Cut: a line that the decisions step already states. The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values. The offered fix stops while a git operation is in progress, the commit rule covers a moved file and the message, and the final message counts the commits that are not pushed; repeated words cut. Old value: 19609. New value: 19580. Reason: measured on the merged tree; main 3.38.0 made the command text shorter. Old value: 19580. New value: 17699. Reason: curation is removed, so the compiled command holds no curation text. This is the measured size."
+      "description": "Measured ceiling: 15,479 to 15,710. Reason: judge the cause and gate follow-up on Code status. Old value: 15,710. New value: 15,750. Reason: Use the full Devflow command names. Old value: 15750. New value: 16467. Reason: Search the notes of past sessions and pass them to the agents. Old value: 16467. New value: 16440. Reason: The settings line omits the retired memory field. Old value: 16440. New value: 19609. Reason: Cut: a line that the decisions step already states. The accepted fix goes on a work branch, is validated at full scope with one repair round at most, and ends with a final message of measured values. The offered fix stops while a git operation is in progress, the commit rule covers a moved file and the message, and the final message counts the commits that are not pushed; repeated words cut. Old value: 19609. New value: 19580. Reason: measured on the merged tree; main 3.38.0 made the command text shorter. Old value: 19580. New value: 17699. Reason: curation is removed, so the compiled command holds no curation text. This is the measured size. Old value: 17699. New value: 17746. Reason: Phase 1 states what it produces."
     },
     {
       "id": "command-explore-max",
-      "ceiling": 9228,
-      "pattern": "['explore', 'on', 9_228],",
+      "ceiling": 9253,
+      "pattern": "['explore', 'on', 9_253],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 10,415 to 10,406. Reason: leave unresolved conflicts to Synthesize. Old value: 10,406. New value: 10,438. Reason: Use the full Devflow command names. Old value: 10438. New value: 11097. Reason: Search the notes of past sessions and pass them to the agents. Old value: 11097. New value: 11070. Reason: The settings line omits the retired memory field. Old value: 11070. New value: 10989. Reason: Cut: a line that the decisions step already states. Old value: 10989. New value: 9228. Reason: curation is removed, so the compiled command holds no curation text. This is the measured size."
+      "description": "Measured ceiling: 10,415 to 10,406. Reason: leave unresolved conflicts to Synthesize. Old value: 10,406. New value: 10,438. Reason: Use the full Devflow command names. Old value: 10438. New value: 11097. Reason: Search the notes of past sessions and pass them to the agents. Old value: 11097. New value: 11070. Reason: The settings line omits the retired memory field. Old value: 11070. New value: 10989. Reason: Cut: a line that the decisions step already states. Old value: 10989. New value: 9228. Reason: curation is removed, so the compiled command holds no curation text. This is the measured size. Old value: 9228. New value: 9253. Reason: Phase 1 states what it produces."
     },
     {
       "id": "command-implement-on-design-on-max",
