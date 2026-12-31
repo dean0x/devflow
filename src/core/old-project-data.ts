@@ -35,7 +35,7 @@ const GIT_MAX_BUFFER = 1024 * 1024;
 export interface OldProjectData {
   /** The main checkout of this project. */
   readonly mainRoot: string;
-  /** The folders in the main checkout that hold old entries. */
+  /** The folders that hold old entries. */
   readonly entryFolders: readonly string[];
   /** The one folder of `entryFolders` that the session archive reads, if any. */
   readonly archiveFolder: string | null;
@@ -83,6 +83,19 @@ async function statNoLink(target: string) {
 /** A real folder `<root>/.devflow`: nothing below a link is looked at. */
 async function hasDataRoot(root: string): Promise<boolean> {
   return (await statNoLink(join(root, '.devflow')))?.isDirectory() === true;
+}
+
+/**
+ * True only when nothing is at `<root>/.devflow`. A link, a file or a failed check is not that:
+ * the session archive reads no other checkout then.
+ */
+async function lacksDataRoot(root: string): Promise<boolean> {
+  try {
+    await lstat(join(root, '.devflow'));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
 }
 
 async function folderNames(folder: string): Promise<string[]> {
@@ -150,7 +163,8 @@ async function rawTurnFilesIn(folder: string): Promise<string[]> {
 }
 
 /**
- * Look for old data: the ledger folders in the main checkout and the memory folder of this one.
+ * Look for old data. The ledger folders are those of the main checkout, or of this one when the
+ * main checkout has no `.devflow/`. The memory folder is that of this checkout.
  * Null when `cwd` is in no project: no git answer, or a repository at the home folder.
  */
 export async function findOldProjectData(cwd: string, homeDir: string): Promise<OldProjectData | null> {
@@ -162,7 +176,8 @@ export async function findOldProjectData(cwd: string, homeDir: string): Promise<
   const { top, main } = checkouts;
   if (await isSameLocation(top, homeDir) || await isSameLocation(main, homeDir)) return null;
 
-  const folders = await oldFolders(main);
+  const ledgerRoot = await lacksDataRoot(main) ? top : main;
+  const folders = await oldFolders(ledgerRoot);
   const withEntries = await Promise.all(folders.map(hasEntries));
   const memory = await hasDataRoot(top) && (await statNoLink(getMemoryDir(top)))?.isDirectory() === true
     ? [getMemoryDir(top)]
@@ -171,7 +186,7 @@ export async function findOldProjectData(cwd: string, homeDir: string): Promise<
   return {
     mainRoot: main,
     entryFolders: folders.filter((_, index) => withEntries[index]),
-    archiveFolder: await findArchiveFolder(git, main),
+    archiveFolder: await findArchiveFolder(git, ledgerRoot),
     rawTurnFiles,
   };
 }

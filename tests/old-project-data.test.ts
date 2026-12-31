@@ -4,7 +4,7 @@
  * not be read and a folder name with control characters.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -76,6 +76,21 @@ describe('findOldProjectData', () => {
     const data = await findOldProjectData(root, home);
 
     expect(data?.archiveFolder).toBe(join(root, '.devflow', archive));
+  });
+
+  it.each([
+    { thing: 'a link', arrange: (path: string) => symlinkSync(home, path) },
+    { thing: 'a file', arrange: (path: string) => writeFileSync(path, 'x\n') },
+  ])('does not look in a linked worktree when the main checkout has $thing at .devflow', async ({ arrange }) => {
+    const root = repository('repo');
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'one');
+    git(root, 'worktree', 'add', '-q', join(base, 'tree'));
+    put(join(base, 'tree'), '.devflow/curation/decisions.md');
+    arrange(join(root, '.devflow'));
+
+    const data = await findOldProjectData(join(base, 'tree'), home);
+
+    expect(data).toMatchObject({ entryFolders: [], archiveFolder: null });
   });
 });
 

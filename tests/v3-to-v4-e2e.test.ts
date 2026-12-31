@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -823,6 +823,26 @@ describe('the old data of a project', () => {
     expect(output).not.toContain('SECRET-CONTENT');
     expect(diffTree(before[0], projectFolders(repo))).toEqual({ added: [], modified: [], removed: [] });
     expect(diffTree(before[1], projectFolders(worktree))).toEqual({ added: [], modified: [], removed: [] });
+  }, 120_000);
+
+  it('names them in a linked worktree when the main checkout has no .devflow/', () => {
+    const worktree = realpathSync(sb.worktree);
+    rmSync(join(repo, '.devflow'), { recursive: true });
+    const [queue] = put(worktree, [
+      '.devflow/curation/.pending-turns.jsonl',
+      '.devflow/curation/decisions.md',
+      '.devflow/learning.backup-20261201-a/decisions.md',
+    ]);
+    const before = projectFolders(worktree);
+
+    const output = run(sb.worktree);
+
+    expect(output).toContain(`${stay(join(worktree, '.devflow', 'curation'))} ${ENTRY_COMMAND}`);
+    expect(output).toContain(alsoStay(join(worktree, '.devflow', 'learning.backup-20261201-a')));
+    expect(output).toContain(queue);
+    expect(output.split(RAW_TEXT)).toHaveLength(2);
+    expect(diffTree(before, projectFolders(worktree))).toEqual({ added: [], modified: [], removed: [] });
+    expect(existsSync(join(repo, '.devflow'))).toBe(false);
   }, 120_000);
 
   const seedConsent = (...states: readonly ('yes' | 'no')[]) => {

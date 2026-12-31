@@ -96,7 +96,7 @@ If you installed only the HUD, run `devflow init --hud-only` instead. It does no
 
 Your files stay. `devflow init` looks in the project where you run it, and names what version 3 left there. It reads no file content, follows no link and changes nothing in these folders. It names nothing outside a Git project, or in a repository at your home folder.
 
-**Old entries.** They are in `decisions.md` and `pitfalls.md`, in `.devflow/curation/`, in `.devflow/learning/` or in a backup folder `.devflow/learning.backup-*` of the main checkout. The archive reads `decisions.md` and `pitfalls.md`, first from `.devflow/curation/`, then from `.devflow/learning/`. It reads no backup folder and no folder that git tracks. What `init` says depends on the archive:
+**Old entries.** They are in `decisions.md` and `pitfalls.md`, in `.devflow/curation/`, in `.devflow/learning/` or in a backup folder `.devflow/learning.backup-*` of the main checkout. If the main checkout has no `.devflow/` folder, `init` looks in the checkout where you run it, and the archive reads these entries only there. The archive reads `decisions.md` and `pitfalls.md`, first from `.devflow/curation/`, then from `.devflow/learning/`. It reads no backup folder and no folder that git tracks. What `init` says depends on the archive:
 
 | Archive in this project | What `init` says |
 |---|---|
@@ -107,7 +107,7 @@ Your files stay. `devflow init` looks in the project where you run it, and names
 
 If the archive reads none of your folders, or `init` can not tell its state, it only says where the entries stay.
 
-**Raw turns.** These files can hold raw text of old sessions. Devflow no longer uses them, and you can delete them. `init` names each one. It looks in `.devflow/curation/`, `.devflow/learning/` and the backup folders of the main checkout, and in `.devflow/memory/` of the checkout where you run it. The file names are:
+**Raw turns.** These files can hold raw text of old sessions. Devflow no longer uses them, and you can delete them. `init` names each one. It looks in `.devflow/curation/`, `.devflow/learning/` and the backup folders of the same checkout as for old entries, and in `.devflow/memory/` of the checkout where you run it. The file names are:
 
 - `.pending-turns.jsonl`
 - `.pending-turns.jsonl.overflow-*`
