@@ -268,11 +268,11 @@
     },
     {
       "id": "requires-closure-token-floor",
-      "floor": 42,
-      "pattern": "REF_TOKEN_FLOOR = 42",
+      "floor": 41,
+      "pattern": "REF_TOKEN_FLOOR = 41",
       "occurrences": 1,
       "sourceFile": "tests/guards/requires-closure.test.ts",
-      "description": "Distinct devflow: skill references across the widened closure corpus (dist/commands + agent sources + skill bodies incl. references/). Non-vacuity floor for the bidirectional requires: guard — a scanner that stopped matching would make both arms pass over an empty corpus. Measured 2026-09-19: 200 files, 297 sites, 44 distinct. LOWERED 44 -> 41 by #449 (a deliberate exception to \"a floor may only rise\"): the Code variants took the Step 0 table and the DOMAIN input out of the Code prompt (D-NO-RUNTIME-SKILLS), and the three skill names boundary-validation, dependency-research and patterns appeared only in that deleted Step 0 and DOMAIN text of the Code agent, so they left the corpus with it and no other reference was removed. Old value 44; accepted by the user 2026-10-12. RAISED 41 -> 42 by #756: the Plan agent's ladder names dependency-research again, in the line that sends a new package through it before install."
+      "description": "Distinct devflow: skill references across the widened closure corpus (dist/commands + agent sources + skill bodies incl. references/). Non-vacuity floor for the bidirectional requires: guard — a scanner that stopped matching would make both arms pass over an empty corpus. Measured 2026-09-19: 200 files, 297 sites, 44 distinct. LOWERED 44 -> 41 by #449 (a deliberate exception to \"a floor may only rise\"): the Code variants took the Step 0 table and the DOMAIN input out of the Code prompt (D-NO-RUNTIME-SKILLS), and the three skill names boundary-validation, dependency-research and patterns appeared only in that deleted Step 0 and DOMAIN text of the Code agent, so they left the corpus with it and no other reference was removed. Old value 44; accepted by the user 2026-10-12. RAISED 41 -> 42 by #756: the Plan agent's ladder names dependency-research again, in the line that sends a new package through it before install. Old value: 42. New value: 41. Reason: the apply-decisions skill leaves with curation, so its name leaves the corpus. The scanner reads 41 distinct references and no other reference was removed."
     },
     {
       "id": "installed-reference-count-github",

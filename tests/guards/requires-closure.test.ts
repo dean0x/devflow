@@ -61,8 +61,9 @@ const AGENT_DIRS = [path.join(ROOT, 'dist', 'agents'), path.join(ROOT, 'src', 'a
  * accepted by the user 2026-10-12.
  * RAISED 41 -> 42 by #756: the Plan agent's ladder names dependency-research
  * again, in the line that sends a new package through it before install.
+ * LOWERED 42 -> 41: apply-decisions is not a shipped skill, so no file of the corpus names it.
  */
-const REF_TOKEN_FLOOR = 42;
+const REF_TOKEN_FLOOR = 41;
 
 /**
  * The namespace prefix, composed rather than spelled inline in the probes below.
