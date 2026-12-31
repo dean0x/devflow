@@ -1157,7 +1157,7 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     ['Curate agent', 'dist/commands/probe.md', 'Spawn the Curate agent.'],
     ['Curate agent', 'src/assets/commands/probe.mds', 'Agent(subagent_type="Curate")'],
     ['Curate agent', 'docs/probe.md', 'Read references/curate/maintain.md.'],
-    ['apply-decisions', 'src/assets/agents/probe.md', '  - devflow:apply-decisions'],
+    ['apply-decisions', 'src/assets/agents/probe.md', 'Load the apply-decisions skill.'],
     ['DECISIONS_CONTEXT', 'dist/agents/probe.md', 'DECISIONS_CONTEXT: (none)'],
     ['capture hooks and curation scripts', 'docs/probe.md', 'The capture hooks save each turn.'],
     ...[
