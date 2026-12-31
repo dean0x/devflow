@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { installScripts } from '../src/targets/claude-code/installer.js';
+import { removeRetiredHudModules } from '../src/cli/commands/legacy-hooks.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { probeTrackedArea, TRACKED_AREAS_SCRIPT_NAME } from '../src/core/tracked-areas.js';
 import type { StdinData } from '../src/hud/types.js';
@@ -98,6 +99,14 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     expect(fs.existsSync(path.join(scripts, 'node_modules'))).toBe(false);
     expect(fs.existsSync(path.join(scripts, '..', 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(scripts, '..', '..', 'package.json'))).toBe(false);
+  });
+
+  it('holds none of the modules that the clean-up of an earlier HUD removes', async () => {
+    const removed: string[] = [];
+    await removeRetiredHudModules(path.dirname(scripts), async file => { removed.push(path.relative(scripts, file)); });
+
+    expect(removed).toContain(path.join('hud', 'components', 'learning-counts.js'));
+    expect(removed.filter(file => fs.existsSync(path.join(scripts, file)))).toEqual([]);
   });
 
   it('shows only enabled, validated provider snapshots from the installed HUD', async () => {

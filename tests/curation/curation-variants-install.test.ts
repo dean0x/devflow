@@ -1,5 +1,5 @@
 /**
- * The curation-variant converge (D-LEARNING-VARIANT-INSTALL), against temp trees.
+ * The curation-variant converge (D-VARIANT-INSTALL), against temp trees.
  *
  * Covers convergeVariantAxes (with compliance on, so only the curation switch moves), applyVariantToggle
  * and the install-side source order and skill condition in isolation: what the converge reads, what it writes,

@@ -14,7 +14,7 @@
  * back to its installed state, so each row starts from a known one.
  *
  * D-LEARNING-VARIANT-FENCE: The compliance, tdd and design switches
- * converge the installed prompt variants (D-LEARNING-VARIANT-INSTALL). Their rows
+ * converge the installed prompt variants (D-VARIANT-INSTALL). Their rows
  * allow the manifest, the compliance rule and skill where the row writes them, and
  * one shared surface. The surface covers the built prompt roster, gated skill
  * directories, and the git references the compliance switch moves. The fence checks

@@ -1197,7 +1197,7 @@ function materializeOutputs(host: HostEntry, plan: StandalonePlan, body: string)
   const rel = path.relative(ROOT, host.file);
 
   if (plan.variant !== "skill-refs") {
-    // D-LEARNING-VARIANTS: the all-on variant is the artifact at the host's own path,
+    // D-PROMPT-VARIANTS: the all-on variant is the artifact at the host's own path,
     // so every existing reader of dist/ keeps working; an off variant exists only for
     // a host that has an arm on each axis it turns off (emittedVariantKeys).
     const split = splitVariants(body);

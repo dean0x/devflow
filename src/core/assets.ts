@@ -129,7 +129,7 @@ function preferOff(
 /**
  * Command source directories, MOST-PREFERRED FIRST.
  *
- * D-LEARNING-VARIANT-INSTALL: with an axis off, the off-variant directories come
+ * D-VARIANT-INSTALL: with an axis off, the off-variant directories come
  * first, so a host with an arm installs its off variant and a host with none falls
  * through to the one compiled file. With every axis on the order is the normal
  * single-directory lookup.
@@ -254,7 +254,7 @@ export function workflowFoldersSourceDir(switches: VariantSwitches, root: string
  * The non-empty tuple makes an empty list a compile error at every call site:
  * an empty list would survive a `??` default and resolve to nothing.
  *
- * D-LEARNING-VARIANT-INSTALL: an axis that is off puts its off-variant directories
+ * D-VARIANT-INSTALL: an axis that is off puts its off-variant directories
  * first (see commandSourceDirs), for the installer and the converge only. The default
  * (both on) is the order every other reader wants: the shipped defaults (model, effort)
  * are the same in every variant, so loadShippedAgentDefaults and the test harness keep

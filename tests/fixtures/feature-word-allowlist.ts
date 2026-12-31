@@ -185,10 +185,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/core/retired-shipped-names.ts',
-    pattern: /^\s+'learning',$|'references\/learning\/maintain\.md',/,
+    pattern: /^\s+'learning',$|'references\/learning\/maintain\.md',|'hud\/components\/learning-counts\.js',/,
     reason:
       'RETIRED_SHIPPED freezes the names that earlier releases installed: the retired agent ' +
-      'learning and the retired reference learning/maintain.md, so init removes them by name.',
+      'learning, the retired reference learning/maintain.md and the HUD module learning-counts.js, ' +
+      'so init removes them by name.',
   },
   {
     path: 'src/assets/scripts/lib/project-config.cjs',

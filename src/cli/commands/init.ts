@@ -2212,7 +2212,7 @@ export const initCommand = new Command('init')
       await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
     }
 
-    // The one converge for every switch (D-LEARNING-VARIANT-INSTALL, AC-27): the file copy
+    // The one converge for every switch (D-VARIANT-INSTALL, AC-27): the file copy
     // above installed the variant of everything IT installed; on a `--plugin` install the
     // other plugins' files, already on disk, may still be another variant (this run may
     // have flipped a switch), and a skill an off switch gates is removed here when the copy

@@ -940,10 +940,10 @@ export function workflowFoldersPosting(folders: ConvergeWorkflowFoldersResult, c
 }
 
 /**
- * The one converge for every switch: it makes the installed tree match the machine's curation,
+ * The one converge for every switch: it makes the installed tree match the machine's
  * compliance, tdd and design switches. Init and each of those toggles call it.
  *
- * It composes seven per-kind converges, each a result and never a throw:
+ * It composes six per-kind converges, each a result and never a throw:
  *   - {@link convergePromptVariants}: the commands and agents, for every axis;
  *   - {@link sweepLegacyDevflowFiles}: the retired command and rule files, by exact name, on every
  *     converge (a retired command that stays makes a compliance-off `posting` `left`);
@@ -952,12 +952,12 @@ export function workflowFoldersPosting(folders: ConvergeWorkflowFoldersResult, c
  *     becomes compliance options;
  *   - {@link convergeReferences}: the `devflow:git` references, which follow the compliance switch
  *     (the overlay from the one source root of the switch, then the removal list or the restore);
- *   - the workflow skill folders, which follow the curation and compliance switches (the folder of
- *     the exact key; a folder has no tdd arm).
+ *   - the workflow skill folders, which follow the compliance switch (the folder of the exact
+ *     key; a folder has no tdd or design arm).
  * A failed kind is a warning and `converged: false`, and the next kind still runs. A compliance-off
  * machine that still has a prompt, a retired command or a reference file that posts, or cannot name one, is `posting`
  * and never `clear`: the caller decides what that costs (the compliance command exits non-zero,
- * init and curation warn).
+ * init warns).
  *
  * Never throws.
  */

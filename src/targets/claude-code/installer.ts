@@ -1874,13 +1874,10 @@ export interface FileCopyOptions {
    * manifest it writes afterwards cannot disagree: the variant follows the machine switch
    * alone.
    *
-   * D-LEARNING-VARIANT-INSTALL: an axis that is off installs the off variant of every
+   * D-VARIANT-INSTALL: an axis that is off installs the off variant of every
    * command and agent that carries an arm on it (the trees of consultedOffKeys first, then
    * the normal order) and leaves the skills that axis gates out (omitGatedSkills:
-   * test-driven-development with tdd off); all on
-   * installs the normal files and every skill. A repository that narrows curation off
-   * (`features.curation: false` in its project.json) does not reach this option: the on
-   * variant's runtime gate covers the narrowed repository.
+   * test-driven-development with tdd off); all on installs the normal files and every skill.
    *
    * With any axis off, the install needs a valid variant manifest and must take each
    * required variant file. The check runs before any write. All-on reads no manifest.
@@ -2380,7 +2377,7 @@ async function requireVariantFiles(opts: {
  *
  * Commands come from dist/commands/{name}.md, or — with an axis off — the off variant of
  * the host when it has one, such as dist/tdd-off/commands/{name}.md
- * (D-LEARNING-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
+ * (D-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
  * with no compiled source file is a hard error, not a skip. The copy checks that it will
  * take the exact file for each prompt with an arm on an off axis. If not, it refuses before
  * any write ({@link requireVariantFiles}).
@@ -2858,7 +2855,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   // A declared skill whose source directory is absent is a build/packaging failure
   // and throws rather than silently skipping (matches command pattern).
   //
-  // D-LEARNING-VARIANT-INSTALL: a machine with an axis off skips the skills that axis
+  // D-VARIANT-INSTALL: a machine with an axis off skips the skills that axis
   // gates here (omitGatedSkills). The pre-clean above walked the UNFILTERED map, so on a full
   // install a leftover copy is already gone; a partial install leaves removal to
   // convergeVariantAxes, which init runs straight after this call.
