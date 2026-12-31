@@ -470,18 +470,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
 
   // -----------------------------------------------------------------------
-  // agents.learning — CONTRACT (the documented read of the key the Curate agent carried
-  // before the rename; a new reference elsewhere stays a violation)
-  // -----------------------------------------------------------------------
-  {
-    path: '.devflow/features/curation-capture-system-agent/KNOWLEDGE.md',
-    name: 'agents.learning',
-    reason:
-      'CONTRACT: documents the same fallback to the pre-rename agents.learning.model entry',
-    contexts: ['agents.learning.model'],
-  },
-
-  // -----------------------------------------------------------------------
   // Scrutinize — DATA_FIELD (field data recorded under the name the agent carried before the
   // rename; a new reference elsewhere stays a violation)
   // -----------------------------------------------------------------------

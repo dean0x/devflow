@@ -57,7 +57,7 @@ This KB owns where those contracts sit in the command sources and what each vari
 
 
 
-**Variant arms.** An arm is a whole-line marker triple: `<!-- {axis}:on -->`, optional `<!-- {axis}:off -->` (that arm's else), `<!-- {axis}:end -->`, with the axis from `VARIANT_AXES`. A `curation` or `learning` marker is refused by the splitter (the `legacy-marker` error). The markers are interim devflow-side build markers (MDS has no fence- or indent-aware `@if` yet): they pass through the MDS compile, and the splitter cuts the compiled body into the variants.
+**Variant arms.** An arm is a whole-line marker triple: `<!-- {axis}:on -->`, optional `<!-- {axis}:off -->` (that arm's else), `<!-- {axis}:end -->`, with the axis from `VARIANT_AXES`. A marker of a retired axis is refused by the splitter (the `legacy-marker` error). The markers are interim devflow-side build markers (MDS has no fence- or indent-aware `@if` yet): they pass through the MDS compile, and the splitter cuts the compiled body into the variants.
 
 `tests/curation/curation-variants-arms.test.ts` holds: each axis roster equals the hosts whose compiled body carries an arm of it; each built file equals the compiled host with its arms resolved; the hosts of `SETTINGS_BLOCK_HOSTS` carry the block once each and have a consumer of the line; no prompt of any build names a decisions input.
 

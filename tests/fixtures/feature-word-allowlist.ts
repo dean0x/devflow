@@ -92,13 +92,6 @@ const PROSE = /^(?:README\.md|docs\/.*\.md|\.devflow\/features\/.*\.md)$/;
 export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // ── Kept names: IDs and stamps ─────────────────────────────────────────────
   {
-    path: /^(?:src|scripts|docs|\.devflow\/features)\//,
-    pattern: /\bD-(?:[A-Z0-9]+-)*LEARNING(?:-[A-Z0-9]+)*/,
-    reason:
-      'The design-decision IDs (D-*) keep their spelling. They name recorded decisions that the ' +
-      'rename does not touch, and committed text cites a decision by this name.',
-  },
-  {
     path: 'src/assets/mds/git/_references.mds',
     pattern: /Conventions learning —/,
     reason:
@@ -239,31 +232,10 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: PROSE,
-    pattern: /agents\.learning\.model/,
-    reason:
-      'The docs and knowledge bases name the agent key from before the rename, which the ' +
-      'model fallback still reads.',
-  },
-  {
-    path: PROSE,
-    pattern: /devflow learning|--(?:no-)?learning|<!-- learning:/,
-    reason:
-      'The docs and knowledge bases name the old command, the old init flags and the old ' +
-      'prompt marker, to say that they no longer work.',
-  },
-  {
-    path: PROSE,
     pattern: /`memory`, `learning`, `knowledge`|memory, learning, knowledge/,
     reason:
       'The docs and knowledge bases list RETIRED_CONFIG_KEYS, the retired top-level keys that ' +
       'a config file may still hold and that decide nothing.',
-  },
-  {
-    path: /^\.devflow\/features\/.*\.md$/,
-    pattern: /(?:mirror|\bin|`curation` and) `learning`|memory\|curation\|learning/,
-    reason:
-      'The knowledge bases state the reader rules for the curation switch, which is stored ' +
-      'under the current key and its pre-rename mirror key. They name the mirror beside it.',
   },
   {
     path: 'CLAUDE.md',
@@ -274,13 +246,6 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: /^(?:CLAUDE\.md|docs\/reference\/architecture\.md)$/,
     pattern: /`curation`, `learning` and `decisions` choices|`memory`, `curation` and `learning`/,
     reason: 'The invariant and its description name the stored manifest keys of devflow 3, which the manifest carries as they are.',
-  },
-  {
-    path: /^\.devflow\/features\/curation-capture-system-store\/KNOWLEDGE\.md$/,
-    pattern: /`area:learning`/,
-    reason:
-      'The format example quotes the scope tag that the ledger fixtures use. The rename keeps ' +
-      'that tag as data (it is a free-form area label).',
   },
 ];
 
