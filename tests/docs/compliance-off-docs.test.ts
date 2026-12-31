@@ -230,12 +230,11 @@ function collectLocalFiles(text: string): string[] {
   return [...found].sort()
 }
 
-/** The compliance-off builds of a command: compliance off alone, and, when the host has a curation arm too, both off. */
+/** The compliance-off build of a command. */
 function offBuilds(name: string): string[] {
   const complianceOff = resolveVariantOffSource('compliance-off', 'commands', name)
   if (complianceOff === null) throw new Error(`the compliance-off build of /${name} is absent: run \`npm run build:mds\``)
-  const bothOff = resolveVariantOffSource('both-off', 'commands', name)
-  return bothOff === null ? [complianceOff] : [complianceOff, bothOff]
+  return [complianceOff]
 }
 
 /** The architecture paragraph that lists the local result files, or null. */

@@ -676,7 +676,7 @@ describe('the release commit is pushed before the tag, and a Resume repeats no s
     expect(text).not.toContain('evidence lost on resume')
   })
 
-  it.each(COMPILED_RELEASES.filter(b => b.key === 'on' || b.key === 'curation-off'))('$label runs no back-link and no associate step when the release did not appear', ({ text }) => {
+  it.each(COMPILED_RELEASES.filter(b => b.key === 'on'))('$label runs no back-link and no associate step when the release did not appear', ({ text }) => {
     const line = text.split('\n').find(l => l.startsWith('   `release did not appear`'))
     expect(line).toContain('run no 4b or 4c')
   })

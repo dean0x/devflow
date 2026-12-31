@@ -260,7 +260,7 @@ describe('each PR fetch requires a PR number of digits (#781)', () => {
 // ---------------------------------------------------------------------------
 
 /** Every build tree that can hold a compiled PR operation of the Git skill. */
-const PR_OP_TREES = ['', 'compliance-off', 'curation-off', 'curation-compliance-off']
+const PR_OP_TREES = ['', 'compliance-off']
 
 /** Every compiled build of one PR operation; a missing on-build is an error, never a skip. */
 function prOpBuilds(op: string): Build[] {

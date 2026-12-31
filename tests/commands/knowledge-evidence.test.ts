@@ -334,7 +334,7 @@ describe('knowledge write-back prompt gates', () => {
   })
 
   it.each(resolve)('$label writes knowledge between the gate record and its one gated Phase 7 push', ({ text, key }) => {
-    expect(collectResolveDefects(text, key === 'compliance-off' || key === 'both-off')).toEqual([])
+    expect(collectResolveDefects(text, key === 'compliance-off')).toEqual([])
   })
 
   it.each(referenceRules)('reports a lost reference gate in %s: %s', (_section, label, clause) => {
