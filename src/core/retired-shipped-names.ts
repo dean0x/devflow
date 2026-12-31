@@ -351,3 +351,22 @@ export const RETIRED_HOOK_SCRIPTS: readonly string[] = [
   'lib/safe-path.cjs',
   'lib/project-paths.cjs',
 ];
+
+/**
+ * Modules that an earlier release copied beside the HUD, below `~/.devflow/scripts/`. The
+ * script copy only adds files, so init removes each of them by name.
+ */
+export const RETIRED_HUD_MODULES = [
+  'hud/codex-usage.js',
+  'hud/components/curation-counts.js',
+  'core/assets.js',
+  'core/curation-move-notice.js',
+  'core/curation-move-skip.js',
+  'core/curation-variants.js',
+  'core/evidence-policy.js',
+  'core/ledger-root.js',
+  'core/mds-variants.js',
+  'core/observations.js',
+  'core/project-paths.js',
+  'core/tracked-areas.js',
+] as const;

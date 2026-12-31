@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { loadArchiveConsent } from '../src/core/archive-consent.js';
 import { ROOT, requireBuiltCli } from './helpers.js';
 import {
   createSandbox, diffTree, excludeGit, installedHooks, readPackageVersion, readSandbox, readTree, removeSandbox,
@@ -10,9 +11,9 @@ import {
 } from './install-snapshot-helpers.js';
 
 const FIXTURE = join(ROOT, 'tests', 'fixtures', 'v3-install');
+/** The last release of version 3, captured from its tag. */
+const LAST_V3_FIXTURE = join(ROOT, 'tests', 'fixtures', 'v3-last-install');
 const V3_BYTES = readFileSync(join(FIXTURE, 'manifest.json'), 'utf-8');
-const V3_PATHS = readFileSync(join(FIXTURE, 'paths.txt'), 'utf-8').trimEnd().split('\n');
-const V3_SETTINGS = readFileSync(join(FIXTURE, 'settings.json'), 'utf-8');
 const INIT = ['init', '--security', 'user'];
 const PARTIALS = [
   ['init', '--plugin=typescript', '--security', 'user'],
@@ -28,19 +29,20 @@ const REFUSAL_START = 'This install is from devflow 3, or its update did not fin
 const INIT_REFUSAL = `${REFUSAL_START}Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.`;
 const UNINSTALL_REFUSAL = `${REFUSAL_START}Run devflow init one time, then run this command again. Nothing was changed.`;
 
-function installV3(sb: Sandbox): string {
-  for (const rel of V3_PATHS) {
+function installV3(sb: Sandbox, fixture = FIXTURE): string {
+  const read = (name: string) => readFileSync(join(fixture, name), 'utf-8');
+  for (const rel of read('paths.txt').trimEnd().split('\n')) {
     const abs = join(sb.root, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, '');
   }
   const settings = join(sb.home, '.claude', 'settings.json');
-  writeFileSync(settings, V3_SETTINGS.replaceAll('<HOME>', sb.home));
+  writeFileSync(settings, read('settings.json').replaceAll('<HOME>', sb.home));
   const rule = join(sb.home, '.claude', 'rules', 'devflow', 'commands.md');
   mkdirSync(dirname(rule), { recursive: true });
   writeFileSync(rule, readFileSync(join(FIXTURE, 'commands.md')));
   const manifest = join(sb.home, '.devflow', 'manifest.json');
-  writeFileSync(manifest, V3_BYTES);
+  writeFileSync(manifest, read('manifest.json'));
   return manifest;
 }
 
@@ -648,11 +650,16 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest)).toEqual({ ...upgraded, updatedAt: expect.any(String) });
   }, 120_000);
 
-  it.each([true, false])('keeps all earlier choices on read and drops the mark on write in 3.32 with switches %s', async enabled => {
+  it.each([
+    { release: '3.32', reader: join(FIXTURE, 'manifest-v332.mjs'), enabled: true },
+    { release: '3.32', reader: join(FIXTURE, 'manifest-v332.mjs'), enabled: false },
+    { release: '3.38', reader: join(LAST_V3_FIXTURE, 'manifest-v338.mjs'), enabled: true },
+    { release: '3.38', reader: join(LAST_V3_FIXTURE, 'manifest-v338.mjs'), enabled: false },
+  ])('keeps all earlier choices on read and drops the mark on write in $release with switches $enabled', async ({ reader, enabled }) => {
     const frozen: {
       readManifest(dir: string): Promise<{ features: Record<string, unknown> } | null>;
       writeManifest(dir: string, data: unknown): Promise<void>;
-    } = await import(pathToFileURL(join(FIXTURE, 'manifest-v332.mjs')).href);
+    } = await import(pathToFileURL(reader).href);
     const dir = dirname(manifest);
     const choices = { ambient: enabled, memory: enabled, curation: enabled };
     const data = readManifestJson(manifest);
@@ -726,3 +733,226 @@ it('records memory, ambient mode and both curation keys as off for a new install
     removeSandbox(sb);
   }
 }, 120_000);
+
+// ── The old data of a project, the archive state and the update facts ───────
+
+const ENTRY_COMMAND = 'To use them again, run devflow archive --enable. The search finds them after that command succeeds.';
+const PROJECT_COMMAND = 'To use them again, run devflow archive --enable --project. The search finds them after that command succeeds.';
+const FORBIDDEN_ENTRIES = 'The settings of this project do not permit the archive.';
+const RAW_TEXT = 'This file holds raw text of old sessions. Devflow no longer uses it. You can delete it.';
+const UPDATE_FACTS = [
+  'Finish or restart open Claude Code sessions. An open session holds the old command texts.',
+  'To go back to version 3, see https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#how-to-go-back-to-version-3',
+];
+const stay = (...folders: string[]) => `Your old entries stay in ${folders.join(', ')}. Devflow no longer reads them.`;
+const alsoStay = (...folders: string[]) => `Your old entries also stay in ${folders.join(', ')}. Devflow no longer reads them.`;
+
+/** Write each file below `root`, and give the absolute paths. */
+function put(root: string, files: readonly string[], text = 'SECRET-CONTENT\n'): string[] {
+  return files.map(rel => {
+    const file = join(root, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  });
+}
+
+const projectFolders = (root: string) => readTree(join(root, '.devflow'),
+  rel => rel === 'config.json' || rel.startsWith('.root-gitignore'), true);
+
+describe('the old data of a project', () => {
+  let sb: Sandbox;
+  let repo: string;
+  let curation: string;
+  let learning: string;
+  beforeEach(() => {
+    sb = createSandbox();
+    installV3(sb);
+    // Git names real paths.
+    repo = realpathSync(sb.repo);
+    curation = join(repo, '.devflow', 'curation');
+    learning = join(repo, '.devflow', 'learning');
+  });
+  afterEach(() => removeSandbox(sb));
+
+  const run = (cwd = sb.repo) => {
+    const { status, output } = runCli(sb, INIT, cwd);
+    expect(status, output).toBe(0);
+    return output;
+  };
+
+  it('names from a linked worktree the old entries and raw files and follows no link', () => {
+    const worktree = realpathSync(sb.worktree);
+    put(repo, ['.devflow/curation/decisions.md', '.devflow/learning/pitfalls.md', '.devflow/learning.backup-20261201-a/decisions.md']);
+    const raw = [
+      ...put(repo, [
+        '.devflow/curation/.pending-turns.jsonl',
+        '.devflow/curation/.pending-turns.rejected.jsonl',
+        '.devflow/curation/.pending-turns.jsonl.overflow-1',
+        '.devflow/curation/.pending-turns.jsonl.tmp.4242',
+        '.devflow/learning/.pending-turns.processing',
+        '.devflow/learning/.pending-turns.jsonl.merging-2',
+        '.devflow/learning.backup-20261201-a/.pending-turns.processing.swept-3',
+      ]),
+      ...put(worktree, [
+        '.devflow/memory/.pending-turns.jsonl',
+        '.devflow/memory/.pending-turns.processing.claimed',
+        '.devflow/memory/.pending-turns.processing.merge',
+        '.devflow/memory/.pending-turns.processing.tmp.7',
+      ]),
+    ];
+    const unnamed = [
+      ...put(repo, ['.devflow/memory/.pending-turns.jsonl', '.devflow/curation/.pending-turns.lock', '.devflow/curation/.pending-turns.owner']),
+      ...put(worktree, ['.devflow/curation/.pending-turns.jsonl', '.devflow/memory/WORKING-MEMORY.md']),
+    ];
+    const outside = join(sb.root, 'outside');
+    put(outside, ['decisions.md', '.pending-turns.jsonl']);
+    symlinkSync(outside, join(repo, '.devflow', 'learning.backup-link'));
+    symlinkSync(join(outside, '.pending-turns.jsonl'), join(repo, '.devflow', 'curation', '.pending-turns.processing'));
+    const before = [projectFolders(repo), projectFolders(worktree)];
+
+    const output = run(sb.worktree);
+
+    expect(output).toContain(`${stay(curation)} ${ENTRY_COMMAND}`);
+    expect(output).toContain(alsoStay(learning, join(repo, '.devflow', 'learning.backup-20261201-a')));
+    for (const file of raw) expect(output).toContain(file);
+    for (const file of unnamed) expect(output).not.toContain(`${file}\n`);
+    expect(output.split(RAW_TEXT)).toHaveLength(raw.length + 1);
+    expect(output).not.toContain('learning.backup-link');
+    expect(output).not.toContain('curation/.pending-turns.processing');
+    expect(output).not.toContain('SECRET-CONTENT');
+    expect(diffTree(before[0], projectFolders(repo))).toEqual({ added: [], modified: [], removed: [] });
+    expect(diffTree(before[1], projectFolders(worktree))).toEqual({ added: [], modified: [], removed: [] });
+  }, 120_000);
+
+  const seedConsent = (...states: readonly ('yes' | 'no')[]) => {
+    const consent = loadArchiveConsent();
+    if (!consent.ok) throw new Error('no consent module');
+    const devflowDir = join(sb.home, '.devflow');
+    for (const state of states) {
+      const change = state === 'yes'
+        ? consent.value.machineYes(devflowDir, '0.2.3')
+        : consent.value.projectOff(devflowDir, join(repo, '.git'));
+      expect(change.ok).toBe(true);
+    }
+  };
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+      cwd: repo, env: sandboxChildEnv(sb), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
+    });
+    expect(result.status, result.stderr).toBe(0);
+  };
+
+  it('gives no command for a folder that git tracks, and none for the folder after it', () => {
+    put(repo, ['.devflow/curation/decisions.md', '.devflow/learning/decisions.md']);
+    git('add', '-f', '.devflow/curation/decisions.md');
+
+    const output = run();
+
+    expect(output).toContain(stay(curation, learning));
+    expect(output).not.toContain('To use them again');
+  }, 120_000);
+
+  it.each([
+    { state: 'set to no', arrange: () => seedConsent('yes', 'no'), expected: () => `${stay(curation)} ${PROJECT_COMMAND}` },
+    {
+      state: 'refused by its settings',
+      arrange: () => {
+        seedConsent('yes', 'no');
+        put(repo, ['.devflow/project.json'], '{"features":{"curation":false}}\n');
+        git('add', '-f', '.devflow/project.json');
+        git('commit', '-q', '-m', 'no archive');
+      },
+      expected: () => `${stay(curation)} ${FORBIDDEN_ENTRIES}`,
+    },
+  ])('fits the command to a project that is $state', ({ arrange, expected }) => {
+    put(repo, ['.devflow/curation/decisions.md']);
+    arrange();
+
+    const output = run();
+
+    expect(output).toContain(expected());
+    expect(output.split('To use them again').length).toBe(expected().includes('To use them again') ? 2 : 1);
+  }, 120_000);
+
+  it('with the archive on, names only the folders that the archive does not read', () => {
+    const backup = join(repo, '.devflow', 'learning.backup-1');
+    put(repo, ['.devflow/learning/decisions.md', '.devflow/learning.backup-1/decisions.md']);
+    seedConsent('yes');
+
+    const output = run();
+
+    expect(output).toContain(stay(backup));
+    expect(output.split('Your old entries')).toHaveLength(2);
+    expect(output).not.toContain('To use them again');
+  }, 120_000);
+
+  it('prints nothing on old data without old files, and the update facts one time', () => {
+    const first = run();
+    for (const line of UPDATE_FACTS) expect(first).toContain(line);
+    expect(first).not.toContain('old entries');
+    expect(first).not.toContain(RAW_TEXT);
+
+    const second = run();
+    for (const line of UPDATE_FACTS) expect(second).not.toContain(line);
+  }, 120_000);
+});
+
+describe('init over each version 3 release removes the old parts and keeps what is of the user', () => {
+  const INSTALLED = ['.claude/agents', '.claude/commands', '.claude/rules', '.claude/skills', '.devflow/scripts'];
+  const installedFiles = (sb: Sandbox) => INSTALLED.flatMap(dir => {
+    const root = join(sb.home, dir);
+    if (!existsSync(root)) return [];
+    return [...readTree(root, () => false, false)].filter(([, entry]) => entry.kind !== 'dir').map(([rel]) => `${dir}/${rel}`);
+  });
+  const hookLines = (sb: Sandbox) => installedHooks(readFileSync(join(sb.home, '.claude', 'settings.json'), 'utf-8'))
+    .map(({ event, command }) => `${event} ${command.replaceAll(sb.home, '<HOME>')}`).sort();
+
+  let fresh: { files: Set<string>; hooks: string[] };
+  beforeAll(() => {
+    const sb = createSandbox();
+    try {
+      runCliOk(sb, INIT);
+      fresh = { files: new Set(installedFiles(sb)), hooks: hookLines(sb) };
+    } finally {
+      removeSandbox(sb);
+    }
+  }, 120_000);
+
+  it.each([
+    { release: '3.32', fixture: FIXTURE, archive: false },
+    { release: '3.32', fixture: FIXTURE, archive: true },
+    { release: '3.38', fixture: LAST_V3_FIXTURE, archive: false },
+    { release: '3.38', fixture: LAST_V3_FIXTURE, archive: true },
+  ])('over $release with the archive on: $archive', ({ fixture, archive }) => {
+    const sb = createSandbox();
+    try {
+      installV3(sb, fixture);
+      const settings = join(sb.home, '.claude', 'settings.json');
+      const data = readManifestJson(settings);
+      const user = { type: 'command', command: 'echo capture-turn memory-worker' };
+      data.hooks.Stop[0].hooks.push(user);
+      writeFileSync(settings, JSON.stringify(data));
+      put(join(sb.repo, '.devflow'), [
+        'memory/WORKING-MEMORY.md', 'curation/decisions.md', 'learning/pitfalls.md',
+        'learning.backup-1/decisions.md', 'features/index.md', 'docs/note.md',
+      ], 'keep\n');
+      if (archive) {
+        const consent = loadArchiveConsent();
+        expect(consent.ok && consent.value.machineYes(join(sb.home, '.devflow'), '0.2.3').ok).toBe(true);
+      }
+      const before = projectFolders(sb.repo);
+
+      runCliOk(sb, INIT);
+
+      expect(hookLines(sb)).toEqual([...fresh.hooks, `Stop ${user.command}`].sort());
+      expect(readManifestJson(settings).hooks.Stop.flatMap((group: { hooks: unknown[] }) => group.hooks)).toContainEqual(user);
+      const upgraded = new Set(installedFiles(sb));
+      expect([...upgraded].filter(file => !fresh.files.has(file))).toEqual([]);
+      expect([...fresh.files].filter(file => !upgraded.has(file))).toEqual([]);
+      expect(diffTree(before, projectFolders(sb.repo))).toEqual({ added: [], modified: [], removed: [] });
+    } finally {
+      removeSandbox(sb);
+    }
+  }, 120_000);
+});

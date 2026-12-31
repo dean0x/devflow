@@ -7,7 +7,7 @@ import {
   type Settings,
 } from '../../targets/claude-code/hooks.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
-import { RETIRED_HOOK_SCRIPTS } from '../../core/retired-shipped-names.js';
+import { RETIRED_HOOK_SCRIPTS, RETIRED_HUD_MODULES } from '../../core/retired-shipped-names.js';
 
 const RETIRED_HOOK_OWNERS = {
   UserPromptSubmit: devflowHookOwner(['capture-prompt', 'prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt'], [
@@ -95,6 +95,16 @@ const LEGACY_HOOK_FILES = [
   'lib/learning-store.cjs',
   ...RETIRED_HOOK_SCRIPTS,
 ] as const;
+
+/** Remove the modules that an earlier HUD used. */
+export async function removeRetiredHudModules(
+  devflowDir: string,
+  remove: (file: string) => Promise<unknown>,
+): Promise<void> {
+  for (const file of RETIRED_HUD_MODULES) {
+    await remove(join(devflowDir, 'scripts', file));
+  }
+}
 
 /** Sweep exact hook scripts and libraries that the additive script copy leaves in place. */
 export async function removeLegacyHookFiles(

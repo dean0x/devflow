@@ -16,6 +16,9 @@ import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
+import type { OldProjectData } from '../../core/old-project-data.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
+import type { ArchiveStanding } from './archive.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
@@ -470,4 +473,39 @@ export function formatBackupSummary(snapshot: BackupSnapshot): SummaryLine[] {
   }
 
   return lines;
+}
+
+const MAX_PATH_TEXT = 4096;
+const pathText = (value: string): string => describeEchoedValue(value, MAX_PATH_TEXT);
+const RAW_TURN_NOTE = 'This file holds raw text of old sessions. Devflow no longer uses it. You can delete it.';
+
+/**
+ * One block on the old entries of a project. The archive command goes with the one folder the
+ * archive reads, and only when a command can turn the archive on.
+ */
+export function formatOldEntries(
+  data: Pick<OldProjectData, 'entryFolders' | 'archiveFolder'>,
+  standing: ArchiveStanding,
+): SummaryLine[] {
+  const stay = (folders: readonly string[], also = ''): string =>
+    `Your old entries ${also}stay in ${folders.map(pathText).join(', ')}. Devflow no longer reads them.`;
+  const { entryFolders, archiveFolder } = data;
+  if (entryFolders.length === 0) return [];
+  if (standing === 'forbidden') {
+    return [{ level: 'info', message: `${stay(entryFolders)} The settings of this project do not permit the archive.` }];
+  }
+  if (standing === 'unknown' || archiveFolder === null) return [{ level: 'info', message: stay(entryFolders) }];
+
+  const others = entryFolders.filter(folder => folder !== archiveFolder);
+  if (standing === 'on') return others.length === 0 ? [] : [{ level: 'info', message: stay(others) }];
+
+  const command = standing === 'no' ? 'devflow archive --enable --project' : 'devflow archive --enable';
+  const offer = `${stay([archiveFolder])} To use them again, run ${command}. The search finds them after that command succeeds.`;
+  return [{ level: 'info', message: others.length === 0 ? offer : `${offer}\n${stay(others, 'also ')}` }];
+}
+
+/** One block that names each file with raw turns. It prints paths only. */
+export function formatRawTurns(files: readonly string[]): SummaryLine[] {
+  if (files.length === 0) return [];
+  return [{ level: 'info', message: files.map(file => `${pathText(file)}\n${RAW_TURN_NOTE}`).join('\n') }];
 }

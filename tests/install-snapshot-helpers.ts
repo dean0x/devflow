@@ -219,10 +219,10 @@ export interface CliRun {
   readonly output: string
 }
 
-/** Run the built devflow CLI in the sandbox repo, non-interactively (stdin is a pipe). */
-export function runCli(sb: Sandbox, args: readonly string[]): CliRun {
+/** Run the built devflow CLI in the sandbox repo or `cwd`, non-interactively (stdin is a pipe). */
+export function runCli(sb: Sandbox, args: readonly string[], cwd: string = sb.repo): CliRun {
   const result = spawnSync('node', [requireBuiltCli(), ...args], {
-    cwd: sb.repo,
+    cwd,
     env: sandboxChildEnv(sb),
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,

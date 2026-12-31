@@ -6,10 +6,11 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
+import { findOldProjectData } from '../../core/old-project-data.js';
 import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
+import { archiveStanding, disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
 import { clackNote, clackSelect, clackSpinner } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
@@ -17,7 +18,7 @@ import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatKeptLegacySkills, formatLinksSummary, formatOldEntries, formatRawTurns, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -44,7 +45,7 @@ import { DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, p
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
-import { removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles } from './legacy-hooks.js';
+import { removeRetiredHooks, removeRetiredAmbientFiles, removeLegacyHookFiles, removeRetiredHudModules } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
@@ -949,6 +950,17 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Name what devflow 3 left in this project. It changes nothing there. */
+async function reportOldProjectData(devflowDir: string, homeDir: string): Promise<void> {
+  const data = await findOldProjectData(process.cwd(), homeDir);
+  if (data === null) return;
+  if (data.entryFolders.length > 0) {
+    const archive = loadArchiveContext(devflowDir, data.mainRoot);
+    logSummaryLines(formatOldEntries(data, archive === undefined ? 'unknown' : archiveStanding(archive, data.mainRoot)));
+  }
+  logSummaryLines(formatRawTurns(data.rawTurnFiles));
+}
+
 export const initCommand = new Command('init')
   .description('Initialize Devflow for Claude Code')
   .addOption(new Option('--scope <type>', 'Retired: Devflow installs machine-wide only').hideHelp())
@@ -1089,7 +1101,6 @@ export const initCommand = new Command('init')
       }
       if (existingManifest?.features.ambient === true) p.log.info(RETIRED_COMMAND_LINES.ambientStopped);
     }
-    const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --recommended asks nothing, also in a terminal.
     const canAsk = process.stdin.isTTY === true && !options.recommended;
@@ -1135,7 +1146,7 @@ export const initCommand = new Command('init')
         if (updateState.hudOnly) {
           await removeLegacyHookFiles(devflowDir, file => opened.session.removeExact(file));
         }
-        await opened.session.removeExact(retiredHudReader);
+        await removeRetiredHudModules(devflowDir, file => opened.session.removeExact(file));
         backupReport.print();
       } else {
         p.log.warn('Could not remove retired files. Run devflow init --hud-only again.');
@@ -2284,7 +2295,7 @@ export const initCommand = new Command('init')
     }
 
     await removeLegacyHookFiles(devflowDir, file => backups.removeExact(file));
-    await backups.removeExact(retiredHudReader);
+    await removeRetiredHudModules(devflowDir, file => backups.removeExact(file));
 
     // Every step that moves or removes files in devflow's folders has run: name what the session
     // moved aside, ahead of the summary below. A throw before this point prints it on the way out.
@@ -2895,6 +2906,10 @@ export const initCommand = new Command('init')
 
     if (!canAsk && !partialInstall) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
     if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
+
+    // After the archive step, so the command on old entries fits the choice this run recorded.
+    await reportOldProjectData(devflowDir, homeDir);
+    if (updateState.needsUpdate) p.log.info(RETIRED_COMMAND_LINES.updateFacts);
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

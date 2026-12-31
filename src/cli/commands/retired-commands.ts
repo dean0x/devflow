@@ -20,6 +20,8 @@ export const RETIRED_COMMAND_LINES = {
   initFlag: (flag: string) => `${flag} was removed in 4.0.0 and has no effect. init goes on.`,
   archiveForSessions: 'For sessions, use --archive.',
   initScope: '--scope was removed in 4.0.0. init goes on.',
+  updateFacts: 'Finish or restart open Claude Code sessions. An open session holds the old command texts.\n' +
+    'To go back to version 3, see https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#how-to-go-back-to-version-3',
   agent: (name: string) => `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
   partialInit: 'This install is from devflow 3, or its update did not finish. Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.',
   partialUninstall: 'This install is from devflow 3, or its update did not finish. Run devflow init one time, then run this command again. Nothing was changed.',
