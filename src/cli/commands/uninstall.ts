@@ -824,7 +824,7 @@ export function userContentPaths(devflowDir: string): ReadonlyArray<UserContentE
       const name = `${TRACKER_LEGACY_CONVENTIONS_FILE}.${id}.bak`;
       return { relPath: name, label: `${name} (previous issue tracker conventions)` };
     }),
-    // The global curate agent tuning config, under both its names: the new name on an
+    // The global curation tuning config, under both its names: the new name on an
     // upgraded machine, and the old name, which a downgraded machine can still hold.
     { relPath: CURATION_TUNING_FILE_NAME, label: CURATION_TUNING_FILE_NAME },
     { relPath: LEGACY_NAMES.tuningFile, label: LEGACY_NAMES.tuningFile },
