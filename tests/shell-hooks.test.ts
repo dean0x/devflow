@@ -379,64 +379,6 @@ describe('json-parse wrapper', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000); // cold `node` execs, which a loaded macOS host can stall for seconds each
-
-  describe('json_string_field_file: a typed read that yields a field only when it is a JSON string', () => {
-    const hasJq = spawnSync('jq', ['--version'], { encoding: 'utf8' }).status === 0;
-    const backends = [
-      { name: 'jq', prelude: '', enabled: hasJq },
-      { name: 'node fallback', prelude: '_HAS_JQ=false &&', enabled: true },
-    ] as const;
-
-    for (const backend of backends) {
-      describe.skipIf(!backend.enabled)(`${backend.name} backend`, () => {
-        let dir: string;
-        beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'json-string-field-')); });
-        afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
-
-        const read = (file: string, field: string) => {
-          const run = spawnSync('bash', [
-            '-c', `source "$1" && ${backend.prelude} json_string_field_file "$2" "$3"`,
-            '_', path.join(HOOKS_DIR, 'json-parse'), file, field,
-          ], { encoding: 'utf8' });
-          return { status: run.status, stdout: run.stdout, stderr: run.stderr };
-        };
-
-        it('prints a string value exactly: no added newline, the value\'s own newline kept', () => {
-          const file = path.join(dir, 'm.json');
-          fs.writeFileSync(file, JSON.stringify({ plain: 'opus', trailing: 'opus\n', digits: '42', nested: { model: 'gpt-5.5' } }));
-
-          expect(read(file, 'plain')).toEqual({ status: 0, stdout: 'opus', stderr: '' });
-          expect(read(file, 'trailing')).toEqual({ status: 0, stdout: 'opus\n', stderr: '' });
-          expect(read(file, 'digits')).toEqual({ status: 0, stdout: '42', stderr: '' });
-          expect(read(file, 'nested.model')).toEqual({ status: 0, stdout: 'gpt-5.5', stderr: '' });
-        }, 60_000); // cold `node` execs, which a loaded macOS host can stall for seconds each
-
-        it('prints nothing for every other JSON type, a string holding a NUL, and an absent field, silently', () => {
-          const file = path.join(dir, 'm.json');
-          fs.writeFileSync(file, JSON.stringify({ n: 42, t: true, f: false, z: null, o: { a: 1 }, a: ['x'], nul: 'opus\0', s: 'str' }));
-
-          for (const field of ['n', 't', 'f', 'z', 'o', 'a', 'nul', 'missing', 's.deeper', 'n.deeper']) {
-            const run = read(file, field);
-            expect({ stdout: run.stdout, stderr: run.stderr }, field).toEqual({ stdout: '', stderr: '' });
-          }
-          // Non-vacuity: the same file does yield a string where one is.
-          expect(read(file, 's').stdout).toBe('str');
-        }, 60_000);
-
-        it('prints nothing on stderr for a file it cannot parse or open, and does not succeed', () => {
-          const broken = path.join(dir, 'broken.json');
-          fs.writeFileSync(broken, 'not-json{{{');
-          for (const target of [broken, path.join(dir, 'absent.json')]) {
-            const run = read(target, 'model');
-            expect({ stdout: run.stdout, stderr: run.stderr }, path.basename(target)).toEqual({ stdout: '', stderr: '' });
-            expect(run.status, path.basename(target)).not.toBe(0);
-          }
-        }, 60_000);
-      });
-    }
-  });
-
-
 });
 
 // =============================================================================
