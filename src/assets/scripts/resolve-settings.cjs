@@ -887,6 +887,16 @@ function existsNoFollow(filePath) {
   }
 }
 
+/** @param {string} root */
+function readProjectFile(root) {
+  return readConfigFile(path.join(root, '.devflow', 'project.json'), projectConfig.parseProjectBytes);
+}
+
+/** @param {string} root */
+function personalConfigPath(root) {
+  return path.join(root, '.devflow', 'config.json');
+}
+
 /**
  * The two repository layers under `<root>/.devflow`, each read and classified by
  * readConfigFile. resolveSettings and sessionKnowledgeOn both read through it, so
@@ -904,9 +914,8 @@ function existsNoFollow(filePath) {
  */
 function readRepoLayers(root, deps) {
   const exec = deps && typeof deps.exec === 'function' ? deps.exec : defaultExec;
-  const devflow = path.join(root, '.devflow');
-  const project = readConfigFile(path.join(devflow, 'project.json'), projectConfig.parseProjectBytes);
-  const personalPath = path.join(devflow, 'config.json');
+  const project = readProjectFile(root);
+  const personalPath = personalConfigPath(root);
   const tracking = existsNoFollow(personalPath) ? personalTracking(exec, root, Boolean(deps && deps.rootConfirmed)) : 'untracked';
   const personal = tracking === 'tracked' ? projectConfig.parsePersonalBytes(null)
     : tracking === 'unknown' ? Object.freeze({ kind: 'invalid' })
@@ -930,12 +939,15 @@ function sessionKnowledgeOn(root) {
     if (manifest.features !== undefined && !isPlainObject(manifest.features)) return false;
   }
   if (!machineSwitchOn(manifest, 'knowledge')) return false;
-  const { project, personal } = readRepoLayers(root, { rootConfirmed: true });
-  for (const file of [project, personal]) {
-    const features = fieldIn(file, 'features', 'malformed');
-    if (features.kind === 'malformed') return false;
-  }
-  return foldSwitch(project, personal, manifest, 'knowledge').on;
+  const project = readProjectFile(root);
+  /** @param {any} personal */
+  const onWith = personal => [project, personal].every(file => fieldIn(file, 'features', 'malformed').kind !== 'malformed')
+    && foldSwitch(project, personal, manifest, 'knowledge').on;
+  if (!onWith(projectConfig.parsePersonalBytes(null))) return false;
+  // Only a personal file that turns the switch off needs the tracking check: a tracked file is
+  // ignored, and a file that does not turn it off gives the same answer tracked or not.
+  if (onWith(readConfigFile(personalConfigPath(root), projectConfig.parsePersonalBytes))) return true;
+  return onWith(readRepoLayers(root, { rootConfirmed: true }).personal);
 }
 
 /**

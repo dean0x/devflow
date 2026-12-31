@@ -3046,6 +3046,26 @@ describe('session-start-context: feature knowledge (TP-58)', { timeout: GIT_FIXT
 
     expect(start()).toContain(rulePrefix);
   });
+
+  it.each([
+    ['{"features":{}}', 'true'],
+    ['{"features":{"knowledge":true}}', 'true'],
+    ['{"features":{"knowledge":false}}', 'false'],
+    ['{', 'false'],
+  ])('with no answer from git, the personal config %s gives %s', (content, expected) => {
+    const bin = path.join(sandbox, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexit 128\n', { mode: 0o755 });
+    fs.writeFileSync(files.personal, content);
+
+    const result = spawnSync(process.execPath, [path.join(HOOKS_DIR, 'json-helper.cjs'), 'knowledge-enabled', root], {
+      env: { HOME: home, PATH: bin },
+      encoding: 'utf-8',
+      timeout: NODE_RUN_MS,
+    });
+
+    expect(result).toMatchObject({ status: 0, stdout: expected });
+  });
 });
 
 // =============================================================================
