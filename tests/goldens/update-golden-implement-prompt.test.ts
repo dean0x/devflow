@@ -1,11 +1,11 @@
 /**
  * Generator guard: `scripts/update-golden.ts implement-prompt`.
  *
- * The target copies the four compiled /implement prompts into four golden files. Two rules
+ * The target copies the two compiled /implement prompts into two golden files. Two rules
  * hold it together and nothing else pins them:
- *   - each compiled source lands under its own golden name (the both-off tree
- *     `dist/curation-compliance-off/` lands as `implement-curation-compliance-off.md`);
- *   - all four sources are read before any file is written, so one absent source leaves no
+ *   - each compiled source lands under its own golden name (the tree
+ *     `dist/compliance-design-off/` lands as `implement-compliance-off.md`);
+ *   - both sources are read before any file is written, so one absent source leaves no
  *     partial set of goldens behind.
  *
  * Every run here passes `--out-dir`. A run without it rewrites the committed goldens in
@@ -39,12 +39,10 @@ const GENERATOR_SOURCE = path.join(ROOT, 'scripts', 'update-golden.ts')
 /** One tsx start under full-suite load runs well past vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000
 
-/** The four compiled prompts, each with the golden the target must write for it. */
+/** The two compiled prompts, each with the golden the target must write for it. */
 const OUTPUTS = [
   { source: 'dist/design-off/commands/implement.md', golden: 'implement.md' },
-  { source: 'dist/curation-design-off/commands/implement.md', golden: 'implement-curation-off.md' },
   { source: 'dist/compliance-design-off/commands/implement.md', golden: 'implement-compliance-off.md' },
-  { source: 'dist/curation-compliance-design-off/commands/implement.md', golden: 'implement-curation-compliance-off.md' },
 ] as const
 
 /** Files the stand-in root holds as real copies, so that each takes its root from the stand-in. */
@@ -113,9 +111,9 @@ function runImplementPrompt(root: string, outDir: string): SpawnSyncReturns<stri
 const describeRun = (result: SpawnSyncReturns<string>): string =>
   `exit ${result.status}\nstdout: ${result.stdout}\nstderr: ${result.stderr}`
 
-/** `outDir` holds exactly the four golden names, each byte-equal to its compiled source under `root`. */
+/** `outDir` holds exactly the two golden names, each byte-equal to its compiled source under `root`. */
 function expectFullGoldenSet(outDir: string, root: string): void {
-  expect(readdirSync(outDir).sort(), 'the target must write the four golden names and nothing else').toEqual(
+  expect(readdirSync(outDir).sort(), 'the target must write the two golden names and nothing else').toEqual(
     OUTPUTS.map(({ golden }) => golden).sort(),
   )
   for (const { source, golden } of OUTPUTS) {
@@ -141,7 +139,7 @@ function snapshotCommittedGoldens(): [string, string, number][] {
 describe('update-golden implement-prompt target', () => {
   it('writes each compiled prompt under its own golden name, byte for byte', () => {
     const sources = OUTPUTS.map(({ source }) => readFileSync(path.join(ROOT, source), 'utf-8'))
-    expect(new Set(sources).size, 'the four compiled prompts must differ, or a swapped name would pass').toBe(
+    expect(new Set(sources).size, 'the two compiled prompts must differ, or a swapped name would pass').toBe(
       OUTPUTS.length,
     )
 
@@ -164,7 +162,7 @@ describe('update-golden implement-prompt target', () => {
     expect(snapshotCommittedGoldens(), 'the target rewrote a file in tests/fixtures/golden/').toEqual(before)
   }, SUBPROCESS_TIMEOUT_MS)
 
-  it('control: a stand-in root that holds all four prompts writes the full set', () => {
+  it('control: a stand-in root that holds both prompts writes the full set', () => {
     withStandInRoot(null, (root, outDir) => {
       const result = runImplementPrompt(root, outDir)
       expect(result.status, describeRun(result)).toBe(0)
@@ -181,7 +179,7 @@ describe('update-golden implement-prompt target', () => {
         expect(result.stderr, describeRun(result)).toContain(`${source} is absent`)
         expect(
           existsSync(outDir) ? readdirSync(outDir) : [],
-          'all four sources are read before any write, so one absent source leaves no golden behind',
+          'both sources are read before any write, so one absent source leaves no golden behind',
         ).toEqual([])
       })
     },
