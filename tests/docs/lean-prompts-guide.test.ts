@@ -78,7 +78,7 @@ const LIVE_CHECK_HEADER = [
 const LIVE_CHECK_HEADING = 'Skill folders and compaction re-attach';
 
 /** The rows of each table when it was written. A deleted row lowers the count and fails the guard. */
-const MIN_NEVER_CUT_ROWS = 18;
+const MIN_NEVER_CUT_ROWS = 16;
 const MIN_CORE_RULES = 5;
 
 // ── Parsing ──────────────────────────────────────────────────────────────────────────────────────
@@ -391,7 +391,7 @@ describe('the target inventory', () => {
   });
 
   it('shows a rank out of order as a defect', () => {
-    expect(targetsDefects(seedOnce(TARGETS, '| 15 | Git agent body | 46 |', '| 15 | Git agent body | 99 |'))).toContain('rank 15 has a larger volume than rank 14');
+    expect(targetsDefects(seedOnce(TARGETS, '| 15 | Validate agent | 40 |', '| 15 | Validate agent | 99 |'))).toContain('rank 15 has a larger volume than rank 14');
   });
 });
 
@@ -425,7 +425,7 @@ describe('the never-cut table', () => {
   it('shows a renamed column, a renumbered row, an empty cell and a lost subject each as a defect', () => {
     expect(neverCutDefects(seedOnce(GUIDE, '| No. | Item | Location | Guard probe |', '| No. | Item | Place | Guard probe |'))).not.toEqual([]);
     expect(neverCutDefects(seedOnce(GUIDE, '| 3 | Principle 2', '| 4 | Principle 2'))).not.toEqual([]);
-    expect(neverCutDefects(seedOnce(GUIDE, '| Phase 10, ci-fix spawn. |', '|  |'))).not.toEqual([]);
+    expect(neverCutDefects(seedOnce(GUIDE, '| Phase 1 test plan. |', '|  |'))).not.toEqual([]);
     expect(neverCutDefects(seedOnce(GUIDE, '| 6 | Error Handling rule.', '| 6 | Report rule.'))).toContain('no never-cut row for Error Handling');
   });
 });

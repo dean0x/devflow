@@ -161,7 +161,7 @@ All agents live in `src/assets/agents/` — there is no separate per-plugin agen
 
 **Note:** `src/assets/agents/` holds the source for every agent. A hand-authored `{name}.md` (for example, `test.md`) installs directly with `node dist/cli.js init`. Compile an `.mds` generator host (for example, `evaluate.mds`, `git.mds` or `code.mds`) with `npm run build:mds`. The installer checks the compiled sources first, then `src/assets/agents/`. If neither has the agent, the installer reports an error. Evaluate uses the variant for the machine's [UI design check](../cli-reference.md#design).
 
-## The 22 agents
+## The 21 agents
 
 The table gives the model that Devflow ships for each agent. Use `devflow agents` to change the provider, the model or the effort.
 
@@ -169,7 +169,6 @@ The table gives the model that Devflow ships for each agent. Use `devflow agents
 |---|---|---|
 | Architect | Opus | Challenges a plan before anyone builds it |
 | Code | Sonnet | Writes the feature and its tests, and commits |
-| Curate | Opus | Turns captured decisions into curated entries, when curation is on |
 | Debug | Opus | Tests one theory about the cause of a problem |
 | Design | Opus | Finds gaps in a spec or a plan |
 | Evaluate | Sonnet | Compares the result with the request and the plan |

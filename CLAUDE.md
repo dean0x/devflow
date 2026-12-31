@@ -16,13 +16,13 @@ Registry-driven CLI tool with 19 plugins (11 core + 8 optional). Plugins are ent
 
 Invariants:
 
-1. LLM-vs-plumbing: the LLM does all detection, matching and curation. Shell and TypeScript hold no detection or judgment logic.
-2. Read and write curation data only through the curation ops. Never edit those files. Never read the old `.devflow/learning/` folder as a ledger. Only move it.
-3. Ledger IDs are machine-local. Committed and posted text states a decision in words, never by ID.
+1. LLM-vs-plumbing: the LLM does all detection, matching and judgment. Shell and TypeScript hold no detection or judgment logic.
+2. Never edit the decision and pitfall files of devflow 3 (`.devflow/curation/`, `.devflow/learning/`). Only a confirmed uninstall deletes them.
+3. Decision and pitfall IDs are machine-local. Committed and posted text states a decision in words, never by ID.
 4. One install per machine, no install scope. `DEVFLOW_DIR` is ignored. `init --scope local` exits 1.
 5. devflow never writes `project.json` or `policy.json`. The team commits them.
 6. A git-tracked `.devflow/config.json` counts as absent, with a warning (D-PERSONAL-UNTRACKED).
-7. Repo files only narrow the curation and knowledge switches (D-FEATURES-NARROW-ONLY).
+7. Repo files only narrow the knowledge switch (D-FEATURES-NARROW-ONLY).
 8. `features.behavior` is off unless set (D-BEHAVIOR-OPT-IN).
 9. Prompts never read `project.json` or `config.json`. They take the `resolve-settings.cjs` line (`_partials/_settings.mds`).
 10. Learn `conventions.md` only when `APPLY_CONVENTIONS` is `true`.
@@ -58,13 +58,12 @@ Invariants:
 40. A refusal reports `TRACEABILITY: DEGRADED (<reason>)`. On Linear, post the back-link with the dedup warning.
 41. `tracker --set` changes only the machine default.
 42. Setup claims first. It writes the provider's conventions file once or not at all, scrub-gated.
-43. The manifest keeps the curation switch in `curation` and `learning`. Each write keeps both. False wins.
-44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.
-45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `curation` and `compliance`. With compliance off it fails closed unless the installed files are proved free of posting.
+43. The manifest carries the stored `memory`, `curation`, `learning` and `decisions` choices as they are. A new install and `--reset` write `false` for the first three.
+44. When git tracks a curation or memory data folder, or does not answer, uninstall keeps it.
+45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `compliance`, `tdd` and `design`. With compliance off it fails closed unless the installed files are proved free of posting.
 46. `~/.devflow/archive/consent.json` is the one switch of the session archive. A repository can only keep the archive off. Every archive call goes through `archive.mjs`.
 
 Descriptions of these rules: `docs/reference/architecture.md`. The rules here bind; the doc explains them.
-
 
 ## Development Loop
 
@@ -91,7 +90,7 @@ node dist/cli.js init --plugin=code-review # Single plugin
 /devflow:code-review
 ```
 
-**Build commands**: `npm run build` (full — TypeScript + MDS), `npm run build:cli` (TypeScript only — **does not produce installable agents**), `npm run build:mds` (every MDS host, to the `dist/` paths above), `npm run test:golden:update -- <target>` (`git-agent` regenerates the Git-agent golden in a fixture-only commit; `github-status-lines` refuses without `--unfreeze`; `install-snapshot` rewrites the install-snapshot and hook-matrix goldens from the built CLI)
+**Build commands**: `npm run build` (full — TypeScript + MDS), `npm run build:cli` (TypeScript only — **does not produce installable agents**), `npm run build:mds` (every MDS host, to the `dist/` paths above), `npm run bench:hooks` (hook times), `npm run test:golden:update -- <target>` (`git-agent` regenerates the Git-agent golden in a fixture-only commit; `github-status-lines` refuses without `--unfreeze`; `install-snapshot` rewrites the install-snapshot and hook-matrix goldens from the built CLI)
 
 The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rather than counted, and the build's own printed counts are asserted against it.
 
@@ -108,8 +107,8 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 - Reference skills via frontmatter, don't duplicate skill content
 - Use `tools` frontmatter to platform-restrict agent tool access (prefer over prompt-level prohibitions)
 - An agent is either a hand-authored `src/assets/agents/{name}.md` or an MDS generator host `{name}.mds` that declares `output-dir: dist/agents` in a leading steering block and compiles to `dist/agents/{name}.md`; an agent never has both
-- Workflows use Track for issues and Git for branches, PRs and releases. Only session-start hooks spawn `curate` and `setup`.
-- An agent with `omitClaudeMd: true` loads neither CLAUDE.md nor `~/.claude/rules/**`, so its body carries a `## Core rules` digest of exactly the lines its `CORE_RULES_DIGEST` row declares (`tests/fixtures/agent-config.ts`); Curate reads CLAUDE.md and the rule files itself
+- Workflows use Track for issues and Git for branches, PRs and releases. Only a session-start hook spawns `setup`.
+- An agent with `omitClaudeMd: true` loads neither CLAUDE.md nor `~/.claude/rules/**`, so its body carries a `## Core rules` digest of exactly the lines its `CORE_RULES_DIGEST` row declares (`tests/fixtures/agent-config.ts`)
 - `explore` and `plan` ship `name: Explore` and `name: Plan`, which replace the built-ins machine-wide, plan mode included (exact-name match). Install skips one the user already has; uninstall restores the built-in.
 - Code ships as two compiled variants from `src/assets/agents/_partials/_code.mds`: `Code` (implement, issue-fix) and `Fix` (validation-fix, alignment-fix, qa-fix, ci-fix). A mode lives in exactly one variant, each variant has its own preload and its own `devflow agents` slug, and no variant selects a skill at run time
 - Agent- and command-owned reference files live in the `agent-references` skill (`user-invocable: false`, `disable-model-invocation: true`) and are never preloaded; the agent or command reads one by explicit path. No plugin lists `agent-references` in `requires:`
@@ -117,7 +116,7 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 ### Commands
 
 - Commands are orchestration-only — spawn agents, never do agent work in main session. Exception: in `/debug` the main session judges the cause from the investigators' reports. It does not investigate and does not fix. `/code-review` spawns a language focus only when the installer stamped it into the installed command (re-stamped on every install and `uninstall --plugin`).
-- Author as `.mds` sources in `src/assets/commands/`; compiled output lands in `dist/commands/`. A host or partial with variant arms also builds a `dist/<axes>-off/` tree for each set of its arm axes (e.g. `dist/tdd-off/`); a machine installs the build for its switches, and `devflow curation`, `compliance`, `tdd` and `design` converge to it
+- Author as `.mds` sources in `src/assets/commands/`; compiled output lands in `dist/commands/`. A host or partial with variant arms also builds a `dist/<axes>-off/` tree for each set of its arm axes (e.g. `dist/tdd-off/`); a machine installs the build for its switches, and `devflow compliance`, `tdd` and `design` converge to it
 
 ### Commits
 
@@ -151,6 +150,6 @@ For detailed specifications beyond this overview:
 - **Docs framework skill**: `src/assets/skills/docs-framework/SKILL.md` — doc naming and templates
 - **Platform assumptions**: `docs/reference/platform-assumptions.md` — Claude Code behaviour that devflow agents and tests rely on, each with a date stamp and a drift symptom
 - **Lean prompts**: `docs/reference/lean-prompts.md` — cut rules, never-cut items, skill-folder layout
-- **Hooks & background workers**: `docs/reference/hooks.md` — Capture hooks, Curation pipeline, Debug Tracing (`devflow debug --enable` or `DEVFLOW_HOOK_DEBUG=1`)
+- **Hooks & background workers**: `docs/reference/hooks.md` — Session hooks, Debug Tracing (`devflow debug --enable` or `DEVFLOW_HOOK_DEBUG=1`)
 - **External model routing**: `docs/reference/proxy.md` — Devflow Proxy relay, routing config, enable/disable lifecycle
 - **Init**: `docs/reference/init.md` — Two-Mode Init, wizard-step gating, state-aware re-init and `--reset`

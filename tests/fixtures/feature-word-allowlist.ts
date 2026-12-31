@@ -251,11 +251,6 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'prompt marker, to say that they no longer work.',
   },
   {
-    path: 'docs/reference/init.md',
-    pattern: /learning-lock|lib\/learning-store\.cjs/,
-    reason: 'The init reference names the two retired hook files that init removes on upgrade.',
-  },
-  {
     path: PROSE,
     pattern: /`memory`, `learning`, `knowledge`|memory, learning, knowledge/,
     reason:
@@ -270,23 +265,14 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'under the current key and its pre-rename mirror key. They name the mirror beside it.',
   },
   {
-    path: 'docs/reference/architecture.md',
-    pattern: /feature was called learning before 3\.8/,
-    reason: 'The sentence states the former name once, to tie the old folder and file names to it.',
+    path: 'CLAUDE.md',
+    pattern: /`\.devflow\/curation\/`, `\.devflow\/learning\/`/,
+    reason: 'The invariant names the two folders of devflow 3 that hold entries, so that nothing edits them.',
   },
   {
-    path: 'CLAUDE.md',
-    pattern: /Never read the old `\.devflow\/learning\/` folder as a ledger/,
-    reason:
-      'The invariant names the pre-rename ledger folder to say that devflow only moves it ' +
-      'and never reads it as a ledger.',
-  },
-  {
-    path: 'CLAUDE.md',
-    pattern: /`curation` and `learning`\. Each write keeps both/,
-    reason:
-      'The invariant names the manifest switch under its current key and its pre-rename ' +
-      'key, which every write carries as stored.',
+    path: /^(?:CLAUDE\.md|docs\/reference\/architecture\.md)$/,
+    pattern: /`curation`, `learning` and `decisions` choices|`memory`, `curation` and `learning`/,
+    reason: 'The invariant and its description name the stored manifest keys of devflow 3, which the manifest carries as they are.',
   },
   {
     path: /^\.devflow\/features\/curation-capture-system-store\/KNOWLEDGE\.md$/,

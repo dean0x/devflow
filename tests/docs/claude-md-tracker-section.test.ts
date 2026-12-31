@@ -150,10 +150,8 @@ describe('architecture.md: the Tracker block', () => {
 });
 
 describe('the docs on tracked data folders', () => {
-  const HOOKS_MD = readFileSync(path.join(ROOT, 'docs/reference/hooks.md'), 'utf8');
   const paragraphs: ReadonlyArray<readonly [string, string, string]> = [
     ['architecture.md', ARCHITECTURE_MD, '**Tracked data folders**'],
-    ['hooks.md (curation)', HOOKS_MD, '**A paused curation folder.**'],
   ];
 
   for (const [label, text, start] of paragraphs) {

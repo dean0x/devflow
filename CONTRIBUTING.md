@@ -24,11 +24,11 @@ After setup, Devflow commands (`/devflow:code-review`, `/devflow:implement`, etc
 
 ```
 devflow/
-├── src/assets/skills/   # 42 skills (single source of truth)
-├── src/assets/agents/   # 22 agents (single source of truth)
+├── src/assets/skills/   # 41 skills (single source of truth)
+├── src/assets/agents/   # 21 agents (single source of truth)
 ├── src/assets/rules/    # 15 rules (single source of truth, flat .md files)
 ├── src/assets/commands/ # Command sources (.mds hosts; partials in _partials/)
-├── src/assets/scripts/hooks/  # Capture and session hooks
+├── src/assets/scripts/hooks/  # Session hooks
 ├── src/core/            # Shared CLI logic (DEVFLOW_PLUGINS registry, paths, flags, …)
 ├── src/cli/             # TypeScript CLI command modules (init, list, uninstall, …)
 ├── src/hud/             # HUD TypeScript source
@@ -80,8 +80,17 @@ npm run build          # Full build (TypeScript + MDS compilation)
 npm run build:cli      # TypeScript compilation only — does not produce installable agents
 npm run build:mds      # Compile every .mds host: commands → dist/commands/, agents → dist/agents/
 npm run audit:tokens -- --project <cwd>   # Token spend by agent from local transcripts (dev only)
+npm run build && npm run bench:hooks      # Time of the installed hooks (dev only)
 ```
 
+`npm run bench:hooks` measures the installed hooks in a scratch home, with 50 runs for each row (`-- --runs <n>` changes the number). CI does not run it. It prints each row with the session archive off and on:
+
+| Row | What it measures | Limit at p50 |
+|---|---|---|
+| One full turn | Every `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` hook, one after another. With the archive off, no such hook is installed, and the row says `NO HOOK`. | 104 ms |
+| Session start | The time that the feature-knowledge rule adds to the Devflow `SessionStart` hook. | 50 ms |
+
+A measured row over its limit, or a hook that fails, makes the command exit 1. If the archive can not run, its rows say `NOT MEASURED`. On 2026-12-31, with 50 runs on Apple silicon and Node 24, the rule added 46 ms.
 ## Commit Conventions
 
 We use [Conventional Commits](https://www.conventionalcommits.org/):
