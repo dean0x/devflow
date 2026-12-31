@@ -34,8 +34,8 @@ const NEW_KB = readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'feature-
 const agentBody = (): string => resolveAgentSource('knowledge').content
 
 /** Byte ceilings (numeric-floors.json): every Knowledge spawn loads the body and the skill, on every turn. */
-const KNOWLEDGE_BODY_MAX_BYTES = 8_501
-const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580
+const KNOWLEDGE_BODY_MAX_BYTES = 8_114
+const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_317
 
 /** The `knowledge_writeback` prompt as the implement command compiles it. */
 function writebackPrompt(): string {

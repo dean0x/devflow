@@ -23,7 +23,7 @@ import {
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
 
 /** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`. */
-const SYNTHESIZE_BODY_MAX_BYTES = 3_695
+const SYNTHESIZE_BODY_MAX_BYTES = 3_505
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
 const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_449
@@ -44,16 +44,11 @@ const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 const TRIAGE_TIERS_REF_MAX_BYTES = 6_284
 
 /** Triage body ceilings in bytes. The manifest records each change and its reason. */
-const TRIAGE_BODY_MAX_BYTES = 11_654
-const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_919
-const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_593
-const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_858
+const TRIAGE_BODY_MAX_BYTES = 10_919
+const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 10_858
 
 /** The Validate passed-alone re-run reference, in bytes. Registered as `validate-passed-alone-ref-max`; lowered, never raised. */
 const VALIDATE_PASSED_ALONE_REF_MAX_BYTES = 3_400
-
-/** Registered as `curate-body-max` in tests/fixtures/numeric-floors.json. */
-const CURATE_BODY_MAX_BYTES = 16_562
 
 /** What each mode's reference starts with and the output template it holds. */
 const MODE_TEMPLATES: Readonly<Record<string, { readonly heading: string; readonly template: string }>> = {
@@ -226,9 +221,7 @@ describe('the Triage body sits under its ceiling in every build (#484, #648)', (
   }
   const builds: ReadonlyArray<readonly [string, () => string, number]> = [
     ['all on', () => resolveAgentSource('triage').content, TRIAGE_BODY_MAX_BYTES],
-    ['curation off', () => triageBuild('curation-off'), TRIAGE_BODY_CURATION_OFF_MAX_BYTES],
     ['compliance off', () => triageBuild('compliance-off'), TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES],
-    ['curation and compliance off', () => triageBuild('both-off'), TRIAGE_BODY_BOTH_OFF_MAX_BYTES],
   ]
 
   it.each(builds)('%s: the Triage body fits its ceiling, and a probe one byte under its size is reported', (label, read, ceiling) => {

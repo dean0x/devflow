@@ -638,35 +638,35 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 10710,
-      "pattern": "const CODE_BODY_MAX_BYTES = 10_710",
+      "ceiling": 10349,
+      "pattern": "const CODE_BODY_MAX_BYTES = 10_349",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted. Old value: 10537. New value: 10588. Reason: Code takes the real place of a finding from its brief. Old value: 10588. New value: 10710. Reason: The report names the first failing run of each new test."
+      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted. Old value: 10537. New value: 10588. Reason: Code takes the real place of a finding from its brief. Old value: 10588. New value: 10710. Reason: The report names the first failing run of each new test. Old value: 10710. New value: 10349. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10580,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580",
+      "ceiling": 10219,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_219",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted. Old value: 10545. New value: 10596. Reason: Code takes the real place of a finding from its brief. Old value: 10596. New value: 10580. Reason: Cut repeated text in step 1."
+      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted. Old value: 10545. New value: 10596. Reason: Code takes the real place of a finding from its brief. Old value: 10596. New value: 10580. Reason: Cut repeated text in step 1. Old value: 10580. New value: 10219. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "fix-body-max",
-      "ceiling": 7604,
-      "pattern": "const FIX_BODY_MAX_BYTES = 7_604",
+      "ceiling": 7252,
+      "pattern": "const FIX_BODY_MAX_BYTES = 7_252",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "D-CODE-VARIANTS: the compiled Fix agent body, dist/agents/fix.md, in bytes. It carries the four gate-failure fix modes (validation-fix, alignment-fix, qa-fix, ci-fix), the commit step with the security scan and the shared Running commands, Principles, Output and Boundaries text, and measured 8,356 (it was 8,401 before the shared Running commands block was rewritten to wait for a run past its timeout, which cut 45 bytes; it was 8,634 after D-COMPLIANCE-INJECT moved the compliance step and input, 525, out of the body into the command's directive, and 8,624 after the agent rename in #467; #452 then added the read-once and quiet-output rules and cut duplicate rules, 120 net, to 8,504; the lint-pack change of #531 then cut 23 net from fix.mds, to 8,481, and left the ceiling at 8,504; the commit step then gained the check of the diff for secrets or tokens in logs or debug output, paid by removing the Output lead-in and the commit-only note, which the PUSH input line already states, net 2 lower, from 8,481; a later change widened that check to the staged diff of every file the agent commits and paid for it by removing the TASK_ID example from the shared input line, so the size did not change; #483 then cut the clause that said the command runs Evaluate again after each alignment-fix attempt, 78 net, from 8,479 to 8,401, and lowered the ceiling to match, with the curation-off build at 7,970 under it). The guard also holds the body free of every PR-opening phrase and keeps the diff check once on the commit line. It rose by 28 bytes to 8,384 at #677, because the wait rule now names the file that sets the result: a run could read the wrong file and report a pass. #708 (lean Code agents) cut it to 7,584. #719 (lean core rules) cut it to 7,436. Lowered by #706 (lean always-loaded descriptions) to 7407. Lowered to 7348 by #756, the measured size with no headroom: one sentence of the shared Running commands text that only a removed command used left the body. Lowered to 7266 by #756, the measured size with no headroom: the report cap line lost its clause on a return that only a Workflow spawn pins. Raised by #775 from 7266 to 7351, the measured size with no headroom: frontmatter tool-list bytes; no body text was cut. Raised by #900 from 7351 to 7534, the measured size with no headroom (+183 over the ceiling, +188 over the measured 7,346): the OPERATION header rule now skips the lines the host adds before a caller message (a reminder block, blank lines and, before a resumed message, one notice line), so Fix no longer refuses every spawn and resume that the host prefixes. No Fix-only text was left to cut: the rest of the OPERATION block is pinned. Old value: 7,534. New value: 7,604, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes)."
+      "description": "D-CODE-VARIANTS: the compiled Fix agent body, dist/agents/fix.md, in bytes. It carries the four gate-failure fix modes (validation-fix, alignment-fix, qa-fix, ci-fix), the commit step with the security scan and the shared Running commands, Principles, Output and Boundaries text, and measured 8,356 (it was 8,401 before the shared Running commands block was rewritten to wait for a run past its timeout, which cut 45 bytes; it was 8,634 after D-COMPLIANCE-INJECT moved the compliance step and input, 525, out of the body into the command's directive, and 8,624 after the agent rename in #467; #452 then added the read-once and quiet-output rules and cut duplicate rules, 120 net, to 8,504; the lint-pack change of #531 then cut 23 net from fix.mds, to 8,481, and left the ceiling at 8,504; the commit step then gained the check of the diff for secrets or tokens in logs or debug output, paid by removing the Output lead-in and the commit-only note, which the PUSH input line already states, net 2 lower, from 8,481; a later change widened that check to the staged diff of every file the agent commits and paid for it by removing the TASK_ID example from the shared input line, so the size did not change; #483 then cut the clause that said the command runs Evaluate again after each alignment-fix attempt, 78 net, from 8,479 to 8,401, and lowered the ceiling to match, with the curation-off build at 7,970 under it). The guard also holds the body free of every PR-opening phrase and keeps the diff check once on the commit line. It rose by 28 bytes to 8,384 at #677, because the wait rule now names the file that sets the result: a run could read the wrong file and report a pass. #708 (lean Code agents) cut it to 7,584. #719 (lean core rules) cut it to 7,436. Lowered by #706 (lean always-loaded descriptions) to 7407. Lowered to 7348 by #756, the measured size with no headroom: one sentence of the shared Running commands text that only a removed command used left the body. Lowered to 7266 by #756, the measured size with no headroom: the report cap line lost its clause on a return that only a Workflow spawn pins. Raised by #775 from 7266 to 7351, the measured size with no headroom: frontmatter tool-list bytes; no body text was cut. Raised by #900 from 7351 to 7534, the measured size with no headroom (+183 over the ceiling, +188 over the measured 7,346): the OPERATION header rule now skips the lines the host adds before a caller message (a reminder block, blank lines and, before a resumed message, one notice line), so Fix no longer refuses every spawn and resume that the host prefixes. No Fix-only text was left to cut: the rest of the OPERATION block is pinned. Old value: 7,534. New value: 7,604, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 7604. New value: 7252. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "synthesize-body-max",
-      "ceiling": 3695,
-      "pattern": "const SYNTHESIZE_BODY_MAX_BYTES = 3_695",
+      "ceiling": 3505,
+      "pattern": "const SYNTHESIZE_BODY_MAX_BYTES = 3_505",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 3,190 to 3,695. Reason: count the report hook in the frontmatter and accept a report that the command did not save."
+      "description": "Measured ceiling: 3,190 to 3,695. Reason: count the report hook in the frontmatter and accept a report that the command did not save. Old value: 3695. New value: 3505. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "synthesize-mode-ref-max",
@@ -718,59 +718,35 @@
     },
     {
       "id": "triage-body-max",
-      "ceiling": 11654,
-      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_654",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path. Old value: 11458. New value: 11654. Reason: Triage looks for the real place of a finding whose location needs a check."
-    },
-    {
-      "id": "triage-body-curation-off-max",
       "ceiling": 10919,
-      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_919",
+      "pattern": "const TRIAGE_BODY_MAX_BYTES = 10_919",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,704 to 10,723. Reason: read the PR body from its path. Old value: 10723. New value: 10919. Reason: Triage looks for the real place of a finding whose location needs a check."
+      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path. Old value: 11458. New value: 11654. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 11654. New value: 10919. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "triage-body-compliance-off-max",
-      "ceiling": 11593,
-      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_593",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path. Old value: 11397. New value: 11593. Reason: Triage looks for the real place of a finding whose location needs a check."
-    },
-    {
-      "id": "triage-body-both-off-max",
       "ceiling": 10858,
-      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_858",
+      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 10_858",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,643 to 10,662. Reason: read the PR body from its path. Old value: 10662. New value: 10858. Reason: Triage looks for the real place of a finding whose location needs a check."
-    },
-    {
-      "id": "curate-body-max",
-      "ceiling": 16562,
-      "pattern": "const CURATE_BODY_MAX_BYTES = 16_562",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MAINTAIN-ON-DUE: the Curate agent body, src/assets/agents/curate.md, in bytes. Part 2's maintenance ladder, the claim-due output format and the close-out batch moved to references/curate/maintain.md, which a run reads only when claim-due hands out an entry; the body keeps the Part 2 heading, the claim heartbeat, rotate-observations, the claim-due call and the due-none line, and measures 16,690 (20,539 before the move). #713 (lean Curate) joined the Part 2 opening calls into one Bash call and cut repeats: 16,655 -> 16,583. rotate-observations stays in the body so a run with nothing due still rotates. May be LOWERED, never raised. Lowered by #706 (lean always-loaded descriptions) to 16562."
+      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path. Old value: 11397. New value: 11593. Reason: Triage looks for the real place of a finding whose location needs a check. Old value: 11593. New value: 10858. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "knowledge-body-max",
-      "ceiling": 8501,
-      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_501",
+      "ceiling": 8114,
+      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_114",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds. Old value: 8392. New value: 8501. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
+      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds. Old value: 8392. New value: 8501. Reason: Scope the first knowledge base to one area and report when there is nothing durable. Old value: 8501. New value: 8114. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "feature-knowledge-skill-max",
-      "ceiling": 7580,
-      "pattern": "const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580",
+      "ceiling": 7317,
+      "pattern": "const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_317",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "src/assets/skills/feature-knowledge/SKILL.md, in bytes. OKF moves this ceiling from 8,454 to 7,580. The check replaces the first scan for an existing KB. Cuts to the repeated checks and the description example pay for the new index rules."
+      "description": "src/assets/skills/feature-knowledge/SKILL.md, in bytes. OKF moves this ceiling from 8,454 to 7,580. The check replaces the first scan for an existing KB. Cuts to the repeated checks and the description example pay for the new index rules. Old value: 7580. New value: 7317. Reason: the skill holds no curation text. This is the measured size."
     },
     {
       "id": "knowledge-load-cost-max",
@@ -790,19 +766,11 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 11465,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 11_465",
+      "ceiling": 10995,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_995",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code. Old value: 10990. New value: 11474. Reason: Review checks each location with a script and corrects a false one once. Old value: 11474. New value: 11465. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text."
-    },
-    {
-      "id": "review-body-curation-off-max",
-      "ceiling": 10996,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_996",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,021 to 10,475. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10475. New value: 10521. Reason: Review checks prior No Effect findings against current code. Old value: 10521. New value: 11005. Reason: Review checks each location with a script and corrects a false one once. Old value: 11005. New value: 10996. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text."
+      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code. Old value: 10990. New value: 11474. Reason: Review checks each location with a script and corrects a false one once. Old value: 11474. New value: 11465. Reason: A later review drops a deferred row only when its Tracked cell names an issue. Cut: repeated text. Old value: 11465. New value: 10995. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "skill-review-methodology-max",
@@ -1086,19 +1054,19 @@
     },
     {
       "id": "design-body-max",
-      "ceiling": 3618,
-      "pattern": "const DESIGN_BODY_MAX_BYTES = 3_618",
+      "ceiling": 3052,
+      "pattern": "const DESIGN_BODY_MAX_BYTES = 3_052",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,478 to 3,618. Reason: report open questions without guesses."
+      "description": "Measured ceiling: 3,478 to 3,618. Reason: report open questions without guesses. Old value: 3618. New value: 3052. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "architect-body-max",
-      "ceiling": 3847,
-      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_847",
+      "ceiling": 3281,
+      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_281",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,709 to 3,847. Reason: use the project error style."
+      "description": "Measured ceiling: 3,709 to 3,847. Reason: use the project error style. Old value: 3847. New value: 3281. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "explore-body-max",
@@ -1134,19 +1102,19 @@
     },
     {
       "id": "skill-docs-framework-max",
-      "ceiling": 8267,
-      "pattern": "['docs-framework', 8_267],",
+      "ceiling": 7956,
+      "pattern": "['docs-framework', 7_956],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "Measured ceiling: 8,494 to 8,310 bytes. The skill describes only the data that the current docs workflow writes. Old value: 8310. New value: 8267. Reason: The old limit had 97 spare bytes. The new limit is the measured size, with the slug rule that refuses `.` and `..` where the slug names a folder."
+      "description": "Measured ceiling: 8,494 to 8,310 bytes. The skill describes only the data that the current docs workflow writes. Old value: 8310. New value: 8267. Reason: The old limit had 97 spare bytes. The new limit is the measured size, with the slug rule that refuses `.` and `..` where the slug names a folder. Old value: 8267. New value: 7956. Reason: the skill holds no curation text. This is the measured size."
     },
     {
       "id": "skill-agent-references-max",
-      "ceiling": 2822,
-      "pattern": "['agent-references', 2_822],",
+      "ceiling": 2628,
+      "pattern": "['agent-references', 2_628],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "src/assets/skills/agent-references/SKILL.md, in bytes. No agent preloads it, and its disable-model-invocation flag keeps the Skill tool from loading it: agents read its reference files by path. The ceiling keeps the file from growing back. Added by #718 (lean on-demand skills) at 2,825, after the cut from 3,001. Lowered to 2,822 by #756 (plan depth): the /plan sentence names depth small and the depth reset of a failed read (+22 bytes), and the Validate sentence no longer restates the table row that names its read condition (-25 bytes)."
+      "description": "src/assets/skills/agent-references/SKILL.md, in bytes. No agent preloads it, and its disable-model-invocation flag keeps the Skill tool from loading it: agents read its reference files by path. The ceiling keeps the file from growing back. Added by #718 (lean on-demand skills) at 2,825, after the cut from 3,001. Lowered to 2,822 by #756 (plan depth): the /plan sentence names depth small and the depth reset of a failed read (+22 bytes), and the Validate sentence no longer restates the table row that names its read condition (-25 bytes). Old value: 2822. New value: 2628. Reason: the skill holds no curation text. This is the measured size."
     },
     {
       "id": "skill-compliance-max",
@@ -1286,19 +1254,11 @@
     },
     {
       "id": "research-body-max",
-      "ceiling": 5314,
-      "pattern": "['research', 'on', 5_314],",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 4,860 to 5,314. Reason: count the report hook in the frontmatter, which costs no prompt tokens."
-    },
-    {
-      "id": "research-body-curation-off-max",
       "ceiling": 5030,
-      "pattern": "['research', 'off', 5_030],",
+      "pattern": "['research', 'on', 5_030],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 4,576 to 5,030. Reason: count the report hook in the frontmatter, which costs no prompt tokens."
+      "description": "Measured ceiling: 4,860 to 5,314. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 5314. New value: 5030. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "evaluate-body-design-on-max",
@@ -1318,35 +1278,19 @@
     },
     {
       "id": "debug-agent-body-max",
-      "ceiling": 9662,
-      "pattern": "['debug', 'on', 9_662],",
+      "ceiling": 9285,
+      "pattern": "['debug', 'on', 9_285],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 9,208 to 9,662. Reason: count the report hook in the frontmatter, which costs no prompt tokens."
-    },
-    {
-      "id": "debug-agent-body-curation-off-max",
-      "ceiling": 9302,
-      "pattern": "['debug', 'off', 9_302],",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 8,848 to 9,302. Reason: count the report hook in the frontmatter, which costs no prompt tokens."
+      "description": "Measured ceiling: 9,208 to 9,662. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 9662. New value: 9285. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "skim-body-max",
-      "ceiling": 7163,
-      "pattern": "['skim', 'on', 7_163],",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 6,570 to 7,163. Reason: bound fallback file reads."
-    },
-    {
-      "id": "skim-body-curation-off-max",
       "ceiling": 6041,
-      "pattern": "['skim', 'off', 6_041],",
+      "pattern": "['skim', 'on', 6_041],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured ceiling: 5,448 to 6,041. Reason: bound fallback file reads."
+      "description": "Measured ceiling: 6,570 to 7,163. Reason: bound fallback file reads. Old value: 7163. New value: 6041. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "setup-body-max",
@@ -1366,19 +1310,11 @@
     },
     {
       "id": "harden-body-max",
-      "ceiling": 5188,
-      "pattern": "['harden', 'on', 5_188],",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 5,071 to 5,182: an approved removal of a named check is permitted. Old value: 5182. New value: 5188. Reason: Naming and Consistency read as not graded here."
-    },
-    {
-      "id": "harden-body-curation-off-max",
       "ceiling": 4620,
-      "pattern": "['harden', 'off', 4_620],",
+      "pattern": "['harden', 'on', 4_620],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/curation-off/agents/harden.md. Old value: 4323. New value: 4503. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 4,503 to 4,614: an approved removal of a named check is permitted. Old value: 4614. New value: 4620. Reason: Naming and Consistency read as not graded here."
+      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 5,071 to 5,182: an approved removal of a named check is permitted. Old value: 5182. New value: 5188. Reason: Naming and Consistency read as not graded here. Old value: 5188. New value: 4620. Reason: curation is removed, so the prompt holds no curation text. This is the measured size."
     },
     {
       "id": "polish-body-max",

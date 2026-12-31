@@ -397,10 +397,10 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // so its tdd-off build holds its own ceiling, `code-body-tdd-off-max`.
 
 /** The compiled Code agent body, in bytes. Registered as `code-body-max`. */
-const CODE_BODY_MAX_BYTES = 10_710
+const CODE_BODY_MAX_BYTES = 10_349
 
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
-const FIX_BODY_MAX_BYTES = 7_604
+const FIX_BODY_MAX_BYTES = 7_252
 
 const BODY_CEILINGS: Readonly<Record<string, number>> = {
   'Code': CODE_BODY_MAX_BYTES,
@@ -408,7 +408,7 @@ const BODY_CEILINGS: Readonly<Record<string, number>> = {
 }
 
 /** The compiled Code agent body of the tdd-off build, dist/tdd-off/agents/code.md, in bytes. Registered as `code-body-tdd-off-max`. */
-const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580
+const CODE_BODY_TDD_OFF_MAX_BYTES = 10_219
 
 /** The tdd-off build of the Code agent and the ceiling it is held under. Fix has no TDD arm. */
 const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off', ceiling: number]> = [

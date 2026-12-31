@@ -17,9 +17,9 @@ import * as path from 'path'
 import { ROOT, resolveAgentSource } from '../helpers.js'
 
 /** The compiled Design agent body, dist/agents/design.md, in bytes. */
-const DESIGN_BODY_MAX_BYTES = 3_618
+const DESIGN_BODY_MAX_BYTES = 3_052
 /** The compiled Architect agent body, dist/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_MAX_BYTES = 3_847
+const ARCHITECT_BODY_MAX_BYTES = 3_281
 /** The Explore agent body (hand-authored, one build), in bytes. */
 const EXPLORE_BODY_MAX_BYTES = 2_768
 /** The Plan agent body (hand-authored, one build), in bytes. */
