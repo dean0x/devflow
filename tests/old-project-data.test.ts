@@ -1,16 +1,17 @@
 /**
  * The cases of the old project data that an init run does not reach in the test suite: a
- * repository at HOME, a bare repository, a platform without the archive, settings that can
- * not be read and a folder name with control characters.
+ * repository at HOME, a bare repository, Git before 2.31, a platform without the archive,
+ * settings that can not be read and a folder name with control characters.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { delimiter, dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archiveStanding, loadArchiveContext, type ArchiveContext } from '../src/cli/commands/archive.js';
 import { formatOldEntries, formatRawTurns } from '../src/cli/commands/install-report.js';
 import { findOldProjectData } from '../src/core/old-project-data.js';
+import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 let base: string;
 let home: string;
@@ -56,13 +57,40 @@ describe('findOldProjectData', () => {
     expect(await findOldProjectData(root, root)).toBeNull();
   });
 
-  it('gives no project from a worktree of a bare repository', async () => {
+  /** A bare clone at `folder` and a linked worktree of it with entries and both kinds of raw-turn file. */
+  function bareWorktree(folder: string): string {
     const source = repository('source');
     git(source, 'commit', '-q', '--allow-empty', '-m', 'one');
-    git(base, 'clone', '-q', '--bare', source, 'bare.git');
-    git(join(base, 'bare.git'), 'worktree', 'add', '-q', join(base, 'tree'));
+    git(base, 'clone', '-q', '--bare', source, folder);
+    const tree = join(base, 'tree');
+    git(join(base, folder), 'worktree', 'add', '-q', tree);
+    for (const file of ['curation/decisions.md', 'curation/.pending-turns.jsonl', 'memory/.pending-turns.jsonl']) {
+      put(tree, `.devflow/${file}`);
+    }
+    return tree;
+  }
 
-    expect(await findOldProjectData(join(base, 'tree'), home)).toBeNull();
+  it.each(['bare.git', 'project/.git'])('names what a worktree of the bare repository %s holds, with no archive folder', async folder => {
+    const tree = bareWorktree(folder);
+
+    expect(await findOldProjectData(tree, home)).toMatchObject({
+      entryFolders: [join(tree, '.devflow/curation')],
+      archiveFolder: null,
+      rawTurnFiles: [join(tree, '.devflow/curation/.pending-turns.jsonl'), join(tree, '.devflow/memory/.pending-turns.jsonl')],
+    });
+  });
+
+  it('looks beside a bare .git when that folder has a .devflow folder', async () => {
+    const tree = bareWorktree('project/.git');
+    const project = join(base, 'project');
+    put(project, '.devflow/curation/pitfalls.md');
+    put(project, '.devflow/curation/.pending-turns.jsonl');
+
+    expect(await findOldProjectData(tree, home)).toMatchObject({
+      entryFolders: [join(project, '.devflow/curation')],
+      archiveFolder: null,
+      rawTurnFiles: [join(project, '.devflow/curation/.pending-turns.jsonl'), join(tree, '.devflow/memory/.pending-turns.jsonl')],
+    });
   });
 
   it.each([
@@ -91,6 +119,56 @@ describe('findOldProjectData', () => {
     const data = await findOldProjectData(join(base, 'tree'), home);
 
     expect(data).toMatchObject({ entryFolders: [], archiveFolder: null });
+  });
+});
+
+describe('findOldProjectData with other git output', () => {
+  const writeFakeExecutable = useWarmFakeExecutables();
+  const echo = '--path-format=absolute';
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** Put a `git` first on PATH that prints these lines and lists no tracked file. */
+  function fakeGit(revParse: readonly string[], worktreeList: readonly string[] = []): void {
+    const bin = join(base, 'bin');
+    mkdirSync(bin);
+    const print = (lines: readonly string[]) => `printf '%s\\n' ${lines.map(line => `'${line}'`).join(' ')}`;
+    writeFakeExecutable(join(bin, 'git'), [
+      '#!/bin/bash',
+      `if [ "$1" = rev-parse ]; then ${print(revParse)}; fi`,
+      `if [ "$3" = worktree ]; then ${print(worktreeList)}; fi`,
+      '',
+    ].join('\n'));
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+  }
+
+  it('looks in the current checkout with git before 2.31, with no archive folder', async () => {
+    const tree = join(base, 'tree');
+    for (const file of ['curation/decisions.md', 'curation/.pending-turns.jsonl', 'memory/.pending-turns.jsonl']) {
+      put(tree, `.devflow/${file}`);
+    }
+    fakeGit([echo, tree, join(base, 'repo/.git/worktrees/tree'), join(base, 'repo/.git')]);
+
+    expect(await findOldProjectData(tree, home)).toEqual({
+      mainRoot: tree,
+      entryFolders: [join(tree, '.devflow/curation')],
+      archiveFolder: null,
+      rawTurnFiles: [join(tree, '.devflow/curation/.pending-turns.jsonl'), join(tree, '.devflow/memory/.pending-turns.jsonl')],
+    });
+  });
+
+  it.each([
+    { output: 'an echo with a relative top folder', revParse: [echo, 'repo', '/r/.git', '.git'] },
+    { output: 'an echo with one line too few', revParse: [echo, '/r', '/r/.git'] },
+    { output: 'an echo with one line too many', revParse: [echo, '/r', 'x', '/r/.git', '.git'] },
+    {
+      output: 'a worktree list with neither HEAD nor bare on its second line',
+      revParse: ['/r', '/m/.git/worktrees/r', '/m/.git'],
+      worktreeList: ['worktree /m', 'n'],
+    },
+  ])('gives no project for $output', async ({ revParse, worktreeList }) => {
+    fakeGit(revParse, worktreeList);
+
+    expect(await findOldProjectData(base, home)).toBeNull();
   });
 });
 

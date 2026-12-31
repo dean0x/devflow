@@ -5,7 +5,7 @@
  */
 
 import { lstat, opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { runGit, type GitRunResult } from './git.js';
 import { CURATION_DIR_NAME, getMemoryDir, LEGACY_NAMES } from './project-paths.js';
 import { isSameLocation } from './same-location.js';
@@ -31,13 +31,17 @@ const RAW_TURN_FILE = new RegExp(
 const MAX_FOLDER_ENTRIES = 10_000;
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER = 1024 * 1024;
+const PATH_FORMAT = '--path-format=absolute';
 
 export interface OldProjectData {
   /** The main checkout of this project. */
   readonly mainRoot: string;
   /** The folders that hold old entries. */
   readonly entryFolders: readonly string[];
-  /** The one folder of `entryFolders` that the session archive reads, if any. */
+  /**
+   * The one folder of `entryFolders` that the session archive reads, if any. Null in a worktree
+   * of a bare repository and with Git before 2.31.
+   */
   readonly archiveFolder: string | null;
   readonly rawTurnFiles: readonly string[];
 }
@@ -45,6 +49,8 @@ export interface OldProjectData {
 interface Checkouts {
   readonly top: string;
   readonly main: string;
+  /** False in a worktree of a bare repository and with Git before 2.31. */
+  readonly archiveCanRead: boolean;
 }
 
 interface Git {
@@ -58,18 +64,26 @@ function runIn(git: Git, cwd: string, args: readonly string[]): Promise<GitRunRe
 
 /** This checkout and the main one, or null when git does not give them. */
 async function findCheckouts(git: Git, cwd: string): Promise<Checkouts | null> {
-  const here = await runIn(git, cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir']);
+  const here = await runIn(git, cwd, ['rev-parse', PATH_FORMAT, '--show-toplevel', '--absolute-git-dir', '--git-common-dir']);
   if (here.status !== 0) return null;
-  const [top, gitDir, commonDir, ...extra] = here.stdout.replace(/\n$/u, '').split('\n');
+  const lines = here.stdout.replace(/\n$/u, '').split('\n');
+  // Git before 2.31 prints the unknown option back. Version 3 then kept its data in this checkout.
+  if (lines[0] === PATH_FORMAT) {
+    const [, echoedTop] = lines;
+    return lines.length === 4 && isAbsolute(echoedTop) ? { top: echoedTop, main: echoedTop, archiveCanRead: false } : null;
+  }
+  const [top, gitDir, commonDir, ...extra] = lines;
   if (!top || !gitDir || !commonDir || extra.length !== 0) return null;
-  if (gitDir === commonDir) return { top, main: top };
+  if (gitDir === commonDir) return { top, main: top, archiveCanRead: true };
 
   const list = await runIn(git, cwd, ['-c', 'core.fsmonitor=false', 'worktree', 'list', '--porcelain']);
   if (list.status !== 0) return null;
   const [first, second] = list.stdout.split('\n');
-  // A bare repository has no main checkout. A path with a line break gives no `HEAD` line here.
-  if (!first?.startsWith('worktree ') || !second?.startsWith('HEAD ')) return null;
-  return { top, main: first.slice('worktree '.length) };
+  // A path with a line break gives neither line here. A bare repository has no main checkout: the
+  // first line names the folder that holds a bare `.git`, or else the bare folder itself.
+  const bare = second === 'bare';
+  if (!first?.startsWith('worktree ') || !(bare || second?.startsWith('HEAD '))) return null;
+  return { top, main: first.slice('worktree '.length), archiveCanRead: !bare };
 }
 
 async function statNoLink(target: string) {
@@ -164,7 +178,9 @@ async function rawTurnFilesIn(folder: string): Promise<string[]> {
 
 /**
  * Look for old data. The ledger folders are those of the main checkout, or of this one when the
- * main checkout has no `.devflow/`. The memory folder is that of this checkout.
+ * main checkout has no `.devflow/`. The memory folder is that of this checkout. In a worktree of a
+ * bare repository, the folder that holds a bare `.git` counts as the main checkout. With Git before
+ * 2.31, this checkout does. The session archive reads no folder in these two cases.
  * Null when `cwd` is in no project: no git answer, or a repository at the home folder.
  */
 export async function findOldProjectData(cwd: string, homeDir: string): Promise<OldProjectData | null> {
@@ -173,7 +189,7 @@ export async function findOldProjectData(cwd: string, homeDir: string): Promise<
   const git: Git = { env: areas.value.gitEnvWithoutRedirects(process.env), judge: areas.value.judgeTrackedAreas };
   const checkouts = await findCheckouts(git, cwd);
   if (checkouts === null) return null;
-  const { top, main } = checkouts;
+  const { top, main, archiveCanRead } = checkouts;
   if (await isSameLocation(top, homeDir) || await isSameLocation(main, homeDir)) return null;
 
   const ledgerRoot = await lacksDataRoot(main) ? top : main;
@@ -186,7 +202,7 @@ export async function findOldProjectData(cwd: string, homeDir: string): Promise<
   return {
     mainRoot: main,
     entryFolders: folders.filter((_, index) => withEntries[index]),
-    archiveFolder: await findArchiveFolder(git, ledgerRoot),
+    archiveFolder: archiveCanRead ? await findArchiveFolder(git, ledgerRoot) : null,
     rawTurnFiles,
   };
 }
