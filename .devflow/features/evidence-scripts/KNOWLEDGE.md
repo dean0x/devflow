@@ -6,7 +6,7 @@ description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evi
 tags: [domain-knowledge]
 directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
 created: 2026-11-19
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # Evidence scripts (test-plan claim and verify)
@@ -171,7 +171,7 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 **KB-AP-2 and KB-AP-3.** A cause line is read by the agent that ran `claim`. An argument or file line in it is an injection path. The sink accepts only a listed template with digits in its slots, so no caller can add its own text, a new caller included. The digits can still be wrong, so a caller must build each number from parsed values.
 
-**KB-AP-8.** `verify-evidence.cjs` requires `plan-files.cjs` (for `checkFolderChain` and `maskFences`) and `hooks/lib/tracked-areas.cjs` (for `gitEnvWithoutRedirects`). Those load `resolve-settings.cjs`, `lib/project-config.cjs` and `hooks/lib/project-paths.cjs`. The shim copies scripts into a scratch folder by name, so `SCRIPTS_COPIED` must list every one of them, with its sub-folder. The source guard in `verify-evidence.test.ts` lists the direct requires, so a new require shows there first.
+**KB-AP-8.** `verify-evidence.cjs` requires `plan-files.cjs` (for `checkFolderChain` and `maskFences`) and `hooks/lib/tracked-areas.cjs` (for `gitEnvWithoutRedirects`). Those load `resolve-settings.cjs` and `lib/project-config.cjs`. The shim copies scripts into a scratch folder by name, so `SCRIPTS_COPIED` must list every one of them, with its sub-folder. The source guard in `verify-evidence.test.ts` lists the direct requires, so a new require shows there first.
 
 **KB-AP-9.** The exceptions section has one writer, the `--exceptions` flag. A caller that seeds again, for instance after it records an exception, passes the updated headed exceptions file in the same call. The /implement test-plan step does this with `--no-plan` when it adds an exception.
 

@@ -6,7 +6,7 @@ description: "Use when changing how the issue-tracker provider is selected or re
 tags: [architecture]
 directories: [src/core/tracker.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/agent-type-owner.ts, src/cli/commands/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/cli/commands/uninstall.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, tests/core/tracker.test.ts, tests/core/feature-config-managed-write.test.ts, tests/feature-toggle-config.test.ts, tests/tracker-prompts.test.ts, tests/tracker-cli.test.ts, tests/seams/tracker-key-path.test.ts, tests/guards/no-control-bytes.test.ts]
 created: 2026-09-17
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # Tracker Feature
@@ -37,7 +37,7 @@ updated: 2026-12-29
 - **KB-INV-8** A stale conventions file is safe to preserve as user content only because the reader-side mismatch guard removes the silence; dropping the guard requires reclassifying the files as install artifacts in the same change.
 - **KB-INV-9** `src/core/tracker.ts` (pure domain plus lifecycle) never throws and never calls `process.exit()`; it returns `TrackerResult` and callers own rendering.
 - **KB-INV-10** The tracker tool-server list is one flat machine setting (`manifest.features.tracker.servers`), orthogonal to `provider`: absent means `TRACKER_MCP_SERVERS_DEFAULT`, `--servers default` removes the key rather than writing the default out, and a name is accepted byte-exact (`TRACKER_SERVER_NAME_RE`, no `__`, bounded count, never repaired).
-- **KB-INV-11** The installed Track and Setup agents name exactly the manifest's list (or the default) as whole-server entries, on every write path: install (Track, as it is written), `convergeTrackerArtifacts` (Setup), the curation-variant converge (carries the stamp) and `devflow tracker --servers` (re-stamps at once). Git carries no stamp. The shipped agent sources name no server (`tests/guards/agent-config.test.ts`; the write paths are pinned in `tests/tracker-servers.test.ts`).
+- **KB-INV-11** The installed Track and Setup agents name exactly the manifest's list (or the default) as whole-server entries, on every write path: install (Track, as it is written), `convergeTrackerArtifacts` (Setup), the prompt-variant converge (carries the stamp) and `devflow tracker --servers` (re-stamps at once). Git carries no stamp. The shipped agent sources name no server (`tests/guards/agent-config.test.ts`; the write paths are pinned in `tests/tracker-servers.test.ts`).
 - **KB-INV-12** Track runs every tracker operation and Git none. A user-owned agent named Track makes install skip devflow's Track with one warning; `copy-git-override-to-track-v1` copies a Git override to Track once, only where Track has none.
 
 ## Overview
