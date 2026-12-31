@@ -267,6 +267,6 @@ Non-obvious points beyond the pins the Rules name:
 
 All under `.devflow/features/`, each `{slug}/KNOWLEDGE.md`:
 - `command-shared-partials` (report save steps), `compliance-feature` (compliance lens, traceability operations, `TRACEABILITY: DEGRADED`)
-- `feature-knowledge-system` (`FEATURE_KNOWLEDGE`, curation variants), `curation-capture-system` (`DECISIONS_CONTEXT`)
+- `feature-knowledge-system` (`FEATURE_KNOWLEDGE`, curation variants)
 - `test-harness`, `test-harness-prompt-install` (level guards), `test-harness-goldens-budgets` (byte ceilings)
 - `tracker-references` (Git-agent operation mechanics and markers)

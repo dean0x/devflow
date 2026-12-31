@@ -56,7 +56,7 @@ updated: 2026-12-29
 
 The command hosts share contracts that wire a run to the repository's settings, the decisions ledger, the issue tracker's vocabulary, the bound command input and the saving of agent reports. The shared text lives in MDS partials (`_settings`, `_decisions`, `_notes`, `_tracker`, `_report_save`) that hosts expand at compile time, and the test suite pins the compiled text. Every command has a curation-off variant at `dist/curation-off/commands/{name}.md`, so decisions text sits in curation arms; a host with arms of another axis (compliance, design) compiles into further trees.
 
-This KB owns where those contracts sit in the command sources and what each variant of a command must say. The splitter (`src/core/curation-variants.ts`) and the `dist/curation-off/` build belong to the MDS build pipeline (`feature-knowledge-system`); installing or converging a variant belongs to `installer-shadowing`; the slice rule itself and `DECISIONS_PASS_RULE` belong to `curation-capture-system-delivery`; host and partial counts and the marker-ownership guard belong to `test-harness-goldens-budgets`.
+This KB owns where those contracts sit in the command sources and what each variant of a command must say. The splitter (`src/core/curation-variants.ts`) and the `dist/curation-off/` build belong to the MDS build pipeline (`feature-knowledge-system`); installing or converging a variant belongs to `installer-shadowing`; host and partial counts and the marker-ownership guard belong to `test-harness-goldens-budgets`.
 
 ## Settings line, decisions step and curation arms
 
@@ -159,8 +159,6 @@ The step adds 696 to 1,304 bytes to each host, so a longer text moves the comman
 - `.devflow/features/tracker-references/KNOWLEDGE.md`: the tracker and git reference-module split, `_tracker.mds`'s relationship to the Track agent's provider-resolution contract, and the byte-budget and containment guards under `tests/tracker/`.
 - `.devflow/features/compliance-feature-traceability/KNOWLEDGE.md`: the producer side of the Handoff Values and the `ensure-pr-ready` paste gates.
 - `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection and the Track agent.
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md`: the decisions ledger and the rendered `.devflow/curation/index.md` that `decisions_load()` reads.
-- `.devflow/features/curation-capture-system-delivery/KNOWLEDGE.md`: the slice rule itself, `DECISIONS_PASS_RULE` and the other hosts that expand it.
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: installing the curation-on or curation-off variant for the machine's curation switch and converging it when the switch toggles.
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md`: the MDS build pipeline, the splitter and the knowledge host commands.
 - `.devflow/features/resolve-pipeline/KNOWLEDGE.md`: `/resolve` also spawns the Code family (Fix for gate failures) and carries the decisions key on its validation-fix and ci-fix spawns, under the same every-Code-spawn rule.

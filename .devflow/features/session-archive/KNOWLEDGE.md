@@ -194,4 +194,3 @@ A `dist` that gains a subfolder fails the copy with `ARCHIVE_COPY_FAILED`. When 
 - `docs/cli-reference.md` (Session Archive), `docs/reference/init.md`, `docs/reference/hooks.md`
 - [Installer and uninstall](../installer-shadowing-uninstall/KNOWLEDGE.md)
 - [Init seeding](../installer-shadowing-init-seed/KNOWLEDGE.md)
-- [Curation capture](../curation-capture-system/KNOWLEDGE.md)

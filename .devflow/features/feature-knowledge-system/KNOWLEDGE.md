@@ -173,7 +173,6 @@ Write-back runs at the end of most hosts. In `/implement` and `/resolve`, it run
 
 - `.devflow/features/feature-knowledge-system-mds-build/KNOWLEDGE.md` — the compiler pipeline for the command hosts, agent hosts and reference modules, including curation-on/off variants and the prune
 - `.devflow/features/feature-knowledge-system-reference-modules/KNOWLEDGE.md` — the reference-module registry, generation gate and manifests
-- `.devflow/features/curation-capture-system-delivery/KNOWLEDGE.md` — the decisions slice that the write-back spawn passes as `DECISIONS_CONTEXT`
 - `.devflow/features/command-shared-partials/KNOWLEDGE.md` — the command-host side: the settings block, decisions step and tracker vocabulary the compiled commands share
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — how the installer and the curation toggle consume `dist/curation-off/`
 - `.devflow/features/tracker-references/KNOWLEDGE.md`, `.devflow/features/tracker-feature/KNOWLEDGE.md` — reference-file content and the provider dimension

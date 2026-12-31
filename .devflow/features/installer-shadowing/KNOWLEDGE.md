@@ -253,7 +253,6 @@ Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries
 - `.devflow/features/compliance-feature/KNOWLEDGE.md` — owner of the always-installed compliance skill and its references
 - `.devflow/features/tracker-references/KNOWLEDGE.md` — build side of the generated reference tree the overlay converges
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — what a tracker selection means at read time
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md` — the machine feature switch and the build-side curation-variant splitter
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — proxy mechanics; this KB family covers only proxy's footprint in install, uninstall and init seeding
 - `.devflow/features/test-harness/KNOWLEDGE.md` — install-snapshot goldens that pin re-init idempotency
 - `src/core/mds-variants.ts`, `src/core/agent-models.ts` — manifest source for the overlay and the second consumer of the agent source order

@@ -75,7 +75,6 @@ These guards hold the curation variants, the decisions seam, the feature-knowled
 - `.devflow/features/test-harness-prompt-install/KNOWLEDGE.md` - the parent: prompt-corpus doctrine guards, install-level regression net, live and CLI-spawning tests, full-suite load timeouts
 - `.devflow/features/test-harness/KNOWLEDGE.md` - the hub: `sandboxEnv`, temp-HOME isolation, guard conventions
 - `.devflow/features/test-harness-goldens-budgets/KNOWLEDGE.md` - the numeric floors that pin these guards' ceilings
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md` - owns the curation pipeline the variants and decisions seam sit beside
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md` - owns the KB shape and delivery the shape guards pin
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` - owns the curation-variant converge, language-stamp behaviour and `mergeManagedConfig`
 - `src/assets/skills/agent-references/SKILL.md` - the Files table that lists the Validate reference and the by-path read rule; `tests/guards/agent-references.test.ts` holds the reference's size ceiling

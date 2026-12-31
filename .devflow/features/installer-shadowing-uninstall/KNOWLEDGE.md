@@ -129,4 +129,3 @@ Every stripper `removeScopeSettings` calls on `settings.json` (`removeRetiredHoo
 - `.devflow/features/installer-shadowing-wizard-flags/KNOWLEDGE.md` — `stripFlags` and `settingDeleteGuard` shape-guarded deletion
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — the conventions mismatch guard that justifies their user-content classification
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — proxy teardown and `revertExternalAgents` mechanics
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md` — link rules under `.devflow/` (`D-CLI-NO-SYMLINK`)

@@ -153,6 +153,5 @@ Then the POSITIVE allowlist, then **skip when `tracker/$P.md` already exists**, 
 
 - `.devflow/features/tracker-feature/KNOWLEDGE.md`: the hub (selection, sentinel and counter owners, the end-to-end flows)
 - `.devflow/features/tracker-feature-reader/KNOWLEDGE.md`: how a Track spawn reads, refuses on, and renders from the file this facet writes; `--emit` versus the file-sink chain
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md`: hook Sections 1-2, the silence-clause frame this section's is compared against, and Curation's own claim-staleness constant
 - `.devflow/features/test-harness/KNOWLEDGE.md`: `resolveAgentSource`, named-collector-plus-known-bad-probe conventions, the floors-versus-ceilings discipline
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: the agent install loop that skips `SETUP_AGENT_NAME`

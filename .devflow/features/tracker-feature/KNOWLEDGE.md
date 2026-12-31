@@ -200,6 +200,5 @@ Track (`track.mds`, name `TRACK_AGENT_NAME`) runs the tracker operations (`TRACK
 - `.devflow/features/tracker-references/KNOWLEDGE.md`: the contract/mechanics split, the generated references, the installer overlay, the byte-budget discipline this feature's provider dimension sits on
 - `.devflow/features/compliance-feature/KNOWLEDGE.md`: the feature whose `src/core` + `src/cli/commands` + `*-prompts.ts` shape this one copies, and the owner of the traceability semantics the mismatch guard extends
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: `resolveSeedFeatures`, `applyCliToggles`, `resolveDevflowDirCleanup`, `enumerateUserDevFlowContent`, `installArtifactPaths`, and the wizard-step seam (`WizardPromptIO`, `shouldRunComplianceStep`) the tracker step mirrors
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md`: hook Sections 1-2 and Curation's own claim-staleness constant
 - `.devflow/features/test-harness/KNOWLEDGE.md`: named-collector-plus-known-bad-probe guard conventions, `numeric-floors.json`'s floors-versus-ceilings discipline, the goldens lifecycle
 - `index.md` + `{slug}/KNOWLEDGE.md` are git-tracked while the rest of `.devflow/` stays ignored, so this file and its index line are shared with the team; the feature's runtime state is not
