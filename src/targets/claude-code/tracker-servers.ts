@@ -17,7 +17,7 @@
  *          a `--plugin` run that does not install Track leaves its stamp alone.
  *       2. `convergeTrackerArtifacts` stamps Setup as it writes it, and compares the STAMPED text
  *          with the installed file, so a steady-state run reports `unchanged`.
- *       3. `convergeVariantAxes` (init, `devflow curation` and `devflow compliance`) carries the
+ *       3. `convergeVariantAxes` (init, `devflow compliance`, `devflow tdd` and `devflow design`) carries the
  *          installed stamp onto the variant it writes (`carryStampedTools`), the way it carries
  *          `model:` and `effort:`, so a variant switch keeps the list and a repeat run is byte-equal.
  *       4. `devflow tracker --servers` re-stamps the installed copies at once ({@link restampTrackerAgents}).

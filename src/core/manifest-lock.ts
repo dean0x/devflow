@@ -2,7 +2,7 @@
  * @file manifest-lock.ts
  *
  * A mkdir lock for `<devflowDir>/manifest.json`. It covers two writers, which read the
- * manifest, decide and write it back: the toggle write of the `curation`, `knowledge`,
+ * manifest, decide and write it back: the toggle write of the `knowledge`,
  * `behavior`, `tdd` and `design` switches (`writeMachineFeature`) and the read heal
  * (`readManifest`). Without a lock, a heal that parsed the file
  * before a `--disable` landed writes its stale snapshot over the disable, after the

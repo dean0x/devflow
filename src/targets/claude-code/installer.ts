@@ -1991,7 +1991,7 @@ export interface ResolvedSkillSource {
  * installed in its place).
  *
  * The ONE spelling of that decision: the install loop and
- * convergeVariantAxes both call it, so a skill the curation toggle installs
+ * convergeVariantAxes both call it, so a skill the tdd toggle installs
  * later is shadowed exactly as one the install installed.
  *
  * The shipped source is stat-checked FIRST, even under a valid shadow, so an
