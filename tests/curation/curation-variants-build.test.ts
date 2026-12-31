@@ -42,7 +42,6 @@ import {
   TDD_VARIANT_HOSTS,
 } from '../fixtures/mds-manifest.js';
 import {
-  RETIRED_OFF_OUTPUT_DIRS,
   OFF_VARIANT_KEYS,
   containsTddMarker,
   containsVariantMarker,
@@ -610,7 +609,6 @@ describe('what the build refuses (AC-134, AC-135)', () => {
 // ---------------------------------------------------------------------------
 
 const CON = '<!-- compliance:on -->';
-const COFF = '<!-- compliance:off -->';
 const CEND = '<!-- compliance:end -->';
 
 type Axis = 'compliance' | 'tdd';
@@ -663,7 +661,7 @@ function treeOf(fakeRoot: string, sub: string): string[] {
 
 interface ManifestShape {
   version: number;
-  hosts: Record<string, { tdd: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
+  hosts: Record<string, { tdd: boolean; compliance: boolean; design: boolean }>;
 }
 
 async function manifestOf(fakeRoot: string): Promise<{ text: string; manifest: ManifestShape }> {
@@ -992,39 +990,6 @@ describe('what the build refuses on the compliance axis (TP-6)', () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// The tdd axis in the build. A host with a tdd arm gets a tdd-off variant, and a host
-// with arms on several axes gets one variant for each combination of them, so a host
-// with all three axes holds eight bodies and seven off files.
-// ---------------------------------------------------------------------------
-
-/** The line each arm of each axis keeps, so a variant can be read back by the arms it holds. */
-const ARM_LINES: Readonly<Record<Axis, readonly [string, string]>> = {
-  tdd: ['Curation is on.', 'Curation is off.'],
-  compliance: ['Compliance is on.', 'Compliance is off.'],
-  tdd: ['Tdd is on.', 'Tdd is off.'],
-};
-
-/** A command host with a standalone arm on each named axis, in the form given for it, or no arm on an axis left out. */
-function threeAxisCommand(name: string, forms: Readonly<Partial<Record<Axis, Form>>>): string {
-  const head = ['---', `description: ${name} command`, 'output-dir: dist/commands', '---'];
-  const arms = (Object.keys(ARM_LINES) as Axis[]).flatMap(axis => {
-    const form = forms[axis];
-    return form === undefined ? [] : axisArm(axis, form, [ARM_LINES[axis][0]], [ARM_LINES[axis][1]]);
-  });
-  return [...head, '', `# ${name}`, '', 'Intro.', ...arms, 'Outro.', ''].join('\n');
-}
-
-async function seedTddFixture(fakeRoot: string): Promise<void> {
-  await write(fakeRoot, 'src/assets/commands/tau.mds', threeAxisCommand('tau', { tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/sigma.mds', threeAxisCommand('sigma', { tdd: 'arms', tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/rho.mds', threeAxisCommand('rho', { tdd: 'arms', compliance: 'arms', tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/kappa.mds', threeAxisCommand('kappa', { tdd: 'arms' }));
-  await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
-}
-
-const tddBuild = sharedBuild(seedTddFixture);
 
 const DIST = path.join(ROOT, 'dist');
 
