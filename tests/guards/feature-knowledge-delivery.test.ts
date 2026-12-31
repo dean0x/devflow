@@ -536,7 +536,7 @@ export function collectTierDefects(file: string, text: string, expected: readonl
 }
 
 describe('each spawn names the variable of its recipient tier (D-KB-DELIVERY-TIERS)', () => {
-  it('every compiled command (both variants) matches the tier table, and no other command passes the input', () => {
+  it('every compiled command matches the tier table, and so does each off build of a table command', () => {
     const commands = requireDistFiles().map(f => [f.replace(/\.md$/, ''), requireDistFile(f)] as const)
     // LOWERED 14 -> 10 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the four
     // dynamic command hosts left the roster, so the counted code is removed and no coverage is lost.
@@ -545,8 +545,9 @@ describe('each spawn names the variable of its recipient tier (D-KB-DELIVERY-TIE
     expect(defects).toEqual([])
     const total = commands.reduce((sum, [, text]) => sum + collectFkSites(text).length, 0)
     expect(total, 'the table covers every site').toBe(Object.values(TIER_TABLE).reduce((sum, rows) => sum + rows.length, 0))
-    for (const name of Object.keys(TIER_TABLE)) {
-    }
+    const offBuilds = Object.keys(TIER_TABLE).flatMap(name => compiledBuilds('commands', name).filter(build => build.key !== 'on').map(build => ({ name, ...build })))
+    expect(offBuilds.map(build => build.label), 'the off builds read').toEqual(expect.arrayContaining(['implement (compliance-off)', 'resolve (compliance-off)']))
+    expect(offBuilds.flatMap(({ name, label, text }) => collectTierDefects(label, text, TIER_TABLE[name]))).toEqual([])
   })
 
   it('known-bad probe: a wrong tier, a lost site, an extra site and a Validate spawn are each reported', () => {

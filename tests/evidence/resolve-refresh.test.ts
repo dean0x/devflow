@@ -383,7 +383,7 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
   })
 
   it.each(compiledBuilds('commands', 'resolve'))('$label shows a worktree with a security gap that stopped early', ({ key, text }) => {
-    const localEvidence = key === 'compliance-off' || key === 'both-off'
+    const localEvidence = key === 'compliance-off'
     expect(collectEarlyStopDefects(text, localEvidence)).toEqual([])
     expect(collectEarlyStopDefects(seedOnce(text, EARLY_STOP_REPORT_RULE, ''), localEvidence)).toEqual(['the report has no rule for a worktree that stopped early'])
     if (localEvidence) {

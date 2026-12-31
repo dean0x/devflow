@@ -14,7 +14,7 @@
  *           /code-review and /plan carry `COMPLIANCE_FOCUS_DIRECTIVE`, and gap-analysis's compliance patterns
  *           live in a reference the /plan compliance spawn names by path.
  *
- * Read from the COMPILED prompts a session loads (`dist/commands`, `dist/agents`, `dist/curation-off`) and
+ * Read from the COMPILED prompts a session loads (`dist/commands`, `dist/agents` and the off trees) and
  * the shipped skill sources. Every arm runs through a named collector that the live sweep and its known-bad
  * probe both call, over a corpus whose size is asserted first (a sweep that read nothing proves nothing).
  *
@@ -43,7 +43,7 @@ import { existsSync, readFileSync } from 'fs'
 import * as path from 'path'
 
 import {
-  ROOT, collectCodeSpawnSites, countOf, readAgentReference, requireDistFile, requireDistFiles, resolveAllAgents, resolveVariantOffSource, sectionBetween,
+  ROOT, collectCodeSpawnSites, compiledBuilds, countOf, readAgentReference, requireDistFile, requireDistFiles, resolveAllAgents, resolveVariantOffSource, sectionBetween,
 } from '../helpers.js'
 import type { CodeSpawnSite } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
@@ -340,13 +340,13 @@ describe('AC-308: no Code-family body carries the compliance skill; each spawn s
     }
   })
 
-  it('no Code-family body, curation on or off, names the compliance skill or the lens', () => {
+  it('no Code-family body names the compliance skill or the lens', () => {
     const agents = resolveAllAgents()
     for (const slug of ['code', 'fix']) {
       const source = agents.get(slug)
       expect(source, `${slug}: the agent is not in the registry`).toBeDefined()
       expect(source!.content.length, `${slug}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-      expect(collectAgentBodyDefects(slug, source!.content), `${slug} (curation on)`).toEqual([])
+      expect(collectAgentBodyDefects(slug, source!.content), slug).toEqual([])
     }
   })
 
@@ -475,13 +475,14 @@ describe('AC-309: no Review or Design body or preload carries compliance-only te
     }
   })
 
-  it('no agent names the compliance skill or the lens, and the strict set carries no compliance text, curation on or off', () => {
+  it('no agent names the compliance skill or the lens, and no build of the strict set carries compliance text', () => {
     const agents = resolveAllAgents()
     for (const [slug, source] of agents) {
-      expect(collectAgentBodyDefects(slug, source.content), `${slug} (curation on)`).toEqual([])
+      expect(collectAgentBodyDefects(slug, source.content), slug).toEqual([])
     }
-    for (const slug of STRICT_SLUGS) {
-    }
+    const offBuilds = STRICT_SLUGS.flatMap(slug => compiledBuilds('agents', slug).filter(build => build.key !== 'on').map(build => ({ slug, ...build })))
+    expect(offBuilds.map(build => build.label), 'the off builds read').toContain('code (tdd-off)')
+    for (const { slug, label, text } of offBuilds) expect(collectAgentBodyDefects(slug, text), label).toEqual([])
   })
 
   it('the /code-review Review spawn and the /plan Design spawn each inject the compliance focus directive', () => {

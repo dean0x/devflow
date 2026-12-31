@@ -9,21 +9,21 @@ import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 // Triage reads `triage/severity-tiers.md` only when prompt line 1 is
 // `GATE_LEVEL: standard` or `GATE_LEVEL: lean`. Nothing runs the model, so these
 // guards pin the text the agent reads: the checklist, the security carve-out,
-// the examples, the Gate Level section of both Triage builds, the Input Context
+// the examples, the Gate Level section of every Triage build, the Input Context
 // bullet, and the full-path digest (the build with the new text stripped equals
 // the build before the change). Each collector is named, returns its defects as
 // strings and has known-bad probes. The resolve side of the seam is a separate
 // block at the end of the file.
 //
 // Read targets: the reference through readAgentReference, the Triage agent
-// through resolveAgentSource (curation on) and resolveCurationOffSource.
+// through resolveAgentSource, and every variant build through compiledBuilds.
 // -------------------------------------------------------------------------
 
 const REFERENCE = readAgentReference('triage/severity-tiers.md')
 const TRIAGE_ON = resolveAgentSource('triage').content
 
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
-/** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. Re-based on purpose again (-3 bytes each): clause 2c also never drops a CRITICAL or HIGH finding, a text, rename, move or style fix, a false safety claim or a vacuous guard, paid by cuts of the role opener, the receive line, the compliance rationale and shorter words. Re-based on purpose again (-3 bytes each): clause 2c judges a security or compliance finding by the defect in the code, not by its label or the PR text, paid by a cut of the ledger-check rationale of the report cap and a shorter apply-order sentence. */
+/** The Triage on build, with the length and sha256 of that build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. Re-based on purpose for the rule on a `Needs a check:` line in Responsibility 1. Re-based on purpose for the rule that only `full` repairs every real fault (-4 bytes each): clause 2c and the NO_EFFECT ledger lines join the full path and the group rule asks for one repair, paid by cuts of the pre-pass opener, the single-member item, the re-litigate line and shorter words. Re-based on purpose again (-2 bytes each): clause 2c also keeps a group that has a security or compliance finding, paid by a shorter no-chain sentence and a shorter grep line. Re-based on purpose again (-3 bytes each): clause 2c also never drops a CRITICAL or HIGH finding, a text, rename, move or style fix, a false safety claim or a vacuous guard, paid by cuts of the role opener, the receive line, the compliance rationale and shorter words. Re-based on purpose again (-3 bytes each): clause 2c judges a security or compliance finding by the defect in the code, not by its label or the PR text, paid by a cut of the ledger-check rationale of the report cap and a shorter apply-order sentence. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
   // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
@@ -352,7 +352,7 @@ const verdictLiteral = (ref: string): string | null => {
 }
 
 /**
- * How a compiled /resolve falls short of the Triage reference, outside the curation arms: the parse line carries the
+ * How the compiled /resolve on build falls short of the Triage reference: the parse line carries the
  * prose-only value once and equal to the Verdicts value, Phase 2 makes Triage's not-applied Tiers line the level note, Phase 3
  * keeps its three bullets and no Refactor spawn exists, the Phase 4 collect list moves only an unresolved prose-only issue that
  * Code names as needing a logic change and that is no security type, Phase 5 opens the Issue cell with the severity, the empty
@@ -548,6 +548,7 @@ export function collectSecurityTextDefects(body: string): string[] {
 }
 
 const ALL_TRIAGE_BUILDS = compiledBuilds('agents', 'triage')
+const TRIAGE_OFF_KEYS = ['compliance-off', 'tdd-off', 'compliance-tdd-off']
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -684,8 +685,11 @@ describe('the Triage Gate Level section (TP-22, TP-35, TP-37)', () => {
     expect(collectGateLevelDefects(body)).toEqual([])
   })
 
-  it('is byte for byte the same in both builds', () => {
-    expect((gateLevelSection(TRIAGE_ON) ?? '').length).toBeGreaterThan(1000)
+  it('is byte for byte the same in every build', () => {
+    const section = gateLevelSection(TRIAGE_ON) ?? ''
+    expect(section.length).toBeGreaterThan(1000)
+    expect(ALL_TRIAGE_BUILDS.map(build => build.key)).toEqual(expect.arrayContaining(TRIAGE_OFF_KEYS))
+    for (const { label, text } of ALL_TRIAGE_BUILDS) expect(gateLevelSection(text), label).toBe(section)
   })
 
   it.each(TRIAGE_BUILDS)('$label: applies the tiers only at standard or lean and says that full applies none of it', ({ body }) => {
@@ -728,7 +732,11 @@ describe('the Triage level bullet (TP-36)', () => {
     expect(collectGateLevelBulletDefects(body)).toEqual([])
   })
 
-  it('is the same line in both builds', () => {
+  it('is the same line in every build', () => {
+    const bullets = gateLevelBullets(TRIAGE_ON)
+    expect(bullets).toHaveLength(1)
+    expect(ALL_TRIAGE_BUILDS.map(build => build.key)).toEqual(expect.arrayContaining(TRIAGE_OFF_KEYS))
+    for (const { label, text } of ALL_TRIAGE_BUILDS) expect(gateLevelBullets(text), label).toEqual(bullets)
   })
 
   it.each(TRIAGE_BUILDS)('$label: known-bad probes: no bullet, a second bullet and each reworded phrase are reported', ({ body }) => {
@@ -886,8 +894,8 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
 // words `FAILED (Validate blocked)` only. The cause and the log path travel in VERIFICATION_BLOCKER to the
 // Phase 10 report, which the user reads, and never to resolution-summary.md, which is posted. Every exit of
 // the validation loop names its own Final gate form, and a missing or other Status records a fixed form that
-// is neither a pass nor a count of attempts. The collector reads all four resolve builds, because the text
-// sits outside the curation and compliance arms.
+// is neither a pass nor a count of attempts. The collector reads both resolve builds, compliance on and
+// off, because the text sits outside the compliance arms.
 // ---------------------------------------------------------------------------
 
 const PHASE_7_BLOCKED_HEAD = '**If BLOCKED:** FAILED, Final gate `FAILED (Validate blocked)`, no Fix agent, exit the loop; '
@@ -1108,8 +1116,8 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
 
   it.each(RESOLVE_ALL_BUILDS)('$label: known-bad probes on the failed knowledge check: a route or a Phase 8 that drops it is reported', ({ label, body }) => {
     const open = seedOnce(body, ' and `PUSH_RESULT` is not `DEGRADED (knowledge check failed)`', '')
-    // collectResolveSideDefects reads the two curation builds; the compliance-off builds word the route apart.
-    if (label.startsWith('curation')) expect(collectResolveSideDefects(open, REFERENCE)).toEqual(['the route after push is not the pinned line'])
+    // collectResolveSideDefects reads the on build only; the compliance-off build words the route apart.
+    if (label === 'built') expect(collectResolveSideDefects(open, REFERENCE)).toEqual(['the route after push is not the pinned line'])
     expect(collectResolveBlockedDefects(seedOnce(body, ', `PUSH_RESULT` is not `DEGRADED (knowledge check failed)` and `fork_no_push`', ' and `fork_no_push`')))
       .toEqual(['Phase 8 does not skip the CI gate for every status but PASS'])
   })
@@ -1130,8 +1138,8 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
 
     const betweenPassAndHalt = seedOnce(body, `${PHASE_7_BLOCKED}\n\n${PHASE_7_PASS}`, `${PHASE_7_PASS}\n\n${PHASE_7_BLOCKED}`)
     expect(collectResolveBlockedDefects(betweenPassAndHalt), 'after the PASS line').toEqual([order])
-    // collectResolveSideDefects reads the two curation builds; the compliance-off builds word Phase 3, the route and Phase 9 apart.
-    if (label.startsWith('curation')) expect(collectResolveSideDefects(betweenPassAndHalt, REFERENCE), 'the other-or-missing pin also reports it').toEqual(['Phase 7 lacks the other-or-missing Status sentence once, right after the PASS line'])
+    // collectResolveSideDefects reads the on build only; the compliance-off build words Phase 3, the route and Phase 9 apart.
+    if (label === 'built') expect(collectResolveSideDefects(betweenPassAndHalt, REFERENCE), 'the other-or-missing pin also reports it').toEqual(['Phase 7 lacks the other-or-missing Status sentence once, right after the PASS line'])
     expect(collectResolveBlockedDefects(seedOnce(body, `${PHASE_7_BLOCKED}\n\n${PHASE_7_PASS}\n\n${PHASE_7_OTHER_STATUS}`, `${PHASE_7_PASS}\n\n${PHASE_7_OTHER_STATUS}\n\n${PHASE_7_BLOCKED}`)), 'after the halt sentence').toEqual([order])
   })
 
@@ -1226,7 +1234,7 @@ function collectLocalBacklogDefects(body: string): string[] {
 }
 
 describe('/resolve keeps a postponed security or compliance finding out of a public backlog', () => {
-  const offBuilds = RESOLVE_ALL_BUILDS.filter(build => build.label === 'compliance off' || build.label === 'both off')
+  const offBuilds = RESOLVE_ALL_BUILDS.filter(build => build.label === 'compliance off')
 
   it.each(RESOLVE_BUILDS)('$label: the mark, the publication value, the local record and the report line', ({ body }) => {
     expect(collectLocalBacklogDefects(body)).toEqual([])
