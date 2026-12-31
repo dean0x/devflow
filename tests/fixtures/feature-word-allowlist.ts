@@ -130,8 +130,8 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/cli/commands/retired-commands.ts',
-    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
-    reason: 'The line of the removed command names each folder that can hold old entries, which stay.',
+    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/(?:\.| of each project\.)/,
+    reason: 'The lines on the removed command and feature name each folder that can hold old entries, which stay.',
   },
   {
     path: 'src/cli/commands/legacy-hooks.ts',
@@ -170,7 +170,7 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   {
     path: 'src/core/manifest.ts',
     pattern:
-      /\[(['"])memory\1, \1curation\1, \1learning\1, \1decisions\1\]|curation: false, learning: false|^\s+(?:readonly )?learning(?:\?: unknown|: false);|curation, learning and decisions pass through/,
+      /\[(['"])memory\1, \1curation\1, \1learning\1, \1decisions\1\]|curation: false, learning: false|\{ curation, learning, decisions \}|curation !== false && learning !== false|\[curation, learning, decisions\]|^\s+(?:readonly )?learning(?:\?: unknown|: false);|curation, learning and decisions pass through/,
     reason:
       'The manifest carries the stored key of the curation switch under its pre-rename name, ' +
       'so a return to devflow 3 reads the choice.',
