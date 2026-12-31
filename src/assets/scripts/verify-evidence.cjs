@@ -19,7 +19,7 @@
 //   node verify-evidence.cjs readback --pr <n> --expect <file>
 //   node verify-evidence.cjs publish --pr <n> [--publication auto|full|off|stub] [--evidence <file>]
 //   node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]
-//        [--evidence <file>] [--out <file>]
+//        [--evidence <file>] [--out <file>] [--open-faults]
 //   node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]
 //        gate[:changed-only] | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 //
@@ -60,7 +60,9 @@
 //             A file an earlier run left at the out path never outlives this run: it
 //             is removed before the first read, and a block that does not parse or a
 //             write that fails leaves no out file. The one exception is a path that
-//             git tracks (below), which is left as it is
+//             git tracks (below), which is left as it is. `--open-faults` says that the
+//             caller's own run left a fault open: a PR that can be read is then
+//             `NOT_READY (open faults)`, whatever else holds
 //   claim     D-CLAIM-APPEND: appends claim lines to the `## Claims` section of the
 //             `--evidence` file. `gate` writes `- gate:validate PASS sha:<head>
 //             by:validate`, for a full run. `gate:changed-only` writes `scope:changed-only`
@@ -377,7 +379,7 @@ const USAGE = [
   '       node verify-evidence.cjs readback --pr <n> --expect <file>',
   '       node verify-evidence.cjs publish --pr <n> [--publication auto|full|off|stub] [--evidence <file>]',
   '       node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]',
-  '            [--evidence <file>] [--out <file>]',
+  '            [--evidence <file>] [--out <file>] [--open-faults]',
   '       node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]',
   '            gate[:changed-only] | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...',
 ].join('\n');
@@ -440,7 +442,7 @@ const USAGE = [
  *   | { kind: 'readback', pr: number, expect: string }
  *   | { kind: 'publish', pr: number, publication: string, evidence: string | null }
  *   | { kind: 'readiness', pr: number, requireNonAuthor: 'true' | 'false' | 'unrecognised',
- *       evidence: string | null, out: string | null }
+ *       evidence: string | null, out: string | null, openFaults: boolean }
  *   | { kind: 'claim', evidence: string, head: string, plan: string | null, digest: string | null, gate: 'full' | 'changed-only' | null,
  *       tps: readonly { id: number, outcome: 'PASS' | 'FAIL' | 'SKIP', exit: string | null }[] }} ParsedArgs
  */
@@ -556,6 +558,7 @@ function parseArgs(argv) {
   if (sub === 'readiness') {
     const f = parseFlags(tail, {
       '--pr': 'value', '--require-non-author-approval': 'value', '--evidence': 'value', '--out': 'value',
+      '--open-faults': 'switch',
     });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
     if (f === null || pr === null) return USAGE_ARGS;
@@ -567,7 +570,8 @@ function parseArgs(argv) {
     // and two names of one file (a hard link or a symlink) are both refused before any read.
     if (evidence !== null && out !== null && (path.resolve(evidence) === path.resolve(out) || sameFile(evidence, out))) return USAGE_ARGS;
     // An absent flag is the ladder's "unrecognised": it can never read READY.
-    return { kind: 'readiness', pr, requireNonAuthor: needed === null ? 'unrecognised' : needed, evidence, out };
+    const openFaults = f.get('--open-faults') === true;
+    return { kind: 'readiness', pr, requireNonAuthor: needed === null ? 'unrecognised' : needed, evidence, out, openFaults };
   }
   if (sub === 'claim') return parseClaimArgs(tail);
   return USAGE_ARGS;
@@ -3192,10 +3196,10 @@ function runPublish(io, args, deps) {
  *
  * @typedef {{ unresolved: number, approximate: boolean, decision: string | null,
  *   ci: string, failing: string, evidence: EvidenceFacts | null, require: string,
- *   reviews: string | null }} ReadinessFacts
+ *   reviews: string | null, openFaults: boolean }} ReadinessFacts
  *   `decision` is APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, null, or UNRECOGNISED;
  *   `reviews` is what readReviews answers, read only when `decision` is null; `failing` is ci-wait's formatted failing-check names; `require` is `true`, `false`
- *   or `unrecognised`.
+ *   or `unrecognised`; `openFaults` is the `--open-faults` switch.
  */
 
 /**
@@ -3213,6 +3217,7 @@ function readinessVerdict(f) {
   const notReady = reason => ({ status: /** @type {const} */ ('NOT_READY'), reason });
   const ev = f.evidence;
   const reviews = f.decision === null ? f.reviews : null;
+  if (f.openFaults) return notReady('open faults');
   if (f.unresolved > 0) return notReady('unresolved threads: ' + (f.approximate ? '>' : '') + f.unresolved);
   if (f.decision === 'CHANGES_REQUESTED' || reviews === 'changes requested') return notReady('changes requested');
   if (f.ci === 'FAILING') return notReady('CI failing: ' + f.failing);
@@ -3261,7 +3266,7 @@ function renderReadinessBlock(b) {
 }
 
 /** A NOT_READY reason: the ladder's fixed phrases, with numbers and sanitized check names. */
-const NOT_READY_REASON_RE = /^(?:unresolved threads: >?[0-9]{1,4}|changes requested|CI failing: [A-Za-z0-9 ._()/:+,-]{1,200}|CI pending|no approving review|approval is of an older commit|reviews unknown: (?:gh unavailable|rate limited|gh budget spent|no pr|incomplete answer|more than 100 reviews|head changed)|test-plan evidence unavailable|no non-author approval|no test-plan evidence|test plan: [0-9]{1,3}\/[0-9]{1,3} verified|status unknown)$/;
+const NOT_READY_REASON_RE = /^(?:open faults|unresolved threads: >?[0-9]{1,4}|changes requested|CI failing: [A-Za-z0-9 ._()/:+,-]{1,200}|CI pending|no approving review|approval is of an older commit|reviews unknown: (?:gh unavailable|rate limited|gh budget spent|no pr|incomplete answer|more than 100 reviews|head changed)|test-plan evidence unavailable|no non-author approval|no test-plan evidence|test plan: [0-9]{1,3}\/[0-9]{1,3} verified|status unknown)$/;
 const READINESS_THREADS_RE = /^(?:[0-9]{1,4}|>[0-9]{1,4} \(count approximate — PR has more than 100 threads\)|unavailable)$/;
 const READINESS_DECISIONS = Object.freeze(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', 'none', 'unrecognised', 'unavailable']);
 const READINESS_CI = Object.freeze(['PASSING', 'FAILING', 'PENDING', 'NO_CI', 'NO_PR', 'INDETERMINATE', 'unavailable']);
@@ -3661,6 +3666,7 @@ function readinessPass(io, args, deps) {
     evidence,
     require: args.requireNonAuthor,
     reviews,
+    openFaults: args.openFaults,
   });
   const block = {
     pr: args.pr,

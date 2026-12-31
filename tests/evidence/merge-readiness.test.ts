@@ -100,6 +100,7 @@ interface ScriptFacts {
   readonly evidence: { total: number; verifiedCi: number; attestedLocal: number; testPlanException: boolean; approval: string } | null
   readonly require: string
   readonly reviews: string | null
+  readonly openFaults: boolean
 }
 interface ReadinessApi {
   readinessVerdict(facts: ScriptFacts): { status: 'READY' | 'NOT_READY'; reason: string | null }
@@ -861,6 +862,8 @@ interface Facts {
   readonly require: 'true' | 'false' | 'unrecognised'
   /** What step 4a reads. Consulted only when `decision` is null. */
   readonly reviews: (typeof REVIEW_RESULTS)[number]
+  /** The caller passed `--open-faults`. */
+  readonly openFaults: boolean
 }
 
 const REVIEW_RESULTS = ['approved', 'changes requested', 'no approving review', 'approval is of an older commit', 'reviews unknown: head changed'] as const
@@ -896,6 +899,7 @@ const noException = (f: Facts): boolean => f.evidence !== null && !f.evidence.te
 
 /** The ladder the reference states, as a model — first match wins. */
 const LADDER: readonly Arm[] = [
+  { label: 'NOT_READY (open faults)', tokens: ['the caller passes `--open-faults`'], when: f => f.openFaults },
   { label: 'NOT_READY (unresolved threads: {n})', tokens: ['unresolved_threads > 0'], when: f => f.unresolved > 0 },
   { label: 'NOT_READY (changes requested)', tokens: ['reviewDecision == `CHANGES_REQUESTED`', 'step 4a reads `changes requested`'], when: f => f.decision === 'CHANGES_REQUESTED' || reviewsRead(f, 'changes requested') },
   { label: 'NOT_READY (CI failing: {checks})', tokens: ['ci_status == `FAILING`'], when: f => f.ci === 'FAILING' },
@@ -920,7 +924,7 @@ const LADDER: readonly Arm[] = [
 
 /** The 660edc1 ladder: five positive NOT_READY arms, then READY because nothing above matched. */
 const LADDER_660EDC1: readonly Arm[] = [
-  ...LADDER.slice(0, 5),
+  ...LADDER.slice(1, 6),
   { label: 'READY', tokens: ['no rule above matched'], when: () => true },
 ]
 
@@ -965,7 +969,9 @@ function factDomain(): Facts[] {
       for (const ci of ['PASSING', 'FAILING', 'PENDING', 'NO_CI', 'NO_PR', 'INDETERMINATE'] as const) {
         for (const evidence of evidences) {
           for (const require of ['true', 'false', 'unrecognised'] as const) {
-            for (const reviews of REVIEW_RESULTS) out.push({ unresolved, approximate, decision, ci, evidence, require, reviews })
+            for (const reviews of REVIEW_RESULTS) {
+              for (const openFaults of [false, true]) out.push({ unresolved, approximate, decision, ci, evidence, require, reviews, openFaults })
+            }
           }
         }
       }
@@ -1048,7 +1054,7 @@ describe('AC-14: check-merge-readiness reads the evidence at head and is READY o
       'NOT_READY (no non-author approval): its condition does not carry "only when `REQUIRE_NON_AUTHOR_APPROVAL` is `true`"',
     ])
     const prose = proseArms(ref)
-    const swapped = [prose[10], ...prose.slice(0, 10), ...prose.slice(11)]
+    const swapped = [prose[11], ...prose.slice(0, 11), ...prose.slice(12)]
     expect(collectLadderDefects(swapped, LADDER, factDomain())[0]).toMatch(/^the prose arms are \[READY \|/)
   })
 
@@ -1116,6 +1122,7 @@ function scriptArm(f: Facts, verdict: (s: ScriptFacts) => { status: string; reas
     },
     require: f.require,
     reviews: f.reviews,
+    openFaults: f.openFaults,
   })
   if (v.reason === null) return v.status
   const reason = v.reason
@@ -1158,6 +1165,8 @@ describe('#455: verify-evidence.cjs readiness applies the ladder the model state
     expect(collectArmDisagreements(trusting, factDomain()).length).toBeGreaterThan(0)
     const ungated = (f: Facts): string => scriptArm(f, s => VE.readinessVerdict({ ...s, require: 'false' }))
     expect(collectArmDisagreements(ungated, factDomain()).length).toBeGreaterThan(0)
+    const forgetful = (f: Facts): string => scriptArm(f, s => VE.readinessVerdict({ ...s, openFaults: false }))
+    expect(collectArmDisagreements(forgetful, factDomain()).length).toBeGreaterThan(0)
   })
 
   it('the script\'s CI classification is ci-wait\'s own: the module the parity test above checks', () => {

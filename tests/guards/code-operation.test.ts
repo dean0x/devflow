@@ -30,10 +30,11 @@ import { readFileSync } from 'fs'
 import * as path from 'path'
 
 import {
-  CODE_AGENT_TYPES, CODE_MODES, CODE_OPERATIONS, codeSlugOf, collectCodeSpawnSites,
+  CODE_AGENT_TYPES, CODE_MODES, CODE_OPERATIONS, codeSlugOf, collectCodeSpawnSites, compiledBuilds, countOf, sectionBetween,
   requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource,
 } from '../helpers.js'
 import type { CodeSpawnSite } from '../helpers.js'
+import { seedOnce } from './level-guard-helpers.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -558,5 +559,45 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     expect(scanFirst, 'the seed must land').not.toBe(real)
     expect(scanFirst.indexOf(SCAN_MARKER), 'the seed puts the real scan line above the Commit and push line').toBeLessThan(scanFirst.indexOf(COMMIT_MARKER))
     expect(collectCodeBodyDefects(scanFirst, roomy)).toEqual(['the diff check is not on the Commit and push line ahead of the security scan'])
+  })
+})
+
+// ── An unresolved issue leaves no edit behind ──────────────────────────────────────────────────────────────
+
+/** The issue-fix order that removes the edits of a failed repair without a tree-wide git command. */
+const UNDO_RULE = '5. Before each commit and at the end, undo only your own edits for unresolved issues. Never reset, stash, check out or clean: other Code agents share the tree.'
+
+/** Named collector: how one Code-family body lacks the undo order, or carries it without owning issue-fix. */
+export function collectUndoRuleDefects(agentType: string, body: string): string[] {
+  if (agentType !== 'Code') return body.includes('undo only your own edits') ? [`${agentType} carries the issue-fix undo rule`] : []
+  const mode = sectionBetween(body, '\n## Mode: issue-fix\n', '\n## Handoff\n') ?? ''
+  const protocol = sectionBetween(mode, '\n**Protocol:**\n', '\n**Return report**') ?? ''
+  return countOf(protocol, `\n${UNDO_RULE}\n`) === 1 ? [] : ['the issue-fix Protocol does not order the undo of unresolved edits']
+}
+
+describe('issue-fix undoes its own edits for an unresolved issue, and no other variant carries the order', () => {
+  const builds = CODE_AGENT_TYPES.flatMap(agentType => compiledBuilds('agents', codeSlugOf(agentType)).map(build => ({ ...build, agentType })))
+  const code = builds.filter(build => build.agentType === 'Code')
+
+  it('reads the four Code builds and both builds of Fix', () => {
+    expect(code.length).toBeGreaterThanOrEqual(4)
+    expect(builds.length - code.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it.each(builds)('$label', ({ agentType, text }) => {
+    expect(collectUndoRuleDefects(agentType, text)).toEqual([])
+  })
+
+  it('known-bad probes: a lost order, a tree-wide undo, a moved order and an order on Fix are each reported', () => {
+    const missing = ['the issue-fix Protocol does not order the undo of unresolved edits']
+    for (const { text } of code) {
+      for (const part of ['undo only your own edits', ' Never reset, stash, check out or clean']) {
+        expect(collectUndoRuleDefects('Code', seedOnce(text, UNDO_RULE, seedOnce(UNDO_RULE, part, ''))), part).toEqual(missing)
+      }
+      const moved = `${seedOnce(text, `${UNDO_RULE}\n`, '')}\n${UNDO_RULE}\n`
+      expect(collectUndoRuleDefects('Code', moved)).toEqual(missing)
+    }
+    const fix = builds.find(build => build.agentType === 'Fix')!
+    expect(collectUndoRuleDefects('Fix', `${fix.text}\n${UNDO_RULE}\n`)).toEqual(['Fix carries the issue-fix undo rule'])
   })
 })

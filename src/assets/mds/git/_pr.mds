@@ -282,6 +282,7 @@ Run the script only when `PR_NUMBER` is digits only (any other value is `TRACEAB
    - `approval is of an older commit` — such an approval, of another commit only
    - `no approving review` — anything else
 5. Classify (first matching rule wins):
+   - `NOT_READY (open faults)` — the caller passes `--open-faults`
    - `NOT_READY (unresolved threads: {n})` — unresolved_threads > 0
    - `NOT_READY (changes requested)` — reviewDecision == `CHANGES_REQUESTED`, or step 4a reads `changes requested`
    - `NOT_READY (CI failing: {checks})` — ci_status == `FAILING`

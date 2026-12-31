@@ -55,8 +55,6 @@ disallowedTools:
 
 # Code Agent
 
-Implement, test and commit on the feature branch. Choose how.
-
 ## Input Context
 
 {{code.input_core()}}
@@ -78,7 +76,7 @@ Implement, test and commit on the feature branch. Choose how.
 
 1. **Orient**: Apply `devflow:apply-feature-knowledge` to any FEATURE_KNOWLEDGE.
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
-   - Match changes to EXECUTION_PLAN. Read relevant files once: interfaces, types, conventions, errors, tests.
+   - Match changes to EXECUTION_PLAN. Read relevant files once.
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
 {{code.decisions_orient()}}
 
@@ -106,7 +104,7 @@ Implement, test and commit on the feature branch. Choose how.
 
 ## Mode: issue-fix
 
-Fix only listed FIX_NOW issues. Do not recheck dispositions. Triage decides.
+Fix only listed FIX_NOW issues. Do not recheck dispositions.
 
 **Inputs:** `ISSUES` (full id, absolute report path, anchor; a given file and line replace those of the report), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
 
@@ -115,11 +113,12 @@ Fix only listed FIX_NOW issues. Do not recheck dispositions. Triage decides.
 2. Commit same-file issues together. No concurrent edits to one file.
 3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan. For a regression, write the failing test first. Fix. Verify.
 4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED rather than commit an unverified fix.
+5. Before each commit and at the end, undo only your own edits for unresolved issues. Never reset, stash, check out or clean: other Code agents share the tree.
 
 **Return report** (a Return block in the spawn replaces this shape):
 - Status: COMPLETE | PARTIAL | BLOCKED
 - Issues fixed: full id and commit SHA each
-- `## Verification` block: commands run (build, test, typecheck), results
+- `## Verification` block: commands run, results
 - Unresolved issues: full id, blocker and any failed or missing check
 
 ## Handoff
