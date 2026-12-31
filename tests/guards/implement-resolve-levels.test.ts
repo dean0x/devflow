@@ -2182,7 +2182,7 @@ describe('the /resolve routes that skip phases pass no pushing phase (A1)', () =
         `the edge row that reports "No issues to resolve" reads "No actionable issues", expected "${EDGE_EMPTY_PARSE_CASE}"`,
         'the edge case "No actionable issues" could catch an all-false-positive run, which takes the empty FIX_NOW route',
       ]))
-    expect(collectCutRouteDefects(seed(body, '| Fix attempt fails |', '| No actionable issues | Normal completion |\n| Fix attempt fails |')))
+    expect(collectCutRouteDefects(seed(body, '| Issue dependencies |', '| No actionable issues | Normal completion |\n| Issue dependencies |')))
       .toContain('the edge case "No actionable issues" could catch an all-false-positive run, which takes the empty FIX_NOW route')
     expect(collectCutRouteDefects(seed(body, parsedRow, '| No issues found | Normal completion |')))
       .toContain('the edge case that reports "No issues to resolve" appears in 0 rows, expected once')

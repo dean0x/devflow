@@ -57,8 +57,8 @@ const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['release', 'on', 16_947],
   ['release', 'compliance-off', 12_197],
   ['research', 'on', 12_717],
-  ['resolve', 'on', 46_851],
-  ['resolve', 'compliance-off', 40_634],
+  ['resolve', 'on', 46_858],
+  ['resolve', 'compliance-off', 40_461],
   ['self-review', 'on', 10_053],
 ]
 

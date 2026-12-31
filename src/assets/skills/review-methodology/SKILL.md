@@ -7,7 +7,7 @@ allowed-tools: Read, Grep, Glob, Bash
 
 # Review Methodology
 
-The review process for Devflow review agents: consistent, fair and actionable reviews.
+The review process for Devflow review agents.
 
 ## Iron Law
 
@@ -30,7 +30,7 @@ Get the diff to understand what changed. Identify base branch and extract change
 | **2. Issues in Code You Touched** | Same file/function, but not your line | HIGH | Should fix while here |
 | **3. Pre-existing Issues** | Lines you didn't touch at all | INFORMATIONAL | Fix in separate PR |
 
-**Note:** Report a pre-existing issue only if it is CRITICAL. A category decides if an issue blocks the merge, not if it gets resolved: the resolve workflow evaluates every reported issue, Suggestions included.
+**Note:** Report a pre-existing issue only if it is CRITICAL or your instructions order it. A category decides if an issue blocks the merge, not if it gets resolved: the resolve workflow evaluates every reported issue, Suggestions included.
 
 ### Step 3: Analyze with Domain Expertise
 

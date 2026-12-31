@@ -24,6 +24,7 @@
  *           #455 it is one inline `verify-evidence.cjs publish` call, not a Git spawn.
  *   9c      check-merge-readiness runs as `verify-evidence.cjs readiness` (#455,
  *           inline, report-only) and receives REQUIRE_NON_AUTHOR_APPROVAL as a flag.
+ *           A missing or cut security report never reads READY.
  *   Fixture The six resolve.mds lines the frozen status-lines fixture samples by
  *           first match stay unique, so none of the new text can shadow them.
  *
@@ -39,13 +40,19 @@ import * as path from 'path'
 
 import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, requireDistFile, ROOT, sectionBetween, type OrderRule } from '../helpers.js'
 import { seedOnce } from '../guards/level-guard-helpers.js'
-import { PR_EVIDENCE_SCRIPT, claimCallLines, runClaimCall } from './seam.js'
+import { PR_EVIDENCE_SCRIPT, VERIFY_EVIDENCE_SCRIPT, claimCallLines, runClaimCall } from './seam.js'
 
 /** Transcribed from pr-evidence.cjs's JSDoc — only the claim grammar. */
 interface ClaimGrammar {
   readonly CLAIM_LINE_RE: RegExp
 }
 const PE = createRequire(import.meta.url)(PR_EVIDENCE_SCRIPT) as ClaimGrammar
+
+/** Transcribed from verify-evidence.cjs's JSDoc — only the merge check. */
+interface MergeCheck {
+  readinessVerdict(facts: Readonly<Record<string, unknown>>): { readonly status: 'READY' | 'NOT_READY'; readonly reason: string | null }
+}
+const VE = createRequire(import.meta.url)(VERIFY_EVIDENCE_SCRIPT) as MergeCheck
 
 const STEP0 = '**Step 9b-0: Re-verify stale test-plan items**'
 const STEP1 = '**Step 9b-1: Resolve external threads**'
@@ -216,6 +223,46 @@ function collectReadinessDefects(md: string): string[] {
   return out
 }
 
+/** The Phase 9c rule that keeps a run with open faults from reading READY. */
+const OPEN_FAULTS_RULE = 'Before `; echo`, add `--open-faults` if `SECURITY_GAP` is set, a finding is Blocked or Escalated, `Final gate:` starts `FAILED`, or `PUSH_RESULT` starts `DEGRADED` or is `skipped (cannot push to fork)`. Rows under Fix Separately and Deferred to Tech Debt do not count.'
+
+/** The rules for a worktree with a security gap that stopped before Phase 5: Phase 9c still runs, and Phase 10 shows no template. */
+const EARLY_STOP_REPORT_RULE = 'If it stopped before Phase 5, show only this line, the cause and any Merge Readiness.'
+const EARLY_STOP_NO_EVIDENCE = 'Drop the `--evidence` pair when Phase 9b recorded `SKIPPED (no local evidence file)` or did not run.'
+
+/** Named collector: how Phase 9c of one /resolve build can report READY with open faults. */
+function collectOpenFaultsDefects(md: string): string[] {
+  const phase = stepText(md, PHASE9C, '### Phase 10: Report')
+  const out: string[] = []
+  if (!phase.split('\n').includes(OPEN_FAULTS_RULE)) out.push('Phase 9c does not state when to pass --open-faults')
+  if (parseFences(phase).some(f => f.includes('--open-faults'))) out.push('the readiness call passes the switch on every run')
+  if (phase.includes('skipped (no fixes)')) out.push('Phase 9c passes the switch for a run with no fixes')
+  return out
+}
+
+/** Named collector: how one /resolve build loses a worktree with a security gap that stopped before Phase 5. */
+function collectEarlyStopDefects(md: string, localEvidence: boolean): string[] {
+  const phase = stepText(md, PHASE9C, '### Phase 10: Report')
+  const report = stepText(md, '### Phase 10: Report', '## Architecture')
+  const out: string[] = []
+  if (localEvidence && !phase.includes(EARLY_STOP_NO_EVIDENCE)) out.push('Phase 9c gives no evidence rule for a run without Phase 9b')
+  if (!report.includes(EARLY_STOP_REPORT_RULE)) out.push('the report has no rule for a worktree that stopped early')
+  return out
+}
+
+/** The readiness facts of a pull request with no other fault, by the documented fields of verify-evidence.cjs. */
+const NO_OTHER_FAULT = {
+  unresolved: 0, approximate: false, decision: 'APPROVED', ci: 'PASSING', failing: '',
+  evidence: { total: 1, verifiedCi: 1, attestedLocal: 0, testPlanException: false, approval: 'none' },
+  require: 'false', reviews: null,
+}
+
+/** What the merge check says for a worktree with a security gap, when it follows Phase 9c of one /resolve build. */
+function readinessWithGap(md: string): string {
+  const rule = stepText(md, PHASE9C, '### Phase 10: Report').split('\n').find(line => line.startsWith('Before `; echo`, add `--open-faults` if ')) ?? ''
+  return VE.readinessVerdict({ ...NO_OTHER_FAULT, openFaults: rule.includes('`SECURITY_GAP` is set') }).status
+}
+
 /** The six resolve.mds lines the frozen fixture samples by first match (tests/helpers.ts extractStatusLines). */
 const FIXTURE_ANCHORS = [
   'Set `Tracked` for FIX_SEPARATE and TECH_DEBT items',
@@ -314,6 +361,35 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
 
   it('9c is one inline readiness call that passes the policy flag, report-only', () => {
     expect(collectReadinessDefects(resolveMd())).toEqual([])
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label 9c passes --open-faults for a Blocked or Escalated finding, a FAILED gate, a failed push or a fork it cannot push to', ({ text }) => {
+    expect(collectOpenFaultsDefects(text)).toEqual([])
+    const missing = ['Phase 9c does not state when to pass --open-faults']
+    for (const part of ['`SECURITY_GAP` is set, ', 'Blocked or ', 'or Escalated', '`Final gate:` starts `FAILED`', 'or `PUSH_RESULT` starts `DEGRADED`', ' or is `skipped (cannot push to fork)`', ' do not count']) {
+      const weakened = seedOnce(text, OPEN_FAULTS_RULE, seedOnce(OPEN_FAULTS_RULE, part, ''))
+      expect(collectOpenFaultsDefects(weakened), part).toEqual(missing)
+    }
+    const always = seedOnce(text, '" readiness --pr {pr_number} ', '" readiness --pr {pr_number} --open-faults ')
+    expect(collectOpenFaultsDefects(always)).toEqual(['the readiness call passes the switch on every run'])
+    const noFixes = seedOnce(text, OPEN_FAULTS_RULE, `${OPEN_FAULTS_RULE} Add it also for \`skipped (no fixes)\`.`)
+    expect(collectOpenFaultsDefects(noFixes)).toEqual([...missing, 'Phase 9c passes the switch for a run with no fixes'])
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label: a missing or cut security report is not READY, also when nothing else is wrong', ({ text }) => {
+    expect(VE.readinessVerdict({ ...NO_OTHER_FAULT, openFaults: false }).status, 'the facts alone read READY').toBe('READY')
+    expect(readinessWithGap(text)).toBe('NOT_READY')
+    expect(readinessWithGap(seedOnce(text, OPEN_FAULTS_RULE, seedOnce(OPEN_FAULTS_RULE, '`SECURITY_GAP` is set, ', '')))).toBe('READY')
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label shows a worktree with a security gap that stopped early', ({ key, text }) => {
+    const localEvidence = key === 'compliance-off' || key === 'both-off'
+    expect(collectEarlyStopDefects(text, localEvidence)).toEqual([])
+    expect(collectEarlyStopDefects(seedOnce(text, EARLY_STOP_REPORT_RULE, ''), localEvidence)).toEqual(['the report has no rule for a worktree that stopped early'])
+    if (localEvidence) {
+      const lost = seedOnce(text, EARLY_STOP_NO_EVIDENCE, seedOnce(EARLY_STOP_NO_EVIDENCE, ' or did not run', ''))
+      expect(collectEarlyStopDefects(lost, localEvidence)).toEqual(['Phase 9c gives no evidence rule for a run without Phase 9b'])
+    }
   })
 
   it('the report, edge cases and Traceability-aware principle name the refresh', () => {

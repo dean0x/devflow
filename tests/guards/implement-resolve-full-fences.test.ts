@@ -69,7 +69,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Global Triage', 'Triage', 1, 'c88dbbc59e5d0f691399dfaa6ea92141a0fe090caeeb2700bc07e2ba70599803'],
     ['Phase 4: Fix (Code agent × N)', 'Code', 1, '17d408509d2bf5ef1f81f5a9ab33d51f0f4afe458f4a12bd6f07109d5c0dd77b'],
     ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
-    ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
+    ['Phase 7: Verification Gate', 'Validate', 1, 'ef9edc5e00a18fced0492c50058b56175375cd1b9bd956cae91c98bc252d90d2'],
     ['Phase 7: Verification Gate', 'Fix', 1, '6cf4b7ef63e35230adbbe18e1de67d18c2b72899a439fbc38f21592944eb6de6'],
     ['Phase 7: Verification Gate', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, '7af2d610107da9500a8ece455a139830748998b73d652f88e414c1f35b810e22'],

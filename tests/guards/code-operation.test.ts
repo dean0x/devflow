@@ -30,10 +30,11 @@ import { readFileSync } from 'fs'
 import * as path from 'path'
 
 import {
-  CODE_AGENT_TYPES, CODE_MODES, CODE_OPERATIONS, codeSlugOf, collectCodeSpawnSites,
+  CODE_AGENT_TYPES, CODE_MODES, CODE_OPERATIONS, codeSlugOf, collectCodeSpawnSites, compiledBuilds, countOf, sectionBetween,
   requireDistFile, requireDistFiles, resolveAgentSource, resolveVariantOffSource,
 } from '../helpers.js'
 import type { CodeSpawnSite } from '../helpers.js'
+import { seedOnce } from './level-guard-helpers.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -397,7 +398,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // so its tdd-off build holds its own ceiling, `code-body-tdd-off-max`.
 
 /** The compiled Code agent body, in bytes. Registered as `code-body-max`. */
-const CODE_BODY_MAX_BYTES = 10_349
+const CODE_BODY_MAX_BYTES = 10_358
 
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
 const FIX_BODY_MAX_BYTES = 7_252
@@ -408,7 +409,7 @@ const BODY_CEILINGS: Readonly<Record<string, number>> = {
 }
 
 /** The compiled Code agent body of the tdd-off build, dist/tdd-off/agents/code.md, in bytes. Registered as `code-body-tdd-off-max`. */
-const CODE_BODY_TDD_OFF_MAX_BYTES = 10_219
+const CODE_BODY_TDD_OFF_MAX_BYTES = 10_228
 
 /** The tdd-off build of the Code agent and the ceiling it is held under. Fix has no TDD arm. */
 const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off', ceiling: number]> = [
@@ -542,5 +543,45 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     expect(scanFirst, 'the seed must land').not.toBe(real)
     expect(scanFirst.indexOf(SCAN_MARKER), 'the seed puts the real scan line above the Commit and push line').toBeLessThan(scanFirst.indexOf(COMMIT_MARKER))
     expect(collectCodeBodyDefects(scanFirst, roomy)).toEqual(['the diff check is not on the Commit and push line ahead of the security scan'])
+  })
+})
+
+// ── An unresolved issue leaves no edit behind ──────────────────────────────────────────────────────────────
+
+/** The issue-fix order that removes the edits of a failed repair without a tree-wide git command. */
+const UNDO_RULE = '5. Before each commit and at the end, undo only your own edits for unresolved issues. Never reset, stash, check out or clean: other Code agents share the tree.'
+
+/** Named collector: how one Code-family body lacks the undo order, or carries it without owning issue-fix. */
+export function collectUndoRuleDefects(agentType: string, body: string): string[] {
+  if (agentType !== 'Code') return body.includes('undo only your own edits') ? [`${agentType} carries the issue-fix undo rule`] : []
+  const mode = sectionBetween(body, '\n## Mode: issue-fix\n', '\n## Handoff\n') ?? ''
+  const protocol = sectionBetween(mode, '\n**Protocol:**\n', '\n**Return report**') ?? ''
+  return countOf(protocol, `\n${UNDO_RULE}\n`) === 1 ? [] : ['the issue-fix Protocol does not order the undo of unresolved edits']
+}
+
+describe('issue-fix undoes its own edits for an unresolved issue, and no other variant carries the order', () => {
+  const builds = CODE_AGENT_TYPES.flatMap(agentType => compiledBuilds('agents', codeSlugOf(agentType)).map(build => ({ ...build, agentType })))
+  const code = builds.filter(build => build.agentType === 'Code')
+
+  it('reads both Code builds and the Fix build', () => {
+    expect(code.length).toBeGreaterThanOrEqual(2)
+    expect(builds.length - code.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it.each(builds)('$label', ({ agentType, text }) => {
+    expect(collectUndoRuleDefects(agentType, text)).toEqual([])
+  })
+
+  it('known-bad probes: a lost order, a tree-wide undo, a moved order and an order on Fix are each reported', () => {
+    const missing = ['the issue-fix Protocol does not order the undo of unresolved edits']
+    for (const { text } of code) {
+      for (const part of ['undo only your own edits', ' Never reset, stash, check out or clean']) {
+        expect(collectUndoRuleDefects('Code', seedOnce(text, UNDO_RULE, seedOnce(UNDO_RULE, part, ''))), part).toEqual(missing)
+      }
+      const moved = `${seedOnce(text, `${UNDO_RULE}\n`, '')}\n${UNDO_RULE}\n`
+      expect(collectUndoRuleDefects('Code', moved)).toEqual(missing)
+    }
+    const fix = builds.find(build => build.agentType === 'Fix')!
+    expect(collectUndoRuleDefects('Fix', `${fix.text}\n${UNDO_RULE}\n`)).toEqual(['Fix carries the issue-fix undo rule'])
   })
 })

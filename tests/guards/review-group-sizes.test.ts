@@ -12,7 +12,7 @@ import * as path from 'path'
 import { ROOT, resolveAgentSource } from '../helpers.js'
 
 /** The compiled Review agent body, dist/agents/review.md, in bytes. */
-const REVIEW_BODY_MAX_BYTES = 10_995
+const REVIEW_BODY_MAX_BYTES = 10_954
 
 /** [skill, ceiling of its SKILL.md in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
