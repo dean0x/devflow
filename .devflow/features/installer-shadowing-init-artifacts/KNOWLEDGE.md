@@ -4,20 +4,20 @@ feature: installer-shadowing-init-artifacts
 title: Gitignore Carve-out & CLAUDE.md Import Audit
 description: "Use when changing DEVFLOW_GITIGNORE_BLOCK, computeDevflowGitignore, ensure-root-gitignore or init's CLAUDE.md import audit and stamp. Keywords: gitignore carve-out, claudeignore, audit stamp."
 tags: [architecture]
-directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/assets/scripts/hooks/ensure-devflow-init, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
+directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
 created: 2026-10-10
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # Gitignore Carve-out & CLAUDE.md Import Audit
 
 ## Rules
 
-- **KB-AP-1** `DEVFLOW_GITIGNORE_BLOCK` is never updated in only one of its two implementations: the TS `computeDevflowGitignore` and the shell `ensure-root-gitignore` must emit byte-identical output. Update both, plus the marker name in `ensure-devflow-init`, in the same commit.
+- **KB-AP-1** `DEVFLOW_GITIGNORE_BLOCK` is never updated in only one of its two implementations: the TS `computeDevflowGitignore` and the shell `ensure-root-gitignore` must emit byte-identical output. Update both, with their marker name, in the same commit.
 - **KB-AP-2** `.claudeignore` (and every completion line) is never a block-presence sentinel: users author those lines themselves, so asserting presence through them gives false negatives. Only `!.devflow/conventions.md` (the v3 sentinel) detects the block.
 - **KB-AP-3** Top-ups never append at the end of the file: gitignore is last-match-wins, so a late `!.devflow/project.json` would override a user's own later re-ignore. Missing lines are inserted inside the block, in block order.
 - **KB-AP-4** The fast-path marker is project-local (`.devflow/.root-gitignore-configured-v6`), never under `~/.devflow/`: a global marker would mark every project configured after the first init.
-- **KB-AP-5** Bumping the marker version means updating the marker in `post-install.ts`, `ensure-root-gitignore` and `ensure-devflow-init` together and adding the prior version to both legacy-marker removal lists (`LEGACY_GITIGNORE_MARKERS` / `_erg_drop_legacy_markers`).
+- **KB-AP-5** Bumping the marker version means updating the marker in `post-install.ts` and `ensure-root-gitignore` together and adding the prior version to both legacy-marker removal lists (`LEGACY_GITIGNORE_MARKERS` / `_erg_drop_legacy_markers`).
 - **KB-AP-6** `_erg_drop_legacy_markers` keeps its explicit `return 0`: every hook that sources it runs under `set -e`, and a shell function's own exit status (unlike an inlined loop's last statement) is not exempt, so without it the final false `[ -e ]` test kills the caller.
 - **KB-AP-7** Never write the CLAUDE.md audit stamp without an owner-only `createMode` and without the `lstat` regular-file check: the stamp names the user's project paths, and the atomic writer renames over whatever sits at the target, a symbolic link included.
 - **KB-AP-8** Never create the machine root for the audit stamp: `writeClaudeMdAuditStamp` refuses, writing nothing, when `~/.devflow` does not exist.
@@ -67,7 +67,7 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 - **KB-AP-4** A global marker path would mark every project configured after the first init and prevent the block from being written to others.
 - **KB-AP-5** A superseded marker version left unlisted is orphaned rather than cleaned up.
-- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` with a mutant that removes it; the failure is silent and breaks every sourcing hook (capture-prompt, capture-turn, capture-question) on both the fast path and the stamping path.
+- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` of `_erg_drop_legacy_markers` with a `set -e` caller; without it a hook that sources the helper under `set -e` dies on both the fast path and the stamping path.
 - **`createMode` only governs creation.** `writeFileAtomicExclusive(path, text, createMode)` applies the mode (masked by the umask) to the sibling temp file; an existing target's mode still wins across the rename, so an older stamp keeps whatever mode it had.
 - **Parity tables assert bytes, not structure** (content-anchored fixtures; equality baselines, not floors): a structural assertion would pass a block that differed in a comment line.
 
@@ -75,11 +75,10 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 - `src/targets/claude-code/post-install.ts` — `DEVFLOW_TRACKED_PATHS`, `DEVFLOW_GITIGNORE_BLOCK`, `DEVFLOW_GITIGNORE_BLOCK_WITHOUT_CLAUDEIGNORE`, `computeDevflowGitignore` (idempotent; every upgrade path), the module-private sentinels and completion-line constants, `BLOCK_RUN_MAX`, `GITIGNORE_MARKER_V6`, `LEGACY_GITIGNORE_MARKERS`, `removeLegacyGitignoreMarkers`, `resolveGitignoreTarget`; must stay byte-identical with `ensure-root-gitignore`
 - `src/assets/scripts/hooks/ensure-root-gitignore` — the shell implementation of the same block logic; `_erg_drop_legacy_markers` (shared by the fast path and the on-success stamp, explicit `return 0`), `_erg_resolve_inside`
-- `src/assets/scripts/hooks/ensure-devflow-init` — the fast-path check for the project-local marker; its version must match the stamper's in both other files
 - `src/core/claude-md-audit.ts` — typed facade over `claude-md-audit.cjs`: `auditAndRecordClaudeMd`, `runClaudeMdAudit`, `writeClaudeMdAuditStamp`, `CLAUDE_MD_AUDIT_STAMP_FILE`, `CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX`, `formatClaudeMdAuditNote`, `formatClaudeMdAuditUnavailable`
 - `src/core/fs-atomic.ts` — `writeFileAtomicExclusive(filePath, data, createMode?)`: a PID-scoped `wx` temp file renamed into place, an existing target's mode preserved
 - `src/cli/commands/init.ts` — `claudeMdAuditStep` (pure; one call site after the tracker summary lines), the `auditAndRecordClaudeMd` call
-- `tests/shell-hooks.test.ts` — the TS/shell parity table and the `return 0` mutant
+- `tests/shell-hooks.test.ts` — the TS/shell parity table and the `set -e` callers
 
 ## Related
 
