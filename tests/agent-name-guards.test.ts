@@ -474,13 +474,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // before the rename; a new reference elsewhere stays a violation)
   // -----------------------------------------------------------------------
   {
-    path: 'docs/reference/hooks.md',
-    name: 'agents.learning',
-    reason:
-      'CONTRACT: documents the same fallback to the pre-rename agents.learning.model entry',
-    contexts: ['agents.learning.model'],
-  },
-  {
     path: '.devflow/features/curation-capture-system-agent/KNOWLEDGE.md',
     name: 'agents.learning',
     reason:
