@@ -3,8 +3,8 @@
  * can write into `commands/devflow`, `agents/devflow`, `rules/devflow` and `skills/devflow:*`.
  *
  * The backup session moves a file out of those folders unless the set names it, so the set errs
- * toward too large. It comes from the full registries and all four variants (compliance on and
- * off, curation on and off), never from the selection of one run and never from what an earlier
+ * toward too large. It comes from the full registries and both variants (compliance on and
+ * off), never from the selection of one run and never from what an earlier
  * install left on disk:
  *
  *   - commands: every plugin command, also a workflow that ships as a skill folder, since the
@@ -13,7 +13,7 @@
  *   - skills: the files of each registry skill in the package source, the generated references
  *     of the compliance-on manifest, the compliance skill the converge writes, and the files only
  *     a compliance-on install writes;
- *   - workflow folders: the files of each registered folder under all four variant keys;
+ *   - workflow folders: the files of each registered folder under each variant key;
  *   - shadows: the listing of a valid skill shadow counts beside the listing it replaces.
  *
  * {@link buildShippedSet} is pure. {@link loadShippedSet} reads the package and the shadows from

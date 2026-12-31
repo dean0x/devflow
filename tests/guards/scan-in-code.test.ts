@@ -17,8 +17,8 @@
  *                       - Harden and Polish each carry the one line that says scanning
  *                         runs in the Code agent and not there.
  *
- * Code and Harden are generator hosts, so their prompt exists only as compiled output, in a
- * curation-on and a curation-off variant. Polish is hand-authored and read as installed.
+ * Code and Harden are generator hosts, so their prompt exists only as compiled output. Code has a
+ * tdd-on and a tdd-off variant. Polish is hand-authored and read as installed.
  *
  * Every arm runs through a named collector, and each known-bad probe feeds the same collector a
  * mutated body, so a collector that stopped seeing a defect fails its own probe instead of

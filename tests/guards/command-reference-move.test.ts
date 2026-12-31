@@ -283,13 +283,13 @@ describe('AC-406: every read path exists, is read, and resolves the config direc
   })
 })
 
-describe('the moved text carries no curation arm and no Git spawn (D-10)', () => {
-  it('no reference holds a curation marker or a Git agent fence', () => {
+describe('the moved text carries no variant arm and no Git spawn (D-10)', () => {
+  it('no reference holds a variant marker or a Git agent fence', () => {
     const files = referenceFiles()
     expect(files.length).toBeGreaterThanOrEqual(2)
     for (const f of files) {
       const text = readAgentReference(`${REFERENCE_DIR}/${f}`)
-      expect(text, `${f}: a curation arm cannot be split across files`).not.toMatch(/<!-- curation:/)
+      expect(text, `${f}: a variant arm cannot be split across files`).not.toMatch(/<!-- (?:compliance|tdd|design):/)
       expect(text, `${f}: a Git spawn fence is read by guards that scan the command`).not.toMatch(/Agent\(subagent_type="Git"\)/)
     }
   })
