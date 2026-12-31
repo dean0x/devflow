@@ -6,7 +6,7 @@ description: "Use when changing uninstall (removeAllDevFlow, removeSelectedPlugi
 tags: [architecture]
 directories: [src/cli/commands/uninstall.ts, src/cli/commands/security.ts, src/targets/claude-code/post-install.ts, src/core/orphan-sweep.ts]
 created: 2026-10-10
-updated: 2026-12-25
+updated: 2026-12-31
 ---
 
 # Uninstall Scope & Install-Artifact Cleanup
@@ -124,7 +124,7 @@ Every stripper `removeScopeSettings` calls on `settings.json` (`removeRetiredHoo
 
 - `.devflow/features/installer-shadowing-backups/KNOWLEDGE.md` — the hash gate and the backup folder that init shares with this check
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub: sweeps, the retired-agent widening of the shared commands-and-agents copy, the legacy/deleted symbol split, shadow state
-- `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — the init-side behaviours that mirror these boundaries (no repository writes at HOME, migrations, drain)
+- `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — the init-side behaviours that mirror these boundaries (no repository writes at HOME, migrations, old entries)
 - `.devflow/features/installer-shadowing-init-artifacts/KNOWLEDGE.md` — the `.gitignore` carve-out `DEVFLOW_TRACKED_PATHS` must stay aligned with, and the CLAUDE.md audit stamp artifact
 - `.devflow/features/installer-shadowing-wizard-flags/KNOWLEDGE.md` — `stripFlags` and `settingDeleteGuard` shape-guarded deletion
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — the conventions mismatch guard that justifies their user-content classification
