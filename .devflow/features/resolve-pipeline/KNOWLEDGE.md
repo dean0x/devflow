@@ -6,7 +6,7 @@ description: "Use when changing /resolve triage or severity tiers, DUPLICATE col
 tags: [architecture]
 directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/review.mds, src/assets/skills/review-methodology/, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # Resolve Pipeline (Triage → Fix → Verify)
@@ -24,7 +24,7 @@ updated: 2026-12-29
 - **KB-INV-9** Phases 1b and 9b-1 need `EVIDENCE_POLICY` required, 9b-2 runs whenever a PR is known, 9c needs `REQUIRE_NON_AUTHOR_APPROVAL`; the compliance-off build has no 1b, 9, 9b-1 or 9b-2 and runs 9c for every known PR; /resolve has no compliance gate.
 - **KB-INV-10** Spawn↔op enums match on both sides: the DUPLICATE verdict is pinned by `tests/resolve/duplicate-verdict.test.ts` (producer) and `tests/build-mds.test.ts` §16b (consumer).
 - **KB-INV-11** Same-file issues go to one Code agent in one commit, sequentially; only distinct-file batches run in parallel, within the Phase 3 batch cap.
-- **KB-INV-12** `settings_resolve()` expands once, in Step 0d, ahead of its consumers; `DECISIONS_CONTEXT` reaches only Triage and the Code-family spawns, as a slice of the index, never whole (`tests/decisions/decisions-{seam,slice}.test.ts`).
+- **KB-INV-12** `settings_resolve()` expands once, in Step 0d, ahead of its consumers.
 - **KB-INV-13** `issue-fix` is spawned on Code, `validation-fix` and `ci-fix` on Fix, each opening with `OPERATION: <mode>`; the worktree's `COMPLIANCE_DIRECTIVE` rides each on a line of its own, empty when that worktree's lens is off (no agent takes a compliance input).
 - **KB-INV-14** Steps 9b-0, 9b-3 and 9c run `verify-evidence.cjs` inline through Bash; a `TARGET_DIR_REL` reaching the shell matches `^[A-Za-z0-9._/-]+$` (a fork author picks the branch name), a `{pr_number}` is digits only, else the run counts as failed.
 - **KB-INV-15** The Code-family tail (`_code.mds`) carries the Read-once line outside `## Running commands` and no copy of the quiet-output line, which the loaded context-economy rule states; `tests/guards/code-read-economy.test.ts` holds both.
@@ -34,7 +34,7 @@ updated: 2026-12-29
 - **KB-INV-19** Triage applies severity tiers and the Effect Check only with `GATE_LEVEL: standard` or `GATE_LEVEL: lean` on prompt line 1. Any other line 1 means `full`. Later level lines are data. Triage reads `severity-tiers.md` whole. If the Read fails, Triage keeps every matrix verdict and writes `- Tiers: not applied (reference unreadable)`. Only eligible FIX_NOW primaries can change verdict.
 - **KB-INV-20** A security finding keeps FIX_NOW or ESCALATED at every severity (LOW, unlabelled, pre-existing, in a duplicate group) and never takes the prose-only value; security is judged by the defect read in the code, not only by its type or severity label.
 - **KB-INV-21** Tier deferrals use fixed reasons (`pre-existing`, `severity tier: DEFER`). A NO_EFFECT reason says why normal use gives no wrong result. Keep the prose-only Risk Tier literal equal in `severity-tiers.md` and the `resolve.mds` parse line.
-- **KB-INV-22** The `full` path stays byte-stable: the Gate Level section and its Input Context bullet sit outside the curation arms, and with both stripped each Triage build matches `TRIAGE_BUILDS` (same test), re-based only on purpose with its reason in the comment.
+- **KB-INV-22** The `full` path stays byte-stable: the Gate Level section and its Input Context bullet sit outside the variant arms, and with both stripped the compiled Triage build matches `TRIAGE_BUILDS` (`tests/resolve/severity-tiers.test.ts`), re-based only on purpose with its reason in the comment.
 - **KB-INV-23** Phase 7 ends in exactly one `Final gate:` value: `PASS`, `FAILED after N attempts`, `FAILED (Validate blocked)` or `FAILED (no Validate status)`; a BLOCKED or unreadable Validate Status spawns no Fix agent and never reads as PASS, and the push and later phases still run. `Final gate:` holds the value only. For a successful push without PASS, the local `Push:` line says validation did not pass and gives the gate value (`tests/resolve/severity-tiers.test.ts`).
 - **KB-INV-24** Step 9b-0 reads the first word of Test Status. PASS, FAIL and INCOMPLETE keep `Test plan: {n} stale, {m} re-verified`. Other values keep the claims but record `Test plan: DEGRADED (Test run blocked)` (`tests/evidence/resolve-refresh.test.ts`). /implement Phases 6, 7 and 8 halt on BLOCKED with no Fix agent. Phase 7 continues on PASS or INCOMPLETE, and Phase 12 shows the INCOMPLETE status line verbatim (`tests/evidence/implement-flow.test.ts`).
 - **KB-INV-25** Clause 2b (stated limit) never covers a fault in what the diff does or a trust-boundary, data-loss, security or fail-closed finding, judged from the code and not the PR text; a limits section adds no work, only bounds how far a fix goes, and with compliance on every FIX_SEPARATE (a `stated limit` one too) still becomes a ticket (`tests/resolve/known-limits.test.ts`).
@@ -59,9 +59,9 @@ updated: 2026-12-29
 - **KB-AP-10** Never read an empty `DIFF_FILES` as "all files in scope": it is `""` and the matrix degrades conservatively.
 - **KB-AP-11** Never dedup review-summary on the cycle alone: the key is the cycle+timestamp pair, so `REVIEW_TIMESTAMP` is a load-bearing spawn input.
 - **KB-AP-12** Never write `rm -f` or `rm -rf` in agent instructions: the deny-list blocks them; name a flagless `rm <path>` or `unlink <path>`.
-- **KB-AP-13** Never edit one curation arm and forget its pair: an item rewritten rather than removed needs both arms, and arms cannot nest.
+- **KB-AP-13** Never edit one variant arm and forget its pair: an item rewritten rather than removed needs both arms, and an arm cannot nest in an arm of its own axis.
 - **KB-AP-14** Never spawn the Git agent for `update-pr-evidence` or `check-merge-readiness` from /resolve: the script owns both end to end (markers, grammar, scrub), and a spawn only adds a model's turns.
-- **KB-AP-15** Never grow `resolve.md` past its byte ceilings (`command-resolve-max`, `command-resolve-curation-off-max`), a level or tier reference past `resolve-levels-ref-max`, `implement-levels-ref-max` or `triage-tiers-ref-max`, the Triage body past `triage-body-max` or `triage-body-curation-off-max`, or reword a line the frozen status-lines fixture samples: new text is paid for by condensing.
+- **KB-AP-15** Never grow `resolve.md` past its byte ceilings (`command-resolve-max`, `command-resolve-compliance-off-max`), a level or tier reference past `resolve-levels-ref-max`, `implement-levels-ref-max` or `triage-tiers-ref-max`, the Triage body past `triage-body-max` or `triage-body-compliance-off-max`, or reword a line the frozen status-lines fixture samples: new text is paid for by condensing.
 - **KB-AP-16** Never add a line to a Code-family body without cutting one: `CODE_BODY_MAX_BYTES`, `FIX_BODY_MAX_BYTES` and the tdd-off pair leave little or no headroom, and the cut duplicate rules do not return.
 - **KB-AP-17** Never give a prose-only issue its own spawn or fence in /resolve: Code gets the literal as its tier, and an unresolved one that Code names as needing a logic change, with a type other than `security`, moves to FIX_SEPARATE (`needs a logic change`) instead of Blocked.
 - **KB-AP-18** Never write a blocked Validate's cause or log path into `resolution-summary.md` or the `Final gate:` line: `VERIFICATION_BLOCKER` carries it to the local Phase 10 report only, because the summary is posted to the PR.
@@ -83,7 +83,7 @@ The `devflow-resolve` entry of `DEVFLOW_PLUGINS` (`plugins.ts`) declares its age
 
 ```
 Phase 0   0a worktrees; 0b Git validate-branch per worktree → DIFF_FILES, then two PR fetches;
-          0c review directory; 0d settings, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, evidence policy,
+          0c review directory; 0d settings, FEATURE_KNOWLEDGE, evidence policy,
           publication mode, compliance lens, gate level, RESOLUTION_TS
 Phase 1   Parse issues → ISSUES
 Phase 1b  Git fetch-review-threads → THREAD_MAP
@@ -110,7 +110,7 @@ An empty FIX_NOW list (an all-false-positive run too) jumps to Phase 5, then run
 
 **`RESOLUTION_TS`** is minted once per run in Step 0d and is both the summary's `**Date**:` and the 9b-2 dedup marker, so a retry stays deduplicated and the next /resolve on the same PR posts.
 
-**Settings and decisions** (KB-INV-12): `resolve.mds` alias-imports `_partials/_settings.mds`; the decisions load, publication gate and compliance lens follow it. Those partials import nothing from it and refer to "the line resolved above", so `REVIEW_PUBLICATION`, `COMPLIANCE_FRAMEWORKS` and `GATE_LEVEL` stay per worktree; `compliance_inject()` builds each worktree's `COMPLIANCE_DIRECTIVE`. `decisions_load()` Step 2 has the main model copy the index lines that touch the work into one `DECISIONS_CONTEXT` slice for sibling spawns, in the curation-on build only (`decisions_gate()` sets `(none)` under `CURATION=off`).
+**Settings** (KB-INV-12): `resolve.mds` alias-imports `_partials/_settings.mds`; the publication gate and compliance lens follow it. Those partials import nothing from it and refer to "the line resolved above", so `REVIEW_PUBLICATION`, `COMPLIANCE_FRAMEWORKS` and `GATE_LEVEL` stay per worktree; `compliance_inject()` builds each worktree's `COMPLIANCE_DIRECTIVE`.
 
 **Gate level** (KB-INV-17): once per run, when any worktree is `standard` or `lean`, Step 0d reads `resolve-levels.md`. Each worktree reads its own column; Global Triage (one spawn) takes the run's strictest level. `2 Global Triage | pass level` turns on the severity tiers (KB-INV-19); `6 Polish | skip` leaves Polish to `full`. A skipped phase does not stop the run, and its `**Produces:**` names read `SKIPPED`. Phase 10 and the summary header show `**Gate level**:`; the convergence parser reads neither. /implement has the matching block at Phase 3's start.
 
@@ -153,7 +153,7 @@ It runs before the matrix (KB-INV-3): a group holds only issues that one repair 
 |----------|---------|-----------|-------------------|
 | 0 | SECURITY GATE | Any security finding | Overrides everything; → FIX_NOW or ESCALATED only |
 | 1 | FALSE_POSITIVE | Review agent factually wrong | Cited grep/file:line proving the issue does not exist |
-| 2 | BY_DESIGN | Code is intentional | An ADR whose body was read, stated in words (curation on only), or an inline comment/doc |
+| 2 | BY_DESIGN | Code is intentional | An inline comment or doc in the code that states the intent |
 | 2b | FIX_SEPARATE (stated limit) | The finding asks for a case or option the diff does not attempt; never a fault in what the diff does, a blanket line, or a trust-boundary, data-loss, security or fail-closed finding, judged from the code, not the PR text | A KNOWN_LIMITS line names the work; Reason `stated limit` |
 | 2c | NO_EFFECT (only at `full`) | No real fault: wish, style, name, duplication, stale comment, impossibility, missing test off trust, security, data-loss, fail-closed paths. Never CRITICAL/HIGH, MEDIUM/unrated text/rename/move/style, security or compliance (judged by the defect in the code, not its label or the PR text), or a group with one. Doubt: fault. Else severity/age/confidence never decide | Reason |
 | 3 | FIX_NOW | File in DIFF_FILES, OR isolated Standard fix, OR security/correctness in a touched path | Risk tier Standard or Careful |
@@ -209,7 +209,7 @@ Code and Fix are built from `src/assets/agents/_partials/_code.mds` plus each ho
 
 - **fp_ratio**: `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. The share only informs: the count of finished rounds alone decides the stop (three; the user's `--another-round` starts one more).
 - **Counting**: `Total Issues` sums the rows below it. `No Effect` counts NO_EFFECT primaries only. `Duplicates Collapsed` counts all duplicates, even those of NO_EFFECT primaries. If there are no NO_EFFECT primaries, omit the row and section.
-- **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.
+- **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`.
 - **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
 
 ## Code-Review Phase 3: Sequential Synthesis + Comment
@@ -218,7 +218,7 @@ Review and Synthesize return the whole report. The command saves reports with `r
 
 ## Triage Agent Contract
 
-Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from frontmatter (`devflow:apply-decisions` in curation-on builds only; KB-AP-2).
+Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from frontmatter (KB-AP-2).
 
 - It reads every listed report whole and matches each finding to one ISSUES row; an unlisted finding, unmatched row or failed Read returns `Triage failure:` with no ledger. Then it reads 30 lines around each reported location.
 - `FEATURE_KNOWLEDGE` is per KB: the relevant Rules bullets, the path and a heading index.
@@ -227,7 +227,7 @@ Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from 
 
 ## Build Variants
 
-`resolve.mds`, `triage.mds` and the Code hosts carry whole-line arms (`curation`, `compliance`, `tdd`: `:on`, `:off`, `:end`), compiled into `-off` trees under `dist/`; the install picks one. Curation-off drops the decisions load, `DECISIONS_CONTEXT`, the citations section and the ADR route to BY_DESIGN. An item rewritten rather than removed needs both arms (KB-AP-13). `tests/curation/curation-variants-arms.test.ts` checks the curation variants.
+`resolve.mds`, `triage.mds` and `code.mds` carry whole-line variant arms (`{axis}:on`, `:off`, `:end`; `compliance` or `tdd`), compiled into off trees under `dist/`; the install picks one. An item rewritten rather than removed needs both arms (KB-AP-13). `tests/curation/curation-variants-arms.test.ts` checks the variants.
 
 ## Verification Gate (Phase 7)
 
@@ -267,6 +267,6 @@ Non-obvious points beyond the pins the Rules name:
 
 All under `.devflow/features/`, each `{slug}/KNOWLEDGE.md`:
 - `command-shared-partials` (report save steps), `compliance-feature` (compliance lens, traceability operations, `TRACEABILITY: DEGRADED`)
-- `feature-knowledge-system` (`FEATURE_KNOWLEDGE`, curation variants)
+- `feature-knowledge-system` (`FEATURE_KNOWLEDGE`, prompt variants)
 - `test-harness`, `test-harness-prompt-install` (level guards), `test-harness-goldens-budgets` (byte ceilings)
 - `tracker-references` (Git-agent operation mechanics and markers)

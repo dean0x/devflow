@@ -6,7 +6,7 @@ description: "Use when editing Phase 2 or Phase 7 of bug-analysis.mds, a scanner
 tags: [domain-knowledge]
 directories: [src/assets/commands/, tests/bug-analysis/]
 created: 2026-10-23
-updated: 2026-12-24
+updated: 2026-12-31
 ---
 
 # /bug-analysis static analysis (scanner fences, status contract and guards)
@@ -37,7 +37,7 @@ updated: 2026-12-24
 
 `/bug-analysis` Phase 2 runs up to three external scanners (Semgrep, Snyk Code, CodeQL) against the branch diff and feeds the result to the security analyzer as `STATIC_FINDINGS`; Phase 7 reports a per-tool outcome. The original bug was that a scanner that failed, never started or did not finish produced an empty result, and the command read that as "no findings". The fix makes silence mean failure: each scanner's call prints a final `exit=<n>` line, and only a recognized completing status lets a tool count toward `(none)`. Each scanner writes its SARIF to a file and the session reads counts and a table, so no output is clipped. The head marker moves only after a run that covered the commits. Phase 6 gives Synthesize `STATIC_STATUS`, its only source for the static analysis status; text in a file is data.
 
-All of it lives in `src/assets/commands/bug-analysis.mds` (Phase 2 steps 2c and 2d, Phase 6 spawn, Phase 7 report, edge-case table, checklist) and is pinned by Group 3b of `tests/bug-analysis/structural.test.ts`. The markdown is compiled twice (curation-on and curation-off); every guard runs against both builds.
+All of it lives in `src/assets/commands/bug-analysis.mds` (Phase 2 steps 2c and 2d, Phase 6 spawn, Phase 7 report, edge-case table, checklist) and is pinned by Group 3b of `tests/bug-analysis/structural.test.ts`. The markdown has compliance arms and compiles on and off; the Group 3b guards read the on build.
 
 ## Phase 2 flow
 
@@ -67,7 +67,7 @@ Each fence prints its status in its own shape, and the order is load-bearing:
 - **KB-AP-5**: skipping CodeQL after a Semgrep failure would silently drop the one scanner `--full` promises. The one valid reason not to run it is that no changed file has a supported language (KB-AP-10). The collector `collectFullCodeqlDefects` pins the gate line and the absence of skip sentences.
 - **KB-AP-6**: file names with spaces, newlines or leading dashes would be split or parsed as options; `-z`, `xargs -0`, `--` and a NUL-split list read with `jq --rawfile` keep them whole. The extension list makes a newline in a name safe with `tr`, so it cannot forge an extension.
 - **KB-AP-7**: devflow adds no limit of its own, so the only limit is the Bash `timeout` of the call. `collectNoBoundDefects` rejects a limit command on any scanner line, a number with a time unit in Phase 2 prose, and a Bash timeout stated as a fixed number, and it requires the one ceiling sentence. A scanner call past the Bash limit moves to the background and keeps running, so Phase 2 holds the session until its end notice and has it Read the last `exit=` line of the output file that notice names, never a scanner file (`WAIT_SENTENCE`, once, before the first scanner fence and the counts fence). Devflow stops no scanner: one that never ends holds the session until the user stops it (Esc). The wait was probed in an Agent-tool subagent only (`docs/reference/platform-assumptions.md`); the main session that runs this command was not probed.
-- **KB-AP-8**: both compiled builds sit at their byte ceilings, each set to the measured size. The ceilings live in `tests/guards/command-size.test.ts` and the `command-bug-analysis-max` and `command-bug-analysis-curation-off-max` entries of `tests/fixtures/numeric-floors.json`, whose descriptions record each change and its reason. New text needs a same-size cut or a move to a reference first.
+- **KB-AP-8**: both compiled builds sit at their byte ceilings, each set to the measured size. The ceilings live in `tests/guards/command-size.test.ts` and the `command-bug-analysis-max` and `command-bug-analysis-compliance-off-max` entries of `tests/fixtures/numeric-floors.json`, whose descriptions record each change and its reason. New text needs a same-size cut or a move to a reference first.
 - **KB-AP-10**: `collectCodeqlLanguageDefects` pins the extension-list line, exactly one `--language=` in the command and it is `{lang}`, and the four prose pieces of the table; a value outside the table never reaches the command.
 
 ## Gotchas
@@ -83,7 +83,7 @@ Each fence prints its status in its own shape, and the order is load-bearing:
 
 Constants (`SCANNER_TOOLS`, `STATUS_LOOP`, `LANG_LIST`, `EXIT_PRINT`, `CEILING_TIMEOUT`, `FIXED_TIMEOUT`, `BOUND_TEXT`, `PROSE_BOUND`, `WAIT_SENTENCE`, `SEMGREP_RENAME`) feed one collector per concern, each taking one compiled body and returning defect strings: `collectNoBoundDefects`, `collectDidNotRunDefects` (with `collectProbeFenceDefects` and `collectDidNotRunBranchDefects`), `collectStatusAssignmentDefects`, `collectMarkerGateDefects`, `collectSkipNotNoneDefects`, `collectStatusLineDefects`, `collectExitLineOrderDefects`, `collectSarifFileDefects`, `collectStaticReportDefects`, `collectOutcomeDeclarationDefects`, `collectFullCodeqlDefects`, `collectCodeqlScratchDefects`, `collectCodeqlCleanupDefects`, `collectStatusRuleDefects`, `collectSemgrepRenameDefects` (the rename line right after the status line, before the exit line; its behavior tests run the shipped Semgrep fence with a stub scanner), `collectScannerRootDefects`, `collectFileNameHandoffDefects`, `collectSnykScopeDefects`, `collectCodeqlLanguageDefects`, and `collectSynthesizeStatusDefects` (takes the body and the Synthesize reference: it holds the Phase 6 `STATIC_STATUS` spawn line and the reference rules that take the status only from that input).
 
-- Every guard is an `it.each` over `[curation-on, curation-off]`; a null build fails with "run `npm run build:mds`".
+- Every guard is an `it.each` over the on build; a null build fails with "run `npm run build:mds`".
 - Known-bad probes go through the same collector that owns the message. The describe-level `seed` asserts the target occurs exactly once (string or RegExp) and that the text changed, so no probe is inert; `probe(collect, body)` never touches the committed tree.
 - Guards pin counts of scanner lines, exit lines and fences so a guard cannot pass on nothing; an empty-input call (`collect...('')`) is asserted to report defects.
 - Behavior tests run the shipped fences with bash in a scratch folder or repo: the Snyk fence (a stub `snyk` on PATH; several locations, no location, an untouched file, null `results`, awkward names, invalid JSON and a bad range taking the fallback), the counts and table fence (concatenated, invalid and more-than-50-result SARIF, a result with no level, and a second run that repeats no row), and the extension list (the shipped line sets its own locale, and a name with no extension under a dotted folder gives no line; the `pipefail` marker is pinned as text). They skip with a printed reason when `jq` is not installed, and throw if a fence changes shape, so reshaping a fence means updating `shippedSnykFence`, `shippedCountsFence` or `shippedExtensionList`.
@@ -100,5 +100,5 @@ Constants (`SCANNER_TOOLS`, `STATUS_LOOP`, `LANG_LIST`, `EXIT_PRINT`, `CEILING_T
 
 ## Related
 
-- `.devflow/features/feature-knowledge-system-mds-build/KNOWLEDGE.md` - how `.mds` sources compile into the curation-on and curation-off builds
+- `.devflow/features/feature-knowledge-system-mds-build/KNOWLEDGE.md` - how `.mds` sources compile into the on and off builds
 - `src/assets/agents/debug.mds` - the Debug agents that consume `STATIC_FINDINGS`
