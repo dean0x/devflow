@@ -12,14 +12,13 @@ The interactive wizard offers two modes:
 
 For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
-**Upgrade from version 3.** If you installed only the HUD, run `devflow init --hud-only`. If you installed plugins, finish open Devflow commands and run a full `devflow init`. Run this update before you install or uninstall a specific plugin. If Devflow cannot read the installed manifest, restore it from a backup, or use `devflow init --reset` to discard its saved choices.
+To update from version 3, see [Upgrade from version 3](#upgrade-from-version-3).
 
 ### Init Options
 
 | Option | Description |
 |--------|-------------|
 | `--plugin <names>` | Comma-separated plugin names (e.g., `implement,code-review`) |
-| `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). The installed prompts are the same with either value. |
 | `--archive` | Turn on the [session archive](#session-archive) for this computer without a prompt. Set up the current project if it permits the archive. |
 | `--no-archive` | Turn off the session archive without a prompt. Keep the stores. |
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
@@ -33,7 +32,7 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--hud-only` | Install or update the HUD without adding plugins or hooks. On a HUD-only install, record the current version. On an install with plugins, keep the recorded prompt version. With `--reset` or `--gate-level`, init exits 1 before anything is written. |
 | `--recommended` | Ask no question. Keep the saved settings and plugins. With no other install option or reset, keep a saved HUD-only install. On a new install, use the defaults and the language plugins that fit the project files. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Restore factory defaults: curation off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
+| `--reset` | Restore factory defaults: feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
 | `--verbose` | Show detailed output |
 
@@ -49,7 +48,7 @@ Devflow installs machine-wide, into the Claude Code directory and `~/.devflow`:
 
 Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders).
 
-`init` and the `curation`, `compliance` and `rules` toggles do not delete a file that devflow did not ship. They move it and name it in the output:
+`init` and the `compliance` and `rules` toggles do not delete a file that devflow did not ship. They move it and name it in the output:
 
 - The file moves to `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`, at its relative path. The output names the old path and the new path.
 - The backup folder appears only when a file moves. Two `init` runs on a clean home make none.
@@ -69,6 +68,75 @@ Devflow's install folders belong to devflow, so keep your own files in their sta
 ### Your Explore and Plan agents stay yours
 
 devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's built-in agent of the same name in every session, plan mode included. Claude Code matches agents by exact name, so a lowercase `explore` or `plan` is a different agent. If an agent file under your agents directory already defines `Explore` or `Plan`, `init` skips devflow's copy of that agent and warns. `uninstall` removes devflow's copies, and the built-ins apply again. Your own agent files stay as they are. devflow's Plan agent defaults to Opus at high effort; `devflow agents --set plan --model <model>` and `--effort <level>` change that. devflow's Plan reads with Read and Bash only, so it has no web tools. The Plan agent comes with the plan plugin. A project's own `.claude/agents` `Explore` or `Plan` agent wins in that project, and `init` does not check it.
+
+## Upgrade from version 3
+
+**What stops.** Version 4 has no working memory, no ambient mode, no curation and no Refactor agent. The Curate agent, the `apply-decisions` skill and the hooks that saved each turn are gone too. `devflow memory`, `devflow ambient` and `devflow curation` print one line that says what to do.
+
+**What to do.** Do these steps, also when you keep your install.
+
+1. Finish open Devflow commands.
+2. Update the package. Then run plain `devflow init` one time.
+3. If `init` asks about the archive, choose whether Devflow saves copies of your sessions. The default is no.
+4. Start new sessions. Finish or restart open Claude Code sessions: an open session holds the old command texts and acts as if the tracker is GitHub until it restarts.
+
+If you installed only the HUD, run `devflow init --hud-only` instead. It does not print the lines on old entries, on raw turns, or on open sessions and the way back.
+
+**Until the update is complete.** The version 3 parts still run until you run `devflow init`. On an install with plugins, `init --plugin`, `init --hud-only` and `uninstall --plugin` refuse until then and change nothing. If an update stops or fails, run `devflow init` again. It finishes the update. If `init` can not read its manifest, it stops before it overwrites the file. It tells you how to restore the file, or how to start again without your old choices.
+
+**Lessons from sessions.** The [session archive](#session-archive) replaces curation.
+
+- With the archive off, on Windows or in a folder without Git, version 4 has no lessons from earlier sessions.
+- An archive yes for the whole computer does not change a project that you set to no. Run `devflow archive --enable --project` there.
+- A team can forbid the archive in its committed settings.
+- `devflow archive --status` shows the state.
+- New lessons need a signed-in Claude Code. With only an API key, the archive writes no new lessons. The search of old entries still works.
+
+### Old entries and raw turns
+
+Your files stay. `devflow init` looks in the project where you run it, and names what version 3 left there. It reads no file content, follows no link and changes nothing in these folders. It names nothing outside a Git project, or in a repository at your home folder.
+
+**Old entries.** They are in `decisions.md` and `pitfalls.md`, in `.devflow/curation/`, in `.devflow/learning/` or in a backup folder `.devflow/learning.backup-*` of the main checkout. The archive reads `decisions.md` and `pitfalls.md`, first from `.devflow/curation/`, then from `.devflow/learning/`. It reads no backup folder and no folder that git tracks. What `init` says depends on the archive:
+
+| Archive in this project | What `init` says |
+|---|---|
+| Off | Where the entries stay, and `devflow archive --enable` to use them again. |
+| Set to no | Where the entries stay, and `devflow archive --enable --project` to use them again. |
+| On | Only the folders that the archive does not read, if there are any. |
+| Forbidden by the team settings | Where the entries stay, and that the settings do not permit the archive. |
+
+If the archive reads none of your folders, or `init` can not tell its state, it only says where the entries stay.
+
+**Raw turns.** These files can hold raw text of old sessions. Devflow no longer uses them, and you can delete them. `init` names each one. It looks in `.devflow/curation/`, `.devflow/learning/` and the backup folders of the main checkout, and in `.devflow/memory/` of the checkout where you run it. The file names are:
+
+- `.pending-turns.jsonl`
+- `.pending-turns.jsonl.overflow-*`
+- `.pending-turns.jsonl.tmp.<pid>`
+- `.pending-turns.rejected.jsonl`
+- `.pending-turns.processing`
+- `.pending-turns.processing.claimed`
+- `.pending-turns.processing.merge`
+- `.pending-turns.processing.tmp.<pid>`
+- `.pending-turns.jsonl.merging-*`
+- `.pending-turns.jsonl.swept-*`
+- `.pending-turns.processing.merging-*`
+- `.pending-turns.processing.swept-*`
+
+**When Devflow deletes these folders.** Only a full `devflow uninstall` deletes `.devflow/memory/`, `.devflow/curation/`, `.devflow/learning/` and the backup folders, and only after you say yes to the project clean-up. It never deletes a folder that git tracks. See [Uninstall](#uninstall).
+
+**Your own copy of `apply-decisions`.** The update does not delete a copy of your own in `~/.devflow/skills/apply-decisions/`. Devflow no longer installs it. Only a full uninstall where you say yes to the removal of the whole `~/.devflow` folder deletes it, with your other own files.
+
+## How to go back to version 3
+
+First repair each error that a command shows. If a command names a config key, restore that key. A project that is gone from the disk needs no repair: the command names it, and you can continue.
+
+1. Run `devflow archive --disable`.
+2. Do not run `devflow uninstall`. It deletes your stored choices. A full uninstall keeps a copy of them, and `devflow init` of version 3.34 or later starts from that copy. The copy does not hold your agent models or your proxy routes. Versions before 3.34 do not read the copy.
+3. Install the last 3.x version. Then run its `devflow init`. Your earlier choices come back.
+
+"Your earlier choices" are the ones for memory, curation and ambient mode. Version 4 keeps them stored, but it does not use them.
+
+Your files in `.devflow/memory/`, `.devflow/curation/` and `.devflow/learning/` are still there after the way back, if you did not confirm the project clean-up of an uninstall.
 
 ## Plugin Management
 
@@ -101,38 +169,6 @@ devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's
 | `devflow-java` | Language | Java patterns |
 | `devflow-rust` | Language | Rust patterns |
 
-## Curation
-
-For search across past sessions and old ledger entries, see [Session Archive](#session-archive).
-
-Curation is off on new installs. `devflow curation --enable` or `devflow init --curation` installs the Curate agent for the selected plugins that use it. Devflow then applies any saved Curate model choice again. `devflow curation --disable` removes Devflow's Curate agent but keeps any Curate agent you own elsewhere.
-
-| Command | Result |
-|---|---|
-| `npx devflow-kit curation --enable` | Turn curation on for this machine |
-| `npx devflow-kit curation --disable` | Turn curation off and drain the current project's queue |
-| `npx devflow-kit curation --status` | Show status and entry counts |
-| `npx devflow-kit curation --list` | List entries, inactive entries with their notes, and observations |
-| `npx devflow-kit curation --show <id>` | Print one entry (ADR-NNN or PF-NNN) or observation as JSON |
-| `npx devflow-kit curation --restore <id>` | Make an inactive entry active again |
-| `npx devflow-kit curation --configure` | Interactive config (model, debug, scope) |
-| `npx devflow-kit curation --clear` | Drop the observations no entry uses; drain the queue |
-| `npx devflow-kit curation --reset` | Remove all curation state files |
-
-Devflow 3.8 renamed this command from `devflow learning`, and renamed the init flags `--learning` and `--no-learning` to `--curation` and `--no-curation`. The old names are not aliases. They fail with the unknown command or option error and exit 1. The data folder is now `.devflow/curation/`, and the tuning file is `curation.json`. The first `devflow init` or Claude Code session in a project moves the old `.devflow/learning/` folder. See the 3.8.0 upgrade notes in the changelog.
-
-`curation --status` counts the active entries by type, the inactive ones by status, the active entries still in the v1 format and the observations, and warns when it skipped malformed lines. When a move left a backup folder, it prints one `Backup: <path>: N pending rows in the backup` line for each folder. Delete a backup only when its line shows 0 pending rows. A backup made on re-upgrade can hold the only copy of entries that 3.7 wrote. Check them before you delete it. `--status`, `--list` and `--show` write nothing. `--restore` brings back an entry that was retired, superseded, encoded or deprecated, and maintenance reviews it again. `--clear` keeps every observation an entry uses and drops the rest, then drains the curation queue; when the ledger has a malformed line it writes nothing, leaves the queue in place and exits 1. When git tracks any entry under `.devflow/learning/`, `.devflow/curation/` or a backup folder, or does not answer, the drain deletes no queue file and prints `The curation queue was not drained.` and the pause notice that is described below. `--reset` removes `.devflow/curation/`; when there is none it prints `No curation data to reset.`, creates nothing and exits 0. `--restore`, `--clear` and `--reset` wait at most 5 seconds for the curation lock, and when it stays busy they change nothing and exit 1.
-
-A project that still has the old `.devflow/learning/` folder is not read by `--status`, `--list` and `--show`. They print `Curation: run devflow init, or open Claude Code in this project after it`, or `Curation: move refused, see the hook log` when the move was refused or failed. The hook log names the cause.
-
-The move skips a project, and changes nothing in it, when git tracks any entry under `.devflow/learning/`, `.devflow/curation/` or a backup folder (`.devflow/learning.backup-*`), or tracks an entry named `.devflow` itself. It also skips a project when a `.git` entry stands and git does not answer. In both cases devflow prints one fixed notice that holds nothing from the repository. When git tracks files, the notice says to run `git ls-files .devflow`, and then `git rm --cached <file>` for the files that git lists. Run these commands in the checkout that holds the folders. When git does not answer, the notice says that the move runs again at the next session start or the next init, and that you should check that git runs in the project if the notice stays. When the new ledger file is absent, the HUD prints one short line for a skip. `devflow init` with curation off prints the notice once: when its `Ledger move skipped for <root>` line holds the notice, the drain of the queue adds only `The curation queue was not drained.` `--status`, `--list` and `--show` print the whole notice. They print it also when `.devflow/curation/` exists, and then they read that folder as usual: `--status` prints the notice before the counts, `--list` prints it before the listing, and `--show` prints it on stderr. The pause check, described below, comes first. While git still tracks files in a curation data folder, or does not answer, `--status`, `--list` and `--show` print the pause notice and not this one: `--status` shows no counts, `--list` and `--show` exit 1, and, where the new ledger file exists, the HUD shows no counts and no skip line. These commands show the move notice only after git answers that nothing is tracked and before the move runs again at the next session start.
-
-`--restore`, `--clear`, `--reset` and `--configure` (project scope) ask the pause check first, and then move the folder. If another run holds the move lock, they print `Another run is moving this project's curation data.`, change nothing and exit 1. If a Curate run holds the queue claim, which holds the move for up to 15 minutes, they print `A Curate run holds this project's curation queue, and the move waits for it.`, change nothing and exit 1. If the move is refused or fails, they print the reason, change nothing and exit 1. If the move is skipped, they print `Ledger move skipped for <root>` and the notice, change nothing and exit 1. While git tracks files in a data folder, or does not answer, the pause check refuses before the move runs, so they print the pause notice and not this line. They print `Ledger move skipped` only when git's answer changes between the two checks. They also refuse, with a line that tells them to run `devflow init` first, when the installed scripts come from another version than the CLI.
-
-`--enable` and `--disable` write the machine switch under both manifest keys, `features.curation` and `features.learning`, so a 3.7 install reads the same value. They try the move of the current project once and wait for no lock. If the move is skipped, they print the notice as a warning, and the exit code does not change. Under version skew they write both keys and move nothing. Only `--disable` drains the queue. The drain deletes the queue files of the current project in each ledger folder that exists and in the backups. When git tracks any entry under `.devflow/learning/`, `.devflow/curation/` or a backup folder, or does not answer, the drain deletes no queue file. It prints `The curation queue was not drained.` and the pause notice, which is described below, and the switch stays recorded. When the move has just printed its own notice for the same reason, the drain prints only `The curation queue was not drained.`, so the cause is told once.
-
-When git tracks a file in a curation data folder at the ledger root (the curation folder, the old ledger folder or a backup folder), or a `.git` entry stands and git does not answer, curation is paused for the project, and these commands read and write nothing there. `--status` prints the machine state line, then the fixed pause notice, and exits 0. `--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1. They ask before they read a ledger file, take a lock or ask you to confirm. `--enable` and `--disable` are not refused: `--disable` records the switch and deletes no queue file. The notice holds nothing from the repository. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>` for the files that git lists, in the main checkout, and to delete them if you did not make them. When git did not answer, it says that the check runs again at the next session start, and that you should check that git runs in the project if the notice stays. The pause ends when the files are untracked: the next command or session start asks git again.
-
 ## Session Archive
 
 The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Say Yes in `devflow init` or run `devflow archive --enable` to turn it on. Devflow sets up the current project if it permits the archive. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
@@ -149,23 +185,21 @@ The session archive keeps a private copy of your Claude Code sessions on this co
 
 Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
 
-**Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows, folders without Git, submodules, separate Git folders or bare repositories. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons.
+**Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows, folders without Git, submodules, separate Git folders or bare repositories. New lessons need a signed-in Claude Code. With only an API key, the archive writes no new lessons. The search of old entries still works.
 
-**Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. If the consent file exists, `--disable --project` sets a project to `no`. A later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. If there is no consent file, `--disable --project` saves no choice. If you turn the archive on later, run `--disable --project` again to keep this project off. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. No repository file can turn the archive on.
+**Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. If the consent file exists, `--disable --project` sets a project to `no`. A later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. If there is no consent file, `--disable --project` saves no choice. If you turn the archive on later, run `--disable --project` again to keep this project off. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. A committed `false` under `features.learning` does the same. No repository file can turn the archive on.
 
 **What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
 
 **Limits.** The calls that write the lessons use your Claude Code account. For each project, the archive makes at most one call in 30 minutes and ten calls in 24 hours. The daily limit is 150,000 input and output tokens for each project and UTC day. Before a call, the archive adds an estimate of that call to the tokens of the day. If the sum is more than the limit, the call waits for the next UTC day. The archive loses no session text. The check uses an estimate, so a larger call can go over the limit. Run `devflow archive --status` to see the calls, the tokens and any wait for a daily limit.
 
-**Old decisions and pitfalls.** The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. Setup turns off [curation](#curation) if the project has a `.devflow` folder. If the folder does not exist, `devflow archive --enable` leaves curation on. After Devflow creates the folder, run `devflow archive --enable` again. If the personal config sets curation to `true`, both run. If you delete the old folder, its entries are gone.
+**Old decisions and pitfalls.** The archive can search past decisions and pitfalls. The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. It can read them if git does not track the folder. If the project has a `.devflow` folder, setup sets `features.curation` to `false` in `.devflow/config.json`. Version 4 does not use this key. Version 3 does. If you delete the old folder, its entries are gone.
 
-**Version 4.0.0.** The archive can search past decisions and pitfalls. To use it, run `devflow archive --enable`.
-
-**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. If the optional package is unavailable, `devflow init --reset` in a terminal turns the archive off unless you pass an archive flag. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. If the optional package is unavailable, `devflow init --reset` in a terminal turns the archive off unless you pass an archive flag. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old `features.curation` value from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
 
 Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, the purge keeps the older store.
 
-To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
+To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work. For version 3, see [How to go back to version 3](#how-to-go-back-to-version-3).
 
 **Limits.**
 
@@ -192,9 +226,9 @@ Run `knowledge list` from the checkout root. It is a bounded devflow reader, not
 
 One `Skipped` warning gives counts by reason. It says the list is incomplete if an input exceeds a read limit. `devflow init` installs `~/.devflow/scripts/knowledge-okf.cjs`. The Knowledge agent uses this helper to check and convert the bundle before a write.
 
-`curation --status` and `knowledge --status` report the machine-wide switch. A repository can only narrow it: when the switch is on but the current directory's repository turns the feature off — under `features` in the committed `.devflow/project.json`, or in your personal `.devflow/config.json` — the output adds `Effective here: disabled (<file>)`, naming that file. When nothing narrows it, the line is absent and the output is unchanged. `knowledge --status` also prints `Effective here: disabled (<file> is unreadable)` when a repository file exists but is not a JSON object: commands then switch knowledge write-back off. Curation capture still follows the machine switch and the tracked data check. `--enable` turns a feature on in every project, and says so, but a repository can still opt out this way.
+`knowledge --status` reports the machine-wide switch. A repository can only narrow it: when the switch is on but the current directory's repository turns the feature off — under `features` in the committed `.devflow/project.json`, or in your personal `.devflow/config.json` — the output adds `Effective here: disabled (<file>)`, naming that file. When nothing narrows it, the line is absent and the output is unchanged. `knowledge --status` also prints `Effective here: disabled (<file> is unreadable)` when a repository file exists but is not a JSON object: commands then switch knowledge write-back off. `--enable` turns a feature on in every project, and says so, but a repository can still opt out this way.
 
-When the current checkout's `.devflow/config.json` is tracked by git, `curation`, `knowledge`, `tracker --status` and `gates --status` also warn that devflow ignores it — the file holds personal settings, and a committed copy would let a branch set them for whoever checks it out — and say how to fix it: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. The warning never prints the entry names.
+When the current checkout's `.devflow/config.json` is tracked by git, `knowledge`, `tracker --status` and `gates --status` also warn that devflow ignores it — the file holds personal settings, and a committed copy would let a branch set them for whoever checks it out — and say how to fix it: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. The warning never prints the entry names.
 
 ## Behavior
 
@@ -218,7 +252,7 @@ The TDD switch is on by default. With it on, the installed Code agent is told to
 | `npx devflow-kit tdd --disable` | Install the Code agent without them, and remove the TDD skill |
 | `npx devflow-kit tdd --status` | Show the switch and whether the installed files match it |
 
-The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow curation` and `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
+The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
 
 ## Design
 
@@ -257,7 +291,7 @@ The compliance skill and compliance rule are feature-owned (not plugin-scoped); 
 **Posting steps.** With compliance off, the default, `devflow init` installs the compliance-off build of the `/devflow:implement`, `/devflow:resolve`, `/devflow:code-review`, `/devflow:bug-analysis`, `/devflow:plan` and `/devflow:release` commands and of the Git, Track and Triage agents. That build has no step that posts test-plan evidence, review or resolution summaries, backlog entries, review-thread replies, plan artifacts or release back-links to GitHub or a tracker. Results stay in local files under `.devflow/docs/`, and each command names the path and marks it `(local; not posted)`. Where the repository requires evidence, each command also prints `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, because it posts nothing. The install also leaves out the references that hold a posting step: the files of the posting operations in the `devflow:git` skill, the publication-gate document, the GitHub posting recipes (`github-posting.md`) and the `/devflow:implement` reference for the evidence questions. The evidence publish script, `verify-evidence.cjs publish`, refuses to post with compliance off. It reads only `~/.devflow/manifest.json`, prints `TRACEABILITY: DEGRADED (compliance off)` (or `TRACEABILITY: DEGRADED (compliance state unreadable)` when it cannot read that file) and exits 2 with no gh call. Only the machine switch picks this build: a repository `compliance` key keeps the review lens on, locally, and never restores a posting step.
 
 - **Init.** When init installs the compliance-off build and the install record is absent or says compliance on (a fresh install, an install from before the record existed, or a machine that had compliance on), it prints a one-time notice. The record then says compliance off, so later runs print nothing, and nothing prints while compliance is on.
-- **Changing the switch.** `--enable`, `--disable`, `--set` (a frameworks-only `--set` too) and the interactive enable each converge the installed commands, agents and `devflow:git` references at once, so the result equals a fresh install with the same switches, apart from stamps. With compliance off, `--disable` removes the omitted references. With compliance on, `--enable` puts each one back with the same bytes. The summary line counts the references it wrote (`N reference file(s) written`) and removed (`N reference file(s) removed`). `devflow curation` and `devflow init` use the same converge. If `--disable` cannot show that no installed file still posts, it records the switch as off, lists the files that still post (a command, an agent or a reference), and exits 1. The hint then says to run `devflow init`, and to delete by hand a file that init cannot remove. If `--disable` cannot remove the compliance rule, it names the rule file, prints no success line and exits 1. The command writes the switch under the install manifest lock, so a change that another devflow run wrote in between stays. If it cannot take the lock, it writes nothing and exits 1. On a version skew or with no manifest, it exits 1 and says that posting steps remain installed until `devflow init`. An enable whose converge is skipped warns and exits 0, and the installed commands stay as they were until `devflow init`.
+- **Changing the switch.** `--enable`, `--disable`, `--set` (a frameworks-only `--set` too) and the interactive enable each converge the installed commands, agents and `devflow:git` references at once, so the result equals a fresh install with the same switches, apart from stamps. With compliance off, `--disable` removes the omitted references. With compliance on, `--enable` puts each one back with the same bytes. The summary line counts the references it wrote (`N reference file(s) written`) and removed (`N reference file(s) removed`). `devflow init` uses the same converge. If `--disable` cannot show that no installed file still posts, it records the switch as off, lists the files that still post (a command, an agent or a reference), and exits 1. The hint then says to run `devflow init`, and to delete by hand a file that init cannot remove. If `--disable` cannot remove the compliance rule, it names the rule file, prints no success line and exits 1. The command writes the switch under the install manifest lock, so a change that another devflow run wrote in between stays. If it cannot take the lock, it writes nothing and exits 1. On a version skew or with no manifest, it exits 1 and says that posting steps remain installed until `devflow init`. An enable whose converge is skipped warns and exits 0, and the installed commands stay as they were until `devflow init`.
 - **`--status`.** It adds the line `Posting: installed | not installed | mismatch (run devflow init) | unknown (run devflow init)`. The line reads the install record that init and the converge write after a clean converge. A record that is absent or unreadable shows `unknown`, and only a clean converge writes it again.
 
 **The review lens is per repository.** `/devflow:code-review` and `/devflow:plan` run the compliance review from the local settings line's `COMPLIANCE` field: this machine's frameworks plus the ids in the repository's `.devflow/project.json` `compliance` list — `generic` controls only when either declares compliance with no ids, and no lens at all when neither declares it. The reviewing agent loads `references/{id}.md` for those ids and no others, so a repository declaring `hipaa` gets a HIPAA review on a machine with compliance off, and that machine's rule is never installed or changed by it. When the lens is on, `/devflow:implement`, `/devflow:resolve` and `/devflow:debug` add one line to each Code agent's prompt that tells it to load the compliance skill and those references, and `/devflow:code-review` and `/devflow:plan` add one to the compliance-focus spawn. With the lens off no prompt carries anything about compliance.
@@ -380,7 +414,7 @@ The other commands ignore the level. At depth `small`, `/devflow:plan` does the 
 2. The machine default, `features.gateLevel` in `~/.devflow/manifest.json`.
 3. `standard`.
 
-**Raise or lower.** The curation and knowledge switches are narrow-only: a repository file can turn them off but never on. The gate level is not a switch. Your personal `gateLevel` may raise the level above the machine default as well as lower it. The committed `.devflow/project.json` has no `gateLevel`: a key of that name there is ignored, and there is no team floor, so a repository that declares compliance can still run a lower personal level.
+**Raise or lower.** The knowledge switch is narrow-only: a repository file can turn it off but never on. The gate level is not a switch. Your personal `gateLevel` may raise the level above the machine default as well as lower it. The committed `.devflow/project.json` has no `gateLevel`: a key of that name there is ignored, and there is no team floor, so a repository that declares compliance can still run a lower personal level.
 
 **Set it at init.** `devflow init` asks for the machine default, so you meet the choice during setup. The prompt lists `full`, `standard` and `lean` with a one-line effect each. On a first install it starts on `standard`. On a re-init it shows the current value and starts on it, so Enter keeps it. If the stored value is malformed or `null`, the prompt starts on `full`, the level that every reader gives it, and accepting it writes `full` in its place. The machine level that applies does not change. It runs under the same gate as the tracker question:
 
@@ -418,7 +452,7 @@ The level is matched **exactly**. `--set` rejects `Lean`, `lean ` with a trailin
 - A personal `config.json` or a `project.json` that cannot be read, or a git check that fails, fails the whole settings line closed, and the level is `full`.
 - A corrupt manifest and one over 1 MiB read as no machine default, so the level is `standard`. A manifest that is valid JSON with a `features` object but lacks a field devflow requires keeps its stored level.
 
-**A tracked `config.json`.** A `config.json` that git tracks is ignored as if it were absent, so its `gateLevel` does not apply, and `gates --status` warns with the fix (see the curation and knowledge section above).
+**A tracked `config.json`.** A `config.json` that git tracks is ignored as if it were absent, so its `gateLevel` does not apply, and `gates --status` warns with the fix (see [Feature Knowledge](#feature-knowledge)).
 
 **`--status`.** It resolves the settings once, writes nothing, and exits 0. Beside a valid `--set` it still only shows the status. Beside an invalid `--set` it prints the error and exits 1, as `tracker` and `compliance` do:
 
@@ -516,7 +550,6 @@ npx @dean0x/tokenmeter@0.9.0 config kimi_limits off
 
 After an upgrade, run `devflow init` again to install the HUD and save the tool path. If the npx cache clears and the saved path is lost, run `devflow init` again.
 
-When the curation ledger (`.devflow/curation/decisions-ledger.jsonl`) exists and git tracks a file in a curation data folder, or does not answer, the HUD shows no curation counts and no skip line.
 
 A `statusLine` is devflow's only when its command ends in `/.devflow/scripts/hud.sh` (or the older `/.devflow/scripts/statusline.sh`). Any other `statusLine` is yours: `init`, `init --no-hud`, `hud --disable` and `uninstall` leave it alone, and `hud --enable` asks before replacing it.
 
@@ -808,4 +841,4 @@ npx devflow-kit uninstall
 
 **Session archive.** A full uninstall turns the archive off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall is stopped by force, wait one minute and run it again. If it does not complete, or finds no installation, run `devflow init` and then `devflow uninstall`.
 
-**Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: the curation area is the curation folder, the old ledger folder and the backup folders, and the memory area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.
+**Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: one area is `curation/`, `learning/` and the `learning.backup-*` folders, and the other area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.

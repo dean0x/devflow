@@ -9,12 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
-- **Version 4 upgrade.** before: Working Memory (`devflow memory`, `--memory`, `--no-memory`), Ambient Mode (`devflow ambient`, `--ambient`, `--no-ambient`) and the Refactor agent were available. After: Finish open Devflow commands. If you installed plugins, run `devflow init` without `--plugin` or `--hud-only`. If you installed only the HUD, run `devflow init --hud-only`. Run this update before you install or uninstall a specific plugin. Init removes the retired install files and keeps your project data and user hooks. Start workflows with their slash commands. Remove the retired commands and flags from your scripts. Your old data stays in `.devflow/memory/`; copy or back it up if you still need it.
+- **Update to version 4.** What you must do, also when you keep your install:
+  1. Finish open Devflow commands.
+  2. Update the package. Then run plain `devflow init` one time.
+  3. If `init` asks about the archive, choose whether Devflow saves copies of your sessions. The default is no.
+  4. Start new sessions. Finish or restart open Claude Code sessions: an open session holds the old command texts and acts as if the tracker is GitHub until it restarts.
+
+  If you installed only the HUD, run `devflow init --hud-only` instead. It does not print the lines on old entries, on raw turns, or on open sessions and the way back. The version 3 parts still run until you run `devflow init`. On an install with plugins, `init --plugin`, `init --hud-only` and `uninstall --plugin` refuse until then and change nothing. `devflow init` removes the retired install files and keeps your project data and your own hooks. To go back, read [How to go back to version 3](docs/cli-reference.md#how-to-go-back-to-version-3). For what stays on disk, read [Upgrade from version 3](docs/cli-reference.md#upgrade-from-version-3).
+
+- **Working memory is gone.** before: `devflow memory`, `--memory` and `--no-memory` kept a note of your work and gave it to later sessions. After: No command writes or reads that note. Your files stay in `.devflow/memory/` of each project; copy them if you need them. Remove the command and the flags from your scripts: the command prints one line and exits 1, and `init` says that each flag has no effect.
+
+- **Ambient mode is gone.** before: `devflow ambient`, `--ambient`, `--no-ambient` and the ambient plugin started a workflow for you. After: Start a workflow with its command, for example `/devflow:plan`. Remove the command, the flags and the plugin name from your scripts.
+
+- **Curation is gone.** before: `devflow curation`, `init --curation`, `init --no-curation`, the Curate agent, the `apply-decisions` skill and the capture hooks recorded your turns and kept decisions and pitfalls. After: The hooks that saved each turn are gone, and the commands do not load the decision index from the project. Your entries stay in `.devflow/curation/` or its older folder. With the session archive on, the commands find them by search. With the archive off, on Windows or in a folder without Git, version 4 has no lessons from earlier sessions. `devflow curation` prints one line and exits 1. `init` says that each flag has no effect. `devflow agents` refuses a model for `curate`: it changes nothing and exits 1. The update does not delete your own copy of the skill in `~/.devflow/skills/apply-decisions/`. The status line shows no curation counts.
+
+- **The Refactor agent is gone.** before: Devflow installed a Refactor agent for edit work. After: The install holds no such agent, and `devflow agents` refuses a model for `refactor`: it changes nothing and exits 1.
+
+- **The setting name `learning` switches nothing.** before: `features.learning` was the older name of the `features.curation` switch. After: Neither name turns anything on or off. A committed `false` under either one still keeps the session archive off.
+
+- **`init --scope user` prints a line.** before: `init` accepted `--scope user` and printed nothing about it. After: `init` says that `--scope` was removed, and goes on. `--scope local` still exits 1.
+
+- **Node.js 22.22 is the lowest version.** before: Devflow ran on Node.js 22.15 or later. After: Devflow needs Node.js 22.22 or later. Version 23 stays unsupported.
 
 - **Session archive for version 4.**
-  To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and its older folder, if you have them.
+  To keep the lessons, run `devflow archive --enable`. Keep your old decisions and pitfalls in `.devflow/curation/` or its older folder, if you have them.
+  A project that you set to no needs `devflow archive --enable --project`. A team can forbid the archive in its committed settings. `devflow archive --status` shows the state. New lessons need a signed-in Claude Code. With only an API key, the archive writes no new lessons, but the search of old entries works.
   To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
-
 ### Added
 
 - **The boxes with text fit your terminal.** `devflow init` and the other commands now wrap a long line at the width of the terminal. Before, a long line broke the box. When you send the output to a file or to another program, each line stays whole, as before. The lists in `devflow init` now show the keys that you can use.

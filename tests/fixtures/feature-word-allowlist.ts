@@ -66,6 +66,14 @@ export const SECTION_EXEMPTIONS: ReadonlyArray<SectionExemption> = [
   },
   {
     path: 'CHANGELOG.md',
+    start: /^- \*\*The setting name `learning` switches nothing\.\*\*/,
+    end: /^(?:- |#)/,
+    reason:
+      'The 4.0.0 breaking change must name the older setting key, so a user can find it in a ' +
+      'settings file. It matches by the title of its bullet, so it holds after the release bump.',
+  },
+  {
+    path: 'CHANGELOG.md',
     start: /^### Upgrade notes — Curation rename/,
     end: /^#{1,3} /,
     reason:

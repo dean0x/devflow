@@ -131,7 +131,7 @@ npx devflow-kit init --recommended
 
 It asks no questions and keeps your saved selections. On a new install it adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init` in a terminal.
 
-**Upgrade from version 3.** If you installed only the HUD, run `devflow init --hud-only`. If you installed plugins, finish open Devflow commands and run a full `devflow init`. Run this update before you install or uninstall a specific plugin.
+**Upgrade from version 3.** Finish open Devflow commands and update the package. Then run plain `devflow init` one time, also when you keep your install. If you installed only the HUD, run `devflow init --hud-only` instead. Do this before you install or uninstall a specific plugin. Then finish or restart open Claude Code sessions. Read [Upgrade from version 3](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#upgrade-from-version-3) for what stops and what stays, and [How to go back to version 3](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#how-to-go-back-to-version-3).
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 

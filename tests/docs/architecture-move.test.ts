@@ -157,22 +157,6 @@ describe('the curation move and switch paragraphs state the same rules', () => {
   });
 });
 
-describe('the CLI reference agrees with the upgrade notes on backups and a failed move', () => {
-  const cliLines = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8').split('\n');
-  const status = lineStarting(cliLines, '`curation --status` counts the active entries');
-  const oldFolder = lineStarting(cliLines, 'A project that still has the old `.devflow/learning/` folder');
-
-  it('warns that a backup made on re-upgrade can hold the only copy of 3.7 entries', () => {
-    expect(status).toContain('Delete a backup only when its line shows 0 pending rows.');
-    expect(status).toContain('A backup made on re-upgrade can hold the only copy of entries that 3.7 wrote. Check them before you delete it.');
-  });
-
-  it('says the refused line also shows after a failed move, and that the hook log names the cause', () => {
-    expect(oldFolder).toContain('`Curation: move refused, see the hook log` when the move was refused or failed.');
-    expect(oldFolder).toContain('The hook log names the cause.');
-  });
-});
-
 describe('the docs name whose backups uninstall removes', () => {
   const scope = 'removes the backups of the project at the git root of the current directory';
 
@@ -189,29 +173,19 @@ describe('the docs name whose backups uninstall removes', () => {
 });
 
 describe('the docs describe a paused data folder in the same words', () => {
-  const cliLines = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8').split('\n');
   const changelog = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
   const architecture = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
   const hooksCuration = lineStarting(HOOKS_LINES, '**A paused curation folder.**');
-  const cliCuration = lineStarting(cliLines, 'When git tracks a file in a curation data folder at the ledger root');
   const untrackSteps = ['`git ls-files .devflow`', '`git rm --cached <file>`'];
 
   it('treats a git that does not answer like a git that tracks', () => {
     for (const text of [architecture, hooksCuration]) {
       expect(text).toMatch(/`unknown` pauses (?:(?:an area|curation) )?like `tracked`/);
     }
-    expect(cliCuration).toContain('does not answer');
   });
 
   it('names the two commands that untrack the files', () => {
-    for (const text of [hooksCuration, cliCuration]) {
-      for (const step of untrackSteps) expect(text).toContain(step);
-    }
-  });
-
-  it('gives the exit code of the curation status and of the other curation commands', () => {
-    expect(cliCuration).toContain('`--status` prints the machine state line, then the fixed pause notice, and exits 0.');
-    expect(cliCuration).toContain('`--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1.');
+    for (const step of untrackSteps) expect(hooksCuration).toContain(step);
   });
 
   it('says in the changelog what the change does, once, with its issue link', () => {

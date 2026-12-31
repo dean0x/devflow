@@ -95,6 +95,9 @@ const V3_INSTALL_LINES = [
   /^      data\.features\.memory !== true \|\| data\.features\.ambient !== true \|\| data\.features\.curation !== true\) \{$/,
 ];
 
+/** The one docs line that names the parts version 4 removes. */
+const UPGRADE_STOPS_LINE = /^\*\*What stops\.\*\* Version 4 has no working memory, no ambient mode, no curation and no Refactor agent\./;
+
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'ISSUE_NUMBERS',
@@ -606,9 +609,10 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'working memory',
     removedFrom: 'the working-memory hooks, setup and commands',
-    justification: 'Only curation captures turns. Legacy install cleanup and the command stub retain their names.',
+    justification: 'No devflow part keeps this note. Legacy install cleanup, the command stub and the upgrade text retain the names.',
     pattern: /\b(?:(?:working|persistent)[ -]memory|background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha|devflow[ :]+memory|agents\.memory|WORKER_AGENTS|MEMORY=(?:on|off))\b|\bfeatures\.memory\b|(?<!\w)--(?:no-)?memory\b/i,
     allowLine: {
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
       'scripts/capture-v3-install.ts': V3_INSTALL_LINES,
       'src/assets/scripts/hooks/session-start-context': [/^\s*_SC_LEGACY_MARKERS=/, /^\s*_SC_LEGACY_RE=/],
       'src/cli/commands/legacy-hooks.ts': [
@@ -661,6 +665,9 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     literal: 'retired memory switch or output',
     removedFrom: 'the CLI, settings resolver, hook helper, skills and docs',
     justification: 'The stored manifest key and data area remain for downgrade and uninstall.',
+    allowLine: {
+      'docs/cli-reference.md': [/^"Your earlier choices" are the ones for memory, curation and ambient mode\./],
+    },
     pattern: /\b(?:memory and curation (?:capture|switches)|memory, curation and|memory` is a settable worker|Memory header|removeMemoryHooks|array-length|extract-cwd-sid-field|backup-construct|switches\.memory)\b|<curation\|memory\|both>|\b(?:MachineFeature =|formatRefusedDrain\()[^\n]*['"]memory['"]|\bmemory:\s*(?:\[['"]memory['"]\]|SettingsSwitchState)/i,
   },
   {
@@ -687,9 +694,13 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'ambient mode',
     removedFrom: 'ambient hooks, setup and prompts',
-    justification: 'Start workflows with their commands. Legacy install cleanup and stubs retain the old names.',
+    justification: 'Start workflows with their commands. Legacy install cleanup, stubs and the upgrade text retain the old names.',
     pattern: /\b(?:ambient[ -](?:mode|orchestration|plugin)|devflow[- :]+ambient|orchestrator[ -]charter|session-start-(?:orchestrator|classification)|ambient-prompt|assets\/implement-installed|run-hook preamble|hooks\/preamble)\b|\bfeatures\.ambient\b|(?<!\w)--(?:no-)?ambient\b/i,
     allowLine: {
+      'docs/cli-reference.md': [
+        UPGRADE_STOPS_LINE,
+        /^"Your earlier choices" are the ones for memory, curation and ambient mode\./,
+      ],
       'scripts/capture-v3-install.ts': [
         ...V3_INSTALL_LINES,
         /^    throw new Error\('Capture requires the original 3\.32\.0 install with memory, ambient mode and curation on\.'\);$/,
@@ -728,9 +739,10 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'Refactor agent',
     removedFrom: 'Code-family prompts and agent registration',
-    justification: 'Code and Fix are the two Code variants. The retire notice and cleanup retain the old agent names.',
+    justification: 'Code and Fix are the two Code variants. The retire notice, cleanup and the upgrade text retain the old agent names.',
     pattern: /\b(?:Refactor agent|refactor\.(?:md|mds)|devflow\x3arefactor|code-edit|agents\.refactor|Code, Fix, Refactor|EDIT_MODE)\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Refactor["']/i,
     allowLine: {
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
       'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor', 'learning': 'curate' \};$/],
       'src/core/agent-models.ts': [
         /^const RETIRED_AGENTS: ReadonlySet<string>/,
