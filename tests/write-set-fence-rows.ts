@@ -254,10 +254,8 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['proxy', '--status'], allow: NONE, mustWrite: false },
   { args: ['safe-delete', '--status'], allow: NONE, mustWrite: false },
 
-  // Of the fenced commands, only `gates --set` writes the machine gate level (init, unfenced, also sets it), and only
-  // in the manifest. No command removes the key but `init --reset`, so these rows come last and leave the stored
-  // `lean` in place for no row to depend on.
-  { args: ['gates', '--set', 'lean'], allow: [MANIFEST], mustWrite: true },
+  // Recommended init seeds lean. Set a different level to prove that only the manifest changes.
+  { args: ['gates', '--set', 'full'], allow: [MANIFEST], mustWrite: true },
   { args: ['gates', '--set', 'lean'], allow: NONE, mustWrite: false, seed: seedGateLevelLean, label: 'repeat' },
   // A rejected level writes nothing and exits 1.
   { args: ['gates', '--set', 'Lean'], allow: NONE, mustWrite: false, exitCode: 1, label: 'wrong case' },
