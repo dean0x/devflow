@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
-import { managedCliArgs, ROOT, requireBuiltCli } from './helpers.js';
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 
 requireBuiltCli();
@@ -27,7 +27,7 @@ let repo = '';
 
 interface Run { readonly code: number | null; readonly out: string }
 
-const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
 function devflow(...args: string[]): Run {
   const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {

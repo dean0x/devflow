@@ -224,9 +224,13 @@ esac
     mkdirSync(join(home, '.claude'));
     writeFileSync(config, JSON.stringify({ features: { curation: value } }));
     line(enable(), 'initialized');
-    run(process.execPath, managedCliArgs([
+    const init = spawnSync(process.execPath, managedCliArgs([
       requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ]));
+    ]), {
+      cwd: repo, env: sandboxEnv(home, { PATH: `${root}:/usr/bin:/bin` }),
+      encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    });
+    expect(init.status, `${init.error ?? ''}\n${init.stderr}\n${init.stdout}`).toBe(0);
     line(disable(), 'uninstalled');
     expect(curation()).toBe(value);
   });

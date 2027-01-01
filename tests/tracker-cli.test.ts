@@ -27,7 +27,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { stripVTControlCharacters } from 'util';
 
-import { requireBuiltCli } from './helpers.js';
+import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 import {
   readTrackerProvenance,
@@ -264,13 +264,7 @@ function runCli(cli: string, tmpHome: string, args: string[], cwd: string = os.t
     cwd,
     encoding: 'utf-8',
     timeout: CLI_SPAWN_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      HOME: tmpHome,
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-      CI: '1',
-    },
+    env: sandboxEnv(tmpHome),
   });
 }
 

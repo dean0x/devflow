@@ -242,10 +242,10 @@ export type InitRunner = (
   opts: { readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly timeout: number },
 ) => InitRun;
 
-const spawnInit: InitRunner = (args, opts) => {
+export const spawnInit: InitRunner = (args, opts) => {
   const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
     cwd: opts.cwd,
-    env: opts.env,
+    env: sandboxEnv(opts.env.HOME ?? ''),
     encoding: 'utf-8',
     timeout: opts.timeout,
   });
