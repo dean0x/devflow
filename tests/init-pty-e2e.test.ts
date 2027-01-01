@@ -19,8 +19,9 @@ const GATE = 'Which level?';
 const HUD = 'Enable HUD? (Recommended)';
 const KNOWLEDGE = 'Enable feature knowledge bases? (Recommended)';
 const RULES = 'Enable rules? (Recommended)';
-const DENY = 'How should Devflow install the deny list?';
-const MANAGED = 'Continue with managed settings?';
+const DENY = 'Turn on the deny list?';
+const MANAGED = 'Write the system file?';
+const REMOVE_MANAGED = 'Change the system file?';
 const SAFE_DELETE = 'Install safe-delete';
 const COMMON = [COMPLIANCE, TRACKER, GATE];
 const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON, 'Create .claudeignore? (Recommended)'];
@@ -107,10 +108,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     };
     expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
     for (const mode of ['Second', 'Advanced'] as const) {
-      const result = await runInitTerminal(sandbox, answers(sandbox, mode), mode === 'Advanced' ? ['--customize'] : []);
+      const result = await runInitTerminal(sandbox, question => question === DENY ? ENTER : answers(sandbox, mode)(question),
+        mode === 'Advanced' ? ['--customize'] : []);
       expect(result.status, result.output.slice(-3000)).toBe(0);
       expect(result.questions.map(text => questionKey(sandbox, text)))
-        .toEqual(BASELINE[mode].filter(question => question !== SETUP && question !== SAFE_DELETE));
+        .toEqual(BASELINE[mode].filter(question => question !== SETUP && question !== SAFE_DELETE && question !== MANAGED));
       expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
     }
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
@@ -310,6 +312,54 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.questions).toEqual([MANAGED]);
     expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
   }, TIMEOUT);
+
+  it('keeps both settings files and the saved mode after a plain second init', async () => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', '--security', 'user']);
+    expect(first.status).toBe(0);
+    const user = join(sandbox.home, '.claude', 'settings.json');
+    const managed = join(sandbox.home, 'managed-settings.json');
+    const manifest = join(sandbox.home, '.devflow', 'manifest.json');
+    const settings = JSON.parse(readFileSync(user, 'utf8'));
+    writeFileSync(managed, JSON.stringify({ permissions: { deny: settings.permissions.deny } }));
+    delete settings.permissions;
+    writeFileSync(user, JSON.stringify(settings, null, 2) + '\n');
+    const record = JSON.parse(readFileSync(manifest, 'utf8'));
+    record.features.security = 'managed';
+    writeFileSync(manifest, JSON.stringify(record));
+    const before = [readFileSync(user), readFileSync(managed)];
+
+    const result = await runInitTerminal(sandbox, () => undefined);
+
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([]);
+    expect([readFileSync(user), readFileSync(managed)]).toEqual(before);
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('managed');
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it.each([CANCEL, NEXT + ENTER])('keeps a managed list when the removal question is not approved', async answer => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', '--security', 'user']);
+    expect(first.status).toBe(0);
+    const user = join(sandbox.home, '.claude', 'settings.json');
+    const managed = join(sandbox.home, 'managed-settings.json');
+    const manifest = join(sandbox.home, '.devflow', 'manifest.json');
+    const deny = JSON.parse(readFileSync(user, 'utf8')).permissions.deny;
+    const managedText = JSON.stringify({ permissions: { deny } });
+    writeFileSync(managed, managedText);
+    const before = snapshotHome(sandbox.home);
+
+    const result = await runInitTerminal(sandbox, question => question === REMOVE_MANAGED ? answer : undefined, ['--security', 'none']);
+
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([REMOVE_MANAGED]);
+    expect(readFileSync(managed, 'utf8')).toBe(managedText);
+    if (answer === CANCEL) expect(snapshotHome(sandbox.home)).toEqual(before);
+    else {
+      expect(result.output).toContain('The deny list stays in managed settings.');
+      expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('managed');
+    }
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it('uses the Recommended profile after Yes on a terminal reset', async () => {
     const sandbox = sandboxForTest();

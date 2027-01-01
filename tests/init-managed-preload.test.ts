@@ -48,16 +48,20 @@ it.each([
   }
 }, SUBPROCESS_TIMEOUT_MS);
 
-it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('updates the scratch managed file and keeps its marker', () => {
+it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('updates the scratch managed file and keeps its marker when disabled', () => {
   const home = mkdtempSync(join(tmpdir(), 'devflow-preload-'));
   try {
     mkdirSync(join(home, '.claude'));
     const scratch = join(home, 'managed-settings.json');
     writeFileSync(scratch, JSON.stringify({ marker: 'scratch', permissions: { deny: ['Bash(sudo *)'] } }));
-    const result = spawnSync(process.execPath, managedCliArgs([
-      requireBuiltCli(), 'init', '--recommended', '--security', 'none',
-    ]), { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' });
-    expect(result.status, result.stderr).toBe(0);
+    const run = (...args: string[]) => spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
+      cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    const init = run('init', '--recommended', '--security', 'none');
+    expect(init.status, init.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(scratch, 'utf8'))).toHaveProperty('permissions.deny');
+    const disable = run('security', '--disable');
+    expect(disable.status, disable.stderr).toBe(0);
     expect(JSON.parse(readFileSync(scratch, 'utf8'))).toEqual({ marker: 'scratch' });
   } finally {
     rmSync(home, { recursive: true, force: true });

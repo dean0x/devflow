@@ -10,9 +10,10 @@ const isManaged = target => typeof target === 'string' && path.basename(target) 
 const denied = () => Object.assign(new Error('Read refused'), { code: 'EACCES' });
 const full = () => Object.assign(new Error('No space left'), { code: 'ENOSPC' });
 const { readFile, open, writeFile, rename } = fs;
+const userSettings = path.join(process.env.HOME ?? '', '.claude', 'settings.json');
 
 for (const [method, action] of [['readFile', readFile], ['open', open]]) {
-  fs[method] = (target, ...args) => fault === 'read' && isManaged(target)
+  fs[method] = (target, ...args) => ((fault === 'read' && isManaged(target)) || (fault === 'read-user' && target === userSettings))
     ? Promise.reject(denied())
     : action(target, ...args);
 }

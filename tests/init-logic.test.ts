@@ -1544,8 +1544,6 @@ describe('stripUserDenyList', () => {
 });
 
 describe('detectDenyState', () => {
-  const smallHistorical = new Set(['Bash(rm -rf /*)', 'Bash(sudo *)']);
-
   it('returns user=true when user settings has a historical entry', () => {
     const userJson = JSON.stringify({ permissions: { deny: ['Bash(rm -rf /*)'] } });
     const state = detectDenyState(userJson, false, null);
@@ -1587,10 +1585,9 @@ describe('detectDenyState', () => {
     expect(state.managed).toBe(false);
   });
 
-  it('treats unparseable managed file as managed=false (never throws)', () => {
+  it('reports unparseable managed settings as unknown', () => {
     expect(() => detectDenyState(null, true, 'bad-json')).not.toThrow();
-    const state = detectDenyState(null, true, 'bad-json');
-    expect(state.managed).toBe(false);
+    expect(detectDenyState(null, true, 'bad-json')).toEqual({ user: false, managed: false, unknown: true });
   });
 
   it('returns none when user settings is null', () => {
@@ -1611,94 +1608,28 @@ describe('detectDenyState', () => {
 });
 
 describe('resolveSecurityAction', () => {
-  const noneDetected = { user: false, managed: false, unknown: false };
-  const userDetected = { user: true, managed: false, unknown: false };
-  const managedDetected = { user: false, managed: true, unknown: false };
-  const bothDetected = { user: true, managed: true, unknown: false };
-  const unknownDetected = { user: false, managed: false, unknown: true };
-
-  it('explicit flag=user always wins', () => {
-    const r = resolveSecurityAction('user', 'none', noneDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('explicit flag=managed always wins', () => {
-    const r = resolveSecurityAction('managed', 'user', userDetected, false);
-    expect(r.target).toBe('managed');
-    expect(r.action).toBe('merge');
-  });
-
-  it('explicit flag=none strips', () => {
-    const r = resolveSecurityAction('none', 'user', userDetected, false);
-    expect(r.target).toBe('none');
-    expect(r.action).toBe('strip');
-  });
-
-  it('manifest agrees with detected (both enabled) → merge', () => {
-    const r = resolveSecurityAction(undefined, 'user', userDetected, false);
-    expect(r.action).toBe('merge');
-  });
-
-  it('manifest=none and detected=none → noop', () => {
-    const r = resolveSecurityAction(undefined, 'none', noneDetected, false);
-    expect(r.target).toBe('none');
-    expect(r.action).toBe('noop');
-  });
-
-  it('CONFLICT: manifest=none but detected user is present (TTY) → returns prompt', () => {
-    const r = resolveSecurityAction(undefined, 'none', userDetected, true);
-    expect(r.prompt).toBeTruthy();
-  });
-
-  it('CONFLICT: manifest=none but detected user is present (non-TTY) → keeps reality + warn', () => {
-    const r = resolveSecurityAction(undefined, 'none', userDetected, false);
-    expect(r.warn).toBeTruthy();
-    // Keeps detected reality
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, no detected) → default user + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, noneDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, user detected) → keeps user + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, userDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, managed detected) → keeps managed + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, managedDetected, false);
-    expect(r.target).toBe('managed');
-    expect(r.action).toBe('merge');
-  });
-
-  it('both detected → target=user (user-settings-first preference)', () => {
-    const r = resolveSecurityAction(undefined, undefined, bothDetected, false);
-    expect(r.target).toBe('user');
-  });
-
-  it('unknown does not perturb explicit flag resolution', () => {
-    // unknownDetected should not block an explicit flag from winning
-    const r = resolveSecurityAction('user', undefined, unknownDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('CONFLICT: manifest=user but nothing detected (non-TTY) → strip + warn', () => {
-    const r = resolveSecurityAction(undefined, 'user', noneDetected, false);
-    expect(r.warn).toBeTruthy();
-    expect(r.action).toBe('strip');
-  });
-
-  it('CONFLICT: manifest=none but managed is present (non-TTY) → keeps managed + warn', () => {
-    const r = resolveSecurityAction(undefined, 'none', managedDetected, false);
-    expect(r.warn).toBeTruthy();
-    expect(r.target).toBe('managed');
+  const base = { disk: 'none', userFile: false, start: 'user', uninstallCopy: false } as const;
+  it.each([
+    { name: 'starts in user settings without a list', input: {}, target: 'user', action: 'merge' },
+    { name: 'starts off with Recommended', input: { start: 'none' }, target: 'none', action: 'keep' },
+    { name: 'adds entries to a saved user list', input: { saved: 'user', disk: 'user' }, target: 'user', action: 'merge' },
+    { name: 'keeps a saved managed list', input: { saved: 'managed', disk: 'managed' }, target: 'managed', action: 'keep' },
+    { name: 'keeps a list that moved to managed settings', input: { saved: 'user', disk: 'managed' }, target: 'managed', action: 'keep', notice: 'kept' },
+    { name: 'adds entries to a list that moved to user settings', input: { saved: 'managed', disk: 'user' }, target: 'user', action: 'merge', notice: 'kept' },
+    { name: 'keeps both files for saved user settings', input: { saved: 'user', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps both files for saved managed settings', input: { saved: 'managed', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps a user list after off was saved', input: { saved: 'none', disk: 'user' }, target: 'user', action: 'keep', notice: 'kept' },
+    { name: 'keeps a managed list after off was saved', input: { saved: 'none', disk: 'managed' }, target: 'managed', action: 'keep', notice: 'kept' },
+    { name: 'keeps both lists after off was saved', input: { saved: 'none', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps off after off was saved', input: { saved: 'none' }, target: 'none', action: 'keep' },
+    { name: 'keeps off after the person removed their list', input: { saved: 'user', userFile: true }, target: 'none', action: 'keep', notice: 'removed' },
+    { name: 'restores a list if user settings are absent', input: { saved: 'managed' }, target: 'user', action: 'merge' },
+    { name: 'restores a list after uninstall', input: { saved: 'managed', userFile: true, uninstallCopy: true }, target: 'user', action: 'merge' },
+    { name: 'uses a flag over an answer', input: { flag: 'user', answer: 'managed', disk: 'both' }, target: 'user', action: 'merge' },
+    { name: 'uses an answer over saved off', input: { answer: 'managed', saved: 'none' }, target: 'managed', action: 'merge' },
+    { name: 'removes when the answer is off', input: { answer: 'none', disk: 'user' }, target: 'none', action: 'strip' },
+  ] as const)('$name', ({ input, target, action, ...expected }) => {
+    expect(resolveSecurityAction({ ...base, ...input })).toEqual({ target, action, ...('notice' in expected && { notice: expected.notice }) });
   });
 });
 
@@ -3029,7 +2960,7 @@ describe('applyUserSecurityDenyList', () => {
 
     const result = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    const written = JSON.parse(result);
+    const written = JSON.parse(result.json);
     // Deny entries are present
     for (const entry of templateDeny) {
       expect(written.permissions.deny).toContain(entry);
@@ -3055,7 +2986,7 @@ describe('applyUserSecurityDenyList', () => {
 
     const result = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    const written = JSON.parse(result);
+    const written = JSON.parse(result.json);
     for (const entry of templateDeny) {
       expect(written.permissions.deny).toContain(entry);
     }
@@ -3071,11 +3002,12 @@ describe('applyUserSecurityDenyList', () => {
     const first = await applyUserSecurityDenyList(settingsPath, templateDeny);
     const second = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    // Returned strings are identical
-    expect(second).toBe(first);
+    expect(second.json).toBe(first.json);
+    expect(first.added).toBe(templateDeny.length);
+    expect(second.added).toBe(0);
 
     // No duplication in the deny array
-    const written = JSON.parse(second);
+    const written = JSON.parse(second.json);
     const uniqueEntries = new Set(written.permissions.deny);
     expect(written.permissions.deny.length).toBe(uniqueEntries.size);
     // All template entries still present exactly once
@@ -3092,7 +3024,8 @@ describe('applyUserSecurityDenyList', () => {
       'utf-8',
     );
 
-    const written = JSON.parse(await applyUserSecurityDenyList(settingsPath, templateDeny));
+    const { json } = await applyUserSecurityDenyList(settingsPath, templateDeny);
+    const written = JSON.parse(json);
 
     expect(written.permissions.deny).toEqual(['Bash(my-own-rule *)', ...templateDeny]);
   });
@@ -3102,7 +3035,8 @@ describe('applyUserSecurityDenyList', () => {
     const own = ['Bash(curl * | zsh*)', 'Bash(wget * | zsh*)'];
     await fs.writeFile(settingsPath, JSON.stringify({ permissions: { deny: own } }, null, 2) + '\n', 'utf-8');
 
-    const written = JSON.parse(await applyUserSecurityDenyList(settingsPath, templateDeny));
+    const { json } = await applyUserSecurityDenyList(settingsPath, templateDeny);
+    const written = JSON.parse(json);
 
     expect(written.permissions.deny).toEqual([...own, ...templateDeny]);
   });

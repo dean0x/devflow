@@ -10,6 +10,9 @@ import {
   detectDenyState,
   DEVFLOW_HISTORICAL_DENY,
   removeManagedSettings,
+  hasDevflowDenyEntries,
+  readManagedSettings,
+  type ManagedRemovalApproval,
   installManagedSettings,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
@@ -52,7 +55,8 @@ export type ManagedDenyRemoval =
   | { kind: 'removed'; path: string }
   /** No managed file, or a platform with no managed settings location. */
   | { kind: 'absent' }
-  /** The file exists but is unparseable or holds no Devflow entry — left alone. */
+  | { kind: 'unreadable'; path: string }
+  /** The file holds no Devflow entry. */
   | { kind: 'no-devflow-entries'; path: string }
   /** The file holds Devflow entries and the write/delete was refused (e.g. EACCES
    *  outside a TTY, or the user declined sudo). Never thrown. */
@@ -73,31 +77,18 @@ export async function removeManagedDenyList(
   rootDir: string,
   verbose: boolean,
   managedPath?: string,
-  canAsk = true,
+  approval: ManagedRemovalApproval = true,
 ): Promise<ManagedDenyRemoval> {
-  let target: string;
-  if (managedPath !== undefined) {
-    target = managedPath;
-  } else {
-    try {
-      target = getManagedSettingsPath();
-    } catch {
-      return { kind: 'absent' };
-    }
+  const read = await readManagedSettings(managedPath);
+  if (!read.ok) return read.error.kind === 'unsupported'
+    ? { kind: 'absent' } : { kind: 'unreadable', path: read.error.path };
+  const file = read.value;
+  if (file.kind === 'absent') return { kind: 'absent' };
+  if (!hasDevflowDenyEntries(file.settings.permissions?.deny ?? [])) {
+    return { kind: 'no-devflow-entries', path: file.path };
   }
-
-  let content: string;
-  try {
-    content = await fs.readFile(target, 'utf-8');
-  } catch {
-    return { kind: 'absent' };
-  }
-
-  if (!detectDenyState(null, true, content).managed) {
-    return { kind: 'no-devflow-entries', path: target };
-  }
-  const removed = await removeManagedSettings(rootDir, verbose, target, canAsk);
-  return removed ? { kind: 'removed', path: target } : { kind: 'failed', path: target };
+  const removed = await removeManagedSettings(rootDir, verbose, file.path, approval);
+  return { kind: removed ? 'removed' : 'failed', path: file.path };
 }
 
 /**
@@ -115,6 +106,8 @@ export function describeManagedDenyRemoval(
       return { level: 'info', text: 'No managed settings to remove' };
     case 'no-devflow-entries':
       return { level: 'warn', text: 'Managed settings file exists but contains no Devflow deny entries — skipping' };
+    case 'unreadable':
+      return { level: 'warn', text: `Could not check managed settings (${outcome.path}). The file stays unchanged.` };
     case 'failed':
       return {
         level: 'warn',
@@ -190,7 +183,7 @@ export const securityCommand = new Command('security')
       }
 
       if (detected.unknown) {
-        p.log.warn('User settings.json is present but unparseable — cannot determine entry count');
+        p.log.warn('Could not check the deny list in one or more settings files');
       }
 
       // Show manifest mode if available
@@ -230,8 +223,8 @@ export const securityCommand = new Command('security')
 
       } else {
         // User mode: merge into ~/.claude/settings.json, converging retired entries
-        const merged = await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-        const count = countDenyEntries(merged);
+        const { json } = await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+        const count = countDenyEntries(json);
         p.log.success(`Security deny list applied to user settings (${count} entries)`);
         p.log.info(`  Location: ${color.dim(userSettingsPath)}`);
       }

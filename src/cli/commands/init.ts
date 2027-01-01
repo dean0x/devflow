@@ -10,7 +10,7 @@ import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage } from './archive-prompts.js';
 import {
-  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
+  askArchiveQuestion, askDenyListQuestion, askManagedDenyChange, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
   askRecommendedQuestion, askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
   type AskInitSetting, type InitAnswers, type SafeDeleteAction,
 } from './init-questions.js';
@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -37,14 +37,15 @@ import {
   discoverProjectGitRoots,
   ensureDevflowGitignore,
   applyUserSecurityDenyList,
-  stripUserDenyList,
-  detectDenyState,
+  hasDevflowDenyEntries,
+  readManagedSettings,
+  readUserDenySettings,
   resolveSecurityAction,
   assertHistoricalDenySuperset,
-  DEVFLOW_HISTORICAL_DENY,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
   type ClaudeignoreResult,
+  type DenyPlacement,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
 import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
@@ -1333,10 +1334,17 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
-    } catch { /* settings.json absent — treated as empty */ }
+    const userSettings = await readUserDenySettings(target.settingsPath);
+    if (!userSettings.ok) {
+      p.log.error(`Init cannot check ${target.settingsPath}. No files changed.`);
+      process.exit(1);
+    }
+    const managedSettings = await readManagedSettings();
+    if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
+      p.log.error(`Init cannot check ${managedSettings.error.path}. No files changed.`);
+      process.exit(1);
+    }
+    const earlySettingsJson = userSettings.value?.json;
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -1531,11 +1539,6 @@ export const initCommand = new Command('init')
     }
     let claudeignoreEnabled = !!gitRoot;
     const discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
-    // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
-    // The final value is written to the manifest and consumed by the dedicated security step.
-    let securityOverride = options.security;
-    let managedSettingsConfirmed = false;
-
     const questionInput = {
       archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
       recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
@@ -1659,125 +1662,54 @@ export const initCommand = new Command('init')
       p.note(summaryLines + `\n\nCustomize later: ${color.cyan('npx devflow-kit init --customize')}`, 'Recommended settings applied');
     }
 
-    // Detect current deny list state in user settings (read-only; write happens in security step)
-    // Whether the managed settings file holds a Devflow deny entry — the security
-    // step's `none` branch removes it only then (and only then stops the spinner
-    // for a possible sudo prompt).
-    const askDenyList = askSetting('security', securityOverride !== undefined);
-    let askedDenyConflict = false;
-    let managedDenyDetected = false;
-    let securityMode: SecurityMode;
-    let denyListKept = false;
-    let skipDenyWrite = false;
-    {
-      const userSettingsJson: string | null = earlySettingsJson;
+    const managedFile = managedSettings.ok ? managedSettings.value : null;
+    const managedDeny = managedFile?.kind === 'present' ? managedFile.settings.permissions?.deny ?? [] : [];
+    const userDenyDetected = hasDevflowDenyEntries(userSettings.value?.entries ?? []);
+    const managedDenyDetected = hasDevflowDenyEntries(managedDeny);
+    let disk: DenyPlacement = userDenyDetected ? 'user' : 'none';
+    if (managedDenyDetected) disk = userDenyDetected ? 'both' : 'managed';
+    const savedDeny = seedManifest?.features.security;
+    let denyAnswer: SecurityMode | undefined;
+    if (askSetting('security', options.security !== undefined)) {
+      const choice = await askDenyListQuestion(disk, savedDeny, managedFile !== null);
+      if (choice.kind === 'cancel') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      // The default for both files is managed settings. Keep both if the person accepts it.
+      if (!(choice.value === 'managed' && (disk === 'managed' || disk === 'both'))) denyAnswer = choice.value;
+    }
 
-      let managedExists = false;
-      let managedContentJson: string | null = null;
-      try {
-        const { getManagedSettingsPath: getMgdPath } = await import('../../targets/claude-code/claude-paths.js');
-        const mgdPath = getMgdPath();
-        managedContentJson = await fs.readFile(mgdPath, 'utf-8');
-        managedExists = true;
-      } catch { /* absent or unsupported platform */ }
-
-      const detected = detectDenyState(userSettingsJson, managedExists, managedContentJson);
-      managedDenyDetected = detected.managed;
-
-      // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
-      // list. Only a saved "none" counts, and only while no list is there.
-      const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
-        ? 'none' as const : undefined;
-      const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
-        !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
-      const detectedMode = detected.managed ? 'managed' : detected.user ? 'user' : 'none';
-      const manifestMode = deferNewDeny ? detectedMode : existingManifest?.features.security ?? savedMode;
-      // Treat Recommended as a default, not a request to remove an existing list.
-      const defaultMode = profile === 'recommended' ? INIT_SETTINGS.security.recommended : undefined;
-      const resolution = resolveSecurityAction(securityOverride, defaultMode ?? manifestMode, detected, askDenyList);
-      skipDenyWrite = defaultMode !== undefined && resolution.action === 'noop';
-
-      if (resolution.warn && defaultMode === undefined) p.log.warn(resolution.warn);
-      // Keep an existing managed deny list on later promptless runs, too.
-      denyListKept = deferNewDeny || resolution.warn !== undefined ||
-        (securityOverride === undefined && resolution.target === 'managed' && detected.managed);
-
-      // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
-      if (resolution.prompt) {
-        askedDenyConflict = true;
-        // Default: keep detected reality (the safe choice — don't remove protection silently)
-        const keep = await p.confirm({ message: resolution.prompt, initialValue: true });
-        if (p.isCancel(keep)) {
+    const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
+      !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
+    const denyAction = resolveSecurityAction({
+      flag: options.security, answer: denyAnswer, saved: savedDeny, disk,
+      userFile: userSettings.value !== null,
+      start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
+      uninstallCopy: savedChoices !== null,
+    });
+    let securityMode = denyAction.target;
+    let writeManaged = false;
+    let removeManaged = false;
+    let fallbackToUser = false;
+    const canAskForPassword = isTTY && !options.recommended && managedFile !== null;
+    if (denyAction.action === 'merge' && securityMode === 'managed') {
+      if (canAskForPassword) {
+        const answer = await askManagedDenyChange(managedFile.path, disk, true);
+        if (answer.kind === 'cancel') {
           p.cancel('Installation cancelled.');
           process.exit(0);
         }
-        // If user declines to keep, switch to the manifest mode
-        if (!keep && manifestMode !== undefined) {
-          securityMode = manifestMode;
-          securityOverride = manifestMode;
-        } else {
-          securityMode = resolution.target;
-        }
-      } else {
-        securityMode = resolution.target;
+        writeManaged = answer.value;
       }
-    }
-
-    // Ask about placement only when init asks about the deny list.
-    if (askDenyList && !askedDenyConflict) {
-      p.note(
-        'Devflow includes a security deny list that blocks dangerous\n' +
-        'commands (rm -rf, sudo, eval, etc). It can be installed as a\n' +
-        'read-only system file or in your editable settings.json.',
-        'Security Deny List',
-      );
-      const securityChoice = await p.select<'user' | 'managed'>({
-        message: 'How should Devflow install the deny list?',
-        options: [
-          { value: 'managed', label: 'Managed settings', hint: 'Read-only, cannot be overridden' },
-          { value: 'user', label: 'User settings', hint: 'Editable in settings.json' },
-        ],
-        initialValue: securityMode === 'managed' ? 'managed' : INIT_SETTINGS.security.start,
-      });
-
-      if (p.isCancel(securityChoice)) {
+      fallbackToUser = !writeManaged;
+    } else if (managedDenyDetected && denyAction.action !== 'keep' && canAskForPassword) {
+      const answer = await askManagedDenyChange(managedFile.path, disk, false);
+      if (answer.kind === 'cancel') {
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-
-      securityOverride = securityChoice;
-      securityMode = securityChoice;
-      denyListKept = false;
-    }
-
-    const canAskForPassword = isTTY && !options.recommended && securityOverride !== undefined;
-    // Managed settings sudo confirmation (last interactive step)
-    if (securityMode === 'managed' && canAskForPassword) {
-      p.note(
-        'This writes a read-only security deny list to a system directory\n' +
-        'and may prompt for your password (sudo).\n\n' +
-        'Not sure about this? Paste this into another Claude Code session:\n\n' +
-        '  "I\'m installing Devflow and it wants to write a\n' +
-        '   managed-settings.json file using sudo. Review the source\n' +
-        '   at https://github.com/dean0x/devflow and tell me if\n' +
-        '   it\'s safe."',
-        'Managed Settings',
-      );
-
-      const sudoChoice = await p.select({
-        message: 'Continue with managed settings?',
-        options: [
-          { value: 'yes', label: 'Yes, continue', hint: 'May prompt for your password' },
-          { value: 'no', label: 'No, fall back to settings.json', hint: 'Editable user settings instead' },
-        ],
-      });
-
-      if (p.isCancel(sudoChoice)) {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-
-      managedSettingsConfirmed = sudoChoice === 'yes';
+      removeManaged = answer.value;
     }
 
     // ╭──────────────────────────────────────────────────────────╮
@@ -2137,96 +2069,63 @@ export const initCommand = new Command('init')
     }
 
     let securitySucceeded = true;
-    // Leave the deny list unchanged when init keeps the detected state.
-    if (skipDenyWrite) p.log.info(`To turn on the deny list: ${color.cyan(INIT_SETTINGS.security.command)}`);
-    if (!denyListKept && !skipDenyWrite) {
-      const userSettingsPath = path.join(claudeDir, 'settings.json');
-
-      // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
+    let managedStays = managedDenyDetected;
+    if (denyAction.action === 'merge') {
       const templateDeny = await loadTemplateDenyEntries(rootDir);
-      if (templateDeny.length > 0) {
-        // Catch any drift where a new template entry was not added to DEVFLOW_HISTORICAL_DENY
-        try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
-          p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
-        }
-      } else if (verbose) {
-        p.log.warn('Could not read managed-settings template; deny list unchanged');
-      }
-
-      if (securityMode !== 'none' && templateDeny.length === 0) securitySucceeded = false;
-      if (securityMode === 'managed') {
-        if (managedSettingsConfirmed) {
-          // Managed path: attempt sudo write, fall back to user on failure
-          s.stop('Configuring managed settings (may prompt for sudo password)...');
-          const managed = await installManagedSettings(rootDir, verbose);
-          if (!managed) {
-            // Real fallback: actually write to user settings (not just a warning)
-            p.log.warn('Managed settings write failed — deny list written to user settings instead');
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // update so manifest reflects reality
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
-            } catch (e) {
-              securitySucceeded = false;
-              p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
-            }
+      try {
+        if (templateDeny.length === 0) throw new Error('Could not load the deny list.');
+        assertHistoricalDenySuperset(templateDeny);
+        if (writeManaged) {
+          s.stop('Write managed settings');
+          const written = await installManagedSettings(rootDir, verbose);
+          s.start('Finalizing installation...');
+          if (written) {
+            managedStays = true;
+            await stripUserSecurityDenyList(target.settingsPath);
           } else {
-            // Managed write succeeded — strip from user settings to avoid duplication.
-            // Uses the canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-            const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-            if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
-          }
-          s.start('Finalizing installation...');
-        } else {
-          // User declined sudo and chose the settings.json fallback.
-          // securityMode is 'managed' (from resolveSecurityAction or interactive choice) but
-          // managedSettingsConfirmed is false — honor the "fall back to settings.json" label
-          // by writing to user settings. Manifest will record 'user' to match reality.
-          if (templateDeny.length > 0) {
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // manifest must reflect where the deny list actually landed
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
-            } catch (e) {
-              securitySucceeded = false;
-              p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
-            }
-          }
-        }
-      } else if (securityMode === 'user') {
-        // User mode (default): merge deny list into ~/.claude/settings.json
-        if (templateDeny.length > 0) {
-          try {
-            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
-          } catch (e) {
+            fallbackToUser = true;
             securitySucceeded = false;
-            if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
           }
         }
-      } else if (securityMode === 'none') {
-        // None: strip Devflow deny entries from EVERY location, as
-        // `devflow security --disable` does. User settings first, via the
-        // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-        const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-        if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
-        // The manifest records the choice. A permission failure warns so the user can retry.
-        if (managedDenyDetected) {
-          s.stop(canAskForPassword
-            ? 'Removing managed security settings (may prompt for sudo password)...'
-            : 'Removing managed security settings...');
-          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAskForPassword));
-          if (managedMsg.level === 'warn') {
-            securitySucceeded = false;
-            p.log.warn(managedMsg.text);
-          } else if (verbose) p.log.info(managedMsg.text);
-          s.start('Finalizing installation...');
+        if (securityMode === 'user' || fallbackToUser) {
+          const { added } = await applyUserSecurityDenyList(target.settingsPath, templateDeny);
+          securityMode = 'user';
+          if (fallbackToUser) p.log.info('The deny list is in your user settings.');
+          if (userDenyDetected && added > 0) p.log.info(`Added ${added} missing entries.`);
         }
-      } else {
-        // Exhaustive guard — if TypeScript reaches here, a new SecurityMode variant was added
-        // without a matching branch — guards against stale references after rename/refactor.
-        const _exhaustive: never = securityMode;
-        void _exhaustive;
+      } catch (error) {
+        securitySucceeded = false;
+        securityMode = userDenyDetected ? 'user' : 'none';
+        p.log.warn(`Could not update the deny list: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
+    if (removeManaged && securitySucceeded) {
+      s.stop('Change managed settings');
+      const outcome = await removeManagedDenyList(rootDir, verbose, managedFile?.path, 'approved');
+      managedStays = outcome.kind === 'failed' || outcome.kind === 'unreadable';
+      if (managedStays) p.log.warn(describeManagedDenyRemoval(outcome).text);
+      s.start('Finalizing installation...');
+    }
+    if (managedStays && !writeManaged && denyAction.action !== 'keep') {
+      securityMode = 'managed';
+      securitySucceeded = false;
+      p.log.warn('The deny list stays in managed settings.');
+    } else if (denyAction.action === 'strip') {
+      try {
+        await stripUserSecurityDenyList(target.settingsPath);
+      } catch (error) {
+        securitySucceeded = false;
+        securityMode = userDenyDetected ? 'user' : 'none';
+        p.log.warn(`Could not remove the deny list: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    if (managedStays && writeManaged) securityMode = 'managed';
+    if (denyAction.action === 'keep' && denyAction.target === 'managed' && disk === 'managed') {
+      const template = await loadTemplateDenyEntries(rootDir);
+      const entries = new Set(managedDeny);
+      if (template.some(entry => !entries.has(entry))) {
+        p.log.info('To add missing entries: npx devflow-kit security --enable --managed');
       }
     }
 
@@ -2770,7 +2669,7 @@ export const initCommand = new Command('init')
     }
 
     if (!askPlugins && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
-    if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
+    logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', installSource.kind === 'new'));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

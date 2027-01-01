@@ -3,19 +3,58 @@ import { loadArchiveConsent, type ArchiveConsentRead } from '../../core/archive-
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import type { ClaudeCodeFlag } from '../../core/flags.js';
 import type { GateLevel } from '../../core/gate-level.js';
-import type { ManifestData } from '../../core/manifest.js';
+import type { ManifestData, SecurityMode } from '../../core/manifest.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, partitionSelectablePlugins, resolveFeatureRedirect, type PluginDefinition } from '../../core/plugins.js';
 import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo, type SafeDeleteTarget } from '../../core/safe-delete.js';
 import { combineSafeDeleteStates, readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
+import type { DenyPlacement } from '../../targets/claude-code/post-install.js';
 import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
 import { INIT_SETTINGS, resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
 import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
+
+const denyPlacementLabel: Record<DenyPlacement, string> = {
+  user: 'user settings', managed: 'managed settings', both: 'both files', none: 'off',
+};
+
+export function askDenyListQuestion(disk: DenyPlacement, saved: SecurityMode | undefined, managedAvailable: boolean): Promise<PromptOutcome<SecurityMode>> {
+  const current = disk === 'none' && saved === undefined ? 'not set' : denyPlacementLabel[disk];
+  const mismatch = saved !== undefined && saved !== disk
+    ? `\n\nSaved: ${denyPlacementLabel[saved]}. Found: ${denyPlacementLabel[disk]}.` : '';
+  const text = 'Claude Code can refuse commands and prevent reads of private files.' +
+    (managedAvailable ? '\nUser settings cannot override the system file.' : '') + mismatch;
+  clackNote(formatQuestionBox({ text, current }), 'Deny list');
+  let initialValue: SecurityMode = disk === 'both' ? 'managed' : disk;
+  if (disk === 'none' && saved === undefined) initialValue = INIT_SETTINGS.security.start;
+  return clackSelect<SecurityMode>({
+    message: 'Turn on the deny list?',
+    options: [
+      { value: 'user', label: 'Yes, in your user settings' },
+      ...(managedAvailable ? [{ value: 'managed' as const, label: 'Yes, in managed settings' }] : []),
+      { value: 'none', label: 'No' },
+    ],
+    initialValue,
+  });
+}
+
+export function askManagedDenyChange(target: string, disk: DenyPlacement, write: boolean): Promise<PromptOutcome<boolean>> {
+  const effect = write ? 'Writes the deny list to this system file.' : 'Removes the Devflow entries from this system file.';
+  const text = `${effect}\n${target}\nThe system may ask for your password.`;
+  clackNote(formatQuestionBox({ text, current: denyPlacementLabel[disk] }), 'Managed settings');
+  return clackSelect<boolean>({
+    message: write ? 'Write the system file?' : 'Change the system file?',
+    options: [
+      { value: true, label: 'Yes' },
+      { value: false, label: write ? 'No, use the user settings' : 'No, keep the system file' },
+    ],
+    initialValue: true,
+  });
+}
 
 function legacyQuestionPath(ask: boolean, isTTY: boolean) {
   const mode = ask ? 'advanced' as const : 'recommended' as const;

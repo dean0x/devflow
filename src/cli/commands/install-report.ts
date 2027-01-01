@@ -97,15 +97,17 @@ export function formatUnaskedPlugins(
   return lines;
 }
 
-/** The deny list that init kept as it was on disk without a prompt. */
-export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
-  const [state, change] = kept === 'none'
-    ? ['off', 'devflow security --enable']
-    : [`on (${kept} settings)`, 'devflow security --disable'];
-  return [{
-    level: 'info',
-    message: `The security deny list stays ${state}, as you had it.\nTo change this, run: ${color.cyan(change)}`,
-  }];
+export function formatInitDenyList(
+  mode: SecurityMode, notice: 'both' | 'kept' | 'removed' | undefined, recommended: boolean, isNew: boolean,
+): SummaryLine[] {
+  if (notice === 'both') return [{ level: 'info', message: 'The deny list stays in both files.' }];
+  if (notice === 'kept') return [{ level: 'info', message: `The deny list stays in ${mode} settings.` }];
+  if (mode !== 'none') return isNew ? [{ level: 'info', message: 'On: deny list' }] : [];
+  const command = color.cyan('npx devflow-kit security --enable');
+  if (recommended && notice !== 'removed') {
+    return [{ level: 'info', message: `Off: deny list\nTo turn on the deny list: ${command}` }];
+  }
+  return [{ level: 'warn', message: `Deny list: off. To turn it on: ${command}` }];
 }
 
 const UNSAVED_SWITCH_LABELS = {
