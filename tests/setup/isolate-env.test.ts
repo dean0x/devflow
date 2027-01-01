@@ -779,6 +779,39 @@ describe('git settings isolation: RED PROBES, the collectors report a leak', () 
   });
 });
 
+describe('sandboxEnv paths', () => {
+  it('keeps the checked home after mixed-case extras from a spread', () => {
+    const home = tempDir('df-sandbox-home-');
+    const decoy = tempDir('df-sandbox-decoy-');
+    const extra = { Home: decoy, userProfile: decoy };
+    expect(sandboxEnv(home, { ...extra })).toMatchObject({ HOME: home, USERPROFILE: home });
+  });
+
+  it.each(['CLAUDE_CONFIG_DIR', 'Claude_Config_Dir'])('refuses an absolute %s outside scratch space', key => {
+    const home = tempDir('df-sandbox-home-');
+    const outside = path.parse(home).root;
+    const extra = { [key]: outside };
+    expect(() => sandboxEnv(home, extra)).toThrow(/as a test HOME/);
+  });
+
+  it('checks an absolute Claude directory passed through helper options', () => {
+    const home = tempDir('df-sandbox-home-');
+    const options = (extra: Record<string, string>) => sandboxEnv(home, { ...extra });
+    expect(() => options({ claude_config_dir: path.parse(home).root })).toThrow(/as a test HOME/);
+  });
+
+  it.each(['relative-config', '.claude'])('keeps the relative Claude directory %s', configured => {
+    const home = tempDir('df-sandbox-home-');
+    expect(sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured }).CLAUDE_CONFIG_DIR).toBe(configured);
+  });
+
+  it('keeps a checked scratch Claude directory', () => {
+    const home = tempDir('df-sandbox-home-');
+    const configured = tempDir('df-sandbox-claude-');
+    expect(sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured }).CLAUDE_CONFIG_DIR).toBe(configured);
+  });
+});
+
 describe('git settings isolation: sandboxEnv', () => {
   /** A temp HOME with a global config of its own: the one file besides the repository that a sandboxed git call may read. */
   function sandboxHome(): string {

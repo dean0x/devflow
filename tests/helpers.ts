@@ -287,8 +287,8 @@ export function sandboxInheritedEnv(parent: Readonly<NodeJS.ProcessEnv>): Record
  * `CLAUDE_CONFIG_DIR` cannot reach the child. Throws when `home` is a real home or
  * lies outside `os.tmpdir()` (asserted, not trusted). The allowlist holds no `GIT_*` key and no
  * `XDG_CONFIG_HOME`, and `GIT_CONFIG_NOSYSTEM=1` keeps a git call from reading the system config, so
- * git reads only the settings the test sets up in `home` and the repository, plus `GIT_NO_BACKGROUND_ENV`. `extra` is applied
- * last, so a caller that deliberately sets a variable does so in plain sight.
+ * git reads only the settings the test sets up in `home` and the repository, plus `GIT_NO_BACKGROUND_ENV`.
+ * Extras cannot replace HOME or USERPROFILE. An absolute CLAUDE_CONFIG_DIR must also pass assertTempHome.
  */
 export function sandboxEnv(home: string, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
   assertTempHome(home)
@@ -299,6 +299,8 @@ export function sandboxEnv(home: string, extra: Readonly<Record<string, string>>
   const env = new Map(Object.entries(base).map(([name, value]) => [name.toUpperCase(), { name, value }]))
   for (const [name, value] of Object.entries(extra)) {
     const key = name.toUpperCase()
+    if (key === 'HOME' || key === 'USERPROFILE') continue
+    if (key === 'CLAUDE_CONFIG_DIR' && path.isAbsolute(value)) assertTempHome(value)
     env.set(key, { name: env.get(key)?.name ?? name, value })
   }
   return Object.fromEntries([...env.values()].map(({ name, value }) => [name, value]))

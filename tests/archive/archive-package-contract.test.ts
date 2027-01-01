@@ -28,18 +28,30 @@ describe.skipIf(!existsSync(installed) || unsupported)('installed archive packag
     });
   }
 
-  function run(command: string, args: readonly string[], input?: string): string {
-    const result = spawn(command, args, input);
+  function stdoutOf(result: ReturnType<typeof spawn>) {
     expect(result.status, `${result.error ?? ''}\n${result.stderr}\n${result.stdout}`).toBe(0);
     return result.stdout;
   }
+  const run = (command: string, args: readonly string[]) => stdoutOf(spawn(command, args));
 
-  const archive = (...args: string[]) => run(process.execPath, [requireBuiltCli(), 'archive', ...args]);
+  function spawnArchive(args: readonly string[], opts: {
+    cwd?: string; input?: string; nodeArgs?: readonly string[]; noSqlite?: boolean;
+  } = {}) {
+    return spawnSync(process.execPath, [...(opts.nodeArgs ?? []), requireBuiltCli(), 'archive', ...args], {
+      cwd: opts.cwd ?? repo, input: opts.input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+      env: sandboxEnv(home, {
+        PATH: `${root}:/usr/bin:/bin`,
+        ...(opts.noSqlite ? { NODE_OPTIONS: '--no-experimental-sqlite' } : {}),
+      }),
+    });
+  }
+
+  const archive = (...args: string[]) => stdoutOf(spawnArchive(args));
   const enable = () => archive('--enable', '--project');
   const disable = () => archive('--disable', '--project');
-  const purge = () => run(process.execPath, [
-    '--import', join(root, 'terminal.mjs'), requireBuiltCli(), 'archive', '--purge', '--project',
-  ], 'yes\n').replace(/^.*type yes: /m, '');
+  const purge = () => stdoutOf(spawnArchive(['--purge', '--project'], {
+    nodeArgs: ['--import', join(root, 'terminal.mjs')], input: 'yes\n',
+  })).replace(/^.*type yes: /m, '');
   const entry = () => join(home, '.devflow', 'scripts', 'archive.mjs');
   const settings = () => join(repo, '.claude', 'settings.local.json');
 
@@ -144,9 +156,7 @@ esac
 
   it.skipIf(!process.allowedNodeEnvironmentFlags.has('--no-experimental-sqlite'))('prints a module name before a doctor error code', () => {
     line(enable(), 'initialized');
-    const result = spawn(process.execPath, [requireBuiltCli(), 'archive', 'doctor'], undefined, {
-      NODE_OPTIONS: '--no-experimental-sqlite',
-    });
+    const result = spawnArchive(['doctor'], { noSqlite: true });
     expect(result.status, `${result.stderr}\n${result.stdout}`).toBe(1);
     expect(result.stderr).toMatch(/^curation: INTERNAL: .+$/m);
   });
@@ -185,7 +195,7 @@ esac
     run('git', ['worktree', 'add', '-qb', 'linked', linked]);
     line(enable(), 'initialized');
     const known = await storeSession();
-    const off = spawn(process.execPath, [requireBuiltCli(), 'archive', '--disable', '--project'], undefined, {}, linked);
+    const off = spawnArchive(['--disable', '--project'], { cwd: linked });
     expect(off.status, off.stderr).toBe(0);
     await expectNothingStored([repo, linked], known);
     run('git', ['clean', '-qfdx']);
@@ -197,7 +207,7 @@ esac
     const known = await storeSession();
     const hooks = readFileSync(settings(), 'utf8');
     writeFileSync(settings(), '{');
-    const off = spawn(process.execPath, [requireBuiltCli(), 'archive', ...flags]);
+    const off = spawnArchive(flags);
     expect(off.status).toBe(1);
     expect(off.stderr).toContain(repo);
     writeFileSync(settings(), hooks);
@@ -207,7 +217,7 @@ esac
   it('stores nothing after a project off during the setup, and stores again after a new yes', { timeout: 120_000 }, async () => {
     const mark = join(home, 'off-during-setup');
     writeFileSync(mark, join(repo, '.git'));
-    const setup = spawn(process.execPath, [requireBuiltCli(), 'archive', '--enable', '--project']);
+    const setup = spawnArchive(['--enable', '--project']);
     expect(existsSync(mark)).toBe(false);
     expect(setup.status).toBe(1);
     expect(setup.stdout + setup.stderr).toMatch(/turned off during .*setup/);

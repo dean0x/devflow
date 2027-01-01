@@ -9,8 +9,8 @@
  * a root run, or a machine whose managed file or directory is writable, a test
  * spawning either would silently rewrite or delete that machine's real file.
  *
- * Check each subprocess argument vector that names the built CLI. Init, uninstall
- * and security must use the preload and sandboxEnv at the launch site.
+ * Check each subprocess argument vector that names the built CLI for sandboxEnv.
+ * Init, uninstall and security must also use the preload at the launch site.
  * The separate in-process check still looks for the removal flags and the skip guard.
  */
 
@@ -73,32 +73,45 @@ function sandboxCheck(
   entry: CorpusEntry,
   source: ts.SourceFile,
   writes: ReadonlyMap<string, readonly ts.Expression[]>,
-  returns: ReadonlyMap<string, ts.Expression>,
+  returns: ReadonlyMap<string, { value: ts.Expression; parameters: readonly ts.ParameterDeclaration[] }>,
   resolve: (input: ts.Expression | undefined) => ts.Expression | undefined,
 ) {
   const hasSandbox = SANDBOX_IMPORT.test(entry.content);
   const hasSnapshot = SNAPSHOT_IMPORT.test(entry.content);
-  const fromSandbox = (node: ts.Expression | undefined, hops = 0): boolean => {
+  const safeExtras = (input: ts.Expression | undefined, defaults: readonly string[] = [], hops = 0): boolean => {
+    if (!input) return true;
+    if (hops >= 8) return false;
+    const node = resolve(input);
+    if (!node) return false;
+    if (ts.isIdentifier(node)) return defaults.includes(node.text);
+    if (ts.isConditionalExpression(node)) {
+      return safeExtras(node.whenTrue, defaults, hops + 1) && safeExtras(node.whenFalse, defaults, hops + 1);
+    }
+    return ts.isObjectLiteralExpression(node) && node.properties.every(property => {
+      if (ts.isSpreadAssignment(property)) return safeExtras(property.expression, defaults, hops + 1);
+      const key = property.name;
+      return !key || (!ts.isComputedPropertyName(key) && !/^['"]?(?:HOME|USERPROFILE)['"]?$/i.test(key.getText(source)));
+    });
+  };
+  const fromSandbox = (node: ts.Expression | undefined, hops = 0, defaults: readonly string[] = []): boolean => {
     if (!node || hops >= 8) return false;
     if (ts.isIdentifier(node)) {
       const assigned = writes.get(node.text) ?? [];
       const bases = assigned.filter(value => !isShellUpdate(value, node.text));
-      return bases.length > 0 && bases.every(value => fromSandbox(value, hops + 1));
+      return bases.length > 0 && bases.every(value => fromSandbox(value, hops + 1, defaults));
     }
     if (!ts.isCallExpression(node)) return false;
     const name = node.expression.getText(source);
-    if (hasSandbox && name === 'sandboxEnv') {
-      const extra = resolve(node.arguments[1]);
-      if (extra?.getText(source) === 'process.env') return false;
-      if (!extra || !ts.isObjectLiteralExpression(extra)) return true;
-      return !extra.properties.some(property => {
-        // A fixture may pass its own extra values. It must not pass the whole parent env.
-        if (ts.isSpreadAssignment(property)) return resolve(property.expression)?.getText(source) === 'process.env';
-        const key = property.name;
-        return key && (ts.isComputedPropertyName(key) || /^['"]?(?:HOME|USERPROFILE)['"]?$/i.test(key.getText(source)));
-      });
+    if ((hasSandbox && name === 'sandboxEnv') || (hasSnapshot && name === 'sandboxChildEnv')) {
+      return safeExtras(node.arguments[1], defaults);
     }
-    return (hasSnapshot && name === 'sandboxChildEnv') || fromSandbox(returns.get(name), hops + 1);
+    const helper = returns.get(name);
+    if (!helper) return false;
+    // Follow only a helper's named parameters with fixture-object defaults.
+    const checked = helper.parameters.flatMap((param, index) =>
+      ts.isIdentifier(param.name) && param.initializer && safeExtras(node.arguments[index] ?? param.initializer)
+        ? [param.name.text] : []);
+    return fromSandbox(helper.value, hops + 1, checked);
   };
   return (arg: ts.Expression | undefined): boolean => {
     const options = resolve(arg);
@@ -120,7 +133,7 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
   const source = ts.createSourceFile(entry.path, entry.content, ts.ScriptTarget.Latest, true);
   const values = new Map<string, ts.Expression>();
   const writes = new Map<string, ts.Expression[]>();
-  const returns = new Map<string, ts.Expression>();
+  const returns = new Map<string, { value: ts.Expression; parameters: readonly ts.ParameterDeclaration[] }>();
   const calls: ts.CallExpression[] = [];
   const found: CliStart[] = [];
   const record = (name: string, value: ts.Expression, isDefault = false): void => {
@@ -133,7 +146,9 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
     if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name) && node.initializer) {
       record(node.name.text, node.initializer);
       const value = node.initializer;
-      if (ts.isArrowFunction(value) && !ts.isBlock(value.body)) returns.set(node.name.text, value.body);
+      if (ts.isArrowFunction(value) && !ts.isBlock(value.body)) {
+        returns.set(node.name.text, { value: value.body, parameters: value.parameters });
+      }
     }
     if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.initializer) {
       record(node.name.text, node.initializer, true);
@@ -141,6 +156,13 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const left = node.left;
       if (ts.isIdentifier(left)) record(left.text, node.right);
+      if (ts.isObjectLiteralExpression(left)) {
+        for (const property of left.properties) {
+          if (ts.isShorthandPropertyAssignment(property) && property.objectAssignmentInitializer) {
+            record(property.name.text, property.objectAssignmentInitializer);
+          }
+        }
+      }
       if ((ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) && ts.isIdentifier(left.expression)) {
         // A field update after sandboxEnv can redirect the launch. Reject that variable as an env.
         writes.set(left.expression.text, [left]);
@@ -148,7 +170,9 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
     }
     if (ts.isFunctionDeclaration(node) && node.name && node.body) {
       const statement = node.body.statements.at(-1);
-      if (statement && ts.isReturnStatement(statement) && statement.expression) returns.set(node.name.text, statement.expression);
+      if (statement && ts.isReturnStatement(statement) && statement.expression) {
+        returns.set(node.name.text, { value: statement.expression, parameters: node.parameters });
+      }
     }
     if (ts.isCallExpression(node)) calls.push(node);
     if (ts.isNoSubstitutionTemplateLiteral(node)) {
@@ -211,7 +235,7 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
 
   for (const call of calls) {
     const callee = call.expression.getText(source);
-    if (hasPreload && callee === 'managedCliArgs') continue;
+    if ((hasPreload && callee === 'managedCliArgs') || callee.startsWith('expect(')) continue;
     const add = (command: string | undefined, preloaded: boolean, sandboxed = false, viaSpread = false) => found.push({
       line: source.getLineAndCharacterOfPosition(call.getStart(source)).line + 1,
       command, preloaded, sandboxed, viaSpread, call: call.getText(source).split('\n')[0],
@@ -287,10 +311,11 @@ function findUnguardedManagedSpawns(corpus: readonly CorpusEntry[]): UnguardedSp
     const hasSkip = GUARD_SKIP.test(entry.content);
     const starts = collectCliStarts(entry);
     for (const start of starts) {
-      if (start.command !== undefined && !MANAGED_COMMANDS.has(start.command)) continue;
-      if (start.command === undefined && UNKNOWN_STARTS.some(known => known.path === entry.path && known.call === start.call)) continue;
+      const needsPreload = start.command === undefined
+        ? !UNKNOWN_STARTS.some(known => known.path === entry.path && known.call === start.call)
+        : MANAGED_COMMANDS.has(start.command);
       const isProbe = entry.path === ISOLATION_PROBE.path && start.call === ISOLATION_PROBE.call;
-      const missing = !start.preloaded ? 'preload' : !start.sandboxed && !isProbe ? 'sandboxEnv' : undefined;
+      const missing = needsPreload && !start.preloaded ? 'preload' : !start.sandboxed && !isProbe ? 'sandboxEnv' : undefined;
       if (missing) found.push({ path: entry.path, line: start.line, arg: start.command ?? `unknown command in ${start.call}`, missing });
     }
     // A preload inside a spread must not exempt other tokens in the file.
@@ -354,7 +379,7 @@ describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYST
     expect(starts.filter(start => start.call === ISOLATION_PROBE.call && start.preloaded)).toHaveLength(1);
   });
 
-  it('requires a preload and sandboxEnv for a managed CLI start, or a skip guard for in-process removal', () => {
+  it('requires a sandbox for CLI starts and a preload or skip guard for managed settings', () => {
     const offenders = findUnguardedManagedSpawns(corpus);
     expect(offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` needs ${o.missing}`)).toEqual([]);
   });
@@ -383,19 +408,45 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
     ]);
   });
 
+  it('requires sandboxEnv for a literal command that needs no preload', () => {
+    const content = [
+      "import { sandboxEnv } from './helpers.js';",
+      "spawnSync(process.execPath, [requireBuiltCli(), '--version'], { env: sandboxEnv(home) });",
+      "spawnSync(process.execPath, [requireBuiltCli(), '--version'], { env: process.env });",
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
+      { path: FILE, line: 3, arg: '--version', missing: 'sandboxEnv' },
+    ]);
+  });
+
+  it.each(UNKNOWN_STARTS)('requires sandboxEnv at $path despite the preload exception', ({ path, call }) => {
+    const entry = corpus.find(entry => entry.path === path);
+    const start = entry && collectCliStarts(entry).find(start => start.call === call);
+    expect(start).toBeDefined();
+    const content = entry?.content.replace(SANDBOX_IMPORT, match => match.replace('sandboxEnv', 'unscopedEnv')) ?? '';
+    const missing = findUnguardedManagedSpawns([{ path, content }]).filter(item => item.line === start?.line);
+    expect(missing.map(item => item.missing)).toEqual(['sandboxEnv']);
+    expect(start?.sandboxed).toBe(true);
+  });
+
   it.each([
     { vector: '[cli, ...args]', env: '{ env: sandboxEnv(home) }', missing: 'preload' },
     { vector: 'managedCliArgs([cli, ...args])', env: '{ env: process.env }', missing: 'sandboxEnv' },
   ])('requires $missing when the CLI path is a destructured default', ({ vector, env, missing }) => {
-    const content = [
-      "import { managedCliArgs, sandboxEnv } from './helpers.js';",
-      "const INIT = ['init', '--recommended'];",
+    for (const binding of [
       'const { cli = requireBuiltCli(), args = INIT } = options;',
-      `spawnSync(process.execPath, ${vector}, ${env});`,
-    ].join('\n');
-    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
-      { path: FILE, line: 4, arg: 'init', missing },
-    ]);
+      'let cli, args; ({ cli = requireBuiltCli(), args = INIT } = options);',
+    ]) {
+      const content = [
+        "import { managedCliArgs, sandboxEnv } from './helpers.js';",
+        "const INIT = ['init', '--recommended'];",
+        binding,
+        `spawnSync(process.execPath, ${vector}, ${env});`,
+      ].join('\n');
+      expect(findUnguardedManagedSpawns([{ path: FILE, content }]), binding).toEqual([
+        { path: FILE, line: 4, arg: 'init', missing },
+      ]);
+    }
   });
 
   it.each([
@@ -419,19 +470,29 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
     ]);
   });
 
-  it('permits a helper that adds fixture options instead of the parent env', () => {
-    const content = [
+  it.each(['options()', "options({ FLAG: '1' })"])('permits fixture options from %s', options => {
+    const entry = { path: FILE, content: launchWithOptions(options) };
+    expect(collectCliStarts(entry)).toMatchObject([{ command: 'init', sandboxed: true }]);
+    expect(findUnguardedManagedSpawns([entry])).toEqual([]);
+  });
+
+  it.each(['options(process.env)', 'options({ ...process.env })', 'options(unverified())'])('refuses unverified options from %s', options => {
+    const content = launchWithOptions(options);
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
+      { path: FILE, line: 6, arg: 'init', missing: 'sandboxEnv' },
+    ]);
+  });
+
+  function launchWithOptions(options: string): string {
+    return [
       "import { managedCliArgs, sandboxEnv } from './helpers.js';",
       'function options(extra = {}) {',
       '  const env = sandboxEnv(home, { PATH: bin, ...extra });',
       '  return env;',
       '}',
-      "spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), { env: options() });",
+      `spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), { env: ${options} });`,
     ].join('\n');
-    const entry = { path: FILE, content };
-    expect(collectCliStarts(entry)).toMatchObject([{ command: 'init', sandboxed: true }]);
-    expect(findUnguardedManagedSpawns([entry])).toEqual([]);
-  });
+  }
 
   it('reports the one unprotected start in a file with a protected start', () => {
     const content = [
