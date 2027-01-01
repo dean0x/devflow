@@ -13,15 +13,15 @@ import {
   combineSafeDeleteStates,
   readSafeDeleteState,
   removeSafeDelete,
+  safeDeleteBlockVersion,
   setUpSafeDelete,
-  SAFE_DELETE_BLOCK_VERSION,
   type SafeDeleteState,
 } from '../../core/safe-delete-install.js';
 
 /**
  * Status of the safe-delete block over all startup files that need it.
  *
- * - 'installed' — every file has the block at the current SAFE_DELETE_BLOCK_VERSION
+ * - 'installed' — every file has the block at its current version
  * - 'partial'   — some files have the block and some do not
  * - 'outdated'  — every file has the block, and one or more are at an older version
  * - 'absent'    — no file has the block
@@ -39,7 +39,7 @@ export async function getSafeDeleteStatus(): Promise<{
   profiles: SafeDeleteProfileStatus[];
 }> {
   const profiles = await Promise.all(safeDeleteTargets().map(
-    async target => ({ ...target, state: await readSafeDeleteState(target.profilePath) }),
+    async target => ({ ...target, state: await readSafeDeleteState(target.profilePath, target.shell) }),
   ));
   return { status: overallStatus(profiles.map(profile => profile.state)), profiles };
 }
@@ -148,7 +148,7 @@ export const safeDeleteCommand = new Command('safe-delete')
             p.log.success(`Safe-delete installed in ${file}`);
             break;
           case 'upgraded':
-            p.log.success(`Safe-delete upgraded to v${SAFE_DELETE_BLOCK_VERSION} in ${file}`);
+            p.log.success(`Safe-delete upgraded to v${safeDeleteBlockVersion(change.shell, process.platform)} in ${file}`);
             break;
           case 'current':
             p.log.info(`Safe-delete already installed at the current version in ${file} — no change`);
