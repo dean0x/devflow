@@ -5,6 +5,7 @@
  * no removal. Every test works in a temp home, with the clock and the random bytes injected through
  * the backup session, and nothing here reads or writes the real home.
  */
+import { execFileSync, spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ import { RETIRED_SHIPPED } from '../../src/core/retired-shipped-names.js';
 import { createBackupSession, createPathSet, type BackupSession } from '../../src/targets/claude-code/install-backup.js';
 import { LEGACY_SKILL_NAMES } from '../../src/targets/claude-code/legacy.js';
 import { FIXTURE_FOLDER } from '../fixtures/workflow-folder.js';
-import { testBackups } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, testBackups } from '../helpers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 import {
   at,
@@ -53,6 +54,159 @@ const inRun = (run: string, rel: string): string => path.join(run, ...rel.split(
 const relativeToClaude = (target: string): string => path.relative(home.claudeDir, target).split(path.sep).join('/');
 const warnLines = (report: { backups: Parameters<typeof formatBackupSummary>[0] }): string[] =>
   formatBackupSummary(report.backups).filter(line => line.level === 'warn').map(line => line.message);
+
+describe.skipIf(process.platform === 'win32')('init skill shadow reads', () => {
+  const INIT_ARGS = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-compliance'];
+  const OPTIONS = { timeout: 120_000 };
+  const SHADOW_TEXT = '---\nname: mine\n---\nMy shadow.\n';
+
+  function runCli(args: readonly string[], exit: number): string {
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
+      encoding: 'utf-8',
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
+      cwd: home.home,
+      env: sandboxEnv(home.home, { CLAUDE_CONFIG_DIR: home.claudeDir }),
+    });
+    if (result.error) throw result.error;
+    const output = result.stdout + result.stderr;
+    expect(result.status, output).toBe(exit);
+    return output;
+  }
+
+  async function makeShadow(name: string, text = SHADOW_TEXT): Promise<string> {
+    const dir = path.join(home.home, '.devflow', 'skills', name);
+    await fs.mkdir(path.join(dir, 'references'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'SKILL.md'), text);
+    return dir;
+  }
+
+  async function expectUnchangedHome(before: Record<string, string>): Promise<void> {
+    const after = await treeSnapshot(home.home);
+    expect(Object.keys(before).length).toBeGreaterThan(100);
+    for (const [entry, bytes] of Object.entries(before)) {
+      expect(after[entry] === bytes, `${entry} changed or went missing`).toBe(true);
+    }
+    expect(Object.keys(after)).toHaveLength(Object.keys(before).length);
+  }
+
+  function expectShadowError(output: string, file: string, code: string): void {
+    const error = output.split('\n').find(line => line.includes(file));
+    expect(error).toEqual(expect.stringContaining('skill "git"'));
+    expect(error).toEqual(expect.stringContaining(`(${code})`));
+    expect(output).toContain('npx devflow-kit skills unshadow git');
+  }
+
+  it.each([
+    ['missing file', 'absent.md', 'ENOENT'],
+    ['folder', '.', 'EISDIR'],
+  ])('keeps every installed file when a selected shadow links to a %s', OPTIONS, async (_, target, code) => {
+    runCli(INIT_ARGS, 0);
+    const shadow = await makeShadow('git');
+    const link = path.join(shadow, 'references', 'broken.md');
+    await fs.symlink(target, link);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli(INIT_ARGS, 1);
+
+    await expectUnchangedHome(before);
+    expectShadowError(output, link, code);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('keeps every installed file when a selected shadow file has no read permission', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const file = path.join(await makeShadow('git'), 'references', 'denied.md');
+    await fs.writeFile(file, 'This file cannot be read.', { mode: 0o600 });
+    const before = await treeSnapshot(home.home);
+    await fs.chmod(file, 0o000);
+
+    let output: string;
+    try {
+      output = runCli(INIT_ARGS, 1);
+    } finally {
+      await fs.chmod(file, 0o600);
+    }
+
+    await expectUnchangedHome(before);
+    expectShadowError(output, file, 'EACCES');
+  });
+
+  it('refuses a pipe in a selected shadow before it changes the install', OPTIONS, async ctx => {
+    runCli(INIT_ARGS, 0);
+    const pipe = path.join(await makeShadow('git'), 'references', 'pipe');
+    const before = await treeSnapshot(home.home);
+    try {
+      execFileSync('mkfifo', [pipe], { timeout: 5_000, killSignal: 'SIGKILL' });
+    } catch {
+      ctx.skip('this machine cannot make a FIFO with mkfifo');
+    }
+
+    let output: string;
+    try {
+      output = runCli(INIT_ARGS, 1);
+    } finally {
+      await fs.unlink(pipe);
+    }
+
+    await expectUnchangedHome(before);
+    expectShadowError(output, pipe, 'EINVAL');
+  });
+
+  it('leaves an unreadable dormant shadow alone in init and a feature switch', OPTIONS, async () => {
+    const shadow = await makeShadow('rust');
+    const file = path.join(shadow, 'references', 'denied.md');
+    await fs.writeFile(file, 'This file cannot be read.', { mode: 0o000 });
+    const link = path.join(shadow, 'references', 'broken.md');
+    await fs.symlink('absent.md', link);
+
+    runCli(INIT_ARGS, 0);
+    runCli(['curation', '--enable'], 0);
+
+    expect(await exists(at(home, 'skills/devflow:rust'))).toBe(false);
+    expect(await exists(at(home, 'skills/devflow:apply-decisions/SKILL.md'))).toBe(true);
+    expect(await fs.readFile(path.join(shadow, 'SKILL.md'), 'utf-8')).toBe(SHADOW_TEXT);
+    expect(await fs.readlink(link)).toBe('absent.md');
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o000);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('still stops when it cannot list a dormant shadow folder', OPTIONS, async () => {
+    const folder = path.join(await makeShadow('rust'), 'references');
+    const mode = (await fs.stat(folder)).mode & 0o777;
+    const before = await treeSnapshot(home.home);
+    await fs.chmod(folder, 0o000);
+
+    let output: string;
+    try {
+      output = runCli(INIT_ARGS, 1);
+    } finally {
+      await fs.chmod(folder, mode);
+    }
+
+    expect(output).toContain(`shadow of skill "rust": could not read ${folder} (EACCES)`);
+    expect(await treeSnapshot(home.home)).toEqual(before);
+  });
+
+  it('copies a link to a regular file and does not read an excluded posting file', OPTIONS, async () => {
+    const shadow = await makeShadow('git');
+    await fs.symlink('../SKILL.md', path.join(shadow, 'references', 'linked.md'));
+    await fs.symlink('absent.md', path.join(shadow, 'references', 'github-posting.md'));
+
+    runCli(INIT_ARGS, 0);
+
+    expect(await fs.readFile(at(home, 'skills/devflow:git/references/linked.md'), 'utf-8')).toBe(SHADOW_TEXT);
+    expect(await exists(at(home, 'skills/devflow:git/references/github-posting.md'))).toBe(false);
+  });
+
+  it('warns and installs the shipped skill when a shadow has an empty SKILL.md', OPTIONS, async () => {
+    const shadow = await makeShadow('git', '');
+    await fs.symlink('absent.md', path.join(shadow, 'references', 'broken.md'));
+
+    const output = runCli(INIT_ARGS, 0);
+
+    expect(output).toMatch(/shadow.+git.+SKILL\.md/i);
+    expect((await fs.readFile(at(home, 'skills/devflow:git/SKILL.md'))).length).toBeGreaterThan(0);
+  });
+});
 
 describe('a link of the user', () => {
   it('moves as a link with its text unchanged and leaves the file it points to alone', async () => {

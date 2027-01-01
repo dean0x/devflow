@@ -1,5 +1,4 @@
-import { promises as fs } from 'fs';
-import { existsSync } from 'fs';
+import { constants, existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
 import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
@@ -345,6 +344,32 @@ export interface Spinner {
 // Directory utilities
 // ---------------------------------------------------------------------------
 
+interface CopySourceVisitor {
+  enterDirectory(source: string, relative: string): Promise<boolean>;
+  file(source: string, relative: string): Promise<void>;
+}
+
+/** Walk the source once per operation. A link is a leaf, not a directory to enter. */
+async function walkCopySource(
+  src: string,
+  exclude: ReadonlySet<string> | undefined,
+  visitor: CopySourceVisitor,
+  relative = '',
+): Promise<void> {
+  if (!(await visitor.enterDirectory(src, relative))) return;
+  const entries = await fs.readdir(src, { withFileTypes: true });
+  for (const entry of entries) {
+    const source = path.join(src, entry.name);
+    if (exclude?.has(source)) continue;
+    const child = path.join(relative, entry.name);
+    if (entry.isDirectory()) {
+      await walkCopySource(source, exclude, visitor, child);
+    } else {
+      await visitor.file(source, child);
+    }
+  }
+}
+
 /**
  * Recursively copy a directory tree. `exclude` holds absolute SOURCE paths that the copy
  * skips (a file, or a directory with everything below it); omitted, everything is copied.
@@ -362,22 +387,19 @@ export async function copyDirectory(
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
 ): Promise<void> {
-  if (links !== undefined && !(await clearLinkForWrite(dest, links))) return;
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-    if (exclude?.has(srcPath)) continue;
-
-    if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath, exclude, links);
-    } else {
-      if (links !== undefined && !(await clearLinkForWrite(destPath, links))) continue;
-      await copyPromptFile(srcPath, destPath);
-    }
-  }
+  await walkCopySource(src, exclude, {
+    async enterDirectory(_source, relative) {
+      const target = relative === '' ? dest : path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return false;
+      await fs.mkdir(target, { recursive: true });
+      return true;
+    },
+    async file(source, relative) {
+      const target = path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return;
+      await copyPromptFile(source, target);
+    },
+  });
 }
 
 /**
@@ -2056,6 +2078,71 @@ export async function resolveSkillSource(
   return { dir: shadow === 'valid' ? shadowDir : skillSource, shadow };
 }
 
+function skillCopyExclusions(skill: string, source: string, switches: VariantSwitches): ReadonlySet<string> | undefined {
+  return switches.compliance ? undefined : complianceOffCopyExclusions(skill, source);
+}
+
+function requireRegularShadowFile(stat: Awaited<ReturnType<typeof fs.stat>>): void {
+  if (!stat.isFile()) {
+    throw Object.assign(new Error('Not a regular file'), { code: stat.isDirectory() ? 'EISDIR' : 'EINVAL' });
+  }
+}
+
+/** Read the source bytes without keeping a copy of the file in memory. */
+async function readShadowFile(source: string): Promise<void> {
+  requireRegularShadowFile(await fs.stat(source));
+  // A pipe substituted after stat must not block the open.
+  const file = await fs.open(source, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
+  try {
+    const stat = await file.stat();
+    requireRegularShadowFile(stat);
+    if (!Number.isSafeInteger(stat.size) || stat.size < 0) {
+      throw Object.assign(new Error('File size is out of range'), { code: 'EFBIG' });
+    }
+    const buffer = Buffer.alloc(Math.min(stat.size || 1, 64 * 1024));
+    for (let remaining = stat.size || 1; remaining > 0;) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, remaining), null);
+      if (bytesRead === 0) break;
+      remaining -= bytesRead;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+export type SkillShadowReadResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly skill: string; readonly path: string; readonly code: string };
+
+/** Check the shadows init will use, after the backup session has listed them and before any write. */
+export async function checkSkillShadowReads(
+  devflowDir: string,
+  skillsMap: ReadonlyMap<string, string>,
+  switches: VariantSwitches,
+): Promise<SkillShadowReadResult> {
+  for (const skill of omitGatedSkills(skillsMap, switches).keys()) {
+    const shadowDir = path.join(devflowDir, 'skills', skill);
+    if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
+
+    let current = shadowDir;
+    try {
+      await walkCopySource(shadowDir, skillCopyExclusions(skill, shadowDir, switches), {
+        async enterDirectory(source) {
+          current = source;
+          return true;
+        },
+        async file(source) {
+          current = source;
+          await readShadowFile(source);
+        },
+      });
+    } catch (error) {
+      return { ok: false, skill, path: current, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+    }
+  }
+  return { ok: true };
+}
+
 /**
  * Registry skills that have a shadow directory under `~/.devflow/skills/`.
  *
@@ -2943,7 +3030,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     await copyDirectory(
       resolved.dir,
       skillTarget,
-      switches.compliance ? undefined : complianceOffCopyExclusions(skillName, resolved.dir),
+      skillCopyExclusions(skillName, resolved.dir, switches),
       report,
     );
     if (resolved.shadow === 'valid') {
