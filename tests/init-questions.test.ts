@@ -18,7 +18,7 @@ const seed: Input['seed'] = {
 };
 const input: Input = {
   askSetting: (_key, override, available) => !override && available !== false,
-  isTTY: true, emitMessages: true, routingAvailable: true, archive: { kind: 'keep' },
+  emitMessages: true, routingAvailable: true, archive: { kind: 'keep' },
   seed, manifest: null, reset: false, storedGate: { origin: 'rejected', value: rawGate }, overrides: {},
 };
 
@@ -28,7 +28,7 @@ function fakePrompts() {
   return {
     compliance: { note, select, multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: [] })) },
     tracker: { note, selectProvider: vi.fn(async () => ({ kind: 'value', value: 'linear' }) as const) },
-    gateLevel: { note, select, selectLevel: vi.fn(async () => ({ kind: 'value', value: 'lean' }) as const) },
+    gateLevel: { note, selectLevel: vi.fn(async () => ({ kind: 'value', value: 'lean' }) as const) },
     routing: { note, confirm: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value: false })) },
     info: vi.fn(), success: vi.fn(),
   } satisfies InitQuestionPrompts;

@@ -15,7 +15,7 @@ const PROXY = 'Enable external model routing (GPT models via your OpenAI/Codex s
 const COMPLIANCE = 'Turn on compliance?';
 const STANDARDS = 'Which standards?';
 const TRACKER = 'Which issue tracker?';
-const GATE = 'Gate level for this machine';
+const GATE = 'Which level?';
 const HUD = 'Enable HUD? (Recommended)';
 const KNOWLEDGE = 'Enable feature knowledge bases? (Recommended)';
 const RULES = 'Enable rules? (Recommended)';
@@ -101,7 +101,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(manifest.plugins).toContain('devflow-typescript');
-    expect(manifest.features).toMatchObject({ knowledge: true, security: 'none' });
+    expect(manifest.features).toMatchObject({ knowledge: true, security: 'none', gateLevel: 'lean' });
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
     expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);
     expect(result.output).toContain('Unified long-term memory is off.');
@@ -126,6 +126,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   it.each([
     ['compliance', COMPLIANCE, ['--no-compliance']],
     ['tracker', TRACKER, ['--tracker', 'linear']],
+    ['gate-level', GATE, ['--gate-level', 'full']],
   ] as const)('asks only the missing %s setting after a partial install unless a flag supplies it', async (id, prompt, flags) => {
     const sandbox = sandboxForTest();
     const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
@@ -147,6 +148,24 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(next.status, next.output.slice(-3000)).toBe(0);
     expect(next.questions).toEqual([prompt]);
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
+
+  it.each([
+    ['Enter', ENTER, 'standard'],
+    ['the next level', NEXT + ENTER, 'lean'],
+  ])('writes the gate level after %s in a real terminal', async (_choice, keys, level) => {
+    const sandbox = sandboxForTest();
+    const answer = answers(sandbox, 'Advanced');
+    const result = await runInitTerminal(sandbox, question => question === GATE ? keys : answer(question));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const boxes = [...result.output.matchAll(/◇ {2}Quality gate level ─[^╯]+╯[^◆]*◆ {2}Which level\?\n(?:│[^\n]*\n)+└/gu)];
+    expect(boxes).toHaveLength(1);
+    const screen = boxes[0]?.[0];
+    expect(screen).toContain('Current setting: standard (default)');
+    expect(screen).toMatch(/│ {2}● standard\s*\n/u);
+    expect(screen?.split('\n').every(line => line.length <= 80)).toBe(true);
+    const { features } = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(features.gateLevel).toBe(level);
+  }, TIMEOUT);
 
   it('shows saved compliance and tracker choices in 80 columns and keeps them on Enter', async () => {
     const sandbox = sandboxForTest();
@@ -210,7 +229,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual(BASELINE.Recommended);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
-    expect(manifest.features).toMatchObject({ knowledge: true, hud: true, security: 'none' });
+    expect(manifest.features).toMatchObject({ knowledge: true, hud: true, security: 'none', gateLevel: 'lean' });
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it('starts from new install values after HUD-only when there is no uninstall copy', async () => {

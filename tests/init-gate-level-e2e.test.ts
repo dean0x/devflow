@@ -190,8 +190,8 @@ it('shows the full command names in the install summary', () => {
 }, SUBPROCESS_TIMEOUT_MS);
 
 describe('init without --gate-level, with no prompt', () => {
-  it('a first install records no level and the summary names the default', async () => {
-    const out = runInit(repo, '--recommended');
+  it('a first install without a choice records no level and the summary names the default', async () => {
+    const out = runInit(repo);
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
     expect(out).toContain('Gate level: standard (default)');
   }, MULTI_RUN_TIMEOUT_MS);
@@ -223,7 +223,7 @@ describe('init without --gate-level, with no prompt', () => {
 
   it('--reset removes the level, and the summary names the level it replaced', async () => {
     runInit(repo, '--recommended', '--gate-level', 'lean');
-    const out = runInit(repo, '--reset', '--recommended');
+    const out = runInit(repo, '--reset');
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
     expect(out).toContain('Gate level: standard (default) (was lean)');
   }, MULTI_RUN_TIMEOUT_MS);
@@ -261,7 +261,7 @@ describe('init over a manifest readManifest refuses', () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText(await editedManifestText(raw => { delete raw.installedAt; }));
 
-    const out = runInit(repo, '--reset', '--recommended');
+    const out = runInit(repo, '--reset');
 
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
     expect(gateLevelLine(out)).toContain('Gate level: standard (default) (was full) — the machine default');
@@ -286,7 +286,7 @@ describe('init over a manifest readManifest refuses', () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText('{not json');
 
-    const out = runInit(repo, '--reset', '--recommended');
+    const out = runInit(repo, '--reset');
 
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
     expect(gateLevelLine(out)).toContain('Gate level: standard (default) — the machine default');
@@ -422,7 +422,7 @@ describe('init --hud-only over a manifest readManifest refuses', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest with no stored level writes none, and does not claim to keep one', async () => {
-    runInit(repo, '--recommended');
+    runInit(repo);
     await writeManifestText(await editedManifestText(raw => { delete raw.installedAt; }));
 
     const out = runInit(repo, '--hud-only');
@@ -459,8 +459,8 @@ describe('init --hud-only over a manifest readManifest refuses', () => {
 describe('the Recommended settings note names the gate level', () => {
   const ROW = (text: string): RegExp => new RegExp(`Gate level: {6}${text}`);
 
-  it('shows the default on a first install', () => {
-    expect(runInit(repo, '--recommended')).toMatch(ROW('standard \\(default\\)'));
+  it('shows lean on a first install with Recommended', () => {
+    expect(runInit(repo, '--recommended')).toMatch(ROW('lean\\b'));
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('shows the level --gate-level sets', () => {

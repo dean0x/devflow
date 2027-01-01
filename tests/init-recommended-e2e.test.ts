@@ -183,11 +183,16 @@ describe('init --recommended in a terminal', () => {
 
 describe('profiles with no terminal', () => {
   it.each([
-    { args: [], knowledge: false, security: 'user' },
-    { args: ['--recommended'], knowledge: process.platform !== 'win32', security: 'none' },
-  ])('writes the requested profile for $args', ({ args, knowledge, security }) => {
-    initWithNoTerminal(...args);
-    expect(readManifest().features).toMatchObject({ knowledge, security, proxy: false });
+    { args: [], knowledge: false, security: 'user', level: undefined },
+    { args: ['--recommended'], knowledge: process.platform !== 'win32', security: 'none', level: 'lean' },
+    { args: ['--recommended', '--gate-level', 'full'], knowledge: process.platform !== 'win32', security: 'none', level: 'full' },
+  ])('writes the requested profile for $args', ({ args, knowledge, security, level }) => {
+    const out = initWithNoTerminal(...args);
+    expect(out).not.toContain('Which level?');
+    const { features } = readManifest();
+    expect(features).toMatchObject({ knowledge, security, proxy: false });
+    if (level === undefined) expect(features).not.toHaveProperty('gateLevel');
+    else expect(features.gateLevel).toBe(level);
     expect(Boolean(userDenyList()?.length)).toBe(security === 'user');
   }, TEST_MS);
 
@@ -200,7 +205,7 @@ describe('profiles with no terminal', () => {
     expect(installed()).toEqual(saved);
 
     initWithNoTerminal('--reset', '--recommended');
-    expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', hud: true, security: 'none' });
+    expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', hud: true, security: 'none', gateLevel: 'lean' });
     expect(userDenyList()).toBeUndefined();
   }, TEST_MS);
 });

@@ -63,17 +63,12 @@ export const GATE_LEVEL_MEANINGS: Readonly<Record<GateLevel, string>> = Object.f
 /**
  * Which commands read the level today; each later command that reads it updates this text.
  *
- * The init prompt gives each level one short line in GATE_LEVEL_HINTS (gate-level-prompts.ts);
- * this text and the docs hold the full effects. Change the hints too when a level changes
- * how much it checks. A command that reads the level and has no rule that changes a phase
- * leaves the hints true, so it changes this text alone.
- * One test pins the exact text of both tables, so a change to either fails it until you
- * check the other table and update the pin; further rows check the clauses the two tables
- * share (the lint pack level, the levels that run fewer review focuses and the levels that
- * skip Polish).
+ * If a level changes a check, update the init table and the CLI reference too.
+ * The tests compare the table with both the CLI reference and the review sources.
  */
 export const GATE_LEVEL_EFFECT =
-  '/devflow:code-review and /devflow:plan read the level: standard and lean run fewer review focuses and fewer planning agents. At lean, /devflow:implement has Validate run the project\'s lint pack. /devflow:implement and /devflow:resolve also read the level and name it in their report; at standard and lean they skip Polish, and full keeps it. At lean, /devflow:implement skips Harden on a docs-only diff. At standard and lean, /devflow:implement runs one initial Evaluate pass and at most one Fix round. After a complete Fix, it checks only the security misalignments again, at most once. At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and defers lower findings and pre-existing non-security findings: to one backlog issue with compliance on, else to the final report and a local file. The effect check can send a deferred MEDIUM finding to Code, never a LOW or pre-existing one, and gives findings with no real effect no fix or ticket. At full, /devflow:resolve fixes each real fault in a touched file and drops what is no real fault.';
+  '/devflow:code-review and /devflow:plan read the level: standard and lean run fewer review focuses and fewer planning agents. At lean, /devflow:implement has Validate run the project\'s lint pack. /devflow:implement and /devflow:resolve also read the level and name it in their report; at standard and lean they skip Polish, and full keeps it. At lean, /devflow:implement skips Harden on a docs-only diff. At standard and lean, /devflow:implement runs one initial Evaluate pass and at most one Fix round. After a complete Fix, it checks only the security misalignments again, at most once. At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and defers lower findings and pre-existing non-security findings: to one backlog issue with compliance on, else to the final report and a local file. The effect check can send a deferred MEDIUM finding to Code, never a LOW or pre-existing one, and gives findings with no real effect no fix or ticket. At full, /devflow:resolve fixes each real fault in a touched file and drops what is no real fault.' +
+  ' For a code change, review uses 8 to 19 reviewers at full, 8 to 18 at standard, and 3 at lean. A docs-only change uses 3 at each level. With compliance on: one more reviewer at each level.';
 
 const MACHINE_MANIFEST_NAME = 'manifest.json';
 const MACHINE_INVALID_LINE = `invalid (${MACHINE_MANIFEST_NAME}; reads as ${MALFORMED_GATE_LEVEL_READS_AS})`;

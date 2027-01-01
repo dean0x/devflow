@@ -1494,7 +1494,8 @@ export const initCommand = new Command('init')
     let managedSettingsConfirmed = false;
 
     const questionInput = {
-      archive, askSetting, isTTY, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
+      archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
+      recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
       seed: seed.features, manifest: seedManifest, reset: !!options.reset, storedGate,
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };

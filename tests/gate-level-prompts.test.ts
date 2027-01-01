@@ -1,55 +1,24 @@
-/**
- * Tests for src/cli/commands/gate-level-prompts.ts
- *
- * Covers:
- *   - resolveGateLevelInitState: the --gate-level boundary (valid, invalid, --hud-only)
- *   - shouldRunGateLevelStep: all 8 gate rows (the compliance/tracker gate table)
- *   - classifyGateLevel / gateLevelPromptSeed / describeGateLevel: first install, re-init,
- *     malformed values
- *   - runGateLevelStep: step semantics via fake recorded IO (injectable prompts)
- *   - resolveGateLevelForInit: both init paths (Recommended / Advanced), the flag, the
- *     promptless contracts, and the cancel outcome
- *   - formatGateLevelSummary: the post-install row, from the state the run acted on
- *   - storedGateLevelFromRaw / readStoredGateLevel / carriedGateLevel: the level init keeps
- *     from a manifest readManifest refuses, the level a run carries into the manifest it
- *     writes, and the prompt and summary texts for a level read from one or not readable at all
- *   - formatGateLevelRow: the gate-level row of the Recommended settings note
- *   - the prompt fits an 80-column terminal: one short hint per level, and a note line of at
- *     most 72 characters for every origin of the stored level
- *   - parity with devflow gates: the two level tables and the malformed wording agree
- *   - init.ts wiring: both wizard paths call the one shared helper with their own mode
- *
- * The gate keys on `modePromptShown`, never on the mode name. Nothing here calls
- * process.exit and nothing throws: the returned discriminated unions drive every
- * caller decision. The fake IO fails loudly when over-consumed, and each table
- * asserts its own row count, so no test passes without exercising what it claims to.
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  GATE_LEVEL_HINTS,
-  GATE_LEVEL_SELECT_MESSAGE,
   STORED_GATE_LEVEL_ORIGINS,
   carriedGateLevel,
   classifyGateLevel,
   describeGateLevel,
-  formatGateLevelCatalogue,
   formatGateLevelRow,
   formatGateLevelSummary,
-  gateLevelChoices,
   gateLevelPromptSeed,
   readStoredGateLevel,
   readStoredGateState,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   runGateLevelStep,
-  shouldRunGateLevelStep,
   storedGateLevelFromRaw,
   type GateLevelPromptIO,
 } from '../src/cli/commands/gate-level-prompts.js';
-import type { PromptOutcome } from '../src/cli/commands/prompt-io.js';
+import { resolveAsk, shouldAsk, type PromptOutcome } from '../src/cli/commands/prompt-io.js';
 import { GATE_LEVEL_EFFECT, GATE_LEVEL_MEANINGS, renderGateStatus } from '../src/cli/commands/gates.js';
 import {
   DEFAULT_GATE_LEVEL,
@@ -61,7 +30,68 @@ import {
 } from '../src/core/gate-level.js';
 import { FEATURE_DEFAULTS, resolveSeedFeatures } from '../src/cli/commands/init-seed.js';
 import { readManifest } from '../src/core/manifest.js';
-import { makeManifest } from './helpers.js';
+import { makeManifest, tableRows } from './helpers.js';
+
+const REVIEW_SOURCE = new URL('../src/assets/commands/code-review.mds', import.meta.url);
+const REVIEW_LEVELS = new URL('../src/assets/skills/agent-references/references/commands/code-review-levels.md', import.meta.url);
+const CLI_REFERENCE = new URL('../docs/cli-reference.md', import.meta.url);
+
+function reviewCounts(command: string, levels: string) {
+  const rows = tableRows(command);
+  const core = rows.filter(([, kind]) => kind === 'core').map(([name]) => name);
+  const triggerTable = /\| Condition \| Adds Review \|\n(?:\|[^\n]+\n)+/.exec(command)?.[0] ?? '';
+  const triggers = new Set(tableRows(triggerTable).slice(1).map(([, name]) => name));
+  const all = [...core, ...rows.filter(([name, kind]) =>
+    (kind === 'stamp-gated' || kind === 'conditional') && triggers.has(name)).map(([name]) => name)];
+  const docs = /^- `docs-only`: (.+)$/m.exec(command)?.[1].split(', ');
+  const code = tableRows(levels).find(([kind]) => kind === '`code`');
+  const docsRow = tableRows(levels).find(([kind]) => kind === '`docs-only`');
+  const drop = /^drop: ([a-z, ]+) \(([a-z]+) stays when a listed manifest changed\)$/.exec(code?.[1] ?? '');
+  const lean = code?.[2]?.match(/^keep: ([a-z, ]+)$/)?.[1].split(', ');
+  const lens = rows.filter(([, kind]) => kind === 'lens-gated').map(([name]) => name);
+  if (core.length === 0 || all.length <= core.length || !docs || !drop || !lean || !docsRow) {
+    throw new Error('The code review sources do not list all focus sets');
+  }
+  const dropped = drop[1].split(', ');
+  return {
+    code: [
+      `${core.length} to ${all.length}`,
+      `${core.filter(name => !dropped.includes(name)).length} to ${all.filter(name => !dropped.includes(name) || name === drop[2]).length}`,
+      String(all.filter(name => lean.includes(name)).length),
+    ],
+    docs: [String(docs.length), ...docsRow.slice(1).map(cell => String(docs.filter(name => cell.startsWith('keep: ') && cell.slice(6).split(', ').includes(name)).length))],
+    lens,
+  };
+}
+
+function displayedRow(note: string, label: string): string[] | undefined {
+  return note.split('\n').map(line => line.trim().split(/ {2,}/)).find(([name]) => name === label)?.slice(1);
+}
+
+it('the gate box uses the review counts from the command and its level reference', async () => {
+  const [command, levels, docs] = await Promise.all([REVIEW_SOURCE, REVIEW_LEVELS, CLI_REFERENCE].map(file => fs.readFile(file, 'utf8')));
+  const counts = reviewCounts(command, levels);
+  expect(counts.lens).toEqual(['compliance']);
+  expect(command).toContain('add `compliance` to REVIEW_FOCUS_LIST after the narrowing');
+  expect(reviewCounts(command.replace('| performance | core | diff.patch |', '| performance | other | diff.patch |'), levels).code)
+    .not.toEqual(counts.code);
+
+  const { prompts, levelQueue, notes } = makePrompts();
+  levelQueue.push({ kind: 'accept' });
+  await runGateLevelStep({ stored: undefined, prompts });
+  expect(notes).toHaveLength(1);
+  const box = notes[0].message;
+  expect(displayedRow(box, 'Reviewers for a code change')).toEqual(counts.code);
+  expect(displayedRow(box, 'Reviewers for docs only')).toEqual(counts.docs);
+  expect(box).toContain('With compliance on: one more reviewer at each level.');
+  const table = tableRows(docs.split('The quality gate level box summarizes these checks:')[1]?.split('\n\nWith compliance on:')[0] ?? '');
+  expect(table).toHaveLength(10);
+  expect(table[0]).toEqual(['Check', ...GATE_LEVELS.map(level => `\`${level}\``)]);
+  for (const [label, ...values] of table.slice(1)) {
+    expect(displayedRow(box, label), label).toEqual(values);
+  }
+  expect(docs).toContain('With compliance on: one more reviewer at each level.');
+});
 
 // ── Fake prompt builder ────────────────────────────────────────────────────────
 
@@ -84,9 +114,6 @@ function makePrompts() {
 
   const prompts: GateLevelPromptIO = {
     note: (message, title) => { notes.push({ message, title }); },
-    select: async (): Promise<PromptOutcome<boolean>> => {
-      throw new Error('the gate-level step must not use the boolean select — it asks a 3-value question');
-    },
     selectLevel: async (opts): Promise<PromptOutcome<GateLevel>> => {
       asked.push(opts);
       const next = levelQueue.shift();
@@ -102,7 +129,7 @@ function makePrompts() {
 /** A prompt set that fails the test if anything is shown. */
 function neverPrompts(): GateLevelPromptIO {
   const fail = (): never => { throw new Error('no prompt may be shown on this path'); };
-  return { note: fail, select: fail, selectLevel: fail };
+  return { note: fail, selectLevel: fail };
 }
 
 // ── resolveGateLevelInitState — the --gate-level boundary ─────────────────────
@@ -154,65 +181,22 @@ describe('resolveGateLevelInitState', () => {
   });
 });
 
-// ── shouldRunGateLevelStep — all 8 gate rows ───────────────────────────────────
-
-describe('shouldRunGateLevelStep', () => {
-  const rows: Array<{
-    name: string;
-    input: Parameters<typeof shouldRunGateLevelStep>[0];
-    expected: boolean;
-  }> = [
-    {
-      name: '--recommended flag (mode=recommended, modePromptShown=false, isTTY=true)',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: true, hasCliOverride: false },
-      expected: false,
-    },
-    {
-      name: '!isTTY fallback (mode=recommended, modePromptShown=false, isTTY=false)',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: false, hasCliOverride: false },
-      expected: false,
-    },
-    {
-      name: 'interactive mode-prompt → Recommended (modePromptShown=true)',
-      input: { mode: 'recommended', modePromptShown: true, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: '--customize flag / re-init banner path (mode=advanced, modePromptShown=false)',
-      input: { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: 'interactive mode-prompt → Advanced (modePromptShown=true)',
-      input: { mode: 'advanced', modePromptShown: true, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: '--gate-level on the Recommended path',
-      input: { mode: 'recommended', modePromptShown: true, isTTY: true, hasCliOverride: true },
-      expected: false,
-    },
-    {
-      name: '--gate-level on the Advanced path',
-      input: { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: true },
-      expected: false,
-    },
-    {
-      name: '--gate-level on the non-TTY fallback',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: false, hasCliOverride: true },
-      expected: false,
-    },
-  ];
-
-  it('has exactly 8 rows', () => {
-    expect(rows).toHaveLength(8);
+describe('the shared gate for the level question', () => {
+  const fresh = { isTTY: true, source: 'new' } as const;
+  it.each([
+    ['--recommended', { ...fresh, recommended: true }, false, false, false],
+    ['no terminal', { ...fresh, isTTY: false }, false, false, false],
+    ['interactive Yes', { ...fresh, recommendedAnswer: true }, false, false, false],
+    ['--customize', { ...fresh, customize: true }, false, false, true],
+    ['interactive No', { ...fresh, recommendedAnswer: false }, false, false, true],
+    ['plain re-init', { ...fresh, source: 'saved' }, false, false, false],
+    ['new setting on re-init', { ...fresh, source: 'saved' }, true, false, true],
+    ['--gate-level with interactive No', { ...fresh, recommendedAnswer: false }, false, true, false],
+    ['--gate-level with --customize', { ...fresh, customize: true }, false, true, false],
+    ['--gate-level with no terminal', { ...fresh, isTTY: false }, false, true, false],
+  ] as const)('%s: asks when required', (_name, input, isNew, hasCliOverride, expected) => {
+    expect(shouldAsk({ ask: resolveAsk(input), isNew, hasCliOverride, canRunHere: true })).toBe(expected);
   });
-
-  for (const row of rows) {
-    it(`${row.name} → ${row.expected}`, () => {
-      expect(shouldRunGateLevelStep(row.input)).toBe(row.expected);
-    });
-  }
 });
 
 // ── Seeding: first install default, re-init keeps the stored level ─────────────
@@ -504,45 +488,6 @@ describe('formatGateLevelRow', () => {
   });
 });
 
-describe('gateLevelChoices and formatGateLevelCatalogue', () => {
-  it('lists the three levels, most to least checking, each with a one-line effect', () => {
-    const choices = gateLevelChoices();
-    expect(choices.map(c => c.value)).toEqual(['full', 'standard', 'lean']);
-    for (const choice of choices) {
-      expect(choice.label).toBe(choice.value);
-      expect(choice.hint).toBe(GATE_LEVEL_HINTS[choice.value]);
-      expect(choice.hint.length).toBeGreaterThan(0);
-      expect(choice.hint).not.toContain('\n');
-    }
-  });
-
-  it('marks only the default level as the default', () => {
-    const marked = gateLevelChoices().filter(c => c.hint.includes('default'));
-    expect(marked.map(c => c.value)).toEqual([DEFAULT_GATE_LEVEL]);
-  });
-
-  it('holds no parenthesis in a hint, because clack shows a select row as `label (hint)`', () => {
-    for (const { value, hint } of gateLevelChoices()) expect(hint, value).not.toMatch(/[()]/);
-  });
-
-  it('prints one catalogue line per level', () => {
-    const lines = formatGateLevelCatalogue().split('\n');
-    expect(lines[0]).toBe('Levels:');
-    expect(lines).toHaveLength(1 + GATE_LEVELS.length);
-    GATE_LEVELS.forEach((level, i) => expect(lines[i + 1]).toContain(level));
-  });
-});
-
-// ── The prompt fits an 80-column terminal ──────────────────────────────────────
-
-/**
- * clack never wraps a note: it pads every row to the longest line and draws the border to that
- * width, and the select hard-wraps the active option without its gutter. A long hint or note line
- * therefore breaks the box and the list. A hint stays within 60 characters, so the active option
- * row (`label (hint)` after the gutter and the marker) fits 80 columns. A note line stays within
- * 72, so the box (the line plus six characters of border and padding) fits 80.
- */
-const GATE_LEVEL_HINT_MAX = 60;
 const GATE_LEVEL_NOTE_LINE_MAX = 72;
 
 /** One note the step showed, and the origin of the stored level it was built for. */
@@ -552,32 +497,12 @@ interface PromptNote {
   readonly message: string;
 }
 
-/**
- * Named collector: where the gate-level prompt would not fit an 80-column terminal. It reads the
- * hint of each level and every line of each note.
- */
-export function collectGateLevelPromptLengthDefects(
-  hints: Readonly<Record<string, string>>,
-  notes: readonly PromptNote[],
-): string[] {
-  const out: string[] = [];
-  for (const [level, hint] of Object.entries(hints)) {
-    if (/[\r\n]/.test(hint)) out.push(`the hint for ${level} holds a line break`);
-    if (hint.length > GATE_LEVEL_HINT_MAX) {
-      out.push(`the hint for ${level} is ${hint.length} characters, over the ${GATE_LEVEL_HINT_MAX} limit`);
-    }
-  }
-  for (const note of notes) {
-    note.message.split('\n').forEach((line, index) => {
-      if (line.length > GATE_LEVEL_NOTE_LINE_MAX) {
-        out.push(
-          `a note line (${note.origin} origin, stored ${note.stored}, line ${index + 1}) is ${line.length} characters, `
-          + `over the ${GATE_LEVEL_NOTE_LINE_MAX} limit`,
-        );
-      }
-    });
-  }
-  return out;
+function collectGateLevelPromptLengthDefects(notes: readonly PromptNote[]): string[] {
+  return notes.flatMap(note => note.message.split('\n').flatMap((line, index) =>
+    line.length <= GATE_LEVEL_NOTE_LINE_MAX ? [] : [
+      `a note line (${note.origin} origin, stored ${note.stored}, line ${index + 1}) is ${line.length} characters, `
+      + `over the ${GATE_LEVEL_NOTE_LINE_MAX} limit`,
+    ]));
 }
 
 /** The stored values a note is built for: nothing recorded, every level, and a malformed value. */
@@ -599,48 +524,24 @@ async function showRealNotes(): Promise<PromptNote[]> {
 }
 
 describe('the gate-level prompt fits an 80-column terminal', () => {
-  it('every hint is one short line and every note line fits, for every origin of the stored level', async () => {
+  it('fits every stored value and origin', async () => {
     const notes = await showRealNotes();
-
-    // Non-vacuity: every origin the source lists was shown, with every stored value, and the
-    // text checked is the whole note, catalogue included.
-    expect(STORED_GATE_LEVEL_ORIGINS).toHaveLength(3);
-    expect(Object.isFrozen(STORED_GATE_LEVEL_ORIGINS)).toBe(true);
     expect(new Set(notes.map(note => note.origin))).toEqual(new Set(STORED_GATE_LEVEL_ORIGINS));
     expect(notes).toHaveLength(STORED_GATE_LEVEL_ORIGINS.length * NOTE_STORED_VALUES.length);
-    expect(Object.keys(GATE_LEVEL_HINTS)).toEqual([...GATE_LEVELS]);
-    for (const note of notes) {
-      expect(note.message).toContain('Levels:');
-      expect(note.message).toContain('devflow gates --set <level>');
+    for (const { message } of notes) {
+      expect(message).toContain('Reviewers for a code change');
+      expect(message).toContain('Current setting:');
     }
-    const longest = Math.max(...notes.flatMap(note => note.message.split('\n').map(line => line.length)));
-    expect(longest).toBeGreaterThan(40);
-
-    expect(collectGateLevelPromptLengthDefects(GATE_LEVEL_HINTS, notes)).toEqual([]);
+    expect(collectGateLevelPromptLengthDefects(notes)).toEqual([]);
   });
 
-  it('known-bad probe: a long hint, a hint with a line break and a long note line are each reported by the same collector', () => {
-    const clean: Record<string, string> = Object.fromEntries(GATE_LEVELS.map(level => [level, 'a short hint']));
+  it('reports an overlong note line for each origin', () => {
     const text = (length: number): string => 'x'.repeat(length);
     const note = (origin: string, message: string): PromptNote => ({ origin, stored: '"lean"', message });
-    const noteLine = `line 1\nline 2\n${text(GATE_LEVEL_NOTE_LINE_MAX + 1)}`;
-
-    // Non-vacuity: the collector reports nothing for text exactly at each limit.
-    expect(collectGateLevelPromptLengthDefects(
-      { ...clean, lean: text(GATE_LEVEL_HINT_MAX) },
-      [note('manifest', text(GATE_LEVEL_NOTE_LINE_MAX))],
-    )).toEqual([]);
-
-    // The probe ranges over every level and every origin the source lists, never one member.
-    for (const level of GATE_LEVELS) {
-      expect(collectGateLevelPromptLengthDefects({ ...clean, [level]: text(GATE_LEVEL_HINT_MAX + 1) }, []))
-        .toEqual([`the hint for ${level} is ${GATE_LEVEL_HINT_MAX + 1} characters, over the ${GATE_LEVEL_HINT_MAX} limit`]);
-      expect(collectGateLevelPromptLengthDefects({ ...clean, [level]: 'one line\nanother line' }, []))
-        .toEqual([`the hint for ${level} holds a line break`]);
-    }
+    expect(collectGateLevelPromptLengthDefects([note('manifest', text(GATE_LEVEL_NOTE_LINE_MAX))])).toEqual([]);
     for (const origin of STORED_GATE_LEVEL_ORIGINS) {
-      expect(collectGateLevelPromptLengthDefects(clean, [note(origin, noteLine)])).toEqual([
-        `a note line (${origin} origin, stored "lean", line 3) is ${GATE_LEVEL_NOTE_LINE_MAX + 1} characters, `
+      expect(collectGateLevelPromptLengthDefects([note(origin, `line 1\n${text(GATE_LEVEL_NOTE_LINE_MAX + 1)}`)])).toEqual([
+        `a note line (${origin} origin, stored "lean", line 2) is ${GATE_LEVEL_NOTE_LINE_MAX + 1} characters, `
         + `over the ${GATE_LEVEL_NOTE_LINE_MAX} limit`,
       ]);
     }
@@ -657,9 +558,9 @@ describe('runGateLevelStep', () => {
     await runGateLevelStep({ stored: undefined, prompts });
 
     expect(asked).toHaveLength(1);
-    expect(asked[0].message).toBe(GATE_LEVEL_SELECT_MESSAGE);
+    expect(asked[0].message).toBe('Which level?');
     expect(asked[0].initialValue).toBe('standard');
-    expect(asked[0].options.map(o => o.value)).toEqual(['full', 'standard', 'lean']);
+    expect(asked[0].options).toEqual(GATE_LEVELS.map(level => ({ value: level, label: level })));
   });
 
   it('re-init: the select starts on the stored level, and accepting it keeps it', async () => {
@@ -682,21 +583,15 @@ describe('runGateLevelStep', () => {
     await runGateLevelStep({ stored: 'lean', prompts });
 
     expect(notes).toHaveLength(1);
-    expect(notes[0].title).toBe('Gate level');
+    expect(notes[0].title).toBe('Quality gate level');
     expect(notes[0].message).toContain('Current setting: lean');
-    expect(notes[0].message).toContain('devflow gates --set');
-    expect(notes[0].message).toContain('.devflow/config.json');
   });
 
-  it('the note names every command that devflow gates says reads the level', async () => {
+  it('the table names all three levels in select order', async () => {
     const { prompts, levelQueue, notes } = makePrompts();
     levelQueue.push({ kind: 'accept' });
-
     await runGateLevelStep({ stored: undefined, prompts });
-
-    const commands = [...new Set(GATE_LEVEL_EFFECT.match(/(?<=^|\s)\/devflow:[a-z][a-z-]*/g) ?? [])];
-    expect(commands, 'GATE_LEVEL_EFFECT names the commands that read the level').toContain('/devflow:resolve');
-    for (const command of commands) expect(notes[0].message, command).toContain(command);
+    expect(notes[0].message.split('\n').map(line => line.trim().split(/ {2,}/))).toContainEqual(GATE_LEVELS);
   });
 
   it('the note on a first install names the default', async () => {
@@ -708,7 +603,7 @@ describe('runGateLevelStep', () => {
     expect(notes[0].message).toContain('Current setting: standard (default)');
   });
 
-  it('a level read from a refused manifest: the note names it and says init keeps it, and the select starts on it', async () => {
+  it('a level read from a refused manifest: the note names it and the select starts on it', async () => {
     const { prompts, levelQueue, notes, asked } = makePrompts();
     levelQueue.push({ kind: 'accept' });
 
@@ -716,7 +611,6 @@ describe('runGateLevelStep', () => {
 
     expect(notes[0].message).toContain('Current setting: full');
     expect(notes[0].message).toContain('devflow rejects');
-    expect(notes[0].message).toContain('keeps this level');
     expect(notes[0].message).not.toContain('standard (default)');
     expect(asked[0].initialValue).toBe('full');
     expect(outcome).toEqual({ kind: 'resolved', level: 'full' });
@@ -776,188 +670,58 @@ describe('runGateLevelStep', () => {
 // ── resolveGateLevelInitState + resolveGateLevelForInit: the init paths ───────
 
 describe('resolveGateLevelForInit', () => {
-  const base = { cliLevel: undefined, stored: undefined, storedOrigin: 'manifest', modePromptShown: false, isTTY: true } as const;
+  const base = { cliLevel: undefined, stored: undefined, storedOrigin: 'manifest', ask: false } as const;
 
-  describe('promptless paths keep the stored value untouched', () => {
-    const STORED: unknown[] = [undefined, 'full', 'standard', 'lean', 'Lean', '', null, 5];
-    const PROMPTLESS = [
-      { name: '--recommended flag', mode: 'recommended', modePromptShown: false, isTTY: true },
-      { name: 'non-TTY fallback', mode: 'recommended', modePromptShown: false, isTTY: false },
-    ] as const;
+  it.each([undefined, 'full', 'standard', 'lean', 'Lean', '', null, 5])('without a choice, carries %s as stored', async stored => {
+    expect(await resolveGateLevelForInit({ ...base, stored, prompts: neverPrompts() }))
+      .toEqual({ kind: 'resolved', level: stored, carried: true });
+  });
 
-    for (const path of PROMPTLESS) {
-      it(`${path.name}: shows no prompt and carries every stored value through`, async () => {
-        expect(STORED).toHaveLength(8);
-        for (const stored of STORED) {
-          const outcome = await resolveGateLevelForInit({
-            ...base,
-            mode: path.mode,
-            modePromptShown: path.modePromptShown,
-            isTTY: path.isTTY,
-            stored,
-            prompts: neverPrompts(),
-          });
-          expect(outcome, `stored ${JSON.stringify(stored)}`).toEqual({ kind: 'resolved', level: stored, carried: true });
-        }
-      });
+  it.each(['full', 'ZZ-raw-canary', null])('carries %s from a rejected manifest when there is no question', async stored => {
+    expect(await resolveGateLevelForInit({ ...base, stored, storedOrigin: 'rejected', prompts: neverPrompts() }))
+      .toEqual({ kind: 'resolved', level: stored, carried: true });
+  });
+
+  it('records Recommended only if there is no stored choice', async () => {
+    const opts = { ...base, recommendedLevel: 'lean', prompts: neverPrompts() } as const;
+    expect(await resolveGateLevelForInit(opts)).toEqual({ kind: 'resolved', level: 'lean', carried: false });
+    for (const stored of ['full', null]) {
+      expect(await resolveGateLevelForInit({ ...opts, stored })).toEqual({ kind: 'resolved', level: stored, carried: true });
     }
-
-    it('a first install leaves the level unrecorded, so the default applies at read time', async () => {
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'recommended', stored: resolveSeedFeatures(null).gateLevel, prompts: neverPrompts(),
-      });
-      expect(outcome).toEqual({ kind: 'resolved', level: undefined, carried: true });
-    });
   });
 
-  describe('a stored level read from a refused manifest, or not readable, reaches the prompt and the carry', () => {
-    it('promptless: a level read from a refused manifest is carried raw, and an unreadable one stays unrecorded', async () => {
-      for (const stored of ['full', 'ZZ-raw-canary', null]) {
-        const kept = await resolveGateLevelForInit({
-          ...base, mode: 'recommended', stored, storedOrigin: 'rejected', prompts: neverPrompts(),
-        });
-        expect(kept, `stored ${JSON.stringify(stored)}`).toEqual({ kind: 'resolved', level: stored, carried: true });
-      }
-      const unreadable = await resolveGateLevelForInit({
-        ...base, mode: 'recommended', stored: undefined, storedOrigin: 'unreadable', prompts: neverPrompts(),
-      });
-      expect(unreadable).toEqual({ kind: 'resolved', level: undefined, carried: true });
-    });
-
-    it('interactive: the prompt receives the origin, so an unreadable level is not shown as the default', async () => {
-      const { prompts, levelQueue, notes } = makePrompts();
-      levelQueue.push({ kind: 'value', value: 'lean' });
-
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'advanced', stored: undefined, storedOrigin: 'unreadable', prompts,
-      });
-
-      expect(notes[0].message).toContain('Current setting: unknown');
-      expect(notes[0].message).toContain('cannot be read');
-      expect(notes[0].message).not.toContain('standard (default)');
-      expect(outcome).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-    });
-
-    it('interactive: the prompt receives the origin, so a level from a refused manifest is named as kept', async () => {
-      const { prompts, levelQueue, notes, asked } = makePrompts();
-      levelQueue.push({ kind: 'accept' });
-
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'advanced', stored: 'full', storedOrigin: 'rejected', prompts,
-      });
-
-      expect(notes[0].message).toContain('Current setting: full');
-      expect(notes[0].message).toContain('devflow rejects');
-      expect(notes[0].message).toContain('keeps this level');
-      expect(asked[0].initialValue).toBe('full');
-      expect(outcome).toEqual({ kind: 'resolved', level: 'full', carried: false });
-    });
-
-    it('--gate-level replaces either without a prompt', async () => {
-      for (const storedOrigin of ['rejected', 'unreadable'] as const) {
-        const outcome = await resolveGateLevelForInit({
-          ...base, cliLevel: 'lean', mode: 'advanced', stored: storedOrigin === 'rejected' ? 'full' : undefined,
-          storedOrigin, prompts: neverPrompts(),
-        });
-        expect(outcome, storedOrigin).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-      }
-    });
+  it.each(['manifest', 'rejected', 'unreadable'] as const)('uses the flag without a question, with origin %s', async storedOrigin => {
+    expect(await resolveGateLevelForInit({
+      ...base, ask: true, cliLevel: 'lean', stored: 'Lean', storedOrigin, recommendedLevel: 'full', prompts: neverPrompts(),
+    })).toEqual({ kind: 'resolved', level: 'lean', carried: false });
   });
 
-  describe('--gate-level sets the level with no prompt on every path', () => {
-    const PATHS = [
-      { name: '--recommended', mode: 'recommended', modePromptShown: false, isTTY: true },
-      { name: 'non-TTY', mode: 'recommended', modePromptShown: false, isTTY: false },
-      { name: 'interactive Recommended', mode: 'recommended', modePromptShown: true, isTTY: true },
-      { name: '--customize / re-init', mode: 'advanced', modePromptShown: false, isTTY: true },
-      { name: 'interactive Advanced', mode: 'advanced', modePromptShown: true, isTTY: true },
-    ] as const;
-
-    for (const path of PATHS) {
-      it(`${path.name}: lean wins over a stored full`, async () => {
-        const outcome = await resolveGateLevelForInit({
-          cliLevel: 'lean',
-          stored: 'full',
-          storedOrigin: 'manifest',
-          mode: path.mode,
-          modePromptShown: path.modePromptShown,
-          isTTY: path.isTTY,
-          prompts: neverPrompts(),
-        });
-        expect(outcome).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-      });
-    }
-
-    it('lean replaces a malformed stored value', async () => {
-      const outcome = await resolveGateLevelForInit({
-        ...base, cliLevel: 'lean', stored: 'Lean', mode: 'advanced', prompts: neverPrompts(),
-      });
-      expect(outcome).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-    });
+  it.each([
+    ['manifest', undefined, 'standard', 'Current setting: standard (default)'],
+    ['manifest', 'full', 'full', 'Current setting: full'],
+    ['rejected', 'full', 'full', 'devflow rejects'],
+    ['unreadable', undefined, 'standard', 'Current setting: unknown'],
+  ] as const)('accepts the shown level for origin %s and value %s', async (storedOrigin, stored, initialValue, current) => {
+    const { prompts, levelQueue, notes, asked } = makePrompts();
+    levelQueue.push({ kind: 'accept' });
+    expect(await resolveGateLevelForInit({ ...base, stored, storedOrigin, ask: true, prompts }))
+      .toEqual({ kind: 'resolved', level: initialValue, carried: false });
+    expect(asked[0].initialValue).toBe(initialValue);
+    expect(notes[0].message).toContain(current);
   });
 
-  describe('interactive paths ask, and the answer is the level', () => {
-    it('first install, Recommended chosen at the mode prompt: asks, starting on the default', async () => {
-      const { prompts, levelQueue, asked } = makePrompts();
-      levelQueue.push({ kind: 'value', value: 'lean' });
+  it('uses a different answer in place of the stored level', async () => {
+    const { prompts, levelQueue } = makePrompts();
+    levelQueue.push({ kind: 'value', value: 'lean' });
+    expect(await resolveGateLevelForInit({ ...base, ask: true, stored: 'full', prompts }))
+      .toEqual({ kind: 'resolved', level: 'lean', carried: false });
+  });
 
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'recommended', modePromptShown: true, prompts,
-      });
-
-      expect(asked).toHaveLength(1);
-      expect(asked[0].initialValue).toBe('standard');
-      expect(outcome).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-    });
-
-    it('first install, Advanced chosen at the mode prompt: asks, and accepting keeps the default', async () => {
-      const { prompts, levelQueue, asked } = makePrompts();
-      levelQueue.push({ kind: 'accept' });
-
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'advanced', modePromptShown: true, prompts,
-      });
-
-      expect(asked[0].initialValue).toBe('standard');
-      expect(outcome).toEqual({ kind: 'resolved', level: 'standard', carried: false });
-    });
-
-    it('re-init (Advanced, no mode prompt): asks, starting on the stored level, and accepting keeps it', async () => {
-      const { prompts, levelQueue, asked } = makePrompts();
-      levelQueue.push({ kind: 'accept' });
-
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'advanced', stored: 'full', prompts,
-      });
-
-      expect(asked).toHaveLength(1);
-      expect(asked[0].initialValue).toBe('full');
-      expect(outcome).toEqual({ kind: 'resolved', level: 'full', carried: false });
-    });
-
-    it('re-init: a different answer replaces the stored level', async () => {
-      const { prompts, levelQueue } = makePrompts();
-      levelQueue.push({ kind: 'value', value: 'lean' });
-
-      const outcome = await resolveGateLevelForInit({
-        ...base, mode: 'advanced', stored: 'full', prompts,
-      });
-
-      expect(outcome).toEqual({ kind: 'resolved', level: 'lean', carried: false });
-    });
-
-    it('a cancelled prompt returns cancelled on both paths', async () => {
-      for (const mode of ['recommended', 'advanced'] as const) {
-        const { prompts, levelQueue } = makePrompts();
-        levelQueue.push({ kind: 'cancel' });
-
-        const outcome = await resolveGateLevelForInit({
-          ...base, mode, modePromptShown: true, stored: 'lean', prompts,
-        });
-
-        expect(outcome).toEqual({ kind: 'cancelled' });
-      }
-    });
+  it('returns a cancelled question without a level', async () => {
+    const { prompts, levelQueue } = makePrompts();
+    levelQueue.push({ kind: 'cancel' });
+    expect(await resolveGateLevelForInit({ ...base, ask: true, stored: 'lean', prompts }))
+      .toEqual({ kind: 'cancelled' });
   });
 });
 
@@ -1128,34 +892,13 @@ describe('formatGateLevelSummary', () => {
 
 // ── Parity with devflow gates ──────────────────────────────────────────────────
 
-/**
- * `devflow gates` and the init prompt each describe the levels, in tables:
- * GATE_LEVEL_MEANINGS and GATE_LEVEL_EFFECT in gates.ts, GATE_LEVEL_HINTS here.
- *
- * Two kinds of check hold them together:
- *   - the pin: the exact text of every table, so a change to any table fails until the
- *     other tables are checked and the pin is updated. It cannot tell which change is
- *     right; it makes every change a deliberate one.
- *   - the facet rows: the level sets, the level a malformed value reads as, the lint pack
- *     level, the levels that run fewer review focuses and the levels that skip Polish.
- *     They fail when the tables disagree on those facets, and they do not read any
- *     other clause.
- */
 describe('the init prompt and devflow gates describe the same levels', () => {
   const sorted = (keys: readonly string[]): string[] => [...keys].sort();
 
   describe('the exact text of the tables is pinned', () => {
     const UPDATE_BOTH =
-      'The init prompt (GATE_LEVEL_HINTS) and devflow gates (GATE_LEVEL_EFFECT, GATE_LEVEL_MEANINGS) '
+      'The init prompt and devflow gates (GATE_LEVEL_EFFECT, GATE_LEVEL_MEANINGS) '
       + 'describe the same levels. Update the other table too, then update this pin.';
-
-    it('GATE_LEVEL_HINTS', () => {
-      expect({ ...GATE_LEVEL_HINTS }, `GATE_LEVEL_HINTS changed. ${UPDATE_BOTH}`).toEqual({
-        full: 'the most checking: every review focus, and Polish',
-        standard: 'fewer review focuses, no Polish; the default',
-        lean: 'the least checking: no Polish, Validate runs the lint pack',
-      });
-    });
 
     it('GATE_LEVEL_EFFECT', () => {
       expect(
@@ -1169,7 +912,8 @@ describe('the init prompt and devflow gates describe the same levels', () => {
         + 'At standard and lean, /devflow:implement runs one initial Evaluate pass and at most one Fix round. After a complete Fix, it checks only the security misalignments again, at most once. '
         + 'At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and defers lower findings and pre-existing non-security findings: to one backlog issue with compliance on, else to the final report and a local file. '
         + 'The effect check can send a deferred MEDIUM finding to Code, never a LOW or pre-existing one, and gives findings with no real effect no fix or ticket. '
-        + 'At full, /devflow:resolve fixes each real fault in a touched file and drops what is no real fault.',
+        + 'At full, /devflow:resolve fixes each real fault in a touched file and drops what is no real fault.'
+        + ' For a code change, review uses 8 to 19 reviewers at full, 8 to 18 at standard, and 3 at lean. A docs-only change uses 3 at each level. With compliance on: one more reviewer at each level.',
       );
     });
 
@@ -1182,11 +926,9 @@ describe('the init prompt and devflow gates describe the same levels', () => {
     });
   });
 
-  it('both tables hold exactly the levels the registry lists', () => {
-    expect(sorted(Object.keys(GATE_LEVEL_HINTS))).toEqual(sorted(GATE_LEVELS));
+  it('gates describes every level in the registry', () => {
     expect(sorted(Object.keys(GATE_LEVEL_MEANINGS))).toEqual(sorted(GATE_LEVELS));
     for (const level of GATE_LEVELS) {
-      expect(GATE_LEVEL_HINTS[level].length, `hint for ${level}`).toBeGreaterThan(0);
       expect(GATE_LEVEL_MEANINGS[level].length, `meaning for ${level}`).toBeGreaterThan(0);
     }
   });
@@ -1213,34 +955,20 @@ describe('the init prompt and devflow gates describe the same levels', () => {
     expect(lines).toContain(`Machine:   ${describeGateLevel('Lean')}`);
   });
 
-  it('both state the same lint-pack effect, for the same level', () => {
-    const lintLevels = GATE_LEVELS.filter(level => GATE_LEVEL_HINTS[level].includes('lint pack'));
-    expect(lintLevels).toHaveLength(1);
-    expect(GATE_LEVEL_EFFECT).toMatch(new RegExp(`At ${lintLevels[0]}, .*lint pack`));
-  });
-
-  it('both say fewer review focuses for the same levels', () => {
-    const [strictest] = GATE_LEVELS;
-    const fewerInHints = GATE_LEVELS.filter(level => GATE_LEVEL_HINTS[level].includes('fewer review focuses'));
-    const clause = /read the level: (.+?) run fewer review focuses/.exec(GATE_LEVEL_EFFECT)?.[1] ?? '';
-    expect(clause, 'GATE_LEVEL_EFFECT names the levels that run fewer review focuses').not.toBe('');
-    expect(fewerInHints.length).toBeGreaterThan(0);
-    for (const level of fewerInHints) expect(clause, `the effect text names ${level}`).toContain(level);
-    expect(clause).not.toContain(strictest);
-    expect(GATE_LEVEL_HINTS[strictest]).not.toContain('fewer');
-  });
-
-  it('both say the same levels run no Polish, and the strictest level keeps it', () => {
-    const [strictest] = GATE_LEVELS;
-    const noPolishInHints = GATE_LEVELS.filter(level => GATE_LEVEL_HINTS[level].includes('no Polish'));
-    const clause = /; at (.+?) they skip Polish/.exec(GATE_LEVEL_EFFECT)?.[1] ?? '';
-    expect(clause, 'GATE_LEVEL_EFFECT names the levels that skip Polish').not.toBe('');
-    const namedInEffect = GATE_LEVELS.filter(level => clause.includes(level));
-    expect(noPolishInHints.length).toBeGreaterThan(0);
-    expect(sorted(namedInEffect), 'the levels GATE_LEVEL_EFFECT says skip Polish').toEqual(sorted(noPolishInHints));
-    expect(noPolishInHints).not.toContain(strictest);
-    expect(GATE_LEVEL_EFFECT).toContain(`${strictest} keeps it`);
-    expect(GATE_LEVEL_HINTS[strictest]).toContain('Polish');
+  it('matches the Polish and lint-pack effects', async () => {
+    const { prompts, levelQueue, notes } = makePrompts();
+    levelQueue.push({ kind: 'accept' });
+    await runGateLevelStep({ stored: undefined, prompts });
+    const polish = displayedRow(notes[0].message, 'Polish (cleans up the code)');
+    const lint = displayedRow(notes[0].message, 'Tests and lint');
+    expect(polish).toHaveLength(GATE_LEVELS.length);
+    expect(lint).toHaveLength(GATE_LEVELS.length);
+    const noPolish = GATE_LEVELS.filter((_, i) => polish?.[i] === 'no');
+    const lintPack = GATE_LEVELS.filter((_, i) => lint?.[i] === 'yes (1)');
+    expect(noPolish).toEqual(['standard', 'lean']);
+    expect(lintPack).toEqual(['lean']);
+    expect(GATE_LEVEL_EFFECT).toContain(`at ${noPolish.join(' and ')} they skip Polish, and full keeps it`);
+    expect(GATE_LEVEL_EFFECT).toMatch(new RegExp(`At ${lintPack[0]}, .*lint pack`));
   });
 });
 
@@ -1287,9 +1015,9 @@ describe('init gate level wiring', () => {
     expect(lines).toContain('seedLevel: seed.gateLevel,');
   });
 
-  it('forwards the setting gate and the terminal to the legacy adapter', async () => {
+  it('forwards the shared setting gate directly', async () => {
     const call = gateCall(await fs.readFile(QUESTIONS_SOURCE, 'utf-8'));
-    expect(call).toContain("...legacyQuestionPath(askSetting('gateLevel', overrides.gateLevel !== undefined), isTTY)");
+    expect(call).toContain("ask: askSetting('gateLevel', overrides.gateLevel !== undefined)");
   });
 
   it('forwards the carried level and where init found it', async () => {

@@ -16,7 +16,6 @@ import { INIT_SETTINGS, resolveUnaskedPlugins, type FeatureSeed, type InitSeed }
 import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
-// Gate level and archive still use the old step interface.
 function legacyQuestionPath(ask: boolean, isTTY: boolean) {
   const mode = ask ? 'advanced' as const : 'recommended' as const;
   return { mode, isTTY, modePromptShown: false };
@@ -86,7 +85,7 @@ export interface InitAnswers extends SetupAnswers, DisplayAnswers {
 
 interface InitQuestionInput {
   readonly askSetting: AskInitSetting;
-  readonly isTTY: boolean;
+  readonly recommendedGateLevel?: GateLevel;
   readonly emitMessages: boolean;
   readonly routingAvailable: boolean;
   readonly archive: ArchiveInitChoice;
@@ -477,7 +476,7 @@ function buildClackInitQuestionPrompts(): InitQuestionPrompts {
 
 /** Ask in screen order. Recommended uses its summary instead of per-step lines. */
 export async function askInitQuestions(
-  { archive, seed, manifest, reset, storedGate, overrides, askSetting, isTTY, emitMessages, routingAvailable }: InitQuestionInput,
+  { archive, seed, manifest, reset, storedGate, overrides, askSetting, recommendedGateLevel, emitMessages, routingAvailable }: InitQuestionInput,
   prompts = buildClackInitQuestionPrompts(),
 ): Promise<InitQuestionOutcome> {
   const carriedGate = carriedGateLevel({
@@ -505,12 +504,12 @@ export async function askInitQuestions(
   );
   if (tracker.kind === 'cancelled') return tracker;
 
-  // The helper alone decides: flag, then answer, then the raw stored level.
   const gateDecision = await resolveGateLevelForInit({
     cliLevel: overrides.gateLevel,
     stored: carriedGate.value,
     storedOrigin: carriedGate.origin,
-    ...legacyQuestionPath(askSetting('gateLevel', overrides.gateLevel !== undefined), isTTY),
+    ask: askSetting('gateLevel', overrides.gateLevel !== undefined),
+    recommendedLevel: recommendedGateLevel,
     prompts: prompts.gateLevel,
   });
   if (gateDecision.kind === 'cancelled') return gateDecision;

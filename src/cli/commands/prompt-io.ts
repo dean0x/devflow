@@ -122,9 +122,7 @@ export interface WizardPromptIO {
  *   Interactive mode-prompt → Advanced               → yes (modePromptShown=true)
  *   Any path with the step's CLI flag                → no (hasCliOverride wins)
  *
- * A step that wires only the Recommended path is dead on every re-init, because re-init
- * is Advanced-only by construction, so each step calls this predicate from both paths.
- * The archive and gate-level steps delegate here.
+ * The archive question uses this predicate through its init adapter.
  *
  * Pure predicate — no side effects, fully testable without a TTY.
  */
