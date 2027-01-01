@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const child = require('node:child_process');
+const os = require('node:os');
 const { join, relative } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
@@ -24,7 +25,10 @@ function capture(method, beforeLoad) {
   };
   for (const property of ['native', promisify.custom]) {
     if (typeof method[property] === 'function') {
-      Object.defineProperty(stub, property, { value: record });
+      Object.defineProperty(stub, property, { value: (...args) => {
+        if (beforeLoad?.()) return Reflect.apply(method[property], method, args);
+        record(...args);
+      } });
     }
   }
   return stub;
@@ -81,6 +85,51 @@ async function checkFs() {
   checkCall(() => fs.globSync([sourceFile], { cwd: source }), [[scratchFile], { cwd: home }], 'glob paths');
 }
 
+function checkRelativeGlob() {
+  fs.globSync = capture(fs.globSync);
+  fs.promises.glob = capture(fs.promises.glob);
+  require('./managed-settings-preload.cjs');
+  const pattern = join('nested', '*');
+  const routed = join(scratchDir, '*');
+  checkCall(() => fs.globSync(pattern, { cwd: source }), [routed, { cwd: home }], 'relative glob');
+  checkCall(() => fs.promises.glob([pattern], { cwd: pathToFileURL(source) }),
+    [[routed], { cwd: pathToFileURL(home) }], 'relative promise glob');
+}
+
+function checkNonEnumerable() {
+  for (const [api, name] of [[fs, 'writeFileSync'], [fs.promises, 'writeFile']]) {
+    Object.defineProperty(api, name, { value: record, enumerable: false });
+  }
+  require('./managed-settings-preload.cjs');
+  checkCall(() => fs.writeFileSync(sourceFile, marker), [scratchFile, marker], 'non-enumerable fs method');
+  checkCall(() => fs.promises.writeFile(sourceFile, marker), [scratchFile, marker], 'non-enumerable promise method');
+}
+
+function checkMissingMethod() {
+  Object.defineProperty(fs.promises, 'writeFile', { value: undefined });
+  require('./managed-settings-preload.cjs');
+  console.error('Inert entry loaded');
+}
+
+function checkAccountHome(descendant) {
+  const homedir = descendant ? join(home, 'profile') : home;
+  fs.mkdirSync(homedir, { recursive: true });
+  os.userInfo = () => ({ homedir });
+  process.env.TMPDIR = process.env.TEMP = process.env.TMP = join(home, '..');
+  require('./managed-settings-preload.cjs');
+  console.error('Inert entry loaded');
+}
+
+function checkNativeResolution() {
+  const readRealPath = fs.realpathSync;
+  const tmp = os.tmpdir();
+  fs.realpathSync = Object.assign(
+    value => value === tmp ? join(home, 'short-name') : readRealPath(value),
+    { native: readRealPath.native },
+  );
+  require('./managed-settings-preload.cjs');
+}
+
 function checkChild() {
   const names = ['exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync', 'fork'];
   for (const name of names) child[name] = capture(child[name]);
@@ -103,6 +152,28 @@ if (process.argv[2] === 'fs') {
   fs.mkdirSync(scratchDir);
   fs.writeFileSync(scratchFile, marker);
   checkFs().catch(error => { console.error(error); process.exitCode = 1; });
+} else if (process.argv[2] === 'non-enumerable') {
+  checkNonEnumerable();
+} else if (process.argv[2] === 'missing-method') {
+  checkMissingMethod();
+} else if (process.argv[2] === 'relative-glob') {
+  checkRelativeGlob();
+} else if (process.argv[2] === 'native-resolution') {
+  checkNativeResolution();
+} else if (process.argv[2] === 'account-home' || process.argv[2] === 'parent-of-account-home') {
+  checkAccountHome(process.argv[2] === 'parent-of-account-home');
 } else {
-  checkChild();
+  if (process.argv[2] === 'sudo-arg' || process.argv[2] === 'sudo-shell') {
+    child.spawnSync = record;
+    child.execSync = record;
+    require('./managed-settings-preload.cjs');
+    const launch = process.argv[2] === 'sudo-arg'
+      ? () => child.spawnSync('env', ['sudo', 'tool'])
+      : () => child.execSync('true; sudo x');
+    assert.throws(launch, /Init tests do not run sudo/);
+    checkCall(() => child.spawnSync('tool', ['Bash(sudo *)']), ['tool', ['Bash(sudo *)']], 'deny rule text');
+    checkCall(() => child.execSync('tool "Bash(sudo *)"'), ['tool "Bash(sudo *)"'], 'quoted deny rule text');
+  } else {
+    checkChild();
+  }
 }

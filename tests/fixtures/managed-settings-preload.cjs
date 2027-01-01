@@ -8,21 +8,24 @@ const path = require('node:path');
 const { syncBuiltinESMExports } = require('node:module');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
+const { resolveScratchHome } = require('./managed-settings-home.cjs');
 
 function stop(message) {
   console.error(`Init test preload ${message}`);
   process.exit(1);
 }
 
-const { HOME, USERPROFILE } = process.env;
-if (!HOME || !path.isAbsolute(HOME) || HOME !== os.homedir() || (process.platform === 'win32' && HOME !== USERPROFILE)) {
-  stop('requires a scratch HOME');
+let scratch;
+try {
+  scratch = resolveScratchHome({
+    home: process.env.HOME, systemHome: os.homedir(), userProfile: process.env.USERPROFILE,
+    temp: os.tmpdir(), accountHome: os.userInfo().homedir, platform: process.platform,
+  }, fs.realpathSync.native);
+} catch {
+  stop('cannot resolve the home folders');
 }
-const home = fs.realpathSync(HOME);
-const relative = path.relative(fs.realpathSync(os.tmpdir()), home);
-if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') {
-  stop('requires a scratch HOME');
-}
+if (scratch.error) stop(scratch.error);
+const { home } = scratch;
 
 const managed = {
   darwin: '/Library/Application Support/ClaudeCode/managed-settings.json',
@@ -89,7 +92,8 @@ function redirectFsArgs(name, args) {
   const [first, second] = args;
   if (args.length === 0) return args;
   if (/^glob(?:Sync)?$/.test(name)) {
-    const patterns = Array.isArray(first) ? first.map(value => redirectPath(value)) : redirectPath(first);
+    const cwd = pathText(second?.cwd);
+    const patterns = Array.isArray(first) ? first.map(value => redirectPath(value, cwd)) : redirectPath(first, cwd);
     if (second && typeof second === 'object' && 'cwd' in second) {
       return [patterns, { ...second, cwd: redirectPath(second.cwd) }, ...args.slice(2)];
     }
@@ -106,12 +110,22 @@ function redirectFsArgs(name, args) {
 if (folders.length > 0) {
   const stat = fs.lstatSync(path.join(home, 'managed-settings.json'), { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.nlink !== 1)) stop('requires a plain scratch managed settings file');
-  for (const api of [fs, fs.promises]) {
-    for (const [name, method] of Object.entries(api)) {
-      if (typeof method !== 'function') continue;
-      const { enumerable, configurable } = Object.getOwnPropertyDescriptor(api, name);
-      const value = wrap(method, args => redirectFsArgs(name, args));
-      Object.defineProperty(api, name, { value, enumerable, configurable, writable: true });
+  // The installer and remover use these methods on the managed path.
+  for (const [label, api, required] of [
+    ['fs', fs, ['unlinkSync', 'writeFileSync']],
+    ['fs.promises', fs.promises, ['mkdir', 'readFile', 'writeFile']],
+  ]) {
+    const original = new Map(required.map(name => [name, api[name]]));
+    for (const name of Object.getOwnPropertyNames(api)) {
+      const descriptor = Object.getOwnPropertyDescriptor(api, name);
+      if (typeof descriptor.value !== 'function' || (!descriptor.configurable && !descriptor.writable)) continue;
+      const value = wrap(descriptor.value, args => redirectFsArgs(name, args));
+      Object.defineProperty(api, name, { ...descriptor, value });
+    }
+    for (const [name, method] of original) {
+      if (typeof method !== 'function' || typeof api[name] !== 'function' || api[name] === method) {
+        stop(`cannot replace ${label}.${name}`);
+      }
     }
   }
 }
@@ -123,7 +137,7 @@ function checkChildArgs([command, ...args]) {
     ? (command.match(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\;|&<>])+/g) ?? [])
       .map(word => word.replace(/["']/g, '').replace(/\\(?=\s)/g, ''))
     : [];
-  for (const executable of [command, words[0], options?.shell, options?.execPath]) {
+  for (const executable of [command, ...words, ...argv, options?.shell, options?.execPath]) {
     if (typeof executable === 'string' && /^sudo(?:\.exe)?$/i.test(path.win32.basename(executable))) {
       throw new Error('Init tests do not run sudo');
     }

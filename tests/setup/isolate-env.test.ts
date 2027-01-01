@@ -240,7 +240,7 @@ describe('AC-1: an exported CLAUDE_CONFIG_DIR / DEVFLOW_DIR canary stays empty',
   it('RED PROBE: with the redirects left in place, the same init fills the canary', () => {
     const probeCanary = seededDir('df-iso-probe-', 'claude');
     const home = seededDir('df-iso-probe-home-', '.claude');
-    spawnInit({ ...exportedEnv(probeCanary), HOME: home }, home);
+    spawnInit({ ...exportedEnv(probeCanary), HOME: home, USERPROFILE: home }, home);
 
     const written = filesUnder(probeCanary);
     // CLAUDE_CONFIG_DIR is honoured (D-CLAUDE-CONFIG-DIR), so the Claude half of an

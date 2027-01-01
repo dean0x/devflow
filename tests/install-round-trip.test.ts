@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
 import { managedCliArgs, ROOT, requireBuiltCli } from './helpers.js';
+import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 
 requireBuiltCli();
 
@@ -90,6 +91,23 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+it('accepts a scratch home after Windows path expansion', () => {
+  const accountHome = String.raw`C:\Users\Runner Name`;
+  const temp = String.raw`C:\Users\RUNNER~1\AppData\Local\Temp`;
+  const expanded = String.raw`c:\users\runner name\appdata\local\temp`;
+  const home = `${accountHome}\\AppData\\Local\\Temp\\scratch`;
+  const shortHome = `${temp}\\scratch`;
+  const aliases = new Map([[temp, expanded], [shortHome, home]]);
+  const resolve = (value: string) => aliases.get(value) ?? value;
+  const options = { home, userProfile: shortHome, systemHome: shortHome, temp, accountHome, platform: 'win32' };
+
+  expect(resolveScratchHome(options, resolve)).toEqual({ home });
+  expect(resolveScratchHome({ ...options, systemHome: temp }, resolve)).toEqual({ error: 'requires HOME to match the system home' });
+  const outside = `${expanded}-other\\scratch`;
+  expect(resolveScratchHome({ ...options, home: outside, systemHome: outside, userProfile: outside }, resolve))
+    .toEqual({ error: 'requires HOME below the temp folder' });
 });
 
 describe('install, second install and uninstall', () => {

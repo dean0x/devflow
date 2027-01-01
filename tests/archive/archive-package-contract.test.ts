@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scriptsDir } from '../../src/core/assets.js';
 import { loadArchiveRuntime } from '../../src/core/archive-bundle.js';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const installed = fileURLToPath(new URL('../../node_modules/@dean0x/archive/package.json', import.meta.url));
 const runtime = loadArchiveRuntime();
@@ -224,7 +224,9 @@ esac
     mkdirSync(join(home, '.claude'));
     writeFileSync(config, JSON.stringify({ features: { curation: value } }));
     line(enable(), 'initialized');
-    run(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules']);
+    run(process.execPath, managedCliArgs([
+      requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ]));
     line(disable(), 'uninstalled');
     expect(curation()).toBe(value);
   });
