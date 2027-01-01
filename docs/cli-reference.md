@@ -422,8 +422,8 @@ The quality gate level box summarizes these checks:
 
 | Check | `full` | `standard` | `lean` |
 |---|---|---|---|
-| Reviewers for a code change | 8 to 19 | 8 to 18 | 3 |
-| Reviewers for docs only | 3 | 3 | 3 |
+| Review agents for code changes | 8 to 19 | 8 to 18 | 3 |
+| Review agents for docs only | 3 | 3 | 3 |
 | Polish (cleans up the code) | yes | no | no |
 | Tests and lint | yes | yes | yes (1) |
 | security | yes (2) | yes (2) | yes (2) |
@@ -432,7 +432,7 @@ The quality gate level box summarizes these checks:
 | low | yes | no | no |
 | older than your change (4) | yes | no | no |
 
-With compliance on: one more reviewer at each level. The last five rows describe which real findings get a fix.
+With compliance on: one more review agent at each level. The last five rows describe which real findings get a fix.
 
 1. `lean`: `/devflow:implement` also runs the project `lint-pack` script, if any.
 2. If the command does not fix a security finding, it asks you to decide.

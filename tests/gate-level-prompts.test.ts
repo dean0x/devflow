@@ -81,16 +81,16 @@ it('the gate box uses the review counts from the command and its level reference
   await runGateLevelStep({ stored: undefined, prompts });
   expect(notes).toHaveLength(1);
   const box = notes[0].message;
-  expect(displayedRow(box, 'Reviewers for a code change')).toEqual(counts.code);
-  expect(displayedRow(box, 'Reviewers for docs only')).toEqual(counts.docs);
-  expect(box).toContain('With compliance on: one more reviewer at each level.');
+  expect(displayedRow(box, 'Review agents for code changes')).toEqual(counts.code);
+  expect(displayedRow(box, 'Review agents for docs only')).toEqual(counts.docs);
+  expect(box).toContain('With compliance on: one more review agent at each level.');
   const table = tableRows(docs.split('The quality gate level box summarizes these checks:')[1]?.split('\n\nWith compliance on:')[0] ?? '');
   expect(table).toHaveLength(10);
   expect(table[0]).toEqual(['Check', ...GATE_LEVELS.map(level => `\`${level}\``)]);
   for (const [label, ...values] of table.slice(1)) {
     expect(displayedRow(box, label), label).toEqual(values);
   }
-  expect(docs).toContain('With compliance on: one more reviewer at each level.');
+  expect(docs).toContain('With compliance on: one more review agent at each level.');
 });
 
 // ── Fake prompt builder ────────────────────────────────────────────────────────
@@ -529,7 +529,7 @@ describe('the gate-level prompt fits an 80-column terminal', () => {
     expect(new Set(notes.map(note => note.origin))).toEqual(new Set(STORED_GATE_LEVEL_ORIGINS));
     expect(notes).toHaveLength(STORED_GATE_LEVEL_ORIGINS.length * NOTE_STORED_VALUES.length);
     for (const { message } of notes) {
-      expect(message).toContain('Reviewers for a code change');
+      expect(message).toContain('Review agents for code changes');
       expect(message).toContain('Current setting:');
     }
     expect(collectGateLevelPromptLengthDefects(notes)).toEqual([]);
