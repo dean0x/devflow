@@ -62,7 +62,10 @@ A cold start requires a supported relay. If the selected binary fails its versio
 Section 3 of `session-start-context` can start Setup during `startup` or `clear` for Jira or Linear.
 If the provider has a conventions file, the hook does not start Setup.
 Before the hook spends an attempt, it checks for `agents/devflow/setup.md` in the Claude Code configuration directory.
-The hook uses an absolute `$CLAUDE_CONFIG_DIR` if set, or `~/.claude` otherwise.
+On macOS and Linux, the hook uses `$CLAUDE_CONFIG_DIR` if it starts with `/`.
+On Windows, it accepts one leading `/` or a drive letter and colon followed by `/` or `\`.
+On Windows, it rejects paths with two leading separators.
+If the hook does not accept the path, it uses `~/.claude`.
 If another project or user agent has the name `Setup`, the hook does not start Setup or spend an attempt.
 The directive names no model. Setup uses the model and effort in its installed frontmatter.
 

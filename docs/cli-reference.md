@@ -47,16 +47,32 @@ Devflow installs machine-wide, into the Claude Code directory and `~/.devflow`:
 
 ### Files that devflow did not ship
 
-Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders).
+Do not keep your own files in Devflow install folders.
+Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.
+Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.
+Do not use the `devflow/` subfolders.
 
-`init` and the `curation`, `compliance` and `rules` toggles do not delete a file that devflow did not ship. They move it and name it in the output:
+**Copies of files with Devflow names.** With an install record, `init` replaces changed Devflow files without a copy.
+There is no install record if `~/.devflow/manifest.json` is absent or names no plugins.
+For this check, a manifest that `init` rejects still counts as a record.
+
+With no install record, `init` first copies each regular file with a Devflow name and content that the current package does not contain.
+It puts the copies in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
+`init` shows the original path and the path of each copy.
+A copy can be an unedited file from an earlier release.
+Devflow does not encrypt the copies. You can delete them.
+
+If a copy fails or `init` cannot read the package, it stops before it changes the install.
+It keeps any copies it already made.
+If `init` cannot read a shadow file for a selected skill, it names the file and stops before it changes the install.
+
+**Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 
 - The file moves to `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`, at its relative path. The output names the old path and the new path.
-- The backup folder appears only when a file moves. Two `init` runs on a clean home make none.
+- Devflow creates a backup folder only for a copy or a move. Two `init` runs on a clean home make none.
 - A file that cannot move stays where it is. The output names it, and the command still finishes.
 - A file that you put back into a devflow folder moves again on the next `init`. To restore a file, copy it from the backup folder to one of its stable homes.
 - The backup is not encrypted. It stays until you delete it or run a full uninstall. A keep-data `devflow uninstall` keeps it, and the full-wipe prompt lists it.
-- A file of yours with the same name as a shipped file is overwritten without a report.
 - Relative links in a moved folder can break.
 - Concurrent devflow runs are not supported.
 - A bare legacy skill folder, such as `skills/python` (a name from releases before v2), moves whole and is named only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays, and the output names it.
@@ -604,14 +620,20 @@ On Windows, safe-delete works only in your own PowerShell 7 terminal, not in Win
 
 ## Skill Shadowing
 
-Override any Devflow skill with your own version. Shadowed skills survive `devflow init` — your version is installed instead of Devflow's.
+Use a shadow to change a Devflow skill. `init` uses your shadow if it selects that skill and the shadow is valid.
+Workflows that ship as skill folders do not use shadows.
 
 | Command | Result |
 |---|---|
 | `npx devflow-kit skills shadow software-design` | Create override (copies current as reference) |
 | `vim ~/.devflow/skills/software-design/SKILL.md` | Edit your override |
 | `npx devflow-kit skills list` | List all skills: shadow state and which plugin provides each |
-| `npx devflow-kit skills unshadow software-design` | Remove override |
+| `npx devflow-kit skills unshadow software-design` | Remove exactly one shadow |
+
+`skills unshadow` matches the shadow name exactly after it removes one optional `devflow:` prefix.
+If the name matches neither a shadow nor a known skill, `skills unshadow` exits 1 and changes nothing.
+For a known skill with no shadow, it exits 0 and changes nothing.
+After you remove a shadow, run `npx devflow-kit init` to restore Devflow's version.
 
 A shadow is seeded from the installed copy when there is one, else from the shipped source. The `compliance` skill is the exception: it is always seeded from the shipped source, because its installed copy is already stamped with this machine's frameworks — a shadow seeded from that would freeze the stamp, and a later `devflow compliance --set` could never change it.
 

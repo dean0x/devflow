@@ -10,10 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
 
 ### Fixed
-- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
+- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
-- **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
+- **A stopped install reports the problem.** Correct the problem before you run `devflow init` again.
+- **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.**
+- **`init` names an unreadable shadow file for a selected skill and stops before it changes the install.**
+- **`skills unshadow` removes only the shadow you name.** If the name matches neither a shadow nor a known skill, the command exits with code 1.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
