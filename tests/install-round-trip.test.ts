@@ -133,6 +133,13 @@ describe('curation after an install', () => {
     expect(rows.map(row => (JSON.parse(row) as { content: string }).content)).toContain('hello');
     runHooks(installedHooks());
 
+    // A repository can turn the feature off for itself.
+    const queue = join(repo, '.devflow', 'curation', '.pending-turns.jsonl');
+    rmSync(queue, { force: true });
+    writeFileSync(join(repo, '.devflow', 'config.json'), '{"features":{"curation":false}}\n');
+    runHooks(installedHooks());
+    expect(existsSync(queue)).toBe(false);
+
     devflowOk('curation', '--disable');
     expect(readFileSync(join(home, ...git), 'utf-8')).toBe(before);
   }, TEST_TIMEOUT_MS);
