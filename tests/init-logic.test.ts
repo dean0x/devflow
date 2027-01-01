@@ -238,6 +238,8 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
     const confirm = vi.mocked(p.confirm).mockResolvedValue(false);
     const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn() });
     const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`init exited with ${code}`); });
+    const managedPath = vi.spyOn(await import('../src/targets/claude-code/claude-paths.js'), 'getManagedSettingsPath')
+      .mockReturnValue(path.join(home, 'managed-settings.json'));
     try {
       process.env = sandboxEnv(home);
       process.chdir(home);
@@ -256,6 +258,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
         else initCommand.setOptionValueWithSource(key, value, source);
       }
       exit.mockRestore();
+      managedPath.mockRestore();
       spinner.mockReset();
       confirm.mockReset();
       multiselect.mockReset();
@@ -2221,6 +2224,84 @@ describe('installManagedSettings', () => {
 
     const result = await installManagedSettings(templateDir, false);
     expect(result).toBe(false);
+  });
+});
+
+const MANAGED_CLI_TIMEOUT_MS = 20_000;
+
+describe.skipIf(!['darwin', 'linux'].includes(process.platform))('managed settings from the CLI', { timeout: MANAGED_CLI_TIMEOUT_MS }, () => {
+  let home: string;
+  let managed: string;
+  let user: string;
+  const current = Buffer.from('{ "model": "sonnet", "permissions": { "deny": ["Bash(my-own-rule *)"] } }\n');
+  const devflowDeny = '{ "permissions": { "deny": ["Bash(sudo *)"] } }\n';
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-managed-cli-')));
+    managed = path.join(home, 'managed-settings.json');
+    user = path.join(home, '.claude', 'settings.json');
+    await fs.mkdir(path.dirname(user));
+    await fs.writeFile(user, devflowDeny);
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  function runSecurity(args: string[], fault = ''): string {
+    const preload = path.join(ROOT, 'tests', 'fixtures', 'managed-settings-faults.cjs');
+    const result = spawnSync(process.execPath, managedCliArgs(['--require', preload, requireBuiltCli(), 'security', ...args]), {
+      cwd: home, env: sandboxEnv(home, { DEVFLOW_TEST_MANAGED_FAULT: fault }), encoding: 'utf-8',
+      timeout: MANAGED_CLI_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+    expect(result.status, output).toBe(0);
+    return output;
+  }
+
+  it.each([
+    { reason: 'Devflow cannot read it', bytes: current, fault: 'read' },
+    { reason: 'Devflow cannot parse it', bytes: Buffer.from('{ unfinished\n') },
+    { reason: 'the settings are not an object', bytes: Buffer.from('["value"]\n') },
+    { reason: 'permissions is not an object', bytes: Buffer.from('{"permissions":"value"}\n') },
+    { reason: 'deny is not a list', bytes: Buffer.from('{"permissions":{"deny":"value"}}\n') },
+    { reason: 'a deny entry is not text', bytes: Buffer.from('{"permissions":{"deny":[false]}}\n') },
+    { reason: 'the write stops partway', bytes: current, fault: 'write' },
+    { reason: 'the write is incomplete', bytes: current, fault: 'check' },
+    { reason: 'the file cannot be replaced', bytes: current, fault: 'rename' },
+  ])('keeps the settings file when $reason', async ({ bytes, fault }) => {
+    await fs.writeFile(managed, bytes);
+
+    const output = runSecurity(['--enable', '--managed'], fault);
+
+    expect(await fs.readFile(managed)).toEqual(bytes);
+    expect(await fs.readFile(user, 'utf-8')).toBe(devflowDeny);
+    expect(output).toContain('Managed settings write failed');
+    expect(output).toContain(path.basename(managed));
+    expect((await fs.readdir(home)).sort()).toEqual(['.claude', 'managed-settings.json']);
+  });
+
+  it('checks the managed file before it removes the list from user settings', async () => {
+    await fs.writeFile(managed, current);
+    await fs.chmod(managed, 0o640);
+    const before = await fs.stat(managed);
+
+    const output = runSecurity(['--enable', '--managed']);
+
+    expect(output).toContain('written to managed settings');
+    const written = JSON.parse(await fs.readFile(managed, 'utf-8')) as { model: string; permissions: { deny: string[] } };
+    expect(written.model).toBe('sonnet');
+    expect(written.permissions.deny).toEqual(expect.arrayContaining(['Bash(my-own-rule *)', 'Bash(sudo *)']));
+    expect(await fs.stat(managed)).toMatchObject({ mode: before.mode, uid: before.uid, gid: before.gid });
+    expect(JSON.parse(await fs.readFile(user, 'utf-8'))).not.toHaveProperty('permissions.deny');
+  });
+
+  it('keeps the managed settings file when an update to remove the list cannot replace it', async () => {
+    const bytes = Buffer.from('{ "model": "sonnet", "permissions": { "deny": ["Bash(sudo *)"] } }\n');
+    await fs.writeFile(managed, bytes);
+
+    runSecurity(['--disable'], 'rename');
+
+    expect(await fs.readFile(managed)).toEqual(bytes);
+    expect((await fs.readdir(home)).sort()).toEqual(['.claude', 'managed-settings.json']);
   });
 });
 

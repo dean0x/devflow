@@ -1,6 +1,7 @@
-import { promises as fs, writeFileSync, unlinkSync } from 'fs';
+import { promises as fs, unlinkSync, type Stats } from 'fs';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
@@ -329,10 +330,19 @@ export function mergeDenyList(
   const existing = JSON.parse(existingJson) as Record<string, unknown>;
   const rawDeny = (existing.permissions as Record<string, unknown> | undefined)?.deny;
   const currentDeny: string[] = Array.isArray(rawDeny) ? rawDeny as string[] : [];
-  const kept = currentDeny.filter(e => !retired.has(e));
-  const merged = [...new Set([...kept, ...newDenyEntries])];
-  existing.permissions = { ...(existing.permissions as Record<string, unknown> ?? {}), deny: merged };
-  return JSON.stringify(existing, null, 2) + '\n';
+  return withDenyList(existing, existing.permissions as Record<string, unknown> | undefined, currentDeny, newDenyEntries, retired);
+}
+
+function withDenyList(
+  settings: Record<string, unknown>,
+  permissions: Record<string, unknown> | undefined,
+  current: readonly string[],
+  added: readonly string[],
+  retired: ReadonlySet<string>,
+): string {
+  const kept = current.filter(e => !retired.has(e));
+  const deny = [...new Set([...kept, ...added])];
+  return JSON.stringify({ ...settings, permissions: { ...permissions, deny } }, null, 2) + '\n';
 }
 
 /**
@@ -795,213 +805,254 @@ export function loadTemplateDenyEntries(rootDir: string): Promise<string[]> {
     .catch(() => []);
 }
 
-/**
- * Attempt to install managed settings (security deny list) to the system path.
- * Managed settings have highest precedence in Claude Code and cannot be overridden.
- *
- * Strategy:
- * 1. Try direct write (works if running as root or directory is writable)
- * 2. If EACCES in TTY, retry with sudo (caller is responsible for obtaining consent)
- * 3. Returns true if managed settings were written, false if caller should fall back
- */
-export async function installManagedSettings(
-  rootDir: string,
-  verbose: boolean,
-): Promise<boolean> {
-  let managedPath: string;
+type ManagedPermissions = Record<string, unknown> & { readonly deny?: readonly string[] };
+type ManagedSettings = Record<string, unknown> & { readonly permissions?: ManagedPermissions };
+type ManagedSettingsFile =
+  | { readonly kind: 'absent'; readonly path: string }
+  | { readonly kind: 'present'; readonly path: string; readonly stat: Stats; readonly settings: ManagedSettings };
+
+type ManagedSettingsReadError =
+  | { readonly kind: 'unsupported' }
+  | { readonly kind: 'read-failed' | 'invalid-json' | 'invalid-settings'; readonly path: string };
+
+export type ManagedSettingsReadResult = Result<ManagedSettingsFile, ManagedSettingsReadError>;
+type ManagedWriteResult = Result<void, 'changed' | 'check-failed' | 'access-denied' | 'write-failed'>;
+
+const MAX_MANAGED_SETTINGS_BYTES = 1024 * 1024;
+const MANAGED_ADMIN_TIMEOUT_MS = 120_000;
+
+function managedRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(entry => typeof entry === 'string');
+}
+
+function parseManagedSettings(bytes: Buffer): Result<ManagedSettings, 'invalid-json' | 'invalid-settings'> {
+  let parsed: unknown;
   try {
-    managedPath = getManagedSettingsPath();
+    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   } catch {
-    return false; // Unsupported platform
+    return { ok: false, error: 'invalid-json' };
   }
+  if (!managedRecord(parsed)) return { ok: false, error: 'invalid-settings' };
+  const { permissions } = parsed;
+  if (permissions === undefined) return { ok: true, value: parsed };
+  if (!managedRecord(permissions)) return { ok: false, error: 'invalid-settings' };
+  const { deny } = permissions;
+  if (deny !== undefined && !textList(deny)) return { ok: false, error: 'invalid-settings' };
+  return { ok: true, value: { ...parsed, permissions: { ...permissions, deny } } };
+}
 
-  const managedDir = path.dirname(managedPath);
+function isCode(error: unknown, code: string): boolean {
+  return isNodeSystemError(error) && error.code === code;
+}
 
-  const newDenyEntries = await loadTemplateDenyEntries(rootDir);
-  if (newDenyEntries.length === 0) {
-    if (verbose) {
-      p.log.warn('Could not read managed settings template');
-    }
-    return false;
-  }
-
-  // Build the content to write (merge with existing if present)
-  let content: string;
+async function managedFileStat(target: string): Promise<Stats | null> {
   try {
-    const existing = await fs.readFile(managedPath, 'utf-8');
-    content = mergeDenyList(existing, newDenyEntries, retiredDenyEntries(newDenyEntries));
-  } catch {
-    // File doesn't exist — use template as-is
-    content = JSON.stringify({ permissions: { deny: newDenyEntries } }, null, 2) + '\n';
-  }
-
-  // Attempt 1: direct write
-  try {
-    await fs.mkdir(managedDir, { recursive: true });
-    await fs.writeFile(managedPath, content, 'utf-8');
-    if (verbose) {
-      p.log.success(`Managed settings written to ${managedPath}`);
-    }
-    return true;
-  } catch (error: unknown) {
-    if (!isNodeSystemError(error) || error.code !== 'EACCES') {
-      if (verbose) {
-        p.log.warn(`Could not write managed settings: ${error}`);
-      }
-      return false;
-    }
-  }
-
-  // Attempt 2: sudo (TTY only — sudo needs terminal for password prompt)
-  if (!process.stdin.isTTY) {
-    return false;
-  }
-
-  try {
-    execFileSync('sudo', ['mkdir', '-p', managedDir], { stdio: 'inherit' });
-    // Stage the JSON in a file and copy it with sudo. Every sudo call takes an
-    // argv (execFileSync, no shell), so no path is ever re-parsed by a shell — a
-    // package root under a home directory holding a quote cannot break or extend
-    // the root command.
-    const tmpFile = path.join(rootDir, '.managed-settings-tmp.json');
-    await fs.writeFile(tmpFile, content, 'utf-8');
-    execFileSync('sudo', ['cp', tmpFile, managedPath], { stdio: 'inherit' });
-    await fs.rm(tmpFile, { force: true });
-    if (verbose) {
-      p.log.success(`Managed settings written to ${managedPath} (via sudo)`);
-    }
-    return true;
+    return await fs.lstat(target);
   } catch (error) {
-    if (verbose) {
-      p.log.warn(`sudo write failed: ${error}`);
-    }
-    return false;
+    if (isCode(error, 'ENOENT')) return null;
+    throw error;
   }
 }
 
-/**
- * Remove Devflow deny entries from managed settings.
- * If only Devflow entries remain, deletes the file entirely.
- *
- * Mirrors installManagedSettings strategy:
- * 1. Try direct write/delete
- * 2. On EACCES, ask for consent only if the caller allows prompts and stdin is a terminal.
- * 3. If no prompt can open or the user declines, return false.
- *
- * `managedPathOverride` exists so a test can point the removal at a temp file;
- * production callers omit it and get the platform's system path. It is a
- * parameter, deliberately not an environment variable: this function may run
- * `sudo rm` / `sudo cp` on the path, and an env-selectable target would let
- * whoever controls the environment aim a root write the user consented to for
- * "managed settings" at any file.
- */
+async function managedFileMatches(target: string, prior: Stats | null): Promise<boolean> {
+  const live = await managedFileStat(target);
+  if (prior === null || live === null) return prior === live;
+  return live.dev === prior.dev && live.ino === prior.ino && live.ctimeMs === prior.ctimeMs
+    && live.mtimeMs === prior.mtimeMs && live.size === prior.size;
+}
+
+/** Read the current managed settings. Only a missing file counts as absent. */
+export async function readManagedSettings(target?: string): Promise<ManagedSettingsReadResult> {
+  let managedPath: string;
+  try {
+    managedPath = target ?? getManagedSettingsPath();
+  } catch {
+    return { ok: false, error: { kind: 'unsupported' } };
+  }
+  const readFailed = { ok: false, error: { kind: 'read-failed', path: managedPath } } as const;
+  try {
+    const stat = await managedFileStat(managedPath);
+    if (stat === null) return { ok: true, value: { kind: 'absent', path: managedPath } };
+    if (!stat.isFile()) return readFailed;
+    const bytes = await readFileBytes(managedPath, MAX_MANAGED_SETTINGS_BYTES);
+    if (!Buffer.isBuffer(bytes) || !await managedFileMatches(managedPath, stat)) return readFailed;
+    const parsed = parseManagedSettings(bytes);
+    return parsed.ok
+      ? { ok: true, value: { kind: 'present', path: managedPath, stat, settings: parsed.value } }
+      : { ok: false, error: { kind: parsed.error, path: managedPath } };
+  } catch {
+    return readFailed;
+  }
+}
+
+function reportManagedReadFailure(error: ManagedSettingsReadError): false {
+  if (error.kind === 'read-failed') p.log.warn(`Could not read managed settings. Kept ${error.path}.`);
+  if (error.kind === 'invalid-json' || error.kind === 'invalid-settings') {
+    p.log.warn(`Could not use the content of managed settings. Kept ${error.path}.`);
+  }
+  return false;
+}
+
+function managedAdmin(command: string, args: string[], input?: Buffer): Buffer {
+  return execFileSync('sudo', [command, ...args], {
+    input,
+    stdio: [input === undefined ? 'inherit' : 'pipe', 'pipe', 'inherit'],
+    timeout: MANAGED_ADMIN_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+    maxBuffer: MAX_MANAGED_SETTINGS_BYTES,
+  });
+}
+
+async function stageManagedSettings(
+  target: string,
+  prior: Stats | null,
+  bytes: Buffer,
+  admin: boolean,
+): Promise<ManagedWriteResult> {
+  const parent = path.dirname(target);
+  const prefix = path.join(parent, '.managed-settings-');
+  let stage: string | undefined;
+  try {
+    if (admin) {
+      managedAdmin('mkdir', ['-p', parent]);
+      const created = managedAdmin('mktemp', ['-d', `${prefix}XXXXXXXXXX`]).toString('utf-8').trimEnd();
+      if (!created.startsWith(prefix) || !/^[a-zA-Z0-9]{10}$/.test(created.slice(prefix.length))) {
+        return { ok: false, error: 'write-failed' };
+      }
+      stage = created;
+    } else {
+      await fs.mkdir(parent, { recursive: true });
+      stage = await fs.mkdtemp(prefix);
+    }
+
+    const candidate = path.join(stage, path.basename(target));
+    const mode = prior === null ? 0o666 & ~process.umask() : prior.mode & 0o7777;
+    if (admin) {
+      managedAdmin('tee', [candidate], bytes);
+      if (!managedAdmin('cat', [candidate]).equals(bytes)) return { ok: false, error: 'check-failed' };
+      if (prior !== null) managedAdmin('chown', [`${prior.uid}:${prior.gid}`, candidate]);
+      managedAdmin('chmod', [mode.toString(8), candidate]);
+    } else {
+      await fs.writeFile(candidate, bytes, { flag: 'wx', mode: 0o600 });
+      if (!(await fs.readFile(candidate)).equals(bytes)) return { ok: false, error: 'check-failed' };
+      if (prior !== null) {
+        const created = await fs.stat(candidate);
+        if (created.uid !== prior.uid || created.gid !== prior.gid) await fs.chown(candidate, prior.uid, prior.gid);
+      }
+      await fs.chmod(candidate, mode);
+    }
+
+    if (!await managedFileMatches(target, prior)) return { ok: false, error: 'changed' };
+    if (admin) managedAdmin('mv', ['-f', candidate, parent + path.sep]);
+    else await fs.rename(candidate, target);
+    return { ok: true, value: undefined };
+  } catch (error) {
+    return { ok: false, error: isCode(error, 'EACCES') || isCode(error, 'EPERM') ? 'access-denied' : 'write-failed' };
+  } finally {
+    if (stage !== undefined) {
+      try {
+        if (admin) managedAdmin('rm', ['-r', stage]);
+        else await fs.rm(stage, { recursive: true, force: true });
+      } catch {
+        // Keep the result of the file update.
+      }
+    }
+  }
+}
+
+async function changeManagedSettings(
+  file: ManagedSettingsFile,
+  content: string | null,
+  allowAdmin: () => boolean | Promise<boolean>,
+): Promise<ManagedWriteResult> {
+  const prior = file.kind === 'absent' ? null : file.stat;
+  const bytes = content === null ? null : Buffer.from(content);
+  if (bytes !== null && bytes.length > MAX_MANAGED_SETTINGS_BYTES) return { ok: false, error: 'write-failed' };
+  const apply = async (admin: boolean): Promise<ManagedWriteResult> => {
+    if (bytes !== null) return stageManagedSettings(file.path, prior, bytes, admin);
+    try {
+      if (!await managedFileMatches(file.path, prior)) return { ok: false, error: 'changed' };
+      if (admin) managedAdmin('rm', [file.path]);
+      else unlinkSync(file.path);
+      return { ok: true, value: undefined };
+    } catch (error) {
+      return { ok: false, error: isCode(error, 'EACCES') || isCode(error, 'EPERM') ? 'access-denied' : 'write-failed' };
+    }
+  };
+  const direct = await apply(false);
+  if (direct.ok || direct.error !== 'access-denied' || process.platform === 'win32' || !process.stdin.isTTY) return direct;
+  return await allowAdmin() ? apply(true) : direct;
+}
+
+function reportManagedUpdate(result: ManagedWriteResult, target: string, verbose: boolean, successMessage: string): boolean {
+  if (result.ok) {
+    if (verbose) p.log.success(successMessage);
+  } else {
+    p.log.warn(`Could not update managed settings. File not replaced: ${target}.`);
+  }
+  return result.ok;
+}
+
+/** Add the list to managed settings. Check the new file before it replaces the old one. */
+export async function installManagedSettings(rootDir: string, verbose: boolean): Promise<boolean> {
+  const read = await readManagedSettings();
+  if (!read.ok) return reportManagedReadFailure(read.error);
+
+  const added = await loadTemplateDenyEntries(rootDir);
+  if (added.length === 0) {
+    if (verbose) p.log.warn('Could not read managed settings template');
+    return false;
+  }
+  const file = read.value;
+  const settings = file.kind === 'present' ? file.settings : {};
+  let result: ManagedWriteResult;
+  try {
+    const content = withDenyList(settings, settings.permissions, settings.permissions?.deny ?? [], added, retiredDenyEntries(added));
+    result = await changeManagedSettings(file, content, () => true);
+  } catch {
+    result = { ok: false, error: 'write-failed' };
+  }
+  return reportManagedUpdate(result, file.path, verbose, `Managed settings written to ${file.path}`);
+}
+
+/** Remove Devflow entries from managed settings. Keep all other settings. */
 export async function removeManagedSettings(
-  rootDir: string,
+  _rootDir: string,
   verbose: boolean,
   managedPathOverride?: string,
   canAsk = true,
 ): Promise<boolean> {
-  let managedPath: string;
-  if (managedPathOverride !== undefined) {
-    managedPath = managedPathOverride;
-  } else {
-    try {
-      managedPath = getManagedSettingsPath();
-    } catch {
-      return false;
-    }
-  }
-
-  let existingContent: string;
+  const read = await readManagedSettings(managedPathOverride);
+  if (!read.ok) return reportManagedReadFailure(read.error);
+  const file = read.value;
+  if (file.kind === 'absent') return false;
+  const { permissions, ...otherSettings } = file.settings;
+  const { deny = [], ...otherPermissions } = permissions ?? {};
+  const remaining = deny.filter(entry => !DEVFLOW_HISTORICAL_DENY.has(entry));
+  const keepPermissions = remaining.length > 0 || Object.keys(otherPermissions).length > 0;
+  const keepFile = keepPermissions || Object.keys(otherSettings).length > 0;
+  let result: ManagedWriteResult;
   try {
-    existingContent = await fs.readFile(managedPath, 'utf-8');
+    const updatedPermissions = remaining.length > 0 ? { ...otherPermissions, deny: remaining } : otherPermissions;
+    const updated = keepPermissions ? { ...file.settings, permissions: updatedPermissions } : otherSettings;
+    const content = keepFile ? JSON.stringify(updated, null, 2) + '\n' : null;
+    result = await changeManagedSettings(file, content, async () => {
+      if (!canAsk) return false;
+      const confirmed = await p.confirm({
+        message: `Managed settings cleanup requires admin access (${path.dirname(file.path)}). Use sudo?`,
+        initialValue: true,
+      });
+      return confirmed === true;
+    });
   } catch {
-    return false; // File doesn't exist
+    result = { ok: false, error: 'write-failed' };
   }
-
-  // Key on every entry Devflow has ever shipped, not the current template: an install
-  // from an older release carries entries the template has since retired (D-SECURITY-02).
-  const existing = JSON.parse(existingContent);
-  const currentDeny: string[] = existing.permissions?.deny ?? [];
-  const remaining = currentDeny.filter(entry => !DEVFLOW_HISTORICAL_DENY.has(entry));
-
-  // Determine the target action: delete file entirely or write updated content
-  let shouldDelete = false;
-  let updatedContent: string | null = null;
-
-  if (remaining.length === 0) {
-    const otherKeys = Object.keys(existing).filter(k => k !== 'permissions');
-    const hasOtherPermissions = existing.permissions &&
-      Object.keys(existing.permissions).filter(k => k !== 'deny').length > 0;
-
-    if (otherKeys.length === 0 && !hasOtherPermissions) {
-      shouldDelete = true;
-    } else {
-      delete existing.permissions.deny;
-      if (Object.keys(existing.permissions).length === 0) {
-        delete existing.permissions;
-      }
-      updatedContent = JSON.stringify(existing, null, 2) + '\n';
-    }
-  } else {
-    existing.permissions.deny = remaining;
-    updatedContent = JSON.stringify(existing, null, 2) + '\n';
-  }
-
-  // Attempt 1: direct write/delete
-  try {
-    if (shouldDelete) {
-      unlinkSync(managedPath);
-    } else {
-      writeFileSync(managedPath, updatedContent!, 'utf-8');
-    }
-    if (verbose) {
-      p.log.success(shouldDelete ? 'Managed settings file removed' : 'Devflow deny entries removed from managed settings');
-    }
-    return true;
-  } catch (error: unknown) {
-    if (!isNodeSystemError(error) || error.code !== 'EACCES') {
-      if (verbose) {
-        p.log.warn(`Could not update managed settings: ${error}`);
-      }
-      return false;
-    }
-  }
-
-  // Attempt 2: sudo (prompts allowed, with explicit consent)
-  if (!canAsk || !process.stdin.isTTY) {
-    return false;
-  }
-
-  const managedDir = path.dirname(managedPath);
-  const confirmed = await p.confirm({
-    message: `Managed settings cleanup requires admin access (${managedDir}). Use sudo?`,
-    initialValue: true,
-  });
-
-  if (p.isCancel(confirmed) || !confirmed) {
-    return false;
-  }
-
-  try {
-    if (shouldDelete) {
-      execFileSync('sudo', ['rm', managedPath], { stdio: 'inherit' });
-    } else {
-      const tmpFile = path.join(rootDir, '.managed-settings-tmp.json');
-      await fs.writeFile(tmpFile, updatedContent!, 'utf-8');
-      execFileSync('sudo', ['cp', tmpFile, managedPath], { stdio: 'inherit' });
-      await fs.rm(tmpFile, { force: true });
-    }
-    if (verbose) {
-      p.log.success(shouldDelete ? 'Managed settings file removed' : 'Devflow deny entries removed from managed settings');
-    }
-    return true;
-  } catch (error) {
-    if (verbose) {
-      p.log.warn(`sudo cleanup failed: ${error}`);
-    }
-    return false;
-  }
+  const success = keepFile ? 'Devflow deny entries removed from managed settings' : 'Managed settings file removed';
+  return reportManagedUpdate(result, file.path, verbose, success);
 }
 
 // Re-export canonical SecurityMode for callers that import from post-install.ts

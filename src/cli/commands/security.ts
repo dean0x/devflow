@@ -63,10 +63,8 @@ export type ManagedDenyRemoval =
  * implementation `devflow security --disable` and `devflow init --security none`
  * share, so "none" means none in every location (#378).
  *
- * Gated on detectDenyState's parse-safe signal rather than on the file merely
- * existing: removeManagedSettings parses the file without a guard, so a corrupt
- * managed file must be classified here and never reach it (SF5). Never throws —
- * a permission failure is the `failed` outcome, reported by the caller.
+ * Check for Devflow entries before the removal. A failed update returns `failed`
+ * so the caller can report it.
  *
  * `managedPath` is the injectable seam for tests (see removeManagedSettings);
  * production callers omit it and get the platform path.
@@ -105,13 +103,7 @@ export async function removeManagedDenyList(
 /**
  * The user-facing line for a ManagedDenyRemoval. Pure.
  *
- * D-MANAGED-REMOVAL-REMEDY: both `devflow security --disable` and
- * `devflow init --security none` print this line, so the `failed` remedy names
- * no command — pointing at `devflow security --disable` sent a user of that very
- * command back to it. A `failed` removal means the write needed admin rights and
- * the sudo fallback could not run (no interactive terminal) or was declined, so
- * the remedy is exactly that: re-run interactively and accept the prompt, or
- * edit the named file as an administrator.
+ * Both commands can show this line. Name the file so the user can check it.
  */
 export function describeManagedDenyRemoval(
   outcome: ManagedDenyRemoval,
@@ -127,10 +119,9 @@ export function describeManagedDenyRemoval(
       return {
         level: 'warn',
         text:
-          `Could not remove the Devflow deny list from managed settings (${outcome.path}) — ` +
-          'it needs admin rights, and sudo was declined or unavailable. Re-run this command in an ' +
-          'interactive terminal and accept the sudo prompt, or, as an administrator, remove the Devflow ' +
-          `entries from permissions.deny in ${outcome.path}.`,
+          `Could not remove the Devflow deny list from managed settings (${outcome.path}). ` +
+          'If the file needs admin rights, run this command in an interactive terminal and accept the sudo prompt. ' +
+          `An administrator can also remove the Devflow entries from permissions.deny in ${outcome.path}.`,
       };
   }
 }

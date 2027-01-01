@@ -31,7 +31,7 @@ import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.
 
 vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
   const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
-  return { ...paths, getManagedSettingsPath: vi.fn(paths.getManagedSettingsPath) };
+  return { ...paths, getManagedSettingsPath: vi.fn(() => path.join(os.homedir(), 'managed-settings.json')) };
 });
 
 vi.mock('@clack/prompts', async importOriginal => ({
@@ -3305,6 +3305,23 @@ describe('runCleanupPhase (A8)', () => {
       cwd: tmpCwd,
       isTTY: false,
     })).resolves.not.toThrow();
+  });
+
+  it('keeps the other managed settings when uninstall removes the Devflow list', async () => {
+    const managedPath = path.join(tmpCwd, 'managed-settings.json');
+    const locate = vi.mocked(getManagedSettingsPath).mockReturnValue(managedPath);
+    const confirm = vi.mocked(clack.confirm).mockResolvedValueOnce(true);
+    const kept = { model: 'sonnet', permissions: { deny: ['Bash(my-own-rule *)'] } };
+    try {
+      const deny = [...kept.permissions.deny, ...DEVFLOW_HISTORICAL_DENY];
+      await fs.writeFile(managedPath, JSON.stringify({ ...kept, permissions: { deny } }));
+      await runCleanupPhase({ scopesToUninstall: ['user'], keepDocs: false, verbose: false, cwd: tmpCwd,
+        isTTY: true, settingsAlreadyRemoved: true });
+      expect(JSON.parse(await fs.readFile(managedPath, 'utf-8'))).toEqual(kept);
+    } finally {
+      locate.mockRestore();
+      confirm.mockReset();
+    }
   });
 
   it('(A8) preserves .devflow/ in non-TTY mode (no prompt — keepDocs:false but not interactive)', async () => {
