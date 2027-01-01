@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
+import { managedCliArgs, requireBuiltCli } from './helpers.js';
 import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal, trash } from './init-pty-helpers.js';
 
 const WORKFLOWS = 'Which commands?';
@@ -52,7 +54,7 @@ function answers(sandbox: Sandbox, mode: Mode, cancelAt?: string) {
     const question = questionKey(sandbox, text);
     if (question === cancelAt) return CANCEL;
     if (!BASELINE[mode].includes(question)) return undefined;
-    if (question === MANAGED || question === SAFE_DELETE) return NEXT + ENTER;
+    if (question === DENY || question === MANAGED || question === SAFE_DELETE) return NEXT + ENTER;
     if (question === SETUP && mode === 'Advanced') return NEXT + ENTER;
     return ENTER;
   };
@@ -98,12 +100,26 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(manifest.plugins).toContain('devflow-typescript');
+    expect(manifest.features).toMatchObject({ knowledge: true, security: 'none' });
+    expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
+    expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);
+    expect(result.output).toContain('Unified long-term memory is off.');
     expect(result.output.indexOf('Recommended settings ─')).toBeGreaterThan(result.output.indexOf(LANGUAGES));
     const box = /◇ {2}Recommended settings ─[^╯]+╯/u.exec(result.output)?.[0];
     expect(box).toBeDefined();
     expect(box).toContain('Safe-delete');
     expect(box).not.toMatch(/Deny list|Gate level|Session archive|Unified long-term memory/i);
     expect(box?.split('\n').every(line => line.length <= 80)).toBe(true);
+  }, TIMEOUT);
+
+  it('leaves safe-delete off without a terminal or mode flag', () => {
+    const sandbox = sandboxForTest();
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), {
+      cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
+    expect(result.stdout).toContain('Safe-delete is off. To turn it on, run:');
   }, TIMEOUT);
 
   it('asks only the missing setting after a partial install', async () => {
@@ -132,6 +148,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE.Advanced.filter(question => question !== SETUP));
   }, TIMEOUT);
 
+  it('starts with knowledge off and the deny list in user settings after No', async () => {
+    const sandbox = sandboxForTest();
+    const answer = answers(sandbox, 'Advanced');
+    const result = await runInitTerminal(sandbox, question => question === DENY ? ENTER : answer(question));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.features).toMatchObject({ knowledge: false, security: 'user' });
+    expect(result.questions).not.toContain(MANAGED);
+  }, TIMEOUT);
+
   it('can cancel explicit managed settings in a terminal without a file change', async () => {
     const sandbox = sandboxForTest();
     const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
@@ -140,6 +166,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.questions).toEqual([MANAGED]);
     expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
   }, TIMEOUT);
+
+  it('uses the Recommended profile after Yes on a terminal reset', async () => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', '--no-knowledge', '--no-hud']);
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+
+    const result = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'), ['--reset']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual(BASELINE.Recommended);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.features).toMatchObject({ knowledge: true, hud: true, security: 'none' });
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it('starts from new install values after HUD-only when there is no uninstall copy', async () => {
     const sandbox = sandboxForTest();
@@ -170,7 +208,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.questions).toEqual([]);
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
     expect(existsSync(join(devflow, 'archive', 'consent.json'))).toBe(false);
-    expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toMatchObject({ features: { gateLevel: 'lean' } });
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toMatchObject({ features: { gateLevel: 'lean', knowledge: false } });
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it.each([true, false])('uses the flag value on disk after a question (new hand value: %s)', async addHandValue => {

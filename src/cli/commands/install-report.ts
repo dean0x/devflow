@@ -25,7 +25,7 @@ export interface SummaryLine {
   message: string;
 }
 
-export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available.';
+export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
 
 /** Name only registry keys, not the contents of the user's settings. */
 export function formatFlagSettingsLine(keys: readonly string[], reset: boolean): string | null {

@@ -55,8 +55,8 @@ function runNode(args: string[]): Run {
 const runInTerminal = (...args: string[]): Run => runNode(['-r', terminal, CLI, 'init', ...args]);
 
 /** The child gets a pipe as its stdin, and no mode flag. */
-function initWithNoTerminal(): string {
-  const { status, out } = runNode([CLI, 'init']);
+function initWithNoTerminal(...args: string[]): string {
+  const { status, out } = runNode([CLI, 'init', ...args]);
   expect(status, `init with no terminal failed:\n${out}`).toBe(0);
   return out;
 }
@@ -91,6 +91,8 @@ describe('init --recommended in a terminal', () => {
     expect(out).not.toContain(QUESTION);
     expect(installed()).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
     expect(installed()).not.toContain('devflow-python');
+    expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', security: 'none' });
+    expect(userDenyList()).toBeUndefined();
     expect(out).toContain('Language plugins: go.');
     expect(out).toContain('npx devflow-kit init --customize');
   }, TEST_MS);
@@ -115,6 +117,16 @@ describe('init --recommended in a terminal', () => {
     expect(readManifest().knownSettings).toEqual(knownSettings);
     expect(out).not.toContain(QUESTION);
     expect(out).not.toContain('later-setting');
+  }, TEST_MS);
+
+  it('keeps a user deny list on reset with Recommended', () => {
+    initInTerminal('--recommended', '--security', 'user');
+    const before = userDenyList();
+    expect(before?.length).toBeGreaterThan(0);
+
+    initInTerminal('--reset', '--recommended');
+    expect(userDenyList()).toEqual(before);
+    expect(readManifest().features.security).toBe('user');
   }, TEST_MS);
 
   it('keeps the deny list as it is on disk when the saved mode does not agree', () => {
@@ -166,6 +178,30 @@ describe('init --recommended in a terminal', () => {
     const { status, out } = runInTerminal('--recommended', '--advanced');
     expect(status).toBe(1);
     expect(out).not.toContain(QUESTION);
+  }, TEST_MS);
+});
+
+describe('profiles with no terminal', () => {
+  it.each([
+    { args: [], knowledge: false, security: 'user' },
+    { args: ['--recommended'], knowledge: process.platform !== 'win32', security: 'none' },
+  ])('writes the requested profile for $args', ({ args, knowledge, security }) => {
+    initWithNoTerminal(...args);
+    expect(readManifest().features).toMatchObject({ knowledge, security, proxy: false });
+    expect(Boolean(userDenyList()?.length)).toBe(security === 'user');
+  }, TEST_MS);
+
+  it('keeps saved choices with Recommended, then uses Recommended on reset', () => {
+    initWithNoTerminal('--no-knowledge', '--no-hud', '--security', 'none');
+    const saved = installed();
+    initWithNoTerminal('--recommended');
+    expect(readManifest().features).toMatchObject({ knowledge: false, hud: false, security: 'none' });
+    expect(readManifest().features).not.toHaveProperty('gateLevel');
+    expect(installed()).toEqual(saved);
+
+    initWithNoTerminal('--reset', '--recommended');
+    expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', hud: true, security: 'none' });
+    expect(userDenyList()).toBeUndefined();
   }, TEST_MS);
 });
 

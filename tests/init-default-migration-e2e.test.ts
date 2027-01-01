@@ -11,7 +11,7 @@ const CLI = requireBuiltCli();
 const writeFakeExecutable = useWarmFakeExecutables();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
-const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, knowledge: true, memory: false };
+const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, memory: false };
 const ALL_ON_FLAGS = [
   '--recommended', '--ambient', '--curation', '--memory', '--hud', '--knowledge',
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
@@ -19,7 +19,7 @@ const ALL_ON_FLAGS = [
 
 const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
 const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
-const UNREADABLE_NOTE = 'Could not read the saved settings. Init uses start values when no saved value is available.';
+const UNREADABLE_NOTE = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
 
 let home: string;
 let repo: string;

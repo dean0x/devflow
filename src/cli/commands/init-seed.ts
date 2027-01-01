@@ -198,22 +198,37 @@ export const INIT_SETTINGS = {
   },
 } as const satisfies { [K in keyof SettingValues]: InitSetting<SettingValues[K]> };
 
-export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: INIT_SETTINGS.ambient.start,
-  memory: INIT_SETTINGS.memory.start,
-  hud: INIT_SETTINGS.hud.start,
-  // Until init selects a profile, keep the current default for knowledge.
-  knowledge: INIT_SETTINGS.knowledge.recommended,
-  curation: INIT_SETTINGS.curation.start,
-  rules: INIT_SETTINGS.rules.start,
-  proxy: INIT_SETTINGS.proxy.start,
-  behavior: INIT_SETTINGS.behavior.start,
-  tdd: INIT_SETTINGS.tdd.start,
-  design: INIT_SETTINGS.design.start,
-  compliance: INIT_SETTINGS.compliance.start,
-  tracker: INIT_SETTINGS.tracker.start,
-  gateLevel: undefined,
-};
+type InitProfile = 'start' | 'recommended';
+
+export function resolveInitProfile(input: {
+  readonly source: InitSource['kind'];
+  readonly recommended?: boolean;
+  readonly recommendedAnswer?: boolean;
+}): InitProfile {
+  return input.source === 'new' && (input.recommended || input.recommendedAnswer === true)
+    ? 'recommended'
+    : 'start';
+}
+
+function featureDefaults(profile: InitProfile): FeatureSeed {
+  return {
+    ambient: INIT_SETTINGS.ambient[profile],
+    memory: INIT_SETTINGS.memory[profile],
+    hud: INIT_SETTINGS.hud[profile],
+    knowledge: INIT_SETTINGS.knowledge[profile],
+    curation: INIT_SETTINGS.curation[profile],
+    rules: INIT_SETTINGS.rules[profile],
+    proxy: INIT_SETTINGS.proxy[profile],
+    behavior: INIT_SETTINGS.behavior[profile],
+    tdd: INIT_SETTINGS.tdd[profile],
+    design: INIT_SETTINGS.design[profile],
+    compliance: INIT_SETTINGS.compliance[profile],
+    tracker: INIT_SETTINGS.tracker[profile],
+    gateLevel: undefined,
+  };
+}
+
+export const FEATURE_DEFAULTS = featureDefaults('start');
 
 export const MOVED_DEFAULT_SWITCHES = [
   { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
@@ -282,35 +297,27 @@ export function resolveNewInitItems(
  * `true` would silently re-enable a feature the user turned off. State-aware
  * re-init preserves the prior machine-wide choice, the manifest's.
  */
-export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed {
-  const ambient = manifest?.features.ambient ?? FEATURE_DEFAULTS.ambient;
-  const hud = manifest?.features.hud ?? FEATURE_DEFAULTS.hud;
-  const rules = manifest?.features.rules ?? FEATURE_DEFAULTS.rules;
-  const proxy = manifest?.features.proxy ?? FEATURE_DEFAULTS.proxy;
-  // D-BEHAVIOR-OPT-IN: a manifest from before the switch has no key — it seeds the default (off).
-  const behavior = manifest?.features.behavior ?? FEATURE_DEFAULTS.behavior;
-  // The tdd switch: a manifest from before it reads on (readManifest), so re-init keeps what the machine holds.
-  const tdd = manifest?.features.tdd ?? FEATURE_DEFAULTS.tdd;
-  // Return a fresh object so callers never hold a reference to FEATURE_DEFAULTS.compliance.
-  // Without the spread, `manifest?.features.compliance ?? FEATURE_DEFAULTS.compliance` returns
-  // the module-level default by reference — downstream mutation would corrupt it process-wide.
-  const rawCompliance = manifest?.features.compliance ?? FEATURE_DEFAULTS.compliance;
+export function resolveSeedFeatures(manifest: ManifestData | null, profile: InitProfile = 'start'): FeatureSeed {
+  const defaults = profile === 'start' ? FEATURE_DEFAULTS : featureDefaults(profile);
+  const ambient = manifest?.features.ambient ?? defaults.ambient;
+  const hud = manifest?.features.hud ?? defaults.hud;
+  const rules = manifest?.features.rules ?? defaults.rules;
+  const proxy = manifest?.features.proxy ?? defaults.proxy;
+  const behavior = manifest?.features.behavior ?? defaults.behavior;
+  const tdd = manifest?.features.tdd ?? defaults.tdd;
+  const rawCompliance = manifest?.features.compliance ?? defaults.compliance;
   const compliance = { ...rawCompliance, frameworks: [...rawCompliance.frameworks] };
-  // Same defensive spread, same reason: `?? FEATURE_DEFAULTS.tracker` alone would
-  // return the module-level default BY REFERENCE and downstream mutation would
-  // corrupt it process-wide.
-  const rawTracker = manifest?.features.tracker ?? FEATURE_DEFAULTS.tracker;
-  const tracker = { ...rawTracker };
+  const tracker = { ...(manifest?.features.tracker ?? defaults.tracker) };
 
-  const memory = manifest?.features.memory ?? FEATURE_DEFAULTS.memory;
-  const knowledge = manifest?.features.knowledge ?? FEATURE_DEFAULTS.knowledge;
-  const curation = manifest?.features.curation ?? FEATURE_DEFAULTS.curation;
+  const memory = manifest?.features.memory ?? defaults.memory;
+  const knowledge = manifest?.features.knowledge ?? defaults.knowledge;
+  const curation = manifest?.features.curation ?? defaults.curation;
   // The raw stored level, with no default operator: `??` would turn a stored `null`
   // into the default, and init would then write the default over a value the
   // fold reads as the strictest level.
   const gateLevel = manifest?.features.gateLevel;
 
-  const design = isOptInFeatureOn(manifest, 'design');
+  const design = manifest === null ? defaults.design : isOptInFeatureOn(manifest, 'design');
   return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 

@@ -12,7 +12,7 @@ import { limitHere } from '../../core/windows-limits.js';
 import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
-import { resolveUnaskedPlugins, type INIT_SETTINGS, type FeatureSeed, type InitSeed } from './init-seed.js';
+import { INIT_SETTINGS, resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
 import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
@@ -120,6 +120,7 @@ interface ArchiveQuestionInput {
   readonly ask: boolean;
   readonly isTTY: boolean;
   readonly devflowDir: string;
+  readonly nameOff?: boolean;
   readonly reset: boolean;
   readonly override?: boolean;
 }
@@ -261,18 +262,19 @@ function readArchiveConsent(devflowDir: string): ArchiveConsentRead | undefined 
 
 /** The archive step comes before the rest of the feature questions on both paths. */
 export function askArchiveQuestion(
-  { devflowDir, ask, isTTY, ...input }: ArchiveQuestionInput,
+  { devflowDir, ask, isTTY, nameOff, ...input }: ArchiveQuestionInput,
   prompts: Parameters<typeof runArchiveStep>[1] = { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn },
   readConsent = readArchiveConsent,
 ): Promise<ArchiveInitChoice> {
   const savedArchive = readConsent(devflowDir);
   const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
-  return runArchiveStep({
-    ...input,
-    ...legacyQuestionPath(ask, isTTY),
-    current: priorArchive?.all === true,
-    hasEnabledProject: Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on'),
-  }, prompts);
+  const current = priorArchive?.all === true;
+  const hasEnabledProject = Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on');
+  if (nameOff && !ask && input.override === undefined && !current && !hasEnabledProject && savedArchive?.ok === true) {
+    const { label, command } = INIT_SETTINGS.archive;
+    prompts.info(`${label} is off. To turn it on: ${command}`);
+  }
+  return runArchiveStep({ ...input, ...legacyQuestionPath(ask, isTTY), current, hasEnabledProject }, prompts);
 }
 
 /** D-WINDOWS-LIMITS: warn before the other platform limits and do not ask about routing. */
@@ -397,7 +399,7 @@ export async function askSafeDeleteQuestion(
   );
   const answer = await prompts.confirm({
     message: `Install safe-delete to ${paths.join(' and ')}? (uses ${info.command ?? 'recycle bin'})`,
-    initialValue: true,
+    initialValue: INIT_SETTINGS.safeDelete.start,
   });
   if (answer.kind === 'cancel') return { kind: 'cancelled' };
   return resolved(answer.value ? 'install' : 'skip');

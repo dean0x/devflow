@@ -20,7 +20,7 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
 | `--archive` | Turn on the [session archive](#session-archive) for this computer without a prompt. Set up the current project if it permits the archive. |
 | `--no-archive` | Turn off the session archive without a prompt. Keep the stores. |
-| `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
+| `--knowledge` / `--no-knowledge` | Turn feature knowledge on or off. On a new install, it starts off. Recommended turns it on where available. |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
 | `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
@@ -31,8 +31,8 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras). With `--reset` or `--gate-level`, init exits 1 before anything is written |
 | `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
 | `--customize` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
-| `--security <user\|managed\|none>` | Security deny list location (default: user) |
+| `--reset` | Use the same choices as a new install. Ambient mode, curation and working memory start off. Pass a feature flag to set a different value. Init refuses `--reset` with `--plugin` or `--hud-only`. |
+| `--security <user\|managed\|none>` | Set the deny list location. A new install starts with user settings. Recommended keeps the list off if there is no list to keep. |
 | `--verbose` | Show detailed output |
 
 ### Install location

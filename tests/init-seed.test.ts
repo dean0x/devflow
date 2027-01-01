@@ -15,7 +15,9 @@ import {
   FEATURE_DEFAULTS,
   INIT_SETTINGS,
   resolveNewInitItems,
+  resolveInitProfile,
   type FeatureSeed,
+  type InitSource,
 } from '../src/cli/commands/init-seed.js';
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
@@ -64,7 +66,7 @@ const expectedFeatureDefaults = {
   ambient: false,
   memory: false,
   hud: true,
-  knowledge: true,
+  knowledge: false,
   curation: false,
   rules: true,
   proxy: false,
@@ -89,6 +91,29 @@ describe('init settings registry', () => {
       ambient: { start: false, recommended: false, question: false },
       tdd: { since: '3.13.0', start: true, recommended: true, question: false },
     });
+  });
+});
+
+describe('resolveInitProfile', () => {
+  const cases = [
+    ['new in a terminal, Yes', 'new', false, true, 'recommended'],
+    ['new in a terminal, No', 'new', false, false, 'start'],
+    ['new in a terminal, --customize', 'new', false, undefined, 'start'],
+    ['new in a terminal, --recommended', 'new', true, undefined, 'recommended'],
+    ['new with no terminal, --recommended', 'new', true, undefined, 'recommended'],
+    ['new with no terminal, no flag', 'new', false, undefined, 'start'],
+    ['saved in a terminal, no flag', 'saved', false, undefined, 'start'],
+    ['saved with --recommended', 'saved', true, undefined, 'start'],
+    ['saved in a terminal, --customize', 'saved', false, undefined, 'start'],
+    ['uninstall copy in a terminal, no flag', 'uninstall-copy', false, undefined, 'start'],
+    ['uninstall copy with --recommended', 'uninstall-copy', true, undefined, 'start'],
+    ['rejected in a terminal, no flag', 'rejected', false, undefined, 'start'],
+    ['rejected with --recommended', 'rejected', true, undefined, 'start'],
+    ['rejected with no terminal, no flag', 'rejected', false, undefined, 'start'],
+  ] as const satisfies readonly (readonly [string, InitSource['kind'], boolean, boolean | undefined, string])[];
+
+  it.each(cases)('selects values for %s', (_name, source, recommended, recommendedAnswer, expected) => {
+    expect(resolveInitProfile({ source, recommended, recommendedAnswer })).toBe(expected);
   });
 });
 

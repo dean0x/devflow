@@ -81,7 +81,7 @@ import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureCo
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
 import { resolveAsk, shouldAsk } from './prompt-io.js';
-import { INIT_SETTINGS, isHudOnlyManifest, resolveNewInitItems, resolveInitSource, resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { INIT_SETTINGS, isHudOnlyManifest, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveSeedFeatures, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
@@ -1355,7 +1355,7 @@ export const initCommand = new Command('init')
     const ownedFlags = existingManifest?.features.flags ?? null;
     const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS, ownedFlags);
     const hudOnly = installSource.hudOnly;
-    const seed = {
+    const startSeed = {
       ...priorSeed,
       features: hudOnly === null ? priorSeed.features : {
         ...priorSeed.features, hud: hudOnly.features.hud, gateLevel: storedGate.value,
@@ -1368,7 +1368,7 @@ export const initCommand = new Command('init')
     {
       const complianceStateResult = resolveComplianceInitState(
         options.compliance,
-        seed.features.compliance.frameworks,
+        startSeed.features.compliance.frameworks,
       );
       if (complianceStateResult !== undefined) {
         if (!complianceStateResult.ok) {
@@ -1397,7 +1397,7 @@ export const initCommand = new Command('init')
     const askPlugins = isTTY && !options.recommended && options.plugin === undefined &&
       (customize || installSource.kind === 'new' || installSource.kind === 'rejected');
     const plugins = await askPluginQuestion({
-      ask: askPlugins, seed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
+      ask: askPlugins, seed: startSeed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
     });
     switch (plugins.kind) {
       case 'cancelled':
@@ -1421,14 +1421,18 @@ export const initCommand = new Command('init')
     };
     const safeDeleteSetup = await readSafeDeleteSetup();
     const knowledgeLimit = limitHere('knowledge');
+    const recommendedFeatures = resolveSeedFeatures(null, 'recommended');
+    const recommendation = hudOnly === null ? recommendedFeatures : {
+      ...recommendedFeatures, hud: hudOnly.features.hud, gateLevel: storedGate.value,
+    };
     let recommendedAnswer: boolean | undefined;
     if (askPlugins && installSource.kind === 'new' && !customize) {
       const choice = await askRecommendedQuestion({
-        hud: options.hud ?? seed.features.hud,
-        knowledge: knowledgeLimit === null && (options.knowledge ?? seed.features.knowledge),
-        rules: options.rules ?? seed.features.rules,
-        safeDelete: safeDeleteSetup.state !== null,
-        github: (cliTrackerOverride ?? seed.features.tracker).provider === DEFAULT_TRACKER_PROVIDER,
+        hud: options.hud ?? recommendation.hud,
+        knowledge: knowledgeLimit === null && (options.knowledge ?? recommendation.knowledge),
+        rules: options.rules ?? recommendation.rules,
+        safeDelete: safeDeleteSetup.state !== null && INIT_SETTINGS.safeDelete.recommended,
+        github: (cliTrackerOverride ?? recommendation.tracker).provider === DEFAULT_TRACKER_PROVIDER,
       });
       if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');
@@ -1437,7 +1441,10 @@ export const initCommand = new Command('init')
       recommendedAnswer = choice.value;
     }
 
-    const ask = resolveAsk({ ...askInput, recommendedAnswer });
+    const mode = { ...askInput, recommendedAnswer };
+    const ask = resolveAsk(mode);
+    const profile = resolveInitProfile(mode);
+    const seed = profile === 'recommended' ? { ...startSeed, features: recommendation } : startSeed;
     const newSettings = seedManifest === null ? [] : resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS).settings;
     const newSettingIds = new Set(newSettings.map(({ id }) => id));
     const askSetting: AskInitSetting = (key, hasCliOverride = false, canRunHere = true) => shouldAsk({
@@ -1445,7 +1452,7 @@ export const initCommand = new Command('init')
     });
     const archive = await askArchiveQuestion({
       devflowDir, ask: askSetting('archive', options.archive !== undefined), isTTY,
-      reset: options.reset === true,
+      nameOff: installSource.kind === 'new', reset: options.reset === true,
       override: options.archive,
     });
     if (archive.kind === 'cancel') {
@@ -1687,7 +1694,7 @@ export const initCommand = new Command('init')
     const safeDelete = await askSafeDeleteQuestion({
       ...safeDeleteSetup,
       ask: askSetting('safeDelete', false, safeDeleteSetup.available),
-      installByDefault: installSource.kind === 'new',
+      installByDefault: installSource.kind === 'new' && (isTTY || profile === 'recommended') && INIT_SETTINGS.safeDelete[profile],
     });
     if (safeDelete.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
@@ -1743,6 +1750,7 @@ export const initCommand = new Command('init')
     let managedDenyDetected = false;
     let securityMode: SecurityMode;
     let denyListKept = false;
+    let skipDenyWrite = false;
     {
       const userSettingsJson: string | null = earlySettingsJson;
 
@@ -1763,9 +1771,12 @@ export const initCommand = new Command('init')
       const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
         ? 'none' as const : undefined;
       const manifestMode = existingManifest === null ? savedMode : existingManifest.features.security;
-      const resolution = resolveSecurityAction(securityOverride, manifestMode, detected, askDenyList);
+      // Treat Recommended as a default, not a request to remove an existing list.
+      const defaultMode = profile === 'recommended' ? INIT_SETTINGS.security.recommended : undefined;
+      const resolution = resolveSecurityAction(securityOverride, defaultMode ?? manifestMode, detected, askDenyList);
+      skipDenyWrite = defaultMode !== undefined && resolution.action === 'noop';
 
-      if (resolution.warn) p.log.warn(resolution.warn);
+      if (resolution.warn && defaultMode === undefined) p.log.warn(resolution.warn);
       // Keep an existing managed deny list on later promptless runs, too.
       denyListKept = resolution.warn !== undefined ||
         (securityOverride === undefined && resolution.target === 'managed' && detected.managed);
@@ -1799,12 +1810,13 @@ export const initCommand = new Command('init')
         'read-only system file or in your editable settings.json.',
         'Security Deny List',
       );
-      const securityChoice = await p.select({
+      const securityChoice = await p.select<'user' | 'managed'>({
         message: 'How should Devflow install the deny list?',
         options: [
-          { value: 'managed', label: 'Managed settings', hint: 'Recommended — read-only, cannot be overridden' },
+          { value: 'managed', label: 'Managed settings', hint: 'Read-only, cannot be overridden' },
           { value: 'user', label: 'User settings', hint: 'Editable in settings.json' },
         ],
+        initialValue: securityMode === 'managed' ? 'managed' : INIT_SETTINGS.security.start,
       });
 
       if (p.isCancel(securityChoice)) {
@@ -2198,12 +2210,14 @@ export const initCommand = new Command('init')
       profilePaths: safeDeleteSetup.paths,
       info: safeDeleteSetup.info,
     }));
-    if (savedChoices !== null && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
+    const nameSafeDeleteOff = savedChoices !== null || (installSource.kind === 'new' && !isTTY && profile === 'start');
+    if (nameSafeDeleteOff && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
       p.log.info(`Safe-delete is off. To turn it on, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}`);
     }
 
     // Leave the deny list unchanged when init keeps the detected state.
-    if (!denyListKept) {
+    if (skipDenyWrite) p.log.info(`To turn on the deny list: ${color.cyan(INIT_SETTINGS.security.command)}`);
+    if (!denyListKept && !skipDenyWrite) {
       const userSettingsPath = path.join(claudeDir, 'settings.json');
 
       // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
