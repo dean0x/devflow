@@ -64,8 +64,8 @@ const leftovers = (): string[] => [
 
 beforeEach(() => {
   // A home folder on Windows often has a space. On macOS and Linux the hook commands do not quote their path.
-  base = realpathSync(mkdtempSync(join(tmpdir(), process.platform === 'win32' ? 'devflow round trip ' : 'devflow-round-trip-')));
-  home = join(base, 'home');
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-round-trip-')));
+  home = join(base, process.platform === 'win32' ? 'home dir' : 'home');
   repo = join(base, 'repo');
   mkdirSync(join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
