@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
+
+### Fixed
+- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
+- **`devflow uninstall` works on Windows** — it also removes what a stopped install of 3.38.0 or 3.39.0 left.
+- **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
+- **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
+
+### Changed
+- **External model routing refuses to start on Windows** — Devflow can not stop the relay there. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+
 ---
 
 ## [3.39.0] - 2026-12-31

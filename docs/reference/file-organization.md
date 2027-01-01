@@ -411,7 +411,7 @@ Devflow claims four namespaces inside `~/.claude/`:
 | Commands | `~/.claude/commands/devflow/` | One `.md` file per command (e.g., `implement.md`) |
 | Agents | `~/.claude/agents/devflow/` | One `.md` file per agent (e.g., `code.md`) |
 | Rules | `~/.claude/rules/devflow/` | One `.md` file per rule (e.g., `security.md`) |
-| Skills | `~/.claude/skills/devflow:*/` | One directory per skill (e.g., `devflow:software-design/`) |
+| Skills | `~/.claude/skills/devflow:*/` | One directory per skill (e.g., `devflow:software-design/`; `devflow.software-design/` on Windows) |
 
 These four namespaces hold the installed asset files. `devflow init` also writes `~/.claude/settings.json` (hook registrations, flags — including the `view-mode` enum flag, whose `viewMode` settings key is written only when non-default; `neutralValue: 'default'` suppresses the key when view-mode is left at its default value) and `~/.devflow/` state files (manifest, migrations tracking, proxy config). The `devflow:` prefix on skills prevents collisions with other tool ecosystems.
 

@@ -70,6 +70,24 @@ Devflow's install folders belong to devflow, so keep your own files in their sta
 
 devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's built-in agent of the same name in every session, plan mode included. Claude Code matches agents by exact name, so a lowercase `explore` or `plan` is a different agent. If an agent file under your agents directory already defines `Explore` or `Plan`, `init` skips devflow's copy of that agent and warns. `uninstall` removes devflow's copies, and the built-ins apply again. Your own agent files stay as they are. devflow's Plan agent defaults to Opus at high effort; `devflow agents --set plan --model <model>` and `--effort <level>` change that. devflow's Plan reads with Read and Bash only, so it has no web tools. The Plan agent comes with the plan plugin. A project's own `.claude/agents` `Explore` or `Plan` agent wins in that project, and `init` does not check it.
 
+## Windows
+
+Devflow works on Windows with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit init` and `npx devflow-kit uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
+
+Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
+
+These parts do not work on Windows, or only in part:
+
+| Part | On Windows |
+|---|---|
+| [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` and `init --proxy` refuse. |
+| [Session archive](#session-archive) | Not available. |
+| [Safe-delete](#safe-delete) | Only in your own PowerShell terminal, not in Claude Code sessions. |
+| [Working memory](#working-memory) | The background update does not run. Keep it off. |
+| Codex usage in the [HUD](#hud-status-line) | Not shown. |
+
+Before 3.39.1, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
+
 ## Plugin Management
 
 | Command | Result |
