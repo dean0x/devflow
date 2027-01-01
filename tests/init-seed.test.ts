@@ -153,13 +153,16 @@ describe('resolveNewInitItems', () => {
   it('keeps a new default-on switch off when the manifest reader supplied its value', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-unanswered-seed-'));
     try {
-      const { features: { rules, knowledge, ...features }, ...manifest } = makeManifest({ knownSettings: {} });
-      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, features: { ...features, kb: true } }));
+      const { features: { rules, knowledge, curation, ...features }, ...manifest } = makeManifest({ knownSettings: {} });
+      const raw = { ...manifest, features: { ...features, kb: true, decisions: false } };
+      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(raw));
       let storedFeatures: Readonly<Record<string, unknown>> | undefined;
       const saved = await readManifest(dir, { heal: false, onStoredFeatures: raw => { storedFeatures = raw; } });
       assert(saved !== null);
       expect(saved.features.rules).toBe(true);
-      const result = resolveNewInitItems(saved, [], { settings: [INIT_SETTINGS.rules, INIT_SETTINGS.knowledge], storedFeatures });
+      const result = resolveNewInitItems(saved, [], {
+        settings: [INIT_SETTINGS.rules, INIT_SETTINGS.knowledge, INIT_SETTINGS.curation], storedFeatures,
+      });
       expect(result.offIfUnanswered).toEqual(['rules']);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });

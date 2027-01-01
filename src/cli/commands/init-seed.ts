@@ -22,7 +22,7 @@ import {
   type FlagsRecord,
 } from '../../core/flags.js';
 import { type FeatureConfig } from '../../core/feature-config.js';
-import { isOptInFeatureOn } from '../../core/feature-switch.js';
+import { isOptInFeatureOn, readStoredMachineFeature } from '../../core/feature-switch.js';
 import { DEFAULT_GATE_LEVEL, type GateLevel } from '../../core/gate-level.js';
 import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
 import { partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
@@ -250,10 +250,8 @@ export interface InitSeed {
 
 /** A normalized feature value does not prove that the manifest stored it. */
 function hasStoredSwitch(features: Readonly<Record<string, unknown>>, id: string): boolean {
-  const hasBoolean = (key: string) => Object.hasOwn(features, key) && typeof features[key] === 'boolean';
-  if (id === 'knowledge') return hasBoolean(id) || hasBoolean('kb');
-  if (id === 'curation') return hasBoolean(id) || hasBoolean('learning') || hasBoolean('decisions');
-  return hasBoolean(id);
+  if (id === 'knowledge' || id === 'curation') return readStoredMachineFeature(features, id) !== undefined;
+  return Object.hasOwn(features, id) && typeof features[id] === 'boolean';
 }
 
 /** Find new settings, default-on flags and default workflow commands from trusted registries. */
