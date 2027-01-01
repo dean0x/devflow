@@ -43,7 +43,9 @@ describe('hasShadow', () => {
 // `devflow skills list` must answer "which plugin do I select to keep this?"
 // ---------------------------------------------------------------------------
 
-describe('devflow skills CLI, end to end under a scratch HOME', () => {
+const SUBPROCESS_TIMEOUT_MS = 60_000;
+
+describe('devflow skills CLI, end to end under a scratch HOME', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   let cli: string;
   let tmpHome: string;
   let preload: string | undefined;
@@ -53,7 +55,7 @@ describe('devflow skills CLI, end to end under a scratch HOME', () => {
       ...(preload === undefined ? [] : ['--require', preload]), cli, 'skills', ...args,
     ]), {
       encoding: 'utf-8',
-      timeout: 60000,
+      timeout: SUBPROCESS_TIMEOUT_MS,
       cwd: tmpHome,
       env: sandboxEnv(tmpHome),
     });
