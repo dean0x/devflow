@@ -11,17 +11,9 @@
  * own the cancel idiom (p.cancel + process.exit(0)), keeping try/finally safe.
  * The shared DI seam (PromptOutcome, WizardPromptIO, clackNote, clackSelect) is
  * defined once in prompt-io.ts and imported here, never re-declared.
- *
- * D-TRACKER-GATE: this step copies COMPLIANCE's gate, not ATTRIBUTION's.
- * Attribution is Advanced-only because it silently rewrites git metadata; a
- * wrong tracker provider is immediately visible and trivially reversible, while
- * a user who never sees the question silently gets `github` — invisible to
- * exactly the Jira/Linear user the question exists for. Compliance's signature
- * is also the only one already carrying `hasCliOverride`, which `--tracker`
- * needs.
  */
 
-import { clackNote, clackSelect, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
+import { clackNote, clackSelect, shouldRunPromptedWizardStep, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
 import {
   DEFAULT_TRACKER_PROVIDER,
   TRACKER_PROVIDERS,
@@ -65,38 +57,14 @@ export function formatTrackerSummary(provider: TrackerProvider): string {
 
 // ── Gate predicate ─────────────────────────────────────────────────────────────
 
-/**
- * Determines whether the tracker wizard step should run for a given init invocation.
- *
- * Gate table (key on modePromptShown, never on the mode name):
- *
- *   --recommended flag / !isTTY fallback             → no (promptless contract preserved)
- *   Interactive mode-prompt → Recommended            → yes (modePromptShown=true)
- *   --advanced flag / re-init (banner path)          → yes (mode='advanced', isTTY=true)
- *   Interactive mode-prompt → Advanced               → yes (modePromptShown=true)
- *   Any path with --tracker <id>                     → no (hasCliOverride wins)
- *
- * BOTH wizard paths call this predicate, so the table above is the single
- * authority for both and they cannot drift. A Recommended-only wiring would be
- * dead on every re-init — re-init is Advanced-only by construction.
- *
- * Pure predicate — no side effects, fully testable without a TTY.
- */
+/** Use the shared wizard gate. The tracker flag overrides the prompt. */
 export function shouldRunTrackerStep(input: {
   mode: 'recommended' | 'advanced';
   modePromptShown: boolean;
   isTTY: boolean;
   hasCliOverride: boolean;
 }): boolean {
-  if (input.hasCliOverride) return false;
-  if (!input.isTTY) return false;
-  // Advanced path: non-TTY has already exit-1'd, so isTTY=true here → always run.
-  // Covers: --advanced flag, re-init banner path, interactive-prompt → advanced.
-  if (input.mode === 'advanced') return true;
-  // Recommended path: only run when the Setup-mode p.select actually ran
-  // (user made an active choice). --recommended flag and !isTTY fallback never set
-  // modePromptShown=true, preserving their promptless contracts.
-  return input.modePromptShown;
+  return shouldRunPromptedWizardStep(input);
 }
 
 // ── DI seam ────────────────────────────────────────────────────────────────────

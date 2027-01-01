@@ -16,7 +16,7 @@
 
 import * as p from '@clack/prompts';
 import { COMPLIANCE_FRAMEWORKS, type ComplianceFeatureState } from '../../core/compliance.js';
-import { clackNote, clackSelect, type WizardPromptIO } from './prompt-io.js';
+import { clackNote, clackSelect, shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
 
 // Re-export PromptOutcome so callers that import it from this module continue
 // to compile (e.g. tests/compliance-prompts.test.ts).
@@ -61,34 +61,14 @@ export function formatComplianceSummary(enabled: boolean, frameworks: string[]):
 
 // ── Gate predicate ─────────────────────────────────────────────────────────────
 
-/**
- * Determines whether the compliance wizard step should run for a given init invocation.
- *
- * Gate table (key on modePromptShown, never on the mode name):
- *
- *   --recommended flag / !isTTY fallback             → no (promptless contract preserved)
- *   Interactive mode-prompt → Recommended             → yes (modePromptShown=true)
- *   --advanced flag / re-init (banner path)           → yes (mode='advanced', isTTY=true)
- *   Interactive mode-prompt → Advanced                → yes (modePromptShown=true)
- *   Any path with --compliance / --no-compliance      → no (hasCliOverride wins)
- *
- * Pure predicate — no side effects, fully testable without a TTY.
- */
+/** Use the shared wizard gate. A compliance flag overrides the prompt. */
 export function shouldRunComplianceStep(input: {
   mode: 'recommended' | 'advanced';
   modePromptShown: boolean;
   isTTY: boolean;
   hasCliOverride: boolean;
 }): boolean {
-  if (input.hasCliOverride) return false;
-  if (!input.isTTY) return false;
-  // Advanced path: non-TTY has already exit-1'd, so isTTY=true here → always run.
-  // Covers: --advanced flag, re-init banner path, interactive-prompt → advanced.
-  if (input.mode === 'advanced') return true;
-  // Recommended path: only run when the Setup-mode p.select actually ran
-  // (user made an active choice). --recommended flag and !isTTY fallback never set
-  // modePromptShown=true, preserving their promptless contracts.
-  return input.modePromptShown;
+  return shouldRunPromptedWizardStep(input);
 }
 
 // ── DI seam ────────────────────────────────────────────────────────────────────

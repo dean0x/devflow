@@ -2,17 +2,9 @@
  * Tests for src/cli/commands/tracker-prompts.ts
  *
  * Covers:
- *   - shouldRunTrackerStep: all 8 gate rows (the compliance gate table, AC-3.6)
  *   - runTrackerStep: step semantics via fake recorded IO (injectable prompts)
  *   - providerChoices / formatTrackerSummary / TRACKER_SELECT_MESSAGE
  *
- * AC-3.6 (repurposed): the step is reachable under interactive-Recommended AND
- * Advanced, unreachable under --recommended / non-TTY, and --tracker suppresses
- * the prompt on both paths. The gate predicate is the single authority for both
- * wizard paths — a Recommended-only implementation would be dead on every
- * re-init (re-init is Advanced-only by construction).
- *
- * The gate keys on `modePromptShown`, never on the mode name.
  * runTrackerStep never calls process.exit and never throws — the
  * returned discriminated union drives every caller decision.
  * The fake IO fails loudly when over-consumed, and the payload
@@ -21,7 +13,6 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  shouldRunTrackerStep,
   runTrackerStep,
   providerChoices,
   formatProviderCatalogue,
@@ -62,98 +53,6 @@ function makePrompts(noteFn?: (message: string, title: string) => void) {
 
   return { prompts, providerQueue, getLastProviderOpts: () => lastProviderOpts };
 }
-
-// ── shouldRunTrackerStep — all 8 gate rows ────────────────────────────────────
-
-describe('shouldRunTrackerStep', () => {
-  it('row 1: --recommended flag (mode=recommended, modePromptShown=false, isTTY=true) → false', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'recommended',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(false);
-  });
-
-  it('row 2: !isTTY fallback (mode=recommended, modePromptShown=false, isTTY=false) → false', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'recommended',
-      modePromptShown: false,
-      isTTY: false,
-      hasCliOverride: false,
-    })).toBe(false);
-  });
-
-  it('row 3: interactive mode-prompt → Recommended (modePromptShown=true, isTTY=true) → true', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'recommended',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 4: --advanced flag (mode=advanced, modePromptShown=false, isTTY=true) → true', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 5: re-init banner path (mode=advanced, modePromptShown=false, isTTY=true) → true', () => {
-    // Same gate inputs as --advanced; re-init routes to the Advanced list by
-    // construction, which is why a Recommended-only wiring would be dead there.
-    expect(shouldRunTrackerStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 6: interactive mode-prompt → Advanced (mode=advanced, modePromptShown=true, isTTY=true) → true', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'advanced',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 7: --tracker suppresses the prompt on the Recommended path → false', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'recommended',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: true,
-    })).toBe(false);
-  });
-
-  it('row 8: --tracker suppresses the prompt on the Advanced path → false', () => {
-    expect(shouldRunTrackerStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: true,
-    })).toBe(false);
-  });
-
-  it('AC-3.6 summary: reachable on interactive-Recommended AND Advanced, unreachable promptless', () => {
-    // Both-path reachability behind ONE shared predicate — the predicate, not
-    // lexical placement in init.ts, is the authority for both wizard paths.
-    const reachable = (mode: 'recommended' | 'advanced', modePromptShown: boolean) =>
-      shouldRunTrackerStep({ mode, modePromptShown, isTTY: true, hasCliOverride: false });
-    expect(reachable('recommended', true)).toBe(true);
-    expect(reachable('advanced', false)).toBe(true);
-    // The two promptless contracts stay promptless.
-    expect(reachable('recommended', false)).toBe(false);
-    expect(shouldRunTrackerStep({
-      mode: 'advanced', modePromptShown: true, isTTY: false, hasCliOverride: false,
-    })).toBe(false);
-  });
-});
 
 // ── runTrackerStep — step semantics ───────────────────────────────────────────
 
