@@ -57,7 +57,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('update
     const run = (...args: string[]) => spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
       cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
-    const init = run('init', '--recommended', '--security', 'none');
+    const init = run('init', '--recommended');
     expect(init.status, init.stderr).toBe(0);
     expect(JSON.parse(readFileSync(scratch, 'utf8'))).toHaveProperty('permissions.deny');
     const disable = run('security', '--disable');
