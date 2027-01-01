@@ -4,9 +4,7 @@
  * Coverage:
  *  - shouldRunAttributionStep: exhaustive gate matrix (the step is reachable only on
  *    the Advanced path with a TTY)
- *  - structural reachability guard: init.ts call site must be in Advanced half with
- *    a non-literal mode binding — test fails when the block is moved or the literal
- *    is restored
+ *  - structural reachability guard: init.ts asks only when the shared scope is all
  *  - runAttributionStep: step runner with injected DI seam (never throws, never calls
  *    process.exit)
  *  - applyAttributionAnswer: immutable merge of wizard answer into FlagsRecord
@@ -30,11 +28,6 @@ import type { FlagsRecord } from '../src/core/flags.js';
 // ── shouldRunAttributionStep ──────────────────────────────────────────────────
 
 describe('shouldRunAttributionStep — gate predicate (D27)', () => {
-  // ── Advanced-only invariant (D27) ───────────────────────────────────────────
-  // The attribution question is reachable from the Advanced path ONLY. Unlike the
-  // compliance step, interactive Recommended never asks — it silently applies the
-  // seeded value. This exhaustive matrix is the authority for that divergence.
-
   it('exhaustive gate matrix: only (advanced, TTY) is true', () => {
     const matrix: Array<[('recommended' | 'advanced'), boolean, boolean]> = [
       ['advanced', true, true],
@@ -50,86 +43,21 @@ describe('shouldRunAttributionStep — gate predicate (D27)', () => {
 
 // ── Structural reachability guard ─────────────────────────────────────────────
 
-describe('init.ts structural guard — D27 call site must be in Advanced half, non-literal mode', () => {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  const initTsPath = path.resolve(__dirname, '../src/cli/commands/init.ts');
+describe('init attribution reachability', () => {
+  const source = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/cli/commands/init.ts'), 'utf8');
 
-  // Robustly split init.ts at the Recommended / Advanced boundary.
-  // SPLIT_ANCHOR uniquely identifies the start of the Advanced interactive flow.
-  const SPLIT_ANCHOR = '// ── Advanced path: full interactive flow ──';
-  const REC_ANCHOR = 'if (useRecommended) {';
-
-  it('non-empty corpus: source and both halves must be non-empty (non-vacuity)', () => {
-    const source = fs.readFileSync(initTsPath, 'utf8');
-    expect(source.length, 'init.ts is empty — file may have been deleted or renamed').toBeGreaterThan(0);
-
-    const splitIdx = source.indexOf(SPLIT_ANCHOR);
-    expect(splitIdx, `Split anchor "${SPLIT_ANCHOR}" not found in init.ts — the boundary label was renamed`).not.toBe(-1);
-
-    const recIdx = source.indexOf(REC_ANCHOR);
-    expect(recIdx, `Recommended anchor "${REC_ANCHOR}" not found in init.ts — the variable was renamed`).not.toBe(-1);
-
-    const recommendedHalf = source.slice(0, splitIdx);
-    const advancedHalf = source.slice(splitIdx);
-    expect(recommendedHalf.length, 'Recommended half is empty — split boundary is at position 0').toBeGreaterThan(0);
-    expect(advancedHalf.length, 'Advanced half is empty — split boundary is at end of file').toBeGreaterThan(0);
+  it('takes the question scope from the shared resolver', () => {
+    expect(source).toMatch(/const ask = resolveAsk\(/);
   });
 
-  it('runAttributionStep( appears exactly once in Advanced half and zero times in Recommended half', () => {
-    const source = fs.readFileSync(initTsPath, 'utf8');
-    const splitIdx = source.indexOf(SPLIT_ANCHOR);
-    expect(splitIdx).not.toBe(-1);
-
-    const recommendedHalf = source.slice(0, splitIdx);
-    const advancedHalf = source.slice(splitIdx);
-
-    const countIn = (haystack: string, needle: string): number =>
-      haystack.split(needle).length - 1;
-
-    expect(
-      countIn(advancedHalf, 'runAttributionStep('),
-      'runAttributionStep( should appear exactly once in the Advanced half',
-    ).toBe(1);
-
-    expect(
-      countIn(recommendedHalf, 'runAttributionStep('),
-      'runAttributionStep( must not appear in the Recommended half — D27 Advanced-only',
-    ).toBe(0);
+  it('has only one attribution question', () => {
+    expect([...source.matchAll(/\brunAttributionStep\(/g)]).toHaveLength(1);
   });
 
-  it('attribution call site does NOT pass a literal mode: "advanced" — must use the ternary (D27-GATE)', () => {
-    const source = fs.readFileSync(initTsPath, 'utf8');
-    const splitIdx = source.indexOf(SPLIT_ANCHOR);
-    expect(splitIdx).not.toBe(-1);
-
-    const advancedHalf = source.slice(splitIdx);
-
-    // Narrow to the shouldRunAttributionStep call block (not the broader Advanced half,
-    // which also contains the compliance call site that legitimately uses mode:'advanced').
-    const attrCallStart = advancedHalf.indexOf('shouldRunAttributionStep({');
-    expect(
-      attrCallStart,
-      'shouldRunAttributionStep({ not found in Advanced half',
-    ).not.toBe(-1);
-    const attrCallEnd = advancedHalf.indexOf('})', attrCallStart);
-    expect(attrCallEnd, '}}) closing not found after shouldRunAttributionStep({').not.toBe(-1);
-    const attrCallBlock = advancedHalf.slice(attrCallStart, attrCallEnd + 2);
-    expect(attrCallBlock.length, 'attribution call block is empty').toBeGreaterThan(0);
-
-    // After the fix, the attribution gate call must NOT contain the bare literal
-    // `mode: 'advanced'` — that pattern is what made the predicate always-true and
-    // three of the four gate rows unreachable.
-    expect(
-      attrCallBlock.includes("mode: 'advanced'"),
-      "Found bare literal `mode: 'advanced'` at the attribution call site — must be the ternary `mode: useRecommended ? 'recommended' : 'advanced'`",
-    ).toBe(false);
-
-    // The ternary that binds to the resolved mode must be present in this block.
-    expect(
-      attrCallBlock.includes('mode: useRecommended'),
-      "Ternary `mode: useRecommended` not found in shouldRunAttributionStep block — attribution gate is not bound to the resolved init mode",
-    ).toBe(true);
+  it('asks about attribution only in all scope and outside reset', () => {
+    expect(source).toMatch(
+      /if \(ask === 'all'\) \{\s*if \(!options\.reset && shouldRunAttributionStep\([^\n]+\) \{\s*const attributionStep = await runAttributionStep\(/,
+    );
   });
 });
 
