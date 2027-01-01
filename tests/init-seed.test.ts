@@ -1236,6 +1236,11 @@ describe('init.ts tracker lifecycle call sites', () => {
     expect((source.match(/await writeManifest\(/g) ?? []).length).toBe(1);
   });
 
+});
+
+describe('init tracker question wiring', () => {
+  const QUESTIONS_SOURCE = new URL('../src/cli/commands/init-questions.ts', import.meta.url);
+
   /**
    * Named collector: the `shouldRunTrackerStep({...})` call, verbatim.
    *
@@ -1247,8 +1252,7 @@ describe('init.ts tracker lifecycle call sites', () => {
     const call = /shouldRunTrackerStep\(\{[\s\S]*?\}\)/.exec(source);
     if (call === null) {
       throw new Error(
-        'the shouldRunTrackerStep call is not findable in init.ts — the gate assertions ' +
-        'below would each be reading nothing',
+        'Cannot find the shouldRunTrackerStep call in init-questions.ts',
       );
     }
     return call[0];
@@ -1260,7 +1264,7 @@ describe('init.ts tracker lifecycle call sites', () => {
   }
 
   it('hands the gate the caller\'s mode, never a literal', async () => {
-    const source = await fs.readFile(INIT_SOURCE, 'utf-8');
+    const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     const call = trackerGateCall(source);
 
     // runTrackerStepAt takes `mode` and must forward THAT. A literal collapses
@@ -1280,14 +1284,11 @@ describe('init.ts tracker lifecycle call sites', () => {
   });
 
   it('gates both wizard paths on the one shared shouldRunTrackerStep predicate', async () => {
-    const source = await fs.readFile(INIT_SOURCE, 'utf-8');
-    // One predicate call, inside runTrackerStepAt — and two paths reaching it.
-    expect((source.match(/shouldRunTrackerStep\(\{/g) ?? []).length).toBe(1);
-    expect((source.match(/runTrackerStepAt\(\n?\s*'recommended'/g) ?? []).length).toBe(1);
-    expect((source.match(/runTrackerStepAt\('advanced'/g) ?? []).length).toBe(1);
-    // One prompt-step invocation total: the shared helper, never a hand-copied
-    // second call site.
-    expect((source.match(/await runTrackerStep\(\{/g) ?? []).length).toBe(1);
+    const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
+    expect(source.match(/shouldRunTrackerStep\(\{/g)).toHaveLength(1);
+    expect(source.match(/await runTrackerStepAt\(/g)).toHaveLength(1);
+    expect(source.match(/await runTrackerStep\(\{/g)).toHaveLength(1);
+    expect(source).toContain('overrides.tracker, prompts, emitMessages');
   });
 });
 
