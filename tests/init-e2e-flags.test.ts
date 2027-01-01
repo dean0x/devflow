@@ -254,7 +254,7 @@ describe('init e2e — flags Phase 6 integration', () => {
       JSON.stringify({ env: { EXISTING_VAR: 'keep' } }, null, 2) + '\n',
     );
 
-    const result = runInit(tmpHome);
+    const result = runInit(tmpHome, ['--verbose']);
     expect(result.status, `init failed:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`).toBe(0);
 
     // (c) D40: init must never open the flags TUI — absence of the editor banner confirms this.

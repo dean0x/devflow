@@ -1028,7 +1028,7 @@ describe('init gate level wiring', () => {
 
   it('tells the summary the stored level was kept only when it is the carried level of a refused manifest', async () => {
     const source = await fs.readFile(INIT_SOURCE, 'utf-8');
-    const call = /logSummaryLines\(formatGateLevelSummary\(\{\s*level: answers\.gateLevel\.level,[\s\S]*?\}\)\);/.exec(source);
+    const call = /formatGateLevelSummary\(\{\s*level: answers\.gateLevel\.level,[\s\S]*?\}\)/.exec(source);
     expect(call, 'the init summary call is not findable in init.ts').not.toBeNull();
     const lines = (call?.[0] ?? '').split('\n').map(line => line.trim());
     expect(lines).toContain("kept: answers.gateLevel.carried && answers.gateLevel.origin === 'rejected',");

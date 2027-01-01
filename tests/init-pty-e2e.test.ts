@@ -123,9 +123,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(manifest.features).toMatchObject({ knowledge: true, security: 'none', gateLevel: 'lean' });
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
     expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);
-    expect(result.output).toContain(ARCHIVE_QUESTIONS.length > 0
-      ? 'Unified long-term memory: off. To turn it on: npx devflow-kit archive --enable'
-      : 'Unified long-term memory: off.');
+    expect(result.output).toContain('Unified long-term memory: off.');
+    if (ARCHIVE_QUESTIONS.length > 0) expect(result.output).toContain('To turn it on: npx devflow-kit archive --enable');
     expect(result.output).not.toContain('Recommended turns this on.');
     expect(result.output.indexOf('Recommended settings ─')).toBeGreaterThan(result.output.indexOf(LANGUAGES));
     const box = /◇ {2}Recommended settings ─[^╯]+╯/u.exec(result.output)?.[0];
@@ -164,7 +163,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     });
     expect(result.status, result.stderr).toBe(0);
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
-    expect(result.stdout).toContain('Safe-delete is off. To turn it on, run:');
+    expect(result.stdout).toContain('Safe-delete: off. To turn it on: npx devflow-kit safe-delete --enable');
   }, TIMEOUT);
 
   it.each([
@@ -184,10 +183,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const next = await runInitTerminal(sandbox, question => question === prompt ? ENTER : undefined);
     expect(next.status, next.output.slice(-3000)).toBe(0);
     expect(next.questions).toEqual([prompt]);
+    expect(next.output).not.toContain('Settings unchanged');
     expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
     const third = await runInitTerminal(sandbox, () => undefined);
     expect(third.status, third.output.slice(-3000)).toBe(0);
     expect(third.questions).toEqual([]);
+    expect(third.output).toContain('Installed again:');
+    expect(third.output).toContain('Settings unchanged. To change: npx devflow-kit init --customize');
+    expect(third.output).not.toContain('Available commands');
+    expect(third.output).not.toContain('Safe-delete already configured');
 
     const updated = JSON.parse(readFileSync(path, 'utf8'));
     delete updated.knownSettings[id];

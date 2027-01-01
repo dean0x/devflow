@@ -285,8 +285,8 @@ function featureDefaults(profile: InitProfile): FeatureSeed {
 export const FEATURE_DEFAULTS = featureDefaults('start');
 
 export const MOVED_DEFAULT_SWITCHES = [
-  { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
-  { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
+  { key: 'ambient', label: 'Ambient mode', disable: `${CLI} ambient --disable` },
+  { key: 'curation', label: 'Curation', disable: `${CLI} curation --disable` },
 ] as const;
 
 /** The complete initial state passed from the hoisted-reads block to init prompts. */

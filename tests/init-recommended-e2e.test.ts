@@ -98,10 +98,43 @@ describe('init --recommended in a terminal', () => {
     expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', security: 'none' });
     expect(userDenyList()).toBeUndefined();
     expect(existsSync(managedSettings)).toBe(false);
-    expect(out).toContain('Off: deny list');
+    expect(out).toContain('Installed: plan, implement, code-review, resolve');
+    expect(out).toContain('Languages: go');
+    expect(out).toMatch(/Off: .*deny list/);
     expect(out).toContain('To turn on the deny list: npx devflow-kit security --enable');
-    expect(out).toContain('Language plugins: go.');
+    expect(out).toContain('Changed in this project: .gitignore');
     expect(out).toContain('npx devflow-kit init --customize');
+    expect(out).toContain('Ready. Open Claude Code and run /devflow:plan');
+    expect(out).not.toContain('Recommended settings applied');
+  }, TEST_MS);
+
+  it('names no command after an install with only a language', () => {
+    const out = initInTerminal('--recommended', '--plugin=go');
+    expect(out).toContain('Languages: go');
+    expect(out).toMatch(/└\s+Ready\s*$/);
+    expect(out).not.toContain('/devflow:');
+  }, TEST_MS);
+
+  it('does not say settings are unchanged after a settings write fails', () => {
+    initInTerminal('--recommended');
+    const preload = path.join(home, 'skip-settings-write.cjs');
+    writeFileSync(preload, `
+      const fs = require('node:fs').promises;
+      const rename = fs.rename;
+      fs.rename = (from, to) => to === ${JSON.stringify(userSettingsPath())}
+        ? Promise.reject(new Error('Settings write refused')) : rename(from, to);
+    `);
+    const result = runNode(['-r', preload, CLI, 'init', '--no-hud']);
+    expect(result.out).toContain('Settings write refused');
+    expect(result.out).not.toContain('Settings unchanged');
+  }, TEST_MS);
+
+  it('does not say settings are unchanged after it rejects a manifest', () => {
+    mkdirSync(path.dirname(manifestPath()));
+    writeFileSync(manifestPath(), '{"features":{"gateLevel":"lean"}}');
+    const out = initWithNoTerminal('--recommended');
+    expect(out).toContain('Could not read the saved settings');
+    expect(out).not.toContain('Settings unchanged');
   }, TEST_MS);
 
   it('keeps the saved selection on a second run, and names a language that is not installed', () => {
@@ -112,7 +145,7 @@ describe('init --recommended in a terminal', () => {
 
     expect(out).not.toContain(QUESTION);
     expect(installed().sort()).toEqual([...saved].sort());
-    expect(out).toContain('devflow init --plugin=python');
+    expect(out).toContain('npx devflow-kit init --plugin=python');
   }, TEST_MS);
 
   it('keeps the known settings record without opening a question or printing its ids', () => {
@@ -143,7 +176,7 @@ describe('init --recommended in a terminal', () => {
     const out = initInTerminal('--recommended');
 
     expect(out).not.toContain(QUESTION);
-    expect(out).toContain('The deny list stays in user settings.');
+    expect(out).not.toContain('The deny list stays in user settings.');
     expect(readManifest().features.security).toBe('user');
     expect(before?.length).toBeGreaterThan(0);
     expect(userDenyList()).toEqual(before);
@@ -170,7 +203,7 @@ describe('init --recommended in a terminal', () => {
       writeFileSync(managedSettings, managed);
       writeFileSync(userSettingsPath(), '{}');
 
-      const out = initInTerminal('--recommended');
+      const out = initInTerminal('--recommended', '--verbose');
 
       expect(userDenyList()).toBeUndefined();
       expect(readFileSync(managedSettings, 'utf-8')).toBe(managed);
@@ -227,7 +260,7 @@ describe('init --recommended in a terminal', () => {
 
       const out = initInTerminal('--recommended');
 
-      expect(out).toContain('The deny list stays in both files.');
+      expect(out).not.toContain('The deny list stays in both files.');
       expect(userDenyList()).toEqual(deny);
       expect(readFileSync(managedSettings, 'utf-8')).toBe(managed);
       expect(readManifest().features.security).toBe('managed');
@@ -494,12 +527,13 @@ describe('init with no terminal and no flag', () => {
 
     expect(saved).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
     expect(saved).not.toContain('devflow-python');
-    expect(first).toContain('Language plugins: go.');
+    expect(first).toContain('No terminal: Devflow asks nothing and uses the default settings.');
+    expect(first).toContain('Languages: go');
 
     writeFileSync(path.join(repo, 'tool.py'), '\n');
     const second = initWithNoTerminal();
 
     expect(installed().sort()).toEqual([...saved].sort());
-    expect(second).toContain('devflow init --plugin=python');
+    expect(second).toContain('npx devflow-kit init --plugin=python');
   }, TEST_MS);
 });

@@ -2,6 +2,8 @@ import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
+import { isDeepStrictEqual } from 'node:util';
+import { escapeName } from '../../targets/claude-code/install-backup.js';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
@@ -13,7 +15,7 @@ import { ARCHIVE_NAME } from './archive-copy.js';
 import {
   askArchiveQuestion, askDenyListQuestion, askManagedDenyChange, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
   askRecommendedQuestion, askSafeDeleteQuestion, hasPartialSafeDelete, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride, showRecommendedArchiveNotice,
-  type AskInitSetting, type InitAnswers, type SafeDeleteAction,
+  type AskInitSetting, type InitAnswers,
 } from './init-questions.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
@@ -25,7 +27,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -46,7 +48,7 @@ import {
   type DenyPlacement,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, partitionSelectablePlugins, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { readSafeDeleteState, removeSafeDelete, setUpSafeDelete, type ProfileChange, type ProfileRemoval } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
@@ -81,7 +83,6 @@ import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js
 import { resolveAsk, shouldAsk } from './prompt-io.js';
 import { ARCHIVE_LESSONS_VERSION, INIT_SETTINGS, hasStoredSwitch, isHudOnlyManifest, resolveArchiveRecommendation, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveInitCommandRecord, resolveSeedFeatures, resolveSeedFlags, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
-import { formatComplianceSummary } from './compliance-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
 import {
   applyTrackerSentinel,
@@ -93,9 +94,8 @@ import {
   type TrackerProvider,
   type TrackerResult,
 } from '../../core/tracker.js';
-import { formatTrackerSummary } from './tracker-prompts.js';
-import { formatGateLevelRow, formatGateLevelSummary, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
-import type { GateLevel } from '../../core/gate-level.js';
+import { formatGateLevelSummary, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
+import { parseGateLevel, type GateLevel } from '../../core/gate-level.js';
 import { convergeVariantAxes, describePostingLeft, installedVersionMatches, readRunningVersion } from '../../targets/claude-code/curation-install.js';
 import { VARIANT_AXES, machineSwitches } from '../../core/curation-variants.js';
 import { POSTING_OFF_NOTICE, installRecordFor, postingNoticeDue, readInstalledVariants } from '../../core/installed-variants.js';
@@ -281,14 +281,6 @@ export function projectRoots(discoveredProjects: readonly string[], gitRoot: str
   if (discoveredProjects.length > 0) return [...discoveredProjects];
   return gitRoot ? [gitRoot] : [];
 }
-
-/** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
-const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
-  install: 'Safe delete:     will be installed',
-  upgrade: 'Safe delete:     will be upgraded',
-  remove: 'Safe delete:     will be removed',
-  skip: '',
-};
 
 export { addContextHook, removeContextHook, hasContextHook };
 
@@ -1029,6 +1021,30 @@ function initUpgradeNoticeDue(manifest: ManifestData | null, runningVersion: str
     (manifest.scriptsVersion === undefined || initFlowNoticeDue(manifest.scriptsVersion, runningVersion));
 }
 
+function logInitDetails(lines: readonly SummaryLine[], showDetails: boolean): void {
+  logSummaryLines(showDetails ? lines : lines.filter(line => line.level === 'warn'));
+}
+
+async function installedInitCommands(claudeDir: string, commands: readonly string[]): Promise<string[]> {
+  const folder = path.join(claudeDir, 'commands', 'devflow');
+  const parent = path.dirname(folder);
+  for (const dir of [parent, folder]) {
+    const stat = await fs.lstat(dir).catch(() => undefined);
+    if (!stat?.isDirectory()) return [];
+  }
+  const present = await Promise.all(commands.map(async command => {
+    const stat = await fs.lstat(path.join(folder, `${command.slice(1)}.md`)).catch(() => undefined);
+    return stat?.isFile() ? command : null;
+  }));
+  return present.filter(command => command !== null);
+}
+
+function sameInitFeatures(prior: ManifestData['features'], saved: ManifestData['features']): boolean {
+  const defined = (features: ManifestData['features']) =>
+    Object.fromEntries(Object.entries(features).filter(([, value]) => value !== undefined));
+  return isDeepStrictEqual(defined(prior), defined(saved));
+}
+
 async function reportClaudeignoreIfPresent(root: string): Promise<void> {
   const file = await fs.stat(path.join(root, '.claudeignore')).catch(() => undefined);
   if (file?.isFile()) logSummaryLines(formatClaudeignoreNotice());
@@ -1229,6 +1245,20 @@ export const initCommand = new Command('init')
       if (hudManifestWritten && initUpgradeNoticeDue(existingHudManifest, runningVersion)) {
         const root = await getGitRoot();
         if (root !== null && !await isSameLocation(root, homeDir)) await reportClaudeignoreIfPresent(root);
+        const archiveOff = loadArchiveConsent();
+        const consent = archiveOff.ok ? archiveOff.value.readConsent(devflowDir) : undefined;
+        if (consent?.ok && (consent.value.kind === 'missing' ||
+            (consent.value.kind === 'valid' && !consent.value.consent.all &&
+              !Object.values(consent.value.consent.projects).some(({ state }) => state === 'on')))) {
+          const source = await resolveArchivePackage();
+          logSummaryLines(source.ok ? formatInitArchiveOutcome('off') : formatInitArchiveUnavailable(source.error, false));
+        }
+      }
+      if (existingHudManifest !== null) {
+        logSummaryLines(formatDefaultSwitchLines({
+          prior: existingHudManifest.scriptsVersion ?? existingHudManifest.version, running: runningVersion,
+          reset: false, manifestWritten: hudManifestWritten, saved: existingHudManifest.features,
+        }));
       }
 
       p.log.success('HUD installed');
@@ -1257,6 +1287,9 @@ export const initCommand = new Command('init')
       reset: !!options.reset,
     });
     const savedChoices = installSource.kind === 'uninstall-copy' ? installSource.choices : null;
+    const overSaved = installSource.kind === 'saved' || savedChoices !== null;
+    const showDetails = !overSaved || verbose;
+    const flowNoticeDue = initUpgradeNoticeDue(existingManifest, runningVersion);
     const storedGate: StoredGateLevel = savedChoices === null || rawGate.value !== undefined
       ? rawGate
       : { origin: 'manifest', value: savedChoices.features.gateLevel };
@@ -1271,7 +1304,7 @@ export const initCommand = new Command('init')
     const cwdGitRoot = await getGitRoot();
     const homeRootedRepo = cwdGitRoot !== null && await isSameLocation(cwdGitRoot, homeDir);
     const gitRoot = homeRootedRepo ? null : cwdGitRoot;
-    if (homeRootedRepo) {
+    if (homeRootedRepo && showDetails) {
       p.log.info('This git repository is rooted at your home directory, so init writes no per-repository files here.');
     }
     const earlyProjectConfig: FeatureConfig | null = gitRoot
@@ -1432,10 +1465,12 @@ export const initCommand = new Command('init')
     const newItems = resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS, { storedFeatures, unavailableSettings });
     const newSettingIds = new Set(newItems.settings.map(({ id }) => id));
     const answeredSettings = new Set<string>();
+    let answeredQuestion = false;
     const askSetting: AskInitSetting = (key, hasCliOverride = false, canRunHere = true) => {
       const { id } = INIT_SETTINGS[key];
       const available = canRunHere && !unavailableSettings.has(id);
       const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere: available });
+      if (asks) answeredQuestion = true;
       if (asks || (available && hasCliOverride)) answeredSettings.add(id);
       return asks;
     };
@@ -1586,36 +1621,6 @@ export const initCommand = new Command('init')
       p.log.warn(formatInitSettingsSkip(target.settingsPath, skipped, uncheckedManagedPath === undefined ? denyEffect : ''));
     }
 
-    if (ask === 'none') {
-      // Print summary
-      const defaultFlagCount = countActiveFlags(enabledFlags);
-      const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
-      const complianceSummary = formatComplianceSummary(answers.compliance.enabled, answers.compliance.frameworks);
-      const summaryLines = [
-        canConfigureUserSettings && `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        canConfigureUserSettings && `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
-        `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
-        `Rules:           ${answers.rules ? 'enabled' : 'disabled'}`,
-        canConfigureUserSettings && `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
-        `Knowledge bases: ${answers.knowledge ? 'enabled' : 'disabled'}`,
-        canConfigureUserSettings && `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
-        `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
-        `Compliance:      ${complianceSummary}`,
-        // Recommended emits no per-step outcome lines, so this summary row is the
-        // tracker step's ONLY surface on this path — both surfaces or it is
-        // invisible on one path.
-        `Tracker:         ${formatTrackerSummary(answers.tracker)}`,
-        // The level this run will record, or the stored one it keeps; the summary after the
-        // install reports what the run really recorded.
-        `Gate level:      ${formatGateLevelRow(answers.gateLevel.level, answers.gateLevel.origin)}`,
-        canConfigureUserSettings && `View mode:       ${readViewMode(enabledFlags)}`,
-        canConfigureUserSettings && `Claude Code flags: ${defaultFlagCount} configured`,
-        SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
-      ].filter(l => typeof l === 'string' && l.trim()).join('\n');
-
-      p.note(summaryLines + `\n\nCustomize later: ${color.cyan('npx devflow-kit init --customize')}`, 'Recommended settings applied');
-    }
-
     const managedFile = managedSettings.ok ? managedSettings.value : null;
     const managedDeny = managedFile?.kind === 'present' ? managedFile.settings.permissions?.deny ?? [] : [];
     const userDenyDetected = hasDevflowDenyEntries(checkedUserSettings?.entries ?? []);
@@ -1681,7 +1686,12 @@ export const initCommand = new Command('init')
     const downgradeWarning = upgrade === null ? null : formatDowngradeWarning(upgrade, version);
     if (downgradeWarning !== null) p.log.warn(downgradeWarning);
 
-    const s = p.spinner();
+    if (!isTTY && installSource.kind === 'new') {
+      const values = profile === 'recommended' ? 'Recommended settings' : 'default settings';
+      p.log.info(`No terminal: Devflow asks nothing and uses the ${values}.`);
+    }
+    const quiet = overSaved && !verbose;
+    const s = quiet ? { start(_message: string) {}, stop(_message?: string) {}, message(_message: string) {} } : p.spinner();
     s.start('Installing');
     if (upgrade?.isUpgrade) {
       s.message(`Upgrading from v${upgrade.previousVersion} to v${version}`);
@@ -1903,7 +1913,7 @@ export const initCommand = new Command('init')
     // A bare folder that the check cannot judge stays where it is, and is named here.
     s.message('Cleaning up');
     const legacySkills = await sweepLegacySkillFolders({ claudeDir, backups, legacySkills: LEGACY_SKILL_NAMES });
-    logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
+    logInitDetails(formatKeptLegacySkills(legacySkills.kept), showDetails);
 
     // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
     if (!answers.rules) {
@@ -1971,7 +1981,9 @@ export const initCommand = new Command('init')
     s.message('Configuring settings');
 
     // Do not create settings over a file that init could not read or parse.
-    if (canConfigureUserSettings) await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    const installedSettings = canConfigureUserSettings
+      ? await installSettings(claudeDir, rootDir, devflowDir, verbose) : null;
+    if (installedSettings?.ok === false && !verbose) p.log.warn('Could not install Devflow hooks in settings.json.');
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
@@ -1983,6 +1995,7 @@ export const initCommand = new Command('init')
     // override first among them — is carried from disk, under --reset too
     // (D-CONFIG-PRESERVE-UNMANAGED in feature-config.ts).
     // A malformed or unreadable file is left untouched and named (D-CONFIG-NO-REPAIR).
+    let projectConfigSucceeded = true;
     if (gitRoot) {
       const configWrite = await writeManagedConfig(gitRoot, {
         // reviewPublication has no prompt, so it is carried over from the
@@ -1991,6 +2004,7 @@ export const initCommand = new Command('init')
         // every other feature (read the post-gate binding, not the file).
         reviewPublication: seedConfig?.reviewPublication ?? DEFAULT_CONFIG.reviewPublication,
       });
+      projectConfigSucceeded = configWrite.ok;
       if (!configWrite.ok) p.log.warn(formatManagedConfigWriteError(configWrite.error));
     }
 
@@ -2002,9 +2016,7 @@ export const initCommand = new Command('init')
     // of every feature toggle. The always-on ensure-root-gitignore
     // hook covers projects that never re-run init; this covers the init-time path so a
     // fresh install never tracks .devflow/. Decoupled from memory.
-    if (gitRoot) {
-      await ensureDevflowGitignore(gitRoot, verbose);
-    }
+    const gitignore = gitRoot === null ? 'unchanged' : await ensureDevflowGitignore(gitRoot, verbose);
 
     // Safe-delete execution (decision was captured during prompt phase)
     let safeDeleteChanges: (ProfileChange | ProfileRemoval)[] = [];
@@ -2020,7 +2032,7 @@ export const initCommand = new Command('init')
     logSummaryLines(formatSafeDeleteStatus({
       interactive: isTTY,
       changes: safeDeleteChanges,
-      state: safeDeleteSetup.state,
+      state: showDetails ? safeDeleteSetup.state : null,
       partial: partialSafeDelete,
       available: safeDeleteSetup.available,
       profilePaths: safeDeleteSetup.paths,
@@ -2028,11 +2040,12 @@ export const initCommand = new Command('init')
     }));
     const nameSafeDeleteOff = savedChoices !== null || (installSource.kind === 'new' && !isTTY && profile === 'start');
     if (nameSafeDeleteOff && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
-      p.log.info(`Safe-delete is off. To turn it on, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}`);
+      p.log.info(`Safe-delete: off. To turn it on: ${INIT_SETTINGS.safeDelete.command}`);
     }
 
     let securitySucceeded = true;
     let managedStays = managedDenyDetected;
+    let denyListChanged = false;
     if (denyAction.action === 'merge') {
       const templateDeny = await loadTemplateDenyEntries(rootDir);
       try {
@@ -2044,6 +2057,7 @@ export const initCommand = new Command('init')
           s.start('Finalizing installation...');
           if (written) {
             managedStays = true;
+            denyListChanged = !managedDenyDetected || userDenyDetected;
             await stripUserSecurityDenyList(target.settingsPath);
           } else {
             fallbackToUser = true;
@@ -2053,6 +2067,7 @@ export const initCommand = new Command('init')
         if (securityMode === 'user' || fallbackToUser) {
           const { added } = await applyUserSecurityDenyList(target.settingsPath, templateDeny);
           securityMode = 'user';
+          denyListChanged = added > 0;
           if (fallbackToUser) p.log.info('The deny list is in your user settings.');
           if (userDenyDetected && added > 0) p.log.info(`Added ${added} missing entries.`);
         }
@@ -2068,6 +2083,7 @@ export const initCommand = new Command('init')
       s.stop('Change managed settings');
       const outcome = await removeManagedDenyList(rootDir, verbose, managedFile?.path, removeManaged ? 'approved' : false);
       managedStays = outcome.kind === 'failed' || outcome.kind === 'unreadable';
+      denyListChanged ||= managedDenyDetected && !managedStays;
       if (managedStays && !removeWithoutPassword) p.log.warn(describeManagedDenyRemoval(outcome).text);
       s.start('Finalizing installation...');
     }
@@ -2081,6 +2097,7 @@ export const initCommand = new Command('init')
     } else if (denyAction.action === 'strip') {
       try {
         await stripUserSecurityDenyList(target.settingsPath);
+        denyListChanged ||= userDenyDetected;
       } catch (error) {
         securitySucceeded = false;
         securityMode = userDenyDetected ? 'user' : 'none';
@@ -2096,6 +2113,7 @@ export const initCommand = new Command('init')
       }
     }
 
+    let archiveLines: SummaryLine[] = [];
     // The project settings are in place. Enable now, or clean up after the saved off.
     if (answers.archive.kind === 'enable') {
       const ctx = loadArchiveContext(devflowDir, process.cwd());
@@ -2109,16 +2127,14 @@ export const initCommand = new Command('init')
         let outcome: Parameters<typeof formatInitArchiveOutcome>[0] = 'on';
         if (result?.kind === 'ready') outcome = 'ready';
         else if (result?.kind === 'not-ready' && !result.turnedOff) outcome = gitRoot === null ? 'no-project' : 'not-ready';
-        logSummaryLines(formatInitArchiveOutcome(outcome));
+        archiveLines = formatInitArchiveOutcome(outcome);
       } else if (result?.kind !== 'not-ready' || !result.turnedOff) {
-        logSummaryLines(formatInitArchiveOutcome('off'));
+        archiveLines = formatInitArchiveOutcome('off');
       }
     } else if (answers.archive.kind === 'disable') {
       archiveSucceeded = stoppedArchive !== undefined && cleanDisabledArchiveProjects(stoppedArchive, {}) === 0;
-    } else if (answers.archive.kind === 'keep' && !archiveWasOn && installSource.kind === 'new') {
-      logSummaryLines(formatInitArchiveOutcome('off'));
-    } else if (answers.archive.kind === 'keep' && !archiveWasOn && installSource.kind === 'uninstall-copy' && isTTY && ask !== 'none') {
-      logSummaryLines(formatInitArchiveOutcome('off'));
+    } else if (answers.archive.kind === 'keep' && !archiveWasOn && (installSource.kind === 'new' || savedChoices !== null)) {
+      archiveLines = formatInitArchiveOutcome('off');
     }
 
     const { settingsPath } = target;
@@ -2448,6 +2464,7 @@ export const initCommand = new Command('init')
         trackerLifecycle,
         installRecord,
         savedFeatures: manifestData.features,
+        settingsSucceeded,
       };
     });
     const settlement = await settleManifestStep({
@@ -2469,11 +2486,16 @@ export const initCommand = new Command('init')
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
-    if (settlement.kind === 'stop') return;
-    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
+    if (settlement.kind === 'stop') {
+      logSummaryLines(archiveLines);
+      return;
+    }
+    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded } = settlement.value;
 
-    if (waitedForProxyUpdate) p.log.success('Installation complete');
-    else s.stop('Installation complete');
+    if (showDetails) {
+      if (waitedForProxyUpdate) p.log.success('Installation complete');
+      else s.stop('Installation complete');
+    }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap,
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
@@ -2491,10 +2513,10 @@ export const initCommand = new Command('init')
 
     // Shadow override reporting
     const totalShadowed = installReport.shadowedSkills.length + installReport.shadowedRules.length;
-    if (totalShadowed > 0) {
+    if (showDetails && totalShadowed > 0) {
       const parts: string[] = [
-        ...installReport.shadowedSkills.map(s => `skill:${s}`),
-        ...installReport.shadowedRules.map(r => `rule:${r}`),
+        ...installReport.shadowedSkills.map(s => `skill:${escapeName(s)}`),
+        ...installReport.shadowedRules.map(r => `rule:${escapeName(r)}`),
       ];
       p.log.info(`Applied ${totalShadowed} shadow override(s): ${parts.join(', ')}`);
     }
@@ -2528,7 +2550,7 @@ export const initCommand = new Command('init')
 
     // Reference-overlay reporting: the overlay rewrites files inside an installed skill
     // the user may have shadowed, and reports any unit it had to leave alone.
-    logSummaryLines(formatOverlaySummary(installReport));
+    logInitDetails(formatOverlaySummary(installReport), showDetails);
 
     // A link the install or the agent model reapply replaced is a change to a path the user made.
     // A folder either refused is not refreshed, and looks refreshed on disk. A path the two steps
@@ -2545,19 +2567,18 @@ export const initCommand = new Command('init')
     // a user who never had the skills.
     const pluginListUnchanged =
       isPluginListUnchanged(existingManifest?.plugins ?? null, effectivePluginNames);
-    logSummaryLines(formatSkillScopeSummary(installReport, pluginListUnchanged));
+    logSummaryLines(formatSkillScopeSummary({
+      removedSkills: installReport.removedSkills, dormantShadows: showDetails ? installReport.dormantShadows : [],
+    }, pluginListUnchanged));
 
     for (const warning of installWarnings) p.log.warn(warning);
     for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
     if (curationMove.notice !== null) p.log.info(curationMove.notice);
 
-    const installedSet = new Set(pluginsToInstall.flatMap(p => p.commands).filter(c => c.length > 0));
-    const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));
-    if (orderedCommands.length > 0) {
-      const commandsNote = orderedCommands
-        .map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`))
-        .join('\n');
-      p.note(commandsNote, 'Available commands');
+    const selectedCommands = new Set(effectivePlugins.flatMap(plugin => plugin.commands));
+    const installedCommands = await installedInitCommands(claudeDir, WORKFLOW_ORDER.filter(cmd => selectedCommands.has(cmd)));
+    if (verbose && installedCommands.length > 0) {
+      p.note(installedCommands.map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`)).join('\n'), 'Available commands');
     }
 
     // Verbose mode: show details
@@ -2579,7 +2600,7 @@ export const initCommand = new Command('init')
 
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
-      else p.log.info(msg.text);
+      else if (showDetails) p.log.info(msg.text);
     }
 
     // The posting notice (AC-30): once, when the record moves from posting (compliance on, or no
@@ -2618,25 +2639,26 @@ export const initCommand = new Command('init')
       removedRefs: installReport.sweptOrphans.filter(o => o.kind === 'reference').length,
       agent: trackerLifecycle.agent,
     });
-    logSummaryLines(trackerLines);
+    if (verbose && trackerLifecycle.converged) logSummaryLines(trackerLines);
 
     // The gate level this run recorded, from the manifest the run wrote (D-INIT-REAL-OUTCOME).
-    logSummaryLines(formatGateLevelSummary({
+    logInitDetails(formatGateLevelSummary({
       level: answers.gateLevel.level,
       priorLevel: storedGate.value,
       priorOrigin: storedGate.origin,
       kept: answers.gateLevel.carried && answers.gateLevel.origin === 'rejected',
       manifestWritten: trackerLifecycle.manifestWritten,
-    }));
+    }), verbose || installSource.kind === 'rejected' || storedGate.origin === 'rejected' ||
+      (storedGate.value !== undefined && !parseGateLevel(storedGate.value).ok) ||
+      (existingManifest !== null && answers.gateLevel.level !== storedGate.value));
     logSummaryLines(formatDefaultSwitchLines({
-      priorReadable: installSource.kind === 'saved',
+      prior: existingManifest?.scriptsVersion ?? existingManifest?.version ?? null,
+      running: runningVersion,
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
-      saved: { ...savedFeatures, ambient: canConfigureUserSettings && savedFeatures.ambient },
+      saved: { ...savedFeatures, ambient: settingsSucceeded && savedFeatures.ambient },
     }));
-    if (trackerLifecycle.manifestWritten && gitRoot !== null && initUpgradeNoticeDue(existingManifest, runningVersion)) {
-      await reportClaudeignoreIfPresent(gitRoot);
-    }
+
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
     // both paths, through claudeMdAuditStep. Global roots always; the project's roots when init
@@ -2651,15 +2673,73 @@ export const initCommand = new Command('init')
     if (auditStep.note !== null) p.note(auditStep.note, 'CLAUDE.md import audit');
     if (auditStep.degraded !== null) p.log.warn(auditStep.degraded);
 
-    // External model routing status line (Advanced path / explicit --proxy flag only)
-    if (proxyEnabled) {
-      p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
+    const saved = trackerLifecycle.manifestWritten;
+    if (verbose && saved && settingsSucceeded) {
+      p.log.info(`Claude Code flags: ${countActiveFlags(savedFeatures.flags)} configured`);
     }
+    const safeDeleteFailed = safeDeleteChanges.some(change => change.kind === 'failed');
+    const safeDeleteOn = finalSafeDeleteStates.some(state => state === 'current' || state === 'outdated');
+    const requestedNewCommands = ask !== 'none' && newCommands.length > 0;
+    const settingsUnchanged = installSource.kind === 'saved' && existingManifest !== null &&
+      !askPlugins && !answeredQuestion && enableNewFlags === undefined && !requestedNewCommands &&
+      archiveOverride === undefined && (archiveSucceeded || answers.archive.kind === 'unavailable') &&
+      saved && installedSettings?.ok === true && settingsSucceeded && trackerLifecycle.converged && projectConfigSucceeded && gitignore !== 'failed' &&
+      securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed &&
+      !denyListChanged && !safeDeleteChanges.some(change => change.kind === 'installed' || change.kind === 'removed') &&
+      pluginListUnchanged && sameInitFeatures(existingManifest.features, savedFeatures);
 
-    if (!askPlugins && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
-    if (denyFilesChecked) {
-      logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', installSource.kind === 'new'));
+    if (overSaved) {
+      const current = escapeName(version);
+      let status = `Installed: ${current}`;
+      if (!saved) status = 'Files installed. Settings were not saved.';
+      else if (installSource.kind === 'saved' && upgrade?.isUpgrade && upgrade.previousVersion !== null) {
+        status = `Updated from ${escapeName(upgrade.previousVersion)} to ${current}`;
+      } else if (installSource.kind === 'saved' && upgrade?.isSameVersion) status = `Installed again: ${current}`;
+      const next = settingsUnchanged ? 'Settings unchanged. To change:' : 'To change settings:';
+      p.log.success(`${status}\n${next} ${CUSTOMIZE_INIT}`);
     }
-
-    p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
+    const { language } = partitionSelectablePlugins(effectivePlugins);
+    if (!overSaved || verbose) {
+      logSummaryLines(formatInitResult({
+        commands: installedCommands,
+        languages: language.map(plugin => plugin.name),
+        switches: [
+          ['status line', settingsSucceeded ? savedFeatures.hud : null],
+          ['feature knowledge', saved ? knowledgeLimit === null && savedFeatures.knowledge : null],
+          ['rules', installReport.refusedFolders.includes(path.join(claudeDir, 'rules', 'devflow')) ? null : savedFeatures.rules],
+          ['safe-delete', safeDeleteFailed ? null : safeDeleteOn],
+          ['external models', settingsSucceeded ? proxyEnabled : null],
+          ['compliance', variantConverge.converged ? savedFeatures.compliance.enabled : null],
+          ['deny list', securitySucceeded && denyFilesChecked ? securityMode !== 'none' : null],
+        ],
+        gate: savedFeatures.gateLevel,
+        tracker: trackerLifecycle.converged ? savedFeatures.tracker.provider : null,
+        saved,
+      }));
+    }
+    if (showDetails) {
+      if (knowledgeLimit !== null && options.knowledge !== true) p.log.info(knowledgeLimit);
+      if (routingLimit !== null && options.proxy !== true) p.log.info(routingLimit);
+      if (memoryLimit !== null && options.memory !== true) p.log.info(memoryLimit);
+    }
+    if (settingsSucceeded && proxyEnabled && (verbose || existingManifest?.features.proxy !== true || existingManifest.features.proxyPending === true)) {
+      p.log.info('External model routing: enabled — takes effect in new Claude Code sessions');
+    }
+    if (flowNoticeDue && saved) {
+      if (!archiveWasOn && archiveLines.length === 0 && answers.archive.kind !== 'enable') {
+        archiveLines = archivePackage?.ok === false
+          ? formatInitArchiveUnavailable(archivePackage.error, false) : formatInitArchiveOutcome('off');
+      }
+      if (gitRoot !== null) await reportClaudeignoreIfPresent(gitRoot);
+    }
+    logSummaryLines(archiveLines);
+    if (gitignore === 'changed' && showDetails) p.log.info('Changed in this project: .gitignore (it now ignores files of Devflow)');
+    if (!askPlugins && !options.plugin) logSummaryLines(formatMissingLanguages(effectivePlugins, answers.plugins.projectLanguages));
+    if (denyFilesChecked) logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', showDetails));
+    if (!overSaved) {
+      if (variantConverge.converged && !savedFeatures.compliance.enabled) {
+        p.log.info(`Compliance checks: ${INIT_SETTINGS.compliance.command}\nTo change a setting, a command or a language:\n${CUSTOMIZE_INIT}`);
+      } else p.log.info(`To change a setting, a command or a language:\n${CUSTOMIZE_INIT}`);
+    }
+    p.outro(color.green(formatInitReady(overSaved && !verbose ? [] : installedCommands)));
   }));

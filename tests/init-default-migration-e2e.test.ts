@@ -17,8 +17,8 @@ const ALL_ON_FLAGS = [
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
 ] as const;
 
-const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
-const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
+const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: npx devflow-kit ambient --disable';
+const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: npx devflow-kit curation --disable';
 const UNREADABLE_NOTE = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
 
 let home: string;
@@ -151,7 +151,7 @@ describe('init defaults and saved choices', () => {
 
     const out = runInit(repo);
 
-    expect(defaultNotes(out)).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    expect(defaultNotes(out)).toEqual([]);
     expect(out).not.toMatch(/Setup mode|Step [12] — .*plugins|press Enter through prompts/i);
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
@@ -171,16 +171,10 @@ describe('init defaults and saved choices', () => {
     expect(out).not.toContain('New installs now start with');
   }, SCENARIO_TIMEOUT_MS);
 
-  it('prints both disabled rows with complete turn-on commands within 72 characters', () => {
+  it('omits the retired questions and their rows from the Recommended result', () => {
     const out = runInit(repo, '--recommended');
-    const rows = out.split('\n').map(line => line.replace(/^[│ ]+|[│ ]+$/g, ''))
-      .filter(line => /^(Ambient mode|Curation):/.test(line));
-
-    expect(rows).toEqual([
-      'Ambient mode:    disabled (turn on: devflow init --ambient)',
-      'Curation:        disabled (turn on: devflow curation --enable)',
-    ]);
-    for (const row of rows) expect(row.length).toBeLessThanOrEqual(72);
+    expect(out).toContain('Quality gate level: lean.');
+    expect(out).not.toMatch(/(?:Ambient mode|Curation):/);
   }, SCENARIO_TIMEOUT_MS);
 });
 
@@ -191,16 +185,18 @@ function defaultNotes(out: string): string[] {
 
 describe('init default notices', () => {
   it('only reports curation when re-init turns ambient mode off', async () => {
-    runInit(repo, '--ambient', '--curation');
+    await fs.mkdir(devflowDir());
+    await fs.writeFile(manifestFile(), JSON.stringify(makeManifest({ version: '3.29.0' })));
 
     expect(defaultNotes(runInit(repo, '--no-ambient'))).toEqual([CURATION_NOTE]);
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('reports ambient mode on each opt-in re-init, but not on reset', async () => {
-    expect(defaultNotes(runInit(repo))).toEqual([]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
+  it('reports a moved default once, but not on reset', async () => {
+    await fs.mkdir(devflowDir());
+    await fs.writeFile(manifestFile(), JSON.stringify(makeManifest({ version: '3.29.0' })));
+    expect(defaultNotes(runInit(repo, '--no-curation'))).toEqual([AMBIENT_NOTE]);
+    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([]);
     expect(defaultNotes(runInit(repo, '--reset', '--ambient'))).toEqual([]);
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true } });
   }, SCENARIO_TIMEOUT_MS);

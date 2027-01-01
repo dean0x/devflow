@@ -205,8 +205,8 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     }
   }, SUBPROCESS_TIMEOUT_MS * 3);
 
-  it('a fresh install announces the agent it installed, whatever the provider', () => {
-    const result = init();
+  it('the detailed summary names the new Setup agent', () => {
+    const result = init(['--verbose']);
     expect(result.status).toBe(0);
     expect(
       result.stdout,
@@ -231,11 +231,11 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     // file whose subject is the STEADY-STATE re-init, not the count.
     const refs = installedRefs().length;
     expect(first.stdout).toContain(`Installed ${refs} generated skill reference(s)`);
-    expect(first.stdout).toContain(`+${refs} reference(s)`);
+    expect(first.stdout).toContain('Issue tracker: Jira.');
 
     const second = init(['--tracker', 'jira']);
     expect(second.status, `re-init failed:\n${second.stdout}\n${second.stderr}`).toBe(0);
-    expect(second.stdout, 'the provider is still named').toContain('Tracker: jira');
+    expect(second.stdout, 'the provider stays out of the short summary').not.toContain('Tracker: jira');
     expect(
       second.stdout,
       'nothing was written, so the install line must not claim a reference was',
@@ -253,7 +253,7 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
   it('the summary names the active provider', () => {
     const result = init(['--tracker', 'linear']);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Tracker: linear');
+    expect(result.stdout).toContain('Issue tracker: Linear.');
   }, SUBPROCESS_TIMEOUT_MS);
 });
 

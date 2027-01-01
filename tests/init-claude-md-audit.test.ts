@@ -159,8 +159,8 @@ describe('devflow init: the audit note (end to end)', () => {
     expect(out).toContain('CLAUDE.md import audit');
     expect(out).toContain(`${big} is 10,001 bytes`);
     expect(out).toContain('over the 10,000-byte import threshold');
-    // After the install: past the Recommended summary note, the spinner's completion and the tracker lines.
-    expect(out.indexOf('Recommended settings applied')).toBeLessThan(out.indexOf('CLAUDE.md import audit'));
+    // The audit follows the install, before the final result.
+    expect(out.indexOf('Installed: plan')).toBeGreaterThan(out.indexOf('CLAUDE.md import audit'));
     expect(out.indexOf('Installation complete')).toBeLessThan(out.indexOf('CLAUDE.md import audit'));
     // One note, once.
     expect(out.split(big).length - 1).toBe(1);

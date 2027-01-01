@@ -209,7 +209,7 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     expect(await fs.readFile(profile, 'utf-8')).toContain('# >>> Devflow safe-delete >>>');
     expect(first.out).toContain(`Safe-delete installed to ${profile}`);
 
-    const again = runInit(repo, [], env);
+    const again = runInit(repo, ['--verbose'], env);
     expect(again.status, again.out).toBe(0);
     expect(again.out).toContain(`Safe-delete already configured in ${profile}`);
     expect(again.out).not.toContain('Run interactively to auto-install');
@@ -232,7 +232,7 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     expect(run.status, run.out).toBe(0);
     expect(await fs.readFile(fish, 'utf-8')).toBe('# user profile\n');
     expect(await fs.readFile(profile, 'utf-8')).not.toContain('# v1\n');
-    expect(run.out).toContain('Safe delete:     will be upgraded');
+    expect(run.out).not.toContain('will be upgraded');
     expect(run.out).toContain(`Safe-delete upgraded in ${profile}`);
     expect(run.out.match(/npx devflow-kit safe-delete --enable/g)).toHaveLength(1);
   }, 2 * SUBPROCESS_TIMEOUT_MS);
@@ -294,6 +294,7 @@ describe('AC-16: init leaves .claudeignore alone', () => {
     expect(first.status, first.out).toBe(0);
     expect(first.out.split(notice)).toHaveLength(2);
     expect(first.out.split(remedy)).toHaveLength(2);
+    expect(first.out).toMatch(/Unified long-term memory: off\.\s*[^\w\n]*\s*To turn it on: npx devflow-kit archive --enable/);
     expect(await fs.readFile(ignoreFile)).toEqual(contents);
 
     const again = runInit(repo, args, sandboxEnv(home), nodeArgs);

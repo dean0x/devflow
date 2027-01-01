@@ -1465,7 +1465,8 @@ async function isDevflowFolderIgnored(gitRoot: string): Promise<boolean> {
 export async function ensureDevflowGitignore(
   gitRoot: string,
   verbose: boolean,
-): Promise<void> {
+): Promise<'changed' | 'unchanged' | 'failed'> {
+  let changed = false;
   try {
     const devflowDir = path.join(gitRoot, '.devflow');
     const markerV6 = path.join(devflowDir, GITIGNORE_MARKER_V6);
@@ -1473,12 +1474,12 @@ export async function ensureDevflowGitignore(
     const gitignorePath = await resolveGitignoreTarget(gitRoot, rootGitignore);
     if (gitignorePath === null) {
       p.log.warn(`.gitignore not updated: ${rootGitignore} is a symbolic link that leads outside the project, into a .git, or nowhere; devflow writes nothing through it`);
-      return;
+      return 'failed';
     }
 
     if (await isDevflowFolderIgnored(gitRoot)) {
       if (verbose) p.log.info('.gitignore not changed: git ignores .devflow/ already');
-      return;
+      return 'unchanged';
     }
 
     // A merge-conflict resolution may have dropped the block from a stamped project,
@@ -1492,6 +1493,7 @@ export async function ensureDevflowGitignore(
     const newContent = computeDevflowGitignore(gitignoreContent);
     if (newContent !== null) {
       await fs.writeFile(gitignorePath, newContent, 'utf-8');
+      changed = true;
       if (verbose) {
         p.log.success('.gitignore configured (.devflow/ local; feature knowledge + conventions + retired policy.json + project settings shared)');
       }
@@ -1501,7 +1503,7 @@ export async function ensureDevflowGitignore(
     const linked = await firstSymbolicLink([devflowDir, markerV6]);
     if (linked !== null) {
       p.log.warn(`Nothing written under ${devflowDir}: ${linked} is a symbolic link, and devflow writes nothing through one`);
-      return;
+      return 'failed';
     }
 
     // Stamp v6 where nothing stands — an exclusive create never follows a link that
@@ -1514,9 +1516,9 @@ export async function ensureDevflowGitignore(
       if (!(isNodeSystemError(error) && error.code === 'EEXIST')) throw error;
     }
     await removeLegacyGitignoreMarkers(devflowDir);
+    return changed ? 'changed' : 'unchanged';
   } catch (error) {
-    if (verbose) {
-      p.log.warn(`Could not update .gitignore: ${error instanceof Error ? error.message : error}`);
-    }
+    p.log.warn(`Could not update .gitignore: ${error instanceof Error ? error.message : error}`);
+    return 'failed';
   }
 }

@@ -122,7 +122,7 @@ describe('init --gate-level <level>', () => {
     const repoConfig = JSON.parse(await fs.readFile(config, 'utf-8')) as Record<string, unknown>;
     expect(repoConfig).toMatchObject({ reviewPublication: 'auto' });
     expect(Object.hasOwn(repoConfig, 'gateLevel')).toBe(false);
-    expect(out).toMatch(/Gate level: lean\b/);
+    expect(out).toContain('Quality gate level: lean.');
     // `devflow gates` reads the same field.
     const status = runCli(repo, 'gates', '--status');
     expect(status.status).toBe(0);
@@ -181,8 +181,8 @@ describe('init --gate-level <level>', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 });
 
-it('shows the full command names in the install summary', () => {
-  const out = runInit(repo, '--recommended');
+it('shows the full command names in the detailed install summary', () => {
+  const out = runInit(repo, '--recommended', '--verbose');
   const note = out.split('Available commands')[1] ?? '';
   expect(note).toContain('/devflow:code-review');
   expect(note).toContain('/devflow:plan');
@@ -193,7 +193,7 @@ describe('init without --gate-level, with no prompt', () => {
   it('a first install without a choice records no level and the summary names the default', async () => {
     const out = runInit(repo);
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
-    expect(out).toContain('Gate level: standard (default)');
+    expect(out).toContain('Quality gate level: standard.');
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('--recommended and a non-TTY init both keep a stored level', async () => {
@@ -203,8 +203,8 @@ describe('init without --gate-level, with no prompt', () => {
     // No mode flag: the spawned child has no TTY, so this is the non-interactive fallback.
     const out = runInit(repo);
     expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
-    expect(out).toMatch(/Gate level: lean\b/);
-    expect(gateLevelLine(out)).not.toContain('(was');
+    expect(out).toContain('Settings unchanged.');
+    expect(out).not.toContain('Gate level:');
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('keeps a malformed stored level as written, and the summary says how it reads', async () => {
@@ -289,7 +289,7 @@ describe('init over a manifest readManifest refuses', () => {
     const out = runInit(repo, '--reset');
 
     expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
-    expect(gateLevelLine(out)).toContain('Gate level: standard (default) — the machine default');
+    expect(out).toContain('Quality gate level: standard.');
     expect(out).not.toContain('could not be read');
   }, MULTI_RUN_TIMEOUT_MS);
 
@@ -379,7 +379,7 @@ describe('init over a valid manifest over the size bound of devflow gates', () =
     const out = runInit(repo, '--recommended');
 
     expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
-    expect(gateLevelLine(out)).toContain('Gate level: lean');
+    expect(out).toContain('Settings unchanged.');
     expect(out).not.toContain('could not be read');
     const after = runCli(repo, 'gates', '--status').out;
     expect(after).toContain('Machine:   lean');
@@ -456,8 +456,8 @@ describe('init --hud-only over a manifest readManifest refuses', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 });
 
-describe('the Recommended settings note names the gate level', () => {
-  const ROW = (text: string): RegExp => new RegExp(`Gate level: {6}${text}`);
+describe('the install result names the gate level', () => {
+  const ROW = (text: string): RegExp => new RegExp(`Quality gate level: ${text}`);
 
   it('shows lean on a first install with Recommended', () => {
     expect(runInit(repo, '--recommended')).toMatch(ROW('lean\\b'));
@@ -467,19 +467,19 @@ describe('the Recommended settings note names the gate level', () => {
     expect(runInit(repo, '--recommended', '--gate-level', 'lean')).toMatch(ROW('lean\\b'));
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('shows the stored level a promptless re-init keeps', () => {
+  it('shows the stored level in a detailed re-init result', () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
-    expect(runInit(repo, '--recommended')).toMatch(ROW('full\\b'));
+    expect(runInit(repo, '--recommended', '--verbose')).toMatch(ROW('full\\b'));
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('shows an unreadable stored level as unknown, never as the default', async () => {
+  it('reports an unreadable prior level and the level that now applies', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText('{not json');
 
     const out = runInit(repo, '--recommended');
 
-    expect(out).toMatch(ROW('unknown'));
-    expect(out).not.toMatch(ROW('standard'));
+    expect(out).toContain('the stored gate level could not be read');
+    expect(out).toMatch(ROW('standard'));
   }, MULTI_RUN_TIMEOUT_MS);
 });
 

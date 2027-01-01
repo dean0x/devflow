@@ -2612,7 +2612,7 @@ describe('formatSafeDeleteStatus', () => {
     const status = source.indexOf(statusCall);
     expect(status).toBe(source.lastIndexOf(statusCall));
     expect(status).toBeGreaterThan(source.lastIndexOf('await setUpSafeDelete('));
-    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') return;"));
+    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop')"));
   });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path
@@ -2679,8 +2679,8 @@ describe('formatSafeDeleteStatus', () => {
       { level: 'info', message: expect.stringContaining('brew install trash-cli') },
       { level: 'info', message: expect.stringContaining('npx devflow-kit safe-delete --enable') },
     ]);
-    expect(formatSafeDeleteStatus(missing)).toEqual([
-      { level: 'info', message: expect.stringContaining('brew install trash-cli') },
+    expect(visible(formatSafeDeleteStatus(missing))).toEqual([
+      { level: 'info', message: 'Safe-delete: off. It needs a trash command.\nInstall: brew install trash-cli' },
     ]);
     expect(formatSafeDeleteStatus({ ...missing, profilePaths: [] })).toHaveLength(1);
     expect(formatSafeDeleteStatus({ ...missing, interactive: true, profilePaths: [] })).toEqual([]);

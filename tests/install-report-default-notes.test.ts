@@ -8,14 +8,15 @@ import { makeManifest } from './helpers.js';
 
 const AMBIENT_NOTE = {
   level: 'info',
-  message: 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable',
+  message: 'Ambient mode is on. New installs now start with it off. To turn it off: npx devflow-kit ambient --disable',
 };
 const CURATION_NOTE = {
   level: 'info',
-  message: 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable',
+  message: 'Curation is on. New installs now start with it off. To turn it off: npx devflow-kit curation --disable',
 };
 const REINIT = {
-  priorReadable: true,
+  prior: '3.29.0',
+  running: '3.30.0',
   reset: false,
   manifestWritten: true,
   saved: makeManifest().features,
@@ -39,7 +40,9 @@ describe('formatDefaultSwitchLines', () => {
   });
 
   it.each([
-    { title: 'a fresh install', changes: { priorReadable: false } },
+    { title: 'a fresh install', changes: { prior: null } },
+    { title: 'an update before 3.30.0', changes: { prior: '3.28.0', running: '3.29.0' } },
+    { title: 'an update from 3.30.0', changes: { prior: '3.30.0', running: '3.40.0' } },
     { title: 'a reset', changes: { reset: true } },
     { title: 'a failed manifest write', changes: { manifestWritten: false } },
   ] as const)('omits both notes after $title even if both switches were selected', ({ changes }) => {

@@ -16,7 +16,7 @@ const TIMEOUT = 60_000;
 const QUESTION = 'Turn on Unified long-term memory?';
 const NAME = 'Unified long-term memory';
 const TAGLINE = 'One memory for all your Claude Code sessions.';
-const FIRST_SESSION = 'In each project, the first session sets it up and the next one is stored.';
+const FIRST_SESSION = 'In each project, setup occurs at the first session.';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const PRELOAD = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
 
@@ -123,7 +123,10 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode: 'recommended' });
     expect(out).not.toContain(QUESTION);
     expect(out).not.toContain(TAGLINE);
-    expect(out).toContain(`${NAME}: off. To turn it on: npx devflow-kit archive --enable`);
+    expect(out).toContain(`${NAME}: off.`);
+    expect(out).toContain('To turn it on: npx devflow-kit archive --enable');
+    expect(out.split('\n').filter(line => line.includes(`${NAME}: off.`) ||
+      line.includes('To turn it on: npx devflow-kit archive --enable')).every(line => line.length <= 80)).toBe(true);
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
   });
@@ -228,7 +231,8 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const line = `${NAME}: off. ${reason}`;
     const first = init({ runtime, mode: 'recommended' });
     expect(first.split(line)).toHaveLength(2);
-    expect(first.indexOf(line)).toBeLessThan(first.indexOf('Recommended settings applied'));
+    expect(first).toContain('Installed:');
+    expect(first.indexOf(line)).toBeLessThan(first.indexOf('Installed:'));
     expect(first).not.toContain(QUESTION);
     expect(init({ runtime })).not.toContain(NAME);
     const explicit = init({ runtime, flags: ['--archive'] });
@@ -287,7 +291,9 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode, flags: [...flags], runtime: 'missing' });
     expect(readFileSync(consent, 'utf8')).toBe(before);
     expect(out).not.toContain(QUESTION);
-    expect(out.split('Its package is not installed. Unified long-term memory stays on. To turn it off: npx devflow-kit init --no-archive')).toHaveLength(2);
+    expect(out.split(`${NAME} stays on.`)).toHaveLength(2);
+    expect(out).toContain('Its package is not installed.');
+    expect(out).toContain('To turn it off: npx devflow-kit init --no-archive');
   });
 
   it('does not report a change on a reset when the package is missing and the archive is off', () => {
