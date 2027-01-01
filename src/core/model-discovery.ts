@@ -164,9 +164,16 @@ export function providerOfEntry(catalog: ExternalModelCatalog, entry: ModelLineE
   }
 }
 
+/**
+ * D-SAVED-CHOICE-PROOF: The list of this exact relay version proves which provider owns a bare name, at any age.
+ * The names ship in the relay package, so only another version can give a name to another provider.
+ */
+export function isCatalogOfRelay(catalog: ExternalModelCatalog, relayVersion?: string | null): catalog is ExternalModelCatalog & { known: true } {
+  return catalog.known && relayVersion != null && catalog.subswitchVersion === relayVersion;
+}
+
 function provedBareOwner(catalog: ExternalModelCatalog, model: string | undefined, relayVersion?: string | null): RoutingProviderId | undefined {
-  if (model === undefined || !catalog.known || catalog.source === 'stale-cache' ||
-      relayVersion == null || catalog.subswitchVersion !== relayVersion) return undefined;
+  if (model === undefined || !isCatalogOfRelay(catalog, relayVersion)) return undefined;
   return catalog.bareLines.get(model)?.provider;
 }
 
@@ -752,7 +759,7 @@ export function discoverClaudeModels(cacheDir: string, logPath: string, deps?: M
   return discoverModels(CLAUDE_SPEC, cacheDir, logPath, deps);
 }
 
-/** Read the cache without a process. Only an exact, fresh entry can prove a saved bare pair. */
+/** Read the cache without a process. Only the entry of the exact version can prove a saved bare pair. */
 export function getExternalModelsCached(cacheDir: string, version?: string, options?: {
   /** Allow a different version to supply display and legacy names on an exact miss. */
   displayFallback?: boolean;

@@ -517,9 +517,9 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   const catalogTtlMs = 24 * 60 * 60 * 1000;
   const proxyState = () => path.join(devflowDir, 'proxy.json');
 
-  async function seedCarryCatalog(owner: RoutingProviderId, age = 0) {
-    const payload = JSON.stringify(modelPayload([modelRow(owner, 'grok')]));
-    await writeCache(modelCacheDir(devflowDir), `external-models-v2-${relayVersion}`, payload, catalogTtlMs, Date.now() - age);
+  async function seedCarryCatalog(owner: RoutingProviderId, version: string = relayVersion) {
+    const payload = JSON.stringify({ ...modelPayload([modelRow(owner, 'grok')]), subswitchVersion: version });
+    await writeCache(modelCacheDir(devflowDir), `external-models-v2-${version}`, payload, catalogTtlMs);
     await write(proxyState(), '{"enabled":true,"port":49123}');
   }
 
@@ -529,11 +529,11 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   });
 
   it.each([
-    ['a stale exact catalog', catalogTtlMs + 1, true, true],
-    ['no listener', 0, false, true],
-    ['the proxy off at reapply', catalogTtlMs + 1, true, false],
-  ] as const)('carries the installed pair before reapply with %s', async (_case, age, listener, proxyEnabled) => {
-    await seedCarryCatalog('grok', age);
+    ['a catalog of another relay', '0.14.0', true, true],
+    ['no listener', relayVersion, false, true],
+    ['the proxy off at reapply', '0.14.0', true, false],
+  ] as const)('carries the installed pair before reapply with %s', async (_case, version, listener, proxyEnabled) => {
+    await seedCarryCatalog('grok', version);
     vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(listener ? relayProof : { ok: false, error: 'absent' });
     await write(installedAgent('code'), routedAgentText('ON'));
     expect(await saveAgentMapping(devflowDir, { version: 1, agents: {
@@ -547,7 +547,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
     if (!proxyEnabled) await write(proxyState(), '{"enabled":false,"port":49123}');
     const result = await reapplyAgentMapping({
       installDir: path.dirname(installedAgent('code')), devflowDir, proxyEnabled,
-      agentSourceDirs: [curationOffDir('agents', pkg)],
+      agentSourceDirs: [curationOffDir('agents', pkg)], discoverCatalog: async () => ({ known: false }),
     });
 
     expect(result.failed).toEqual([]);

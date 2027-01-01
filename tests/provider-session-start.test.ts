@@ -1186,6 +1186,12 @@ describe('refresh after init', () => {
     expect(existsSync(claimDir())).toBe(false);
   });
 
+  it('starts a plain refresh when an agent waits for its saved model and no relay update is due', async () => {
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, async () => 'none', true)).toBe('launched');
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, handoverArgs, expect.anything());
+    expect(print).not.toHaveBeenCalled();
+  });
+
   it('shows the notice but starts nothing when another swap holds the spawn lock', async () => {
     mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('skipped');
@@ -1194,7 +1200,7 @@ describe('refresh after init', () => {
   });
 
   it('starts nothing when routing is off', async () => {
-    expect(await launchRefreshAfterInit(false, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('skipped');
+    expect(await launchRefreshAfterInit(false, devflowDir, '/client', print, spawnRefresh, trusted, due, true)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
     expect(print).not.toHaveBeenCalled();
     expect(existsSync(claimDir())).toBe(false);

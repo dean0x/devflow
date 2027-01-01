@@ -54,7 +54,7 @@ import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingM
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
-import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
+import { formatUnappliedChoices, readUnappliedChoices, reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
 import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
@@ -3054,7 +3054,9 @@ export const initCommand = new Command('init')
           proxyEnabled,
         }), verbose)
         : newLinkReport();
+      const unapplied = proxyEnabled ? await readUnappliedChoices(path.join(claudeDir, 'agents', 'devflow'), devflowDir) : { apply: [], choose: [] };
       return {
+        unapplied,
         agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks),
         trackerLifecycle,
         installRecord,
@@ -3081,7 +3083,7 @@ export const initCommand = new Command('init')
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') return;
-    const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
+    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
@@ -3101,8 +3103,9 @@ export const initCommand = new Command('init')
       }
     }
 
-    // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap.
-    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn);
+    // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap,
+    // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
+    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, unapplied.apply.length > 0);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
@@ -3159,6 +3162,7 @@ export const initCommand = new Command('init')
     // A folder either refused is not refreshed, and looks refreshed on disk. A path the two steps
     // both met is named once.
     logSummaryLines(formatLinksSummary(mergeLinkReports(installReport, agentMappingLinks)));
+    for (const line of formatUnappliedChoices(unapplied)) p.log.warn(line);
 
     // Skill-scoping reporting: a deselected skill is deleted and a dormant shadow
     // is inert, and neither is distinguishable from "never installed" on disk.

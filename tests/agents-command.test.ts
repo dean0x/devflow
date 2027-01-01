@@ -43,6 +43,7 @@ import { readOwnFileSync } from '../src/core/read-own-file.js';
 import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js';
 import {
   EFFORT_LEVELS,
+  findAppliedExternalAgents,
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
@@ -337,6 +338,16 @@ describe('buildListRows', () => {
     expect(output).toContain('opus (mismatch)');
     expect(output).toContain('custom');
     expect(output).not.toContain('signed in');
+  });
+
+  it('shows an unproven choice as active only if the installed file holds it', async () => {
+    const agents = { code: { model: 'custom', provider: 'kimi' }, review: { model: 'custom', provider: 'kimi' } };
+    const mapping = { version: 1 as const, agents };
+    await fs.writeFile(path.join(installDir, 'code.md'), '---\nname: Code\nmodel: custom\nprovider: kimi\n---\n');
+    await fs.writeFile(path.join(installDir, 'review.md'), '---\nname: Review\nmodel: opus\n---\n');
+    const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true, mapping,
+      providerUsable: () => true, applied: await findAppliedExternalAgents(installDir, mapping) });
+    expect(rows.map(row => row.state)).toEqual(['active', 'saved-inactive']);
   });
 
   it('says that the route of each saved Cursor choice is removed', async () => {

@@ -186,17 +186,22 @@ async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecisio
 /**
  * @D-RELAY-COLD-SWAP After init releases its lock, show the notices if the relay update is due.
  * Start the refresh only if the launch guards pass and the CLI path is trusted.
+ * `agentsWait`: an agent does not hold its saved model yet, so the refresh also starts with no relay update due.
  */
 export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
   print: (text: string) => void, spawnRefresh?: SessionStartDeps['spawnRefresh'],
   trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
-  readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision): Promise<'launched' | 'skipped' | 'failed'> {
+  readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision,
+  agentsWait = false): Promise<'launched' | 'skipped' | 'failed'> {
   if (!proxyEnabled) return 'skipped';
   try {
     const decision = await readDecision(devflowDir);
-    if (decision !== 'cold' && decision !== 'restart') return 'skipped';
-    await showRoutingNotices(devflowDir, print);
-    if (!canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    const swap = decision === 'cold' || decision === 'restart';
+    if (!swap && !agentsWait) return 'skipped';
+    if (swap) {
+      await showRoutingNotices(devflowDir, print);
+      if (!canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    }
     const { cliPath } = trustedEntries();
     if (cliPath === null) return 'skipped';
     launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, decision === 'cold');

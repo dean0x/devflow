@@ -992,14 +992,38 @@ describe('reapplyAgentMapping', async () => {
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
         relayVersion: mode === 'changed' ? '0.20.0' : PINNED_RELAY_VERSION }));
-    expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
+    const proved = mode === 'warm' || mode === 'stale';
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: proved ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
-    if (mode === 'warm') expect(content).toContain('model: neon\nprovider: kimi\n');
+    if (proved) expect(content).toContain('model: neon\nprovider: kimi\n');
     else expect(content).toBe(original);
     await revertExternalAgents(reapplyOpts());
     expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${codeShippedDefault}\n`);
     expect(await fs.readFile(codeFile(), 'utf8')).not.toContain('provider:');
     expect(await fs.readFile(file, 'utf8')).toBe(saved);
+  });
+
+  it.each(['live', 'none', 'other relay', 'old list', 'proved', 'proxy off'] as const)('asks the relay for its list only if a saved choice needs it: %s', async mode => {
+    await seedProvider('signed_in');
+    if (mode === 'proxy off') await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":false}');
+    const original = routed().replace(`model: ${externalModel}`, 'model: other\nprovider: kimi');
+    await fs.writeFile(codeFile(), original);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: 'neon', provider: 'kimi' } } });
+    const current = modelCatalog([modelRow('kimi', 'neon')]);
+    const cached = mode === 'proved' || mode === 'old list';
+    if (cached) {
+      await writeCache(modelCacheDir(tmpDevflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`, JSON.stringify(modelPayload([modelRow('kimi', 'neon')])),
+        86_400_000, Date.now() - (mode === 'old list' ? 30 * 86_400_000 : 0));
+    }
+    const discoverCatalog = vi.fn(async () => mode === 'none' ? { known: false } as const
+      : { ...current, source: 'live', subswitchVersion: mode === 'other relay' ? '0.14.0' : PINNED_RELAY_VERSION } as const);
+    await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle => reapplyAgentMappingLocked(handle,
+      { ...reapplyOpts(), discoverCatalog, relayVersion: PINNED_RELAY_VERSION, currentRelayCapable: true }));
+    expect(discoverCatalog).toHaveBeenCalledTimes(cached || mode === 'proxy off' ? 0 : 1);
+    const content = await fs.readFile(codeFile(), 'utf8');
+    if (mode === 'live' || cached) expect(content).toContain('model: neon\nprovider: kimi\n');
+    else if (mode === 'proxy off') expect(content).toContain(`model: ${codeShippedDefault}\n`);
+    else expect(content).toBe(original);
   });
 
   it('preserves the bytes of an untouched rejected row on a second row save', async () => {

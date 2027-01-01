@@ -51,6 +51,9 @@ import {
   isWorkerAgent,
   readAgentMapping,
   saveAgentMapping,
+  findAppliedExternalAgents,
+  findUnappliedChoices,
+  formatUnappliedChoices,
   reapplyAgentMappingLocked,
   type ReapplyResult,
   loadShippedAgentDefaults,
@@ -433,6 +436,8 @@ export interface BuildListRowsInput {
   catalog?: ExternalModelCatalog;
   relayVersion?: string | null;
   providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel;
+  /** Agents whose installed file holds the saved external choice. */
+  applied?: ReadonlyMap<string, string>;
   fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
@@ -460,9 +465,12 @@ export async function buildListRows(
     // inRegistry is always true here — agentNames comes from the registry.
     const pair = providerOfEntry(catalog, entry ?? {}, input.relayVersion);
     const rejected = pair.kind === 'mismatch' || pair.kind === 'unproven';
-    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair });
     const external = 'provider' in pair ? pair.provider ?? undefined : undefined;
     const savedProvider = entry?.provider;
+    // Without the list of this relay, the installed file shows if the choice is in use.
+    const inUse = pair.kind === 'unproven' && input.applied?.has(name) && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider)
+      ? { kind: 'agreed', provider: savedProvider } as const : pair;
+    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair: inUse });
     const provider = pair.kind === 'claude' ? 'claude' : external ??
       (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
     const choice = external === undefined ? undefined : byLine.get(configured);
@@ -1196,10 +1204,12 @@ export const agentsCommand = new Command('agents')
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
         providerSignIn: provider => providerSignInLabel(provider, view.providers[provider].evidence),
-        catalog, relayVersion, fallbackStates,
+        catalog, relayVersion, fallbackStates, applied: await findAppliedExternalAgents(installDir, mapping),
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
+      const unapplied = await findUnappliedChoices({ installDir, mapping, view, catalog, relayVersion });
+      for (const line of formatUnappliedChoices(unapplied)) process.stdout.write(`${line}\n`);
       if (options.list) return;
       process.stderr.write(
         'Note: interactive view requires a terminal. Use --list for non-TTY output.\n'

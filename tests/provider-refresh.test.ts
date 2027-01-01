@@ -940,7 +940,7 @@ it.each([false, true])('rebuilds at most once when target authority changes twic
 });
 
 it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'changed listener', 'proved'] as const)(
-  'uses only fresh proof of the live relay version for explicit Codex off: %s', async scenario => {
+  'uses only proof of the live relay version for explicit Codex off: %s', async scenario => {
     const model = 'gpt-fixture';
     const { claudeDir, path } = await agent(model, model);
     const installed = `---\nname: Review\nmodel: ${model}\nprovider: codex\n---\nReview.\n`;
@@ -968,7 +968,7 @@ it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'chan
         readCatalog: (_, required) => scenario === 'proved' ? current : required === undefined ? old : { known: false },
       });
     });
-    const resets = scenario === 'fresh' || scenario === 'proved';
+    const resets = scenario === 'fresh' || scenario === 'stale' || scenario === 'proved';
     expect(discoverCatalog).toHaveBeenCalledTimes(scenario === 'proved' ? 0 : 1);
     const agentBytes = readFileSync(path, 'utf8');
     if (resets) {
@@ -977,6 +977,25 @@ it.each(['fresh', 'stale', 'wrong version', 'unavailable', 'old listener', 'chan
     } else expect(agentBytes).toBe(installed);
     expect(onEffects).toHaveBeenLastCalledWith(expect.objectContaining({ unprovedAgents: resets ? [] : [{ name: 'review', hasDefault: true }] }));
     expect(JSON.parse(readFileSync(join(dir, 'agent-models.json'), 'utf8'))).toEqual(mapping);
+  },
+);
+
+it.each(['old list', 'list of another relay', 'no list', 'other owner', 'proved'] as const)(
+  'asks the relay once for its list when a saved choice has no proof: %s', async scenario => {
+    const { claudeDir, path, content } = await agent();
+    expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'sol', provider: 'codex' } } })).ok).toBe(true);
+    deps.runDoctor.mockResolvedValue(report({ codex: 'signed_in' }));
+    const current = modelCatalog([modelRow(scenario === 'other owner' ? 'kimi' : 'codex', 'sol')]);
+    const earlier = { ...current, subswitchVersion: '0.14.0' };
+    const cached = { 'old list': { ...current, source: 'stale-cache' as const }, proved: current,
+      'list of another relay': earlier, 'no list': earlier, 'other owner': earlier }[scenario];
+    const discoverCatalog = vi.fn<typeof discoverExternalModels>(async () =>
+      scenario === 'no list' ? { known: false } : { ...current, source: 'live' });
+    await refreshProviderState(dir, { claudeDir }, { ...hotDeps, discoverCatalog, verifyIdentity: identity(PINNED_RELAY_VERSION),
+      readCatalog: (_, version) => version === undefined || version === cached.subswitchVersion ? cached : { known: false } });
+    expect(discoverCatalog).toHaveBeenCalledTimes(scenario === 'proved' || scenario === 'old list' ? 0 : 1);
+    const applied = scenario !== 'no list' && scenario !== 'other owner';
+    expect(readFileSync(path, 'utf8')).toBe(applied ? content.replace('model: sonnet', 'model: sol\nprovider: codex') : content);
   },
 );
 
