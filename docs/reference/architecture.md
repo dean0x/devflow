@@ -56,7 +56,7 @@ Registry-driven CLI tool with 20 plugins (12 core + 8 optional). Plugins are ent
 
 **Model catalog**: `buildModelChoices` uses schema 4 rows from the relay. The picker offers family names per provider and uses the model ID if the row has no family. Devflow does not offer user aliases or version pins.
 
-**Model and provider pairs**: Each new external assignment pairs the exact catalog `modelLine` with its provider in the mapping and in agent frontmatter. `providerOfEntry` checks agreement. A mismatch uses the shipped default. An unproven pair leaves the installed file unchanged while the proxy is on. Neither pair supplies a fallback or counts as an active route.
+**Model and provider pairs**: Each new external assignment pairs the exact catalog `modelLine` with its provider in the mapping and in agent frontmatter. `providerOfEntry` checks agreement. A mismatch uses the shipped default. The list of the live relay version proves a bare pair at any age, because the names ship in the relay package. If that list is missing, a reapply and a provider refresh ask the installed relay once (D-SAVED-CHOICE-PROOF). If no relay runs, the installed relay counts as the live one. A name that is not in the list uses the shipped default. A pair with no list leaves the installed file unchanged while the proxy is on, and an install carries the model lines of a file that holds its saved choice (D-AGENT-OVERRIDE-CARRY). Neither pair supplies a fallback or counts as an active route.
 
 **Relay checks**: `readProviderView` reads the saved snapshot. The picker reads the current model list and sign-in state and checks relay identity. It can offer a choice before a block exists. It cannot add the block or authorize promotion.
 

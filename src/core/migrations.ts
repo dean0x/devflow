@@ -154,7 +154,7 @@ function isSubscriptionRoute(provider: RoutingProviderId): boolean {
   return policy.activation !== 'never' && 'billing' in policy && policy.billing === 'subscription';
 }
 
-/** Copy only Claude or subscription routes. Pin a bare legacy name to its fresh catalog owner. */
+/** Copy only Claude or subscription routes. Pin a bare legacy name to its catalog owner. */
 function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflowDir: string): TrackModelCopy {
   const pair = checkModelLinePair(entry);
   if (pair.kind === 'mismatch') return { kind: 'skip' };
@@ -164,7 +164,7 @@ function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflow
     return { kind: 'copy', provider: entry.provider === undefined ? undefined : pair.provider };
   }
   const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
-  const row = catalog.known && catalog.source === 'cache' ? catalog.bareLines.get(entry.model) : undefined;
+  const row = catalog.known ? catalog.bareLines.get(entry.model) : undefined;
   if (row === undefined) return { kind: 'warn' };
   return isSubscriptionRoute(row.provider) ? { kind: 'copy', provider: row.provider } : { kind: 'skip' };
 }

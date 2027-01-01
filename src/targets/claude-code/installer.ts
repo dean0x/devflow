@@ -22,6 +22,7 @@ import { sweepOrphanedReferences, MAX_REFERENCE_SWEEP_DEPTH, type ReferenceSweep
 import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
+import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
 import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
@@ -2262,6 +2263,13 @@ async function unlinkOverlayOwnedLinks(skillDir: string, owned: ReadonlySet<stri
   return unlinked;
 }
 
+/** Put the model lines of the earlier file into the new one. A mismatch stays on the shipped model. */
+async function carryAppliedModel(agentTarget: string, applied: string, links: LinkReport | undefined): Promise<void> {
+  const shipped = await fs.readFile(agentTarget, 'utf-8');
+  const carried = carryAgentOverrides(shipped, applied);
+  if (carried !== shipped) await writeFileReplacingLink(agentTarget, carried, links);
+}
+
 /** What {@link installCommandsAndAgents} needs. */
 export interface CommandsAndAgentsOptions {
   /** The plugins whose commands and agents are written. */
@@ -2277,6 +2285,8 @@ export interface CommandsAndAgentsOptions {
   trackerServers: readonly string[];
   /** Agent source directories, most-preferred first; see {@link FileCopyOptions.agentSourceDirs}. */
   agentSourceDirs?: AgentSourceDirs;
+  /** Agent files that held their saved external model before this install (readAppliedExternalAgents). The copy keeps that model. */
+  appliedAgents?: ReadonlyMap<string, string>;
   /**
    * Folders the caller proved are a link or not a folder (`refuseUnrealFolder`). Nothing is written
    * into a skipped folder. Omitted, both folders are written.
@@ -2501,6 +2511,8 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
       } else if (await clearLinkForWrite(agentTarget, opts.links)) {
         await copyPromptFile(srcFile, agentTarget);
       }
+      const applied = opts.appliedAgents?.get(agentName);
+      if (applied !== undefined) await carryAppliedModel(agentTarget, applied, opts.links);
     }
   }
 }
@@ -2614,6 +2626,8 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const commandsTarget = path.join(claudeDir, 'commands', 'devflow');
   const agentsTarget = path.join(claudeDir, 'agents', 'devflow');
   const rulesTarget = path.join(claudeDir, 'rules', 'devflow');
+  // Read before the pre-clean removes the files. An install must not put a saved external model back on the shipped one.
+  const appliedAgents = await readAppliedExternalAgents(agentsTarget, devflowDir);
   const skillFolder = (name: string): string => path.join(skillsRoot, skillFolderName(name));
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
@@ -2849,6 +2863,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     packageRoot,
     trackerServers,
     agentSourceDirs: options.agentSourceDirs,
+    appliedAgents,
     skip: { commands: commandsRefused, agents: agentsRefused },
     links: report,
     folderWorkflows,

@@ -20,6 +20,14 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 
 ---
 
+## [3.39.1] - 2027-01-01
+
+### Fixed
+
+- **An update keeps the models you chose for your agents.** If an earlier update put your agents back on their default models, this update restores your choices. `devflow init` and `devflow agents --list` name each agent that does not use its saved model yet.
+
+---
+
 ## [3.39.0] - 2026-12-31
 
 `/devflow:resolve` now spends less work on small findings: `standard` and `lean` no longer repair a low finding, and `full` drops small findings that are not faults. Several faults of the command are also repaired. After you update Devflow, run `devflow init`, then start a new Claude Code session.
@@ -3227,7 +3235,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.1...HEAD
+[3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
 [3.37.0]: https://github.com/dean0x/devflow/compare/v3.36.1...v3.37.0
