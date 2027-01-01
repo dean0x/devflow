@@ -349,7 +349,7 @@ _qta_specs() {
 _qta_probe() {
   local _qp_root="${1:-}" _qp_area="${2:-}" _qp_mode="${3:-git}" _qp_out="" _qp_ceiling="" _qp_c="" _qp_st=()
   _QTA_ANSWER="unknown"
-  case "$_qp_root" in /*) ;; *) return 0 ;; esac
+  case "$_qp_root" in /*|[A-Za-z]:[/\\]*) ;; *) return 0 ;; esac
   if [ ! -e "$_qp_root/.git" ] && [ ! -L "$_qp_root/.git" ]; then
     _QTA_ANSWER="untracked"
     return 0

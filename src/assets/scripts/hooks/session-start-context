@@ -865,7 +865,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
 
     # Gate 6 — use Devflow's Setup agent only if no project or user agent shares its name.
     local _SC_TRK_CLAUDE="$HOME/.claude" setup_agent setup_skip
-    case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
+    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
     setup_agent="$_SC_TRK_CLAUDE/agents/devflow/setup.md"
     if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] || [ -L "$setup_agent" ] || [ ! -f "$setup_agent" ]; then
       dbg "tracker directive suppressed: devflow Setup agent is absent or linked"
@@ -949,7 +949,7 @@ if [ -n "$PROJECT_OK" ] && [ -f "$LEGACY_SETTINGS_FILE" ]; then
     # The machine-wide Claude Code directory is never "legacy", even when a repo
     # holds it ($CLAUDE_CONFIG_DIR, honoured only when absolute).
     _SC_MACHINE_CLAUDE="$HOME/.claude"
-    case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_MACHINE_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
+    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_MACHINE_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
     _SC_LEGACY_REAL=$(cd -P "$PROJECT_ROOT/.claude" 2>/dev/null && pwd -P) || _SC_LEGACY_REAL=""
     _SC_MACHINE_REAL=$(cd -P "$_SC_MACHINE_CLAUDE" 2>/dev/null && pwd -P) || _SC_MACHINE_REAL=""
     _SC_LEGACY_SOURCE=$(printf '%s' "$INPUT" | json_field "source" "")
@@ -1243,7 +1243,7 @@ if [ "$_HAS_NODE" = "true" ] && [ -d "$TRACKER_DEVFLOW_DIR" ]; then
     dbg "claude-md audit skipped: the stamp path is a link or not a regular file"
   else
     _SC_AUDIT_CLAUDE_DIR="$HOME/.claude"
-    case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_AUDIT_CLAUDE_DIR="$CLAUDE_CONFIG_DIR" ;; esac
+    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_AUDIT_CLAUDE_DIR="$CLAUDE_CONFIG_DIR" ;; esac
     _SC_AUDIT_ROOTS=("$_SC_AUDIT_CLAUDE_DIR/CLAUDE.md")
     if [ -n "$PROJECT_OK" ]; then
       _SC_AUDIT_ROOTS+=("$PROJECT_ROOT/CLAUDE.md" "$PROJECT_ROOT/.claude/CLAUDE.md" "$PROJECT_ROOT/CLAUDE.local.md")

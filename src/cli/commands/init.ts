@@ -55,7 +55,7 @@ import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHoo
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, routingRunsHere, ROUTING_NOT_ON_WINDOWS, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
 import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
@@ -1660,8 +1660,10 @@ export const initCommand = new Command('init')
     // proxy: Advanced-only; Recommended path carries seed value unchanged.
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
     // --reset → false (resolveResetGatedInputs null-seeds the manifest).
+    // Where routing can not run (D-ROUTING-NOT-ON-WINDOWS), the choice is always "off".
     let proxyEnabled = seed.features.proxy;
-    let proxyChoice = options.proxy;
+    let proxyChoice = routingRunsHere() ? options.proxy : false;
+    if (options.proxy === true && proxyChoice === false) p.log.warn(ROUTING_NOT_ON_WINDOWS);
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1849,7 +1851,7 @@ export const initCommand = new Command('init')
         knowledge: options.knowledge,
         curation: options.curation,
         rules: options.rules,
-        proxy: options.proxy,
+        proxy: proxyChoice,
         behavior: options.behavior,
         compliance: cliComplianceOverride ?? wizardCompliance,
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
@@ -2056,8 +2058,8 @@ export const initCommand = new Command('init')
       }
 
       // External model routing (Advanced-only; default OFF; never part of Recommended)
-      if (options.proxy !== undefined) {
-        proxyEnabled = options.proxy;
+      if (proxyChoice !== undefined) {
+        proxyEnabled = proxyChoice;
       } else {
         p.note(
           'Routes compatible agents through a local relay that forwards requests to\n' +
@@ -3112,10 +3114,10 @@ export const initCommand = new Command('init')
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
-      execSync('command -v jq', { stdio: 'ignore' });
+      execSync(process.platform === 'win32' ? 'where jq' : 'command -v jq', { stdio: 'ignore' });
     } catch {
       p.log.warn('jq not found — some hook features will have reduced functionality');
-      p.log.info(`Install: ${color.cyan('brew install jq')}`);
+      p.log.info(`Install: ${color.cyan(process.platform === 'win32' ? 'winget install jqlang.jq' : 'brew install jq')}`);
     }
 
     // === Summary ===

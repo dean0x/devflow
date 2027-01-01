@@ -76,7 +76,7 @@ _df_nongit_root() {
 # The one call asks for both answers at once:
 #   git rev-parse --path-format=absolute --show-toplevel --git-common-dir
 # and its output is accepted only when it is EXACTLY two lines, each an absolute
-# path. `--path-format` arrived in git 2.31; an older git echoes the unknown
+# path (git on Windows starts one with a drive letter). `--path-format` arrived in git 2.31; an older git echoes the unknown
 # flag back as a line of its own (three lines, the first not absolute), and that
 # falls back to df_resolve_root, so the ledger stays at the toplevel exactly as
 # before this rule. A failed call prints nothing: `--show-toplevel` itself failed
@@ -96,10 +96,10 @@ df_resolve_roots() {
   if [ "$_top" != "$_out" ]; then
     _common="${_out#*$'\n'}"
   fi
-  case "$_top" in /*) ;; *) _top="" ;; esac
+  case "$_top" in /*|[A-Za-z]:/*) ;; *) _top="" ;; esac
   case "$_common" in
     *$'\n'*) _common="" ;;
-    /*) ;;
+    /*|[A-Za-z]:/*) ;;
     *) _common="" ;;
   esac
   if [ -z "$_out" ]; then

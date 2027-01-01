@@ -41,6 +41,8 @@ import {
   readProxyEnvState,
   proxyJsonExists,
   resolveProxyBin,
+  routingRunsHere,
+  ROUTING_NOT_ON_WINDOWS,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
@@ -1781,6 +1783,11 @@ async function checkEnableCodeMode(claudeDir: string, devflowDir: string): Promi
 }
 
 async function runEnable(portOption: string | undefined): Promise<void> {
+  if (!routingRunsHere()) {
+    p.log.error(ROUTING_NOT_ON_WINDOWS);
+    process.exitCode = 1;
+    return;
+  }
   // Refuse before the lock setup creates the machine directory. Check again under the lock.
   if (!(await checkEnableCodeMode(getClaudeDirectory(), getDevFlowDirectory()))) return;
   await runProxyUpdate((handle) => runEnableLocked(handle, portOption));
