@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, realpathSync, statSync, promises as fsp } from 'fs'
+import { readFileSync, readdirSync, existsSync, statSync, promises as fsp } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -321,17 +321,6 @@ export interface TestBackupOptions {
   bytes?: (size: number) => Uint8Array
 }
 
-/**
- * `assertTempHome` for a folder that may not exist yet: the part that exists is resolved through
- * its links (macOS `/var` is `/private/var`), and the part that does not is kept as written.
- */
-function assertTempFolder(folder: string): void {
-  const resolved = path.resolve(folder)
-  let existing = resolved
-  while (!existsSync(existing)) existing = path.dirname(existing)
-  assertTempHome(path.join(realpathSync(existing), path.relative(existing, resolved)))
-}
-
 const TEST_BACKUP_CLOCK = new Date(Date.UTC(2026, 9, 30, 12, 0, 0))
 let testBackupDraw = 0
 
@@ -350,8 +339,8 @@ export async function testBackups(home: string, options: TestBackupOptions = {})
   assertTempHome(home)
   const claudeDir = options.claudeDir ?? path.join(home, '.claude')
   const devflowDir = options.devflowDir ?? path.join(home, '.devflow')
-  assertTempFolder(claudeDir)
-  assertTempFolder(devflowDir)
+  assertTempHome(claudeDir)
+  assertTempHome(devflowDir)
   const { loadShippedSet } = await import('../src/targets/claude-code/shipped-set.js')
   const loaded = await loadShippedSet({
     devflowDir,

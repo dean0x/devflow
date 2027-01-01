@@ -24,7 +24,7 @@
 import { describe, it, expect, beforeAll, afterAll, inject, vi } from 'vitest';
 import { spawnSync } from 'child_process';
 import { once } from 'events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { connect } from 'net';
 import * as os from 'os';
 import * as path from 'path';
@@ -180,6 +180,62 @@ describe('D-TEST-HOME-ISOLATION: assertTempHome red probes', () => {
 
   it('accepts a fresh temp dir', () => {
     expect(() => assertTempHome(tempDir('df-iso-accept-'))).not.toThrow();
+  });
+
+  function shortNameFixture() {
+    const parent = tempDir('df-iso-short-');
+    const long = path.join(parent, 'Long Temp Name');
+    const short = path.join(parent, 'LONGTE~1');
+    mkdirSync(path.join(long, 'home'), { recursive: true });
+    const realpath = (value: string): string => {
+      if (value === short) return realpathSync.native(long);
+      if (path.dirname(value) === short) return realpathSync.native(path.join(long, path.basename(value)));
+      return realpathSync.native(value);
+    };
+    return { long, short, realpath };
+  }
+
+  it('accepts a long home path under a temp root with a short name', () => {
+    const { long, short, realpath } = shortNameFixture();
+    expect(() => assertTempHome(path.join(long, 'home'), {}, { tmpRoot: short, realpath })).not.toThrow();
+  });
+
+  it('expands the existing part of a short home path before the home exists', () => {
+    const { long, short, realpath } = shortNameFixture();
+    const home = path.join(short, 'not-yet', 'home');
+    expect(() => assertTempHome(home, {}, { tmpRoot: long, realpath })).not.toThrow();
+  });
+
+  it('refuses a real home under temp when the recorded home uses a short name', () => {
+    const { long, short, realpath } = shortNameFixture();
+    const env = { [ORIGINAL_HOME_VAR]: path.join(short, 'home') };
+    expect(() => assertTempHome(path.join(long, 'home'), env, { tmpRoot: long, realpath })).toThrow(/real home/);
+  });
+
+  it('refuses a real home in a different letter case on a case-insensitive filesystem', ({ skip }) => {
+    const tmpRoot = tempDir('df-iso-case-');
+    const home = path.join(tmpRoot, 'Recorded Home');
+    mkdirSync(home);
+    const alias = path.join(tmpRoot, 'recorded home');
+    if (!existsSync(alias)) skip();
+    expect(() => assertTempHome(alias, { [ORIGINAL_HOME_VAR]: home }, { tmpRoot })).toThrow(/real home/);
+  });
+
+  it('refuses a sibling that starts with the same name as the temp folder', () => {
+    const tmpRoot = tempDir('df-iso-sibling-');
+    expect(() => assertTempHome(`${tmpRoot}-sibling`, {}, { tmpRoot })).toThrow(/not under/);
+  });
+
+  it('refuses a parent segment that leaves the temp folder', () => {
+    const tmpRoot = tempDir('df-iso-parent-');
+    expect(() => assertTempHome(`${tmpRoot}${path.sep}..${path.sep}home`, {}, { tmpRoot })).toThrow(/parent segment/);
+  });
+
+  it('refuses a missing home below a link outside the temp folder', () => {
+    const tmpRoot = realpathSync.native(tempDir('df-iso-link-root-'));
+    const link = path.join(tmpRoot, 'link');
+    symlinkSync(tempDir('df-iso-link-target-'), link, 'junction');
+    expect(() => assertTempHome(path.join(link, 'missing'), {}, { tmpRoot })).toThrow(/not under/);
   });
 
   it('sandboxEnv refuses a real home too, and never inherits a redirect variable', () => {
