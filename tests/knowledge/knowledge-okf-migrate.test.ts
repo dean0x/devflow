@@ -239,16 +239,16 @@ describe('OKF migration transaction', () => {
   });
 
   it.each([
-    ['a filter', (f) => f.write('.gitattributes', '* text=auto eol=lf\n*.md filter=probe\n')],
-    ['a line-ending rule for a CRLF file', (f) => f.write('.gitattributes', '* text=auto eol=lf\n')],
-  ] satisfies [string, (f: ReturnType<typeof fixture>) => void][])('rolls back if %s appears before the commit', async (_name, rule) => {
+    ['a filter', OKF, '* text=auto eol=lf\n*.md filter=probe\n'],
+    ['a line-ending rule for a CRLF file', OKF.replaceAll('\n', '\r\n'), '* text=auto eol=lf\n'],
+  ])('rolls back if %s appears before the commit', async (_name, bytes, attributes) => {
     const f = fixture();
     const other = KB.replace('/a/', '/b/');
-    f.write(other, OKF.replaceAll('\n', '\r\n'));
+    f.write(other, bytes);
     f.git('add', '--', other);
-    f.git('commit', '-qm', 'CRLF KB');
+    f.git('commit', '-qm', 'complete KB');
     const base = f.head();
-    const result = await f.migrate({ cut: (point) => { if (point === 'before-commit') rule(f); } });
+    const result = await f.migrate({ cut: (point) => { if (point === 'before-commit') f.write('.gitattributes', attributes); } });
     expect(result).toMatchObject({ code: 1, line: expect.stringContaining('failed (unsupported git transform)') });
     expect(f.head()).toBe(base);
     expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);

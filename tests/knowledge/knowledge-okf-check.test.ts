@@ -224,9 +224,9 @@ describe('OKF write-back check', () => {
     expect(f.check()).toEqual(fixed('refused (unsupported git transform)', KB, 2));
   });
 
-  it('refuses an unknown core.autocrlf value', () => {
+  it('refuses a core.autocrlf value that Git accepts and the check does not know', () => {
     const f = fixture();
-    f.git('config', 'core.autocrlf', 'maybe');
+    f.git('config', 'core.autocrlf', '2');
     expect(f.check()).toEqual(fixed('refused (error)', 'none', 1));
   });
 
