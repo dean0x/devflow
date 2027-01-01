@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectUnfencedLines, loadFile, parseFences } from '../helpers.js'
+import { collectUnfencedLines, compiledBuilds, loadFile, parseFences } from '../helpers.js'
 
 const GIT_TEXTS = ['src/assets/skills/git/SKILL.md', 'src/assets/skills/git/references/patterns.md']
 const LOCK_RULE = 'If Git reports `index.lock`, wait 5 seconds and retry, at most 3 times. If the lock is still there, stop and report it. Never delete it.'
@@ -8,12 +8,12 @@ const INDIRECTION_RULE = '- Limit indirection depth — no pointer-to-pointer, B
 const REQUIRED_LINES = [
   ['src/assets/skills/testing/SKILL.md', '## Test Doubles', '"Mock roles, not objects" — mock interfaces you own, never third-party internals.'],
   ['src/assets/skills/testing/SKILL.md', '## Iron Law', '> A test should fail when behavior breaks, not when implementation or folder layout changes, unless it guards the layout. Mock at'],
-  ['src/assets/agents/code.mds', '## Responsibilities', '2. **Implement the plan**: Match existing patterns. If the plan names no path for a new file, follow the layout the project chose (docs, layout check, language, framework, repeated folders or file names). If none, do not put a second feature among the files of the first: give it its own folder, and make each check that guards the old folder cover it. Do not move existing files unless asked. Type everything. Use Result types where used.'],
+  ['code', '## Responsibilities', '2. **Implement the plan**: Match existing patterns. If the plan names no path for a new file, follow the layout the project chose (docs, layout check, language, framework, repeated folders or file names). If none, do not put a second feature among the files of the first: give it its own folder, and make each check that guards the old folder cover it. Do not move existing files unless asked. Type everything. Use Result types where used.'],
   ['src/assets/skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
   ['src/assets/rules/reliability.md', '# Reliability', ASSERT_RULE],
   ['src/assets/rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],
   ['src/assets/skills/gap-analysis/SKILL.md', '### 2. Architecture', '- Implied patterns violating existing conventions — new module structure that contradicts a layout the project chose (docs, layout check, language, framework, repeated folders or file names), not one that only a test or script happens to hold in place'],
-  ['src/assets/agents/architect.mds', '## Responsibilities', '5. **Minimum lens** — Flag a step above the lowest rung that meets the acceptance criteria, and name that rung (not needed, reuse, standard library, installed dependency, one-line change, new code). Flag an option, layer or config key with no ask and no concrete case. A new folder is not above the rung when its `Place:` note names a project rule or a separate feature. Never flag a trust-boundary, security, data-loss or fail-closed guard, or its test.'],
+  ['architect', '## Responsibilities', '5. **Minimum lens** — Flag a step above the lowest rung that meets the acceptance criteria, and name that rung (not needed, reuse, standard library, installed dependency, one-line change, new code). Flag an option, layer or config key with no ask and no concrete case. A new folder is not above the rung when its `Place:` note names a project rule or a separate feature. Never flag a trust-boundary, security, data-loss or fail-closed guard, or its test.'],
 ] as const
 
 function collectLineDefects(text: string, expected: string): string[] {
@@ -77,9 +77,14 @@ describe('core text facts', () => {
   })
 
   it.each(REQUIRED_LINES)('%s keeps its rule: %s %s', (file, anchor, line) => {
-    const text = loadFile(file)
-    expect(text).toContain(anchor)
-    expect(collectLineDefects(text, line)).toEqual([])
-    expect(collectLineDefects(text.replace(line, ''), line)).toEqual([`expected one ${line}`])
+    const builds = file === 'code' || file === 'architect'
+      ? compiledBuilds('agents', file)
+      : [{ label: file, text: loadFile(file) }]
+    expect(builds.length).toBeGreaterThan(0)
+    for (const { label, text } of builds) {
+      expect(text, label).toContain(anchor)
+      expect(collectLineDefects(text, line), label).toEqual([])
+      expect(collectLineDefects(text.replace(line, ''), line), label).toEqual([`expected one ${line}`])
+    }
   })
 })
