@@ -434,22 +434,21 @@ export const memoryCommand = new Command('memory')
 
     if (options.status) {
       if (limit !== null) p.log.info(limit);
-      // D-FEATURES-NARROW-ONLY: the machine switch, the manifest's, is reported
-      // first. The hook count is reported beside it because the hooks are how that
-      // switch takes effect. A repository layer can only narrow it, and says so on
-      // a line of its own — only when it does, so the output is otherwise unchanged.
-      const enabled = await readMachineFeature(devflowDir, 'memory');
-      const count = countMemoryHooks(settingsContent);
-      const total = Object.keys(MEMORY_HOOK_CONFIG).length;
-      if (enabled && count === total) {
-        p.log.info(`Working memory: ${color.green('enabled')} (${total}/${total} hooks)`);
-      } else if (!enabled) {
-        p.log.info(`Working memory: ${color.dim('disabled')}`);
-      } else {
-        p.log.info(
-          `Working memory: ${color.yellow(`enabled, but ${count}/${total} hooks registered`)} — ` +
-          `run ${color.cyan('devflow memory --enable')} to fix`,
-        );
+      // D-FEATURES-NARROW-ONLY: Report the machine switch and hook count only where memory can run.
+      const enabled = limit === null && await readMachineFeature(devflowDir, 'memory');
+      if (limit === null) {
+        const count = countMemoryHooks(settingsContent);
+        const total = Object.keys(MEMORY_HOOK_CONFIG).length;
+        if (enabled && count === total) {
+          p.log.info(`Working memory: ${color.green('enabled')} (${total}/${total} hooks)`);
+        } else if (!enabled) {
+          p.log.info(`Working memory: ${color.dim('disabled')}`);
+        } else {
+          p.log.info(
+            `Working memory: ${color.yellow(`enabled, but ${count}/${total} hooks registered`)} — ` +
+            `run ${color.cyan('devflow memory --enable')} to fix`,
+          );
+        }
       }
       const settingsModule = loadSettingsModule();
       const narrowed = enabled ? narrowedSwitchLabel(settingsModule, { dir: process.cwd() }, 'memory') : null;

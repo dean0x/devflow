@@ -3,7 +3,8 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execFileSync } from 'child_process';
-import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, MEMORY_MIN_PERMISSION_VERSION, workingMemoryNote } from '../src/cli/commands/memory.js';
+import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, memoryCommand, MEMORY_MIN_PERMISSION_VERSION, workingMemoryNote } from '../src/cli/commands/memory.js';
+import { stripVTControlCharacters } from 'node:util';
 import { probeTrackedArea } from '../src/core/tracked-areas.js';
 import * as prompts from '@clack/prompts';
 import { initCommand } from '../src/cli/commands/init.js';
@@ -49,6 +50,36 @@ async function mkTmpHome(): Promise<string> {
 function hookEnv(home: string): NodeJS.ProcessEnv {
   return { ...process.env, HOME: home };
 }
+
+describe('memory --status', () => {
+  it.each(['win32', 'darwin'] as const)('reports the state on %s with the saved switch on', async platform => {
+    const home = await mkTmpHome();
+    const info = vi.spyOn(prompts.log, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(prompts.log, 'warn').mockImplementation(() => {});
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(home);
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
+    try {
+      await fs.writeFile(path.join(home, '.devflow', 'manifest.json'), '{"features":{"memory":true}}');
+      await fs.writeFile(path.join(home, '.devflow', 'config.json'), '{"features":{"memory":false}}');
+      execFileSync('git', ['init', '-q'], { cwd: home });
+      execFileSync('git', ['add', '-f', '.devflow/config.json'], { cwd: home });
+      await memoryCommand.parseAsync(['--status'], { from: 'user' });
+
+      const lines = info.mock.calls.map(([line]) => stripVTControlCharacters(line));
+      expect(lines).toEqual(platform === 'win32'
+        ? ['Working memory does not work on Windows. Working memory stays off.']
+        : ['Working memory: enabled, but 0/3 hooks registered — run devflow memory --enable to fix']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('.devflow/config.json'));
+    } finally {
+      memoryCommand.setOptionValue('status', undefined);
+      for (const spy of [info, warn, cwd, platformSpy]) spy.mockRestore();
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('addMemoryHooks', () => {
   it('adds all 3 memory hook types to empty settings', () => {
