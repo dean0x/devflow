@@ -1477,7 +1477,7 @@ export const initCommand = new Command('init')
         requestedFlags[flag.id] = enableNewFlags ? defaultValueOf(flag) : neutralValueOf(flag);
       }
     }
-    let enabledFlags = newFlags.length === 0 ? startSeed.flags
+    const enabledFlags = newFlags.length === 0 ? startSeed.flags
       : seedInitFlags(seedSettings, requestedFlags, ownedFlags, leaveFlagsUntouched);
 
     const newCommands = seedManifest === null ? [] : newItems.commands;
@@ -2238,6 +2238,8 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
+      // Keep the prior ownership record until the settings pass succeeds.
+      let recordedFlags = ownedFlags ?? {};
       let reportedFlagKeys: readonly string[] = [];
       let settingsSucceeded = false;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
@@ -2317,12 +2319,10 @@ export const initCommand = new Command('init')
             p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
-        enabledFlags = flagWrite.record;
+        recordedFlags = flagWrite.record;
         reportedFlagKeys = flagWrite.reportedKeys;
         settingsSucceeded = true;
       } catch (err) {
-        enabledFlags = seedManifest?.features.flags ?? {};
-        // Keep the prior flag choices. A failed write does not acknowledge new flags.
         p.log.warn(
           `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
           'New flag choices were not recorded. Run devflow init again to retry.',
@@ -2371,7 +2371,7 @@ export const initCommand = new Command('init')
           ...coreFeatures,
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
-          flags: enabledFlags,
+          flags: recordedFlags,
           security: denyFilesChecked ? securityMode : currentManifest?.features.security,
           // Keep the choice if settings blocked the run. A failed preflight still forces it off.
           proxy: proxyEnabled || proxyPending,

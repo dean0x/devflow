@@ -282,7 +282,9 @@ describe('init --recommended in a terminal', () => {
         expect(result.out).toContain(`Init cannot check ${userSettingsPath()}. Not applied: ${parts.join(', ')}. The deny list stays unchanged.`);
         expect(result.out).not.toMatch(/(?:Ambient mode|Working memory|HUD):\s+enabled|Claude Code flags:\s+\d+ configured/);
         expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
-        expect(readManifest().features).toMatchObject({ hud: true, memory, ambient: true });
+        const { flags, ...features } = readManifest().features;
+        expect(features).toMatchObject({ hud: true, memory, ambient: true });
+        expect(flags).toEqual({});
 
         writeFileSync(userSettingsPath(), '{ "model": "sonnet" }\n');
         initInTerminal('--recommended');
@@ -291,12 +293,46 @@ describe('init --recommended in a terminal', () => {
         expect(repaired).toContain('hud.sh');
         expect(repaired).toContain('run-hook preamble');
         if (memory) expect(repaired).toContain('memory-worker');
-        expect(repaired).toContain('"tui": "fullscreen"');
+        expect(repaired).not.toContain('"tui"');
         expect(repaired).toContain('"model": "sonnet"');
+        const enable = runNode([CLI, 'flags', '--enable', 'tui']);
+        expect(enable.status, enable.out).toBe(0);
+        expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('"tui": "fullscreen"');
       }
       expect(existsSync(managedSettings)).toBe(false);
     }, TEST_MS,
   );
+
+  it('does not claim a matching hand-set flag in unreadable settings', () => {
+    const settings = '{ "tui": "fullscreen", "model": "sonnet" }\n';
+    writeFileSync(userSettingsPath(), settings);
+
+    const result = runNode(['-r', faultPreload, CLI, 'init', '--recommended'], repo, 'read-user');
+
+    expect(result.status, result.out).toBe(0);
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+    expect(readManifest().features.flags).not.toHaveProperty('tui');
+
+    initInTerminal('--recommended');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('"tui": "fullscreen"');
+    expect(readManifest().features.flags).not.toHaveProperty('tui');
+  }, TEST_MS);
+
+  it('reapplies saved flags after repair without claiming new flags during the skip', () => {
+    initInTerminal('--recommended');
+    const manifest = readManifest();
+    const flags = { tui: true };
+    writeFileSync(manifestPath(), JSON.stringify({ ...manifest, features: { ...manifest.features, flags } }));
+    writeFileSync(userSettingsPath(), '{');
+
+    initInTerminal('--recommended');
+    const skippedFlags = readManifest().features.flags;
+
+    writeFileSync(userSettingsPath(), '{}');
+    initInTerminal('--recommended');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('"tui": "fullscreen"');
+    expect(skippedFlags).toEqual(flags);
+  }, TEST_MS);
 
   it.each(['{', 'read-user'] as const)('keeps the settings file when --hud-only fails the %s check', body => {
     const settings = body === 'read-user' ? '{ "model": "sonnet" }\n' : body;
