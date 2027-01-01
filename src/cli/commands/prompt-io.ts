@@ -16,6 +16,33 @@
 
 import * as p from '@clack/prompts';
 import type { SelectOptions } from '@clack/prompts';
+import type { InitSource } from './init-seed.js';
+
+export type InitAsk = 'all' | 'new' | 'none';
+
+export function resolveAsk(input: {
+  isTTY: boolean;
+  source: InitSource['kind'];
+  recommended?: boolean;
+  customize?: boolean;
+  plugin?: boolean;
+  recommendedAnswer?: boolean;
+}): InitAsk {
+  if (!input.isTTY || input.recommended || input.plugin) return 'none';
+  if (input.customize || input.source === 'rejected') return 'all';
+  if (input.source === 'new') return input.recommendedAnswer === true ? 'none' : 'all';
+  return 'new';
+}
+
+export function shouldAsk(input: {
+  ask: InitAsk;
+  isNew: boolean;
+  hasCliOverride: boolean;
+  canRunHere: boolean;
+}): boolean {
+  return input.canRunHere && !input.hasCliOverride &&
+    (input.ask === 'all' || (input.ask === 'new' && input.isNew));
+}
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
