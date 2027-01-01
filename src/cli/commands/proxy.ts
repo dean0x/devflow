@@ -1758,7 +1758,7 @@ async function runProxyUpdate(work: (handle: ProxyUpdateLock) => Promise<void>):
   }
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, work);
   if (!result.ok) {
-    p.log.error(proxyUpdateLockMessage(result.error));
+    p.log.error(proxyUpdateLockMessage(result));
     process.exitCode = 1;
   }
 }

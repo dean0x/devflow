@@ -26,12 +26,15 @@ export interface ProxyUpdateLock {
   readonly stillHeld: () => boolean;
 }
 
-export type ProxyUpdateLockError = 'busy' | 'unverified' | 'root-writable' | 'lock-io' | 'work-failed';
-type LockResult<T> = { ok: true; value: T } | { ok: false; error: ProxyUpdateLockError };
+type LockFailure =
+  | { ok: false; error: 'busy' | 'unverified' | 'root-writable' | 'lock-io' | 'work-failed' }
+  | { ok: false; error: 'refused'; path: string; code: 'EPERM' | 'EBUSY' };
+export type ProxyUpdateLockError = LockFailure['error'];
+type LockResult<T> = { ok: true; value: T } | LockFailure;
 type Holder = { readonly pid: number; readonly token: string };
 type HeldEntry = { readonly token: string; readonly entry: fs.Stats };
 type LockState =
-  | { readonly kind: 'absent' | 'busy' | 'unverified' }
+  | { readonly kind: 'absent' | 'pending' | 'busy' | 'unverified' }
   | { readonly kind: 'empty'; readonly entry: fs.Stats }
   | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder; readonly claim: string };
 
@@ -50,15 +53,23 @@ export function proxyRefreshWaitOptions(report: (message: string) => void) {
   } as const;
 }
 
-export function proxyUpdateLockMessage(error: ProxyUpdateLockError, context: 'update' | 'init' = 'update'): string {
-  const unchanged = context === 'init' ? '' : ' No change was made.';
+export function proxyUpdateLockMessage(
+  failure: ProxyUpdateLockError | LockFailure, context: 'update' | 'init' | 'diagnostic' = 'update',
+): string {
+  const unchanged = context === 'update' ? ' No change was made.' : '';
+  const error = typeof failure === 'string' ? failure : failure.error;
   switch (error) {
     case 'busy': return 'another devflow proxy update is running';
     case 'unverified': return `Devflow cannot verify the update lock.${unchanged}`;
     case 'root-writable': return 'The Devflow folder allows group or other write access. Run `chmod go-w ~/.devflow`.' +
-      (context === 'init' ? '' : ' Run the command again.');
+      (context === 'update' ? ' Run the command again.' : '');
     case 'lock-io': return `Devflow cannot use the update lock.${unchanged}`;
+    case 'refused': {
+      const location = typeof failure !== 'string' && failure.error === 'refused' ? ` at "${failure.path}" (${failure.code})` : '';
+      return `Windows refused the Devflow update lock${location}.${unchanged}`;
+    }
     case 'work-failed': return 'The Devflow proxy update failed.';
+    default: return error satisfies never;
   }
 }
 
@@ -150,7 +161,7 @@ function inspect(dir: string, isEmptyEntry = abandonedArtifact): LockState {
     if (file.kind === 'rejected') return { kind: 'unverified' };
     if (file.kind === 'absent') {
       if (!scanLockDir(dir, (item) => isEmptyEntry(dir, item))) return { kind: 'unverified' };
-      return Date.now() - entry.mtimeMs > PROXY_LOCK_EMPTY_AGE_MS ? { kind: 'empty', entry } : { kind: 'busy' };
+      return Date.now() - entry.mtimeMs > PROXY_LOCK_EMPTY_AGE_MS ? { kind: 'empty', entry } : { kind: 'pending' };
     }
     const holder = parseHolder(file.bytes);
     if (holder === null) return { kind: 'unverified' };
@@ -203,20 +214,20 @@ function removeLock(dir: string): void {
   removeEmptyLock(dir);
 }
 
-function createError(err: unknown): { ok: false; error: 'busy' | 'lock-io' } {
+function createError(err: unknown, path: string): LockFailure {
   const code = errorCode(err);
-  // Windows refuses a name with EPERM or EBUSY while the folder of the last holder goes away.
-  const goingAway = HAS_NO_FILE_OWNER && (code === 'EPERM' || code === 'EBUSY');
-  return { ok: false, error: code === 'EEXIST' || code === 'ENOENT' || goingAway ? 'busy' : 'lock-io' };
+  if (HAS_NO_FILE_OWNER && (code === 'EPERM' || code === 'EBUSY')) return { ok: false, error: 'refused', path, code };
+  return { ok: false, error: code === 'EEXIST' || code === 'ENOENT' ? 'busy' : 'lock-io' };
 }
 
 function writeNewHolder(dir: string, entry: fs.Stats, target: 'holder' | 'temp'): LockResult<HeldEntry> {
-  let createdPath: string | undefined;
+  let path = join(dir, HOLDER);
+  let created = false;
   try {
     const token = randomBytes(16).toString('hex');
-    const path = join(dir, target === 'holder' ? HOLDER : `${HOLDER_TEMP_PREFIX}${token}`);
+    if (target === 'temp') path = join(dir, `${HOLDER_TEMP_PREFIX}${token}`);
     const fd = fs.openSync(path, 'wx', 0o600);
-    createdPath = path;
+    created = true;
     try {
       fs.fchmodSync(fd, 0o600);
       fs.writeFileSync(fd, `${process.pid} ${token}`);
@@ -225,9 +236,10 @@ function writeNewHolder(dir: string, entry: fs.Stats, target: 'holder' | 'temp')
     }
     return { ok: true, value: { token, entry } };
   } catch (err) {
-    if (createdPath === undefined) return createError(err);
-    if (matchesDirectory(dir, entry)) removeFile(createdPath);
-    return { ok: false, error: 'lock-io' };
+    const failure = createError(err, path);
+    if (!created) return failure;
+    if (matchesDirectory(dir, entry)) removeFile(path);
+    return failure.error === 'refused' ? failure : { ok: false, error: 'lock-io' };
   }
 }
 
@@ -237,9 +249,11 @@ function breakDead(dir: string, seen: Extract<LockState, { kind: 'dead' }>): Loc
   if (!next.ok) return next;
   const source = join(dir, `${HOLDER_TEMP_PREFIX}${next.value.token}`);
   const path = join(dir, HOLDER);
+  let refusedPath = seen.claim;
   try {
     // Publish a complete claim exclusively. Keep it until release: only its owner's death permits a successor.
     fs.linkSync(source, seen.claim);
+    refusedPath = path;
     const file = readOwnFileSync(path, HOLDER_POLICY);
     const current = file.kind === 'ok' ? parseHolder(file.bytes) : null;
     if (current?.token !== seen.holder.token || current.pid !== seen.holder.pid ||
@@ -247,7 +261,7 @@ function breakDead(dir: string, seen: Extract<LockState, { kind: 'dead' }>): Loc
     fs.renameSync(source, path);
     return next;
   } catch (err) {
-    return createError(err);
+    return createError(err, refusedPath);
   } finally {
     if (matchesDirectory(dir, seen.entry)) removeFile(source);
   }
@@ -257,13 +271,13 @@ function createLock(dir: string): LockResult<HeldEntry> {
   try {
     fs.mkdirSync(dir, { mode: 0o700 });
   } catch (err) {
-    return createError(err);
+    return createError(err, dir);
   }
   try {
     const entry = fs.lstatSync(dir);
     if (!isOwnDirectory(entry)) return { ok: false, error: 'unverified' };
     const result = writeNewHolder(dir, entry, 'holder');
-    if (!result.ok && result.error === 'lock-io' && matchesDirectory(dir, entry)) removeEmptyLock(dir);
+    if (!result.ok && (result.error === 'lock-io' || result.error === 'refused') && matchesDirectory(dir, entry)) removeEmptyLock(dir);
     return result;
   } catch {
     return { ok: false, error: 'lock-io' };
@@ -272,15 +286,19 @@ function createLock(dir: string): LockResult<HeldEntry> {
 
 function acquire(dir: string, allowEmptyBreak: boolean): LockResult<HeldEntry> {
   const first = createLock(dir);
-  if (first.ok || first.error !== 'busy') return first;
+  if (first.ok) return first;
+  // Inspect after a refused mkdir, not after a refused holder write.
+  if (first.error !== 'busy' && (first.error !== 'refused' || first.path !== dir)) return first;
   const seen = inspect(dir);
   switch (seen.kind) {
-    case 'absent': return createLock(dir);
+    case 'absent': return first.error === 'refused' ? first : createLock(dir);
     case 'dead': return breakDead(dir, seen);
     case 'empty': return allowEmptyBreak && matchesDirectory(dir, seen.entry)
-      ? writeNewHolder(dir, seen.entry, 'holder') : { ok: false, error: 'busy' };
-    case 'busy':
-    case 'unverified': return { ok: false, error: seen.kind };
+      ? writeNewHolder(dir, seen.entry, 'holder') : first;
+    case 'pending': return first;
+    case 'busy': return { ok: false, error: 'busy' };
+    case 'unverified': return first.error === 'refused' ? first : { ok: false, error: 'unverified' };
+    default: return seen satisfies never;
   }
 }
 
@@ -327,14 +345,15 @@ async function withProxyLock<T>(
     const retries = options.wait === 'none' ? 0 : Math.ceil(waitMs / PROXY_LOCK_POLL_MS);
     const normalRetries = PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS;
     let announced = false;
-    let error: ProxyUpdateLockError = 'busy';
+    let failure: LockFailure = { ok: false, error: 'busy' };
     for (let attempt = 0; attempt <= retries; attempt++) {
       const result = acquire(dir, name === PROXY_UPDATE_LOCK_NAME);
       if (!result.ok) {
-        error = result.error;
+        failure = result;
+        const { error } = result;
         if (error === 'lock-io' || attempt === retries) break;
-        // Give a new holder time to publish its record, but extend the wait only on busy.
-        if (error === 'unverified' && attempt >= normalRetries) break;
+        // Give temporary failures time to clear. Extend the wait only on busy.
+        if (error !== 'busy' && attempt >= normalRetries) break;
         if (error === 'busy' && options.wait === 'extended' && !announced) {
           options.onBusy();
           announced = true;
@@ -369,7 +388,7 @@ async function withProxyLock<T>(
         if (stillHeld()) removeLock(dir);
       }
     }
-    return { ok: false, error };
+    return failure;
   } catch {
     return { ok: false, error: 'lock-io' };
   }

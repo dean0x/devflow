@@ -322,6 +322,19 @@ describe('reset of files that name the removed Cursor route at session start', (
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('logs the lock path and code when Windows refuses the reset lock', async () => {
+    const file = install(claudeDir);
+    const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path, code: 'EPERM' } as const;
+    vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+
+    await runSessionStart({ ...deps(), claudeDir });
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EPERM)`));
+    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
   it('writes one line and still launches the refresh when the reset fails', async () => {
     install(claudeDir, 'no-default');
     await runSessionStart({ ...deps(), claudeDir });
@@ -803,6 +816,18 @@ describe('held-agent state at session start', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('logs the lock path and code if Windows refuses the hold-state lock', async () => {
+    seedRoutingClaims();
+    const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path, code: 'EBUSY' } as const;
+    vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+
+    await runSessionStart(deps());
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EBUSY)`));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
   it.each(['write', 'clear', 'lock', 'throw'] as const)('logs a held-state %s failure without stopping the launch', async kind => {
     seedRoutingClaims();
     if (kind === 'write') {
@@ -907,6 +932,22 @@ async function publish(resultAt: number, notice: ProviderNotice | null, dir = de
   }));
   expect(wrote).toEqual({ ok: true, value: { ok: true, value: undefined } });
 }
+
+it('logs the lock path and code when Windows refuses a notice claim', async () => {
+  seedRoutingClaims();
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(holdProbe(PINNED_RELAY_VERSION));
+  const now = Date.now();
+  await publish(now, fallBack(occurrence(now)));
+  const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+  const failure = { ok: false, error: 'refused', path, code: 'EPERM' } as const;
+  vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+  const print = vi.fn();
+
+  await runSessionStart({ ...deps(), print });
+
+  expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EPERM)`));
+  expect(print).not.toHaveBeenCalled();
+});
 
 it('prints one notice for two parallel starts and creates private claims', async () => {
   seedRoutingClaims();

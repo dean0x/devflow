@@ -1506,7 +1506,7 @@ export async function applyVariantToggle(opts: ApplyVariantToggleOptions): Promi
         return reapplyAgentMappingLocked(handle, { ...reapply, mapping });
       });
       if (!locked.ok) {
-        warn(proxyUpdateLockMessage(locked.error));
+        warn(proxyUpdateLockMessage(locked));
       } else if (locked.value !== undefined) {
         agentMappingReapplied = locked.value.failed.length === 0 && locked.value.refusedFolders.length === 0;
       }

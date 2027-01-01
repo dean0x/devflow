@@ -20,7 +20,7 @@ import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { applySavedOffKeys, commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
-import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
 import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
@@ -90,7 +90,8 @@ export async function refreshProviderState(devflowDir: string, opts: ProviderRef
   });
   if (locked.ok) return locked.value;
   if (locked.error === 'busy') return 'busy';
-  await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] Update lock: ${locked.error}.`);
+  const message = locked.error === 'refused' ? proxyUpdateLockMessage(locked, 'diagnostic') : `Update lock: ${locked.error}.`;
+  await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
   return 'failed';
 }
 

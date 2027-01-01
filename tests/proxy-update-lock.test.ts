@@ -13,6 +13,13 @@ import {
 } from '../src/core/proxy-update-lock.js';
 
 vi.mock('node:fs', { spy: true });
+const platform = vi.hoisted(() => ({ override: undefined as NodeJS.Platform | undefined }));
+vi.mock(import('../src/core/read-own-file.js'), async importOriginal => {
+  const actual = await importOriginal();
+  return { ...actual, get HAS_NO_FILE_OWNER() {
+    return platform.override === undefined ? actual.HAS_NO_FILE_OWNER : platform.override === 'win32';
+  } };
+});
 
 let dir: string;
 let lock: string;
@@ -27,6 +34,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  platform.override = undefined;
+  vi.mocked(fs.mkdirSync).mockReset();
+  vi.mocked(fs.openSync).mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
@@ -287,6 +297,105 @@ it.each(['openSync', 'writeFileSync'] as const)('returns lock-io and cleans up a
   expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'lock-io' });
   expect(work).not.toHaveBeenCalled();
   expect(existsSync(lock)).toBe(false);
+});
+
+const refuse = (code: string) => () => { throw Object.assign(new Error(), { code }); };
+
+it.each(['EPERM', 'EBUSY'])('reports Windows mkdir %s after the normal wait, even with an extended wait', async code => {
+  platform.override = 'win32';
+  vi.useFakeTimers();
+  const mkdir = vi.spyOn(fs, 'mkdirSync').mockImplementation(refuse(code));
+  const onBusy = vi.fn();
+  const work = vi.fn();
+  const result = vi.fn();
+  void withProxyUpdateLock(dir, { wait: 'extended', waitMs: PROXY_LOCK_WAIT_MS * 2, onBusy }, work).then(result);
+
+  await vi.advanceTimersByTimeAsync(PROXY_LOCK_WAIT_MS - 1);
+  expect(result).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(result).toHaveBeenCalledExactlyOnceWith({ ok: false, error: 'refused', path: lock, code });
+  expect(mkdir).toHaveBeenCalledTimes(PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS + 1);
+  expect(onBusy).not.toHaveBeenCalled();
+  expect(work).not.toHaveBeenCalled();
+});
+
+it.each(['EPERM', 'EBUSY'])('reports Windows holder %s and removes the empty folder', async code => {
+  platform.override = 'win32';
+  vi.useFakeTimers();
+  const open = vi.spyOn(fs, 'openSync').mockImplementation(refuse(code));
+  const onBusy = vi.fn();
+  const work = vi.fn();
+  const result = vi.fn();
+  void withProxyUpdateLock(dir, { wait: 'extended', waitMs: PROXY_LOCK_WAIT_MS * 2, onBusy }, work).then(result);
+
+  await vi.advanceTimersByTimeAsync(PROXY_LOCK_WAIT_MS);
+  expect(existsSync(lock)).toBe(false);
+  expect(result).toHaveBeenCalledExactlyOnceWith({ ok: false, error: 'refused', path: holder, code });
+  expect(open).toHaveBeenCalledTimes(PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS + 1);
+  expect(onBusy).not.toHaveBeenCalled();
+  expect(work).not.toHaveBeenCalled();
+});
+
+it('acquires the lock when a Windows refusal ends', async () => {
+  platform.override = 'win32';
+  vi.useFakeTimers();
+  vi.spyOn(fs, 'mkdirSync').mockImplementationOnce(refuse('EPERM')).mockImplementationOnce(refuse('EBUSY'));
+  const onBusy = vi.fn();
+  const result = vi.fn();
+  void withProxyUpdateLock(dir, { wait: 'extended', waitMs: PROXY_LOCK_WAIT_MS * 2, onBusy }, handle => handle.stillHeld()).then(result);
+
+  await vi.advanceTimersByTimeAsync(PROXY_LOCK_POLL_MS * 2);
+  expect(result).toHaveBeenCalledExactlyOnceWith({ ok: true, value: true });
+  expect(onBusy).not.toHaveBeenCalled();
+  expect(existsSync(lock)).toBe(false);
+});
+
+it('does not report a busy holder when Windows refuses a fresh empty folder', async () => {
+  platform.override = 'win32';
+  mkdirSync(lock, { mode: 0o700 });
+  vi.spyOn(fs, 'mkdirSync').mockImplementation(refuse('EBUSY'));
+
+  expect(await withProxyUpdateLock(dir, noWait, vi.fn())).toEqual({ ok: false, error: 'refused', path: lock, code: 'EBUSY' });
+  expect(existsSync(lock)).toBe(true);
+});
+
+it.each([false, true])('checks the existing holder after a Windows mkdir refusal (dead: %s)', async dead => {
+  platform.override = 'win32';
+  const record = `${dead ? 42 : process.pid} ${token}`;
+  seedHolder(record);
+  const entry = lstatSync(lock);
+  if (dead) probeFails('ESRCH');
+  vi.spyOn(fs, 'mkdirSync').mockImplementation(refuse('EPERM'));
+
+  const result = await withProxyUpdateLock(dir, noWait, handle => {
+    expect(lstatSync(lock).ino).toBe(entry.ino);
+    return handle.stillHeld();
+  });
+  expect(result).toEqual(dead ? { ok: true, value: true } : { ok: false, error: 'busy' });
+  if (dead) expect(existsSync(lock)).toBe(false);
+  else expect(readFileSync(holder, 'utf8')).toBe(record);
+});
+
+it.each([
+  ['darwin', 'EPERM'], ['darwin', 'EBUSY'], ['linux', 'EPERM'], ['linux', 'EBUSY'],
+] as const)('reports %s mkdir %s at once with the existing lock-io text', async (os, code) => {
+  platform.override = os;
+  const mkdir = vi.spyOn(fs, 'mkdirSync').mockImplementation(refuse(code));
+  const onBusy = vi.fn();
+  const work = vi.fn();
+  const result = await withProxyUpdateLock(dir, { wait: 'extended', waitMs: PROXY_LOCK_WAIT_MS * 2, onBusy }, work);
+  expect(result).toEqual({ ok: false, error: 'lock-io' });
+  expect(proxyUpdateLockMessage('lock-io')).toBe('Devflow cannot use the update lock. No change was made.');
+  expect(mkdir).toHaveBeenCalledOnce();
+  expect(onBusy).not.toHaveBeenCalled();
+  expect(work).not.toHaveBeenCalled();
+});
+
+it('formats a refusal with and without details', () => {
+  const result = { ok: false, error: 'refused', path: lock, code: 'EPERM' } as const;
+  expect(proxyUpdateLockMessage(result)).toBe(`Windows refused the Devflow update lock at "${lock}" (EPERM). No change was made.`);
+  expect(proxyUpdateLockMessage('refused')).toBe('Windows refused the Devflow update lock. No change was made.');
+  expect(proxyUpdateLockMessage('refused', 'init')).toBe('Windows refused the Devflow update lock.');
 });
 
 it('polls a live holder a fixed number of times and then returns busy', async () => {
