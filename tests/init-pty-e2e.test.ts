@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
@@ -86,6 +86,52 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it('starts from new install values after HUD-only when there is no uninstall copy', async () => {
+    const sandbox = sandboxForTest();
+    const hud = await runInitTerminal(sandbox, () => undefined, ['--hud-only']);
+    expect(hud.status, hud.output.slice(-3000)).toBe(0);
+
+    const result = await runInitTerminal(sandbox, () => undefined, ['--recommended']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([]);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.features).toMatchObject({ hud: true, rules: true });
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it.each([false, true])('keeps archive and safe-delete off over a rejected manifest (HUD-only first: %s)', async hudFirst => {
+    const sandbox = sandboxForTest();
+    const devflow = join(sandbox.home, '.devflow');
+    mkdirSync(devflow);
+    const manifestPath = join(devflow, 'manifest.json');
+    writeFileSync(manifestPath, '{"features":{"gateLevel":"lean"}}');
+    if (hudFirst) {
+      const hud = await runInitTerminal(sandbox, () => undefined, ['--hud-only']);
+      expect(hud.status, hud.output.slice(-3000)).toBe(0);
+      expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toMatchObject({ plugins: [], knownPlugins: [] });
+    }
+
+    const result = await runInitTerminal(sandbox, () => undefined, ['--recommended']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([]);
+    expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
+    expect(existsSync(join(devflow, 'archive', 'consent.json'))).toBe(false);
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toMatchObject({ features: { gateLevel: 'lean' } });
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it('warns about a rejected manifest before it asks a question', async () => {
+    const sandbox = sandboxForTest();
+    const devflow = join(sandbox.home, '.devflow');
+    mkdirSync(devflow);
+    writeFileSync(join(devflow, 'manifest.json'), '{"features":{"gateLevel":"lean"}}');
+
+    const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced', WORKFLOWS));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([WORKFLOWS]);
+    const warning = result.output.indexOf('Could not read the saved settings');
+    expect(warning).toBeGreaterThanOrEqual(0);
+    expect(warning).toBeLessThan(result.output.indexOf(WORKFLOWS));
+  }, TIMEOUT);
 
   it.each([COMPLIANCE, TRACKER, GATE, ...ARCHIVE_QUESTIONS, PROXY, WORKFLOWS, LANGUAGES, HUD, KNOWLEDGE, RULES])(
     'cancels at "%s" without a change to HOME', async question => {

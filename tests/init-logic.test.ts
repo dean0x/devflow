@@ -2813,11 +2813,11 @@ describe('formatSafeDeleteStatus', () => {
     expect(formatSafeDeleteStatus({ ...base, interactive: true, profilePaths: [] })).toEqual([]);
   });
 
-  it('without the trash command, points at installing it: re-run init when interactive, the install hint when not', () => {
+  it('without the trash command, names it and how to enable safe-delete in a terminal', () => {
     const missing = { ...base, available: false } as const;
     expect(formatSafeDeleteStatus({ ...missing, interactive: true })).toEqual([
       { level: 'info', message: expect.stringContaining('brew install trash-cli') },
-      { level: 'info', message: expect.stringContaining('to auto-configure safe-delete') },
+      { level: 'info', message: expect.stringContaining('npx devflow-kit safe-delete --enable') },
     ]);
     expect(formatSafeDeleteStatus(missing)).toEqual([
       { level: 'info', message: expect.stringContaining('brew install trash-cli') },

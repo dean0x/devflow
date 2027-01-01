@@ -15,7 +15,6 @@ import type { SecurityMode } from '../../targets/claude-code/post-install.js';
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
-import type { GateManifestRead } from '../../core/gate-level.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
@@ -26,24 +25,18 @@ export interface SummaryLine {
   message: string;
 }
 
+export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available.';
+
 /** Report moved defaults from the feature snapshot the run saved. */
 export function formatDefaultSwitchLines(input: {
   readonly priorReadable: boolean;
   readonly reset: boolean;
   readonly manifestWritten: boolean;
   readonly saved: ManifestData['features'];
-  readonly rawKind: GateManifestRead['kind'] | null;
 }): SummaryLine[] {
   if (input.reset || !input.manifestWritten) return [];
 
   const lines: SummaryLine[] = [];
-  if (input.rawKind === 'rejected' || input.rawKind === 'corrupt') {
-    lines.push({
-      level: 'warn',
-      message: 'Could not read the saved settings, so init started from the defaults for new installs, ' +
-        'where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
-    });
-  }
   if (input.priorReadable) {
     for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
       if (input.saved[key]) {

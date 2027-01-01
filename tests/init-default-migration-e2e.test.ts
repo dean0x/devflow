@@ -19,7 +19,7 @@ const ALL_ON_FLAGS = [
 
 const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
 const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
-const UNREADABLE_NOTE = 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable';
+const UNREADABLE_NOTE = 'Could not read the saved settings. Init uses start values when no saved value is available.';
 
 let home: string;
 let repo: string;
@@ -251,7 +251,7 @@ async function dispatchCommands(event: CaptureEvent, input: object): Promise<voi
   }
 }
 
-it('keeps the user hook but captures no turns after a failed fresh write, then restores capture on retry', async () => {
+it('keeps the user hook but captures no turns after a failed first write, then restores capture on retry', async () => {
   const userHook = path.join(home, 'bin', 'mark-prompt');
   const mark = path.join(repo, 'prompt-mark');
   const queue = (feature: 'memory' | 'curation'): string => path.join(repo, '.devflow', feature, '.pending-turns.jsonl');
@@ -268,7 +268,7 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   expect(out.match(/Failed to write installation manifest/g)).toHaveLength(1);
   expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
   expect(out).not.toContain('Settings were not saved');
-  expect(defaultNotes(out)).toEqual([]);
+  expect(defaultNotes(out)).toEqual([UNREADABLE_NOTE]);
   const settings = await fs.readFile(settingsFile(), 'utf-8');
   expect(/run-hook capture-(?:prompt|turn|question)/.test(settings)).toBe(false);
   await dispatchCommands('UserPromptSubmit', prompt);

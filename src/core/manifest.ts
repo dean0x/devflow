@@ -340,12 +340,12 @@ export async function readManifest(
     // (needsHeal below) writes the resolved value to both current keys once.
     const curation = isMachineFeatureOn(data, 'curation');
 
-    // Self-heal: non-string-array or absent knownFlags/knownPlugins → undefined (never partial/garbage)
     const asStringArray = (val: unknown): string[] | undefined =>
       Array.isArray(val) && (val as unknown[]).every(e => typeof e === 'string')
         ? (val as string[])
         : undefined;
-    const knownPlugins = asStringArray(data.knownPlugins);
+    // Keep a malformed snapshot distinct from a missing one, which can mark a HUD-only install.
+    const knownPlugins = Object.hasOwn(data, 'knownPlugins') ? asStringArray(data.knownPlugins) ?? [] : undefined;
     // knownFlags is consumed here for migration; NOT carried into the returned manifest
     const knownFlags = asStringArray(features.knownFlags);
 

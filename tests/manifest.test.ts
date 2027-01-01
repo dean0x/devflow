@@ -1546,7 +1546,7 @@ describe('knownFlags / knownPlugins schema', () => {
     expect(result!.features.knownFlags).toBeUndefined();
   });
 
-  it('self-heals non-array knownPlugins to undefined', async () => {
+  it('reads a non-array knownPlugins as an empty snapshot', async () => {
     const raw = {
       version: '2.0.0',
       plugins: ['devflow-core-skills'],
@@ -1559,10 +1559,10 @@ describe('knownFlags / knownPlugins schema', () => {
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(raw), 'utf-8');
     const result = await readManifest(tmpDir);
     expect(result).not.toBeNull();
-    expect(result!.knownPlugins).toBeUndefined();
+    expect(result!.knownPlugins).toEqual([]);
   });
 
-  it('self-heals mixed-type knownPlugins array (non-string elements) to undefined', async () => {
+  it('reads a mixed-type knownPlugins array as an empty snapshot', async () => {
     const raw = {
       version: '2.0.0',
       plugins: ['devflow-core-skills'],
@@ -1574,8 +1574,7 @@ describe('knownFlags / knownPlugins schema', () => {
     };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(raw), 'utf-8');
     const result = await readManifest(tmpDir);
-    expect(result).not.toBeNull();
-    expect(result!.knownPlugins).toBeUndefined();
+    expect(result?.knownPlugins).toEqual([]);
   });
 
   it('write manifest with knownFlags + viewMode — readManifest strips both, folds viewMode into flags', async () => {

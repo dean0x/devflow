@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -80,7 +80,7 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { INIT_SETTINGS, isHudOnlyManifest, resolveInitSource, resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
@@ -96,7 +96,7 @@ import {
   type TrackerResult,
 } from '../../core/tracker.js';
 import { formatTrackerSummary } from './tracker-prompts.js';
-import { formatGateLevelRow, formatGateLevelSummary, readStoredGateLevel, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
+import { formatGateLevelRow, formatGateLevelSummary, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import {
   shouldRunAttributionStep,
@@ -337,8 +337,7 @@ const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
  * The outcome comes first: each file this run changed or could not change, or the
  * current blocks it found in place. Failing an outcome, the one step left to the
  * user is installing the platform's trash command, which init cannot do for
- * them. A non-interactive run always takes the Recommended path, which installs
- * or upgrades the block itself, so its outcome is all there is to report.
+ * them. Report the action that applies, even when init asks no questions.
  *
  * Pure function — returns lines, logs nothing.
  *
@@ -388,7 +387,7 @@ export function formatSafeDeleteStatus(input: {
   if (profilePaths.length === 0) return [];
   return [
     { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
-    { level: 'info', message: `Then re-run ${color.cyan('devflow init')} to auto-configure safe-delete.` },
+    { level: 'info', message: `Then run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` },
   ];
 }
 
@@ -946,19 +945,15 @@ export async function settleManifestStep<T>(input: {
  * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
  * bumped version would make the next init skip the upgrade it still owes.
  *
- * With no prior manifest the result is the fresh HUD-only record: every other
- * feature off, which is what is installed. `readManifest()` also reads a manifest it
- * refuses as no manifest, so `refusedGateLevel` carries the machine gate level found in
- * the raw file (`readStoredGateLevel`): the fresh record keeps it exactly as stored,
- * malformed and `null` included, and holds no key when it is `undefined`. Init never
- * writes a gate level the user did not choose. It is ignored over a prior install,
- * whose own level is already kept.
+ * With no prior manifest, the record describes only the HUD. It has no plugin
+ * snapshot. If init rejects the prior manifest, an empty snapshot marks this as
+ * an existing install. Keep its gate level as stored, even if malformed or null.
  */
 export function buildHudOnlyManifest(
   existing: ManifestData | null,
   version: string,
   now: string,
-  refusedGateLevel?: unknown,
+  refused?: Pick<StoredGateLevel, 'value'>,
 ): ManifestData {
   if (existing !== null) {
     return {
@@ -970,6 +965,7 @@ export function buildHudOnlyManifest(
   return {
     version,
     plugins: [],
+    ...(refused !== undefined ? { knownPlugins: [] } : {}),
     scope: 'user',
     features: {
       ambient: false, memory: false, hud: true, knowledge: false,
@@ -981,7 +977,7 @@ export function buildHudOnlyManifest(
       // The exported default, not a literal — the one constant every other
       // module reads, so a moved default moves here too.
       tracker: { provider: DEFAULT_TRACKER_PROVIDER },
-      ...(refusedGateLevel !== undefined ? { gateLevel: refusedGateLevel } : {}),
+      ...(refused?.value !== undefined ? { gateLevel: refused.value } : {}),
     },
     installedAt: now,
     updatedAt: now,
@@ -1250,13 +1246,14 @@ export const initCommand = new Command('init')
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
       // stored there: --hud-only keeps it and says so, as the full init does. --reset with
       // --hud-only is refused above, so nothing asks to forget it.
-      const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
+      const { stored: hudStoredGate, rawKind } = await readStoredGateState(devflowDir, existingHudManifest, false);
+      const refused = existingHudManifest === null && rawKind !== 'absent' ? hudStoredGate : undefined;
 
       let hudManifestWritten = false;
       try {
         await writeManifest(
           devflowDir,
-          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
+          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), refused),
         );
         hudManifestWritten = true;
       } catch { /* non-fatal */ }
@@ -1290,32 +1287,27 @@ export const initCommand = new Command('init')
       return;
     }
 
-    // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
-    let existingManifest: ManifestData | null = null;
-    try {
-      existingManifest = await readManifest(devflowDir, {
-        heal: false,
-        allowUnknownVersion: !!options.plugin,
-        onWarning: (message) => p.log.warn(message),
-      });
-    } catch { /* unreadable manifest — seeded as a fresh install */ }
-    // The stored machine gate level, and where it was found. readManifest() reads a manifest it
-    // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
-    // the seed holds no level for it, yet `devflow gates` and the settings resolver still read
-    // that file's level. Init never writes a level the user did not choose, so when readManifest()
-    // returned none the raw file decides: a level found in it is the level the run replaces, and
-    // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
-    // reported as "unreadable". This is an init-side override; the seed itself still comes from
-    // the manifest alone.
+    // Read and classify the prior choices before the first question. Keep the actual
+    // manifest separate from the choices so a copy does not count as installed files.
+    const existingManifest = await readManifest(devflowDir, {
+      heal: false,
+      allowUnknownVersion: !!options.plugin,
+      onWarning: (message) => p.log.warn(message),
+    });
     const { stored: rawGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
-    // D-UNINSTALL-COPY: with no manifest at all, the choices that the last full uninstall saved
-    // seed this run. They are choices only: nothing is installed, so `existingManifest` stays null
-    // for the upgrade, the partial plugin list and the install time. --reset ignores them.
-    const savedChoices = rawKind === 'absent' && !options.reset ? await readUninstallCopy(devflowDir) : null;
-    const priorChoices = existingManifest ?? savedChoices;
-    const storedGate: StoredGateLevel = savedChoices === null
+    const manifestAbsent = rawKind === 'absent';
+    const canUseCopy = manifestAbsent || (existingManifest !== null && isHudOnlyManifest(existingManifest));
+    const installSource = resolveInitSource({
+      manifest: existingManifest,
+      manifestAbsent,
+      uninstallCopy: canUseCopy && !options.reset ? await readUninstallCopy(devflowDir) : null,
+      reset: !!options.reset,
+    });
+    const savedChoices = installSource.kind === 'uninstall-copy' ? installSource.choices : null;
+    const storedGate: StoredGateLevel = savedChoices === null || rawGate.value !== undefined
       ? rawGate
       : { origin: 'manifest', value: savedChoices.features.gateLevel };
+    if (installSource.kind === 'rejected') p.log.warn(REJECTED_MANIFEST_WARNING);
     if (savedChoices !== null) {
       p.log.info(`Using the choices that your last uninstall saved in ${getUninstallCopyDir(devflowDir)}. To start from the defaults, run \`devflow init --reset\`.`);
     }
@@ -1343,14 +1335,18 @@ export const initCommand = new Command('init')
     // registry defaults — including viewMode 'default' (an externally-set /focus in settings.json
     // must not survive a factory reset).
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
-      !!options.reset, priorChoices, earlyProjectConfig, earlySettingsJson ?? '',
+      !!options.reset, installSource.choices, earlyProjectConfig, earlySettingsJson ?? '',
     );
     const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
-    // The uninstall removed devflow's own values, so a value that is in settings.json now is the
-    // user's. Saved flags claim nothing: they give way to it (D-ADOPT-RESPECTS-USER).
-    const seed = savedChoices === null
-      ? priorSeed
-      : { ...priorSeed, flags: respectUserOwnedSettings(priorSeed.flags, null, seedSettings) };
+    const hudOnly = installSource.hudOnly;
+    const seed = {
+      ...priorSeed,
+      features: hudOnly === null ? priorSeed.features : {
+        ...priorSeed.features, hud: hudOnly.features.hud, gateLevel: storedGate.value,
+      },
+      // The uninstall removed Devflow's values. Saved flags give way to user values.
+      flags: savedChoices === null ? priorSeed.flags : respectUserOwnedSettings(priorSeed.flags, null, seedSettings),
+    };
 
     // Early validation: parse --compliance <list> at the boundary before any prompts (PF-parse-at-boundary).
     // options.compliance: string → --compliance <list>; false → --no-compliance; undefined → not passed
@@ -1429,13 +1425,12 @@ export const initCommand = new Command('init')
       useRecommended = false;
     } else if (!process.stdin.isTTY) {
       useRecommended = true;
-    } else if (seedManifest !== null) {
-      // Re-init: skip the Recommended/Advanced mode prompt entirely and go straight to
-      // advanced-style prompts pre-seeded from prior state. Enter-through keeps everything.
-      // (seedManifest is null under --reset, so that path shows the mode prompt again.)
-      p.log.info(savedChoices === null
-        ? 'Existing installation detected — press Enter through prompts to keep current settings.'
-        : 'Press Enter through the prompts to keep the saved choices.');
+    } else if (installSource.kind !== 'new') {
+      if (installSource.kind === 'saved') {
+        p.log.info('Existing installation detected — press Enter through prompts to keep current settings.');
+      } else if (installSource.kind === 'uninstall-copy') {
+        p.log.info('Press Enter through the prompts to keep the saved choices.');
+      }
       useRecommended = false;
     } else {
       const modeChoice = await p.select({
@@ -1509,7 +1504,7 @@ export const initCommand = new Command('init')
 
     const questionInput = {
       archive, modePromptShown, isTTY: process.stdin.isTTY,
-      seed: seed.features, manifest: existingManifest, reset: !!options.reset, storedGate,
+      seed: seed.features, manifest: seedManifest, reset: !!options.reset, storedGate,
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };
     let answers: InitAnswers;
@@ -1550,9 +1545,9 @@ export const initCommand = new Command('init')
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-      const safeDelete = await askSafeDeleteQuestion({
-        ...safeDeleteSetup, mode: 'recommended', isTTY: questionInput.isTTY,
-      });
+      const safeDelete = installSource.kind !== 'new' && safeDeleteSetup.state === 'missing'
+        ? 'skip'
+        : await askSafeDeleteQuestion({ ...safeDeleteSetup, mode: 'recommended', isTTY: questionInput.isTTY });
       answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
       // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
@@ -2243,6 +2238,9 @@ export const initCommand = new Command('init')
       profilePaths: safeDeleteSetup.paths,
       info: safeDeleteSetup.info,
     }));
+    if (savedChoices !== null && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
+      p.log.info(`Safe-delete is off. To turn it on, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}`);
+    }
 
     // Leave the deny list unchanged when init keeps the detected state.
     if (!denyListKept) {
@@ -2809,11 +2807,10 @@ export const initCommand = new Command('init')
       manifestWritten: trackerLifecycle.manifestWritten,
     }));
     logSummaryLines(formatDefaultSwitchLines({
-      priorReadable: existingManifest !== null,
+      priorReadable: installSource.kind === 'saved',
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
       saved: savedFeatures,
-      rawKind,
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on

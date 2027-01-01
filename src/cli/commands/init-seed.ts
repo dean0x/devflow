@@ -35,6 +35,31 @@ import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/t
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
+export type InitSource =
+  | { readonly kind: 'new'; readonly choices: null; readonly hudOnly: ManifestData | null }
+  | { readonly kind: 'saved'; readonly choices: ManifestData; readonly hudOnly: null }
+  | { readonly kind: 'uninstall-copy'; readonly choices: ManifestData; readonly hudOnly: ManifestData | null }
+  | { readonly kind: 'rejected'; readonly choices: null; readonly hudOnly: null };
+
+export function isHudOnlyManifest(manifest: ManifestData): boolean {
+  return manifest.plugins.length === 0 && manifest.knownPlugins === undefined;
+}
+
+/** Classify the choices, not the artifacts. A HUD-only record holds only HUD and gate level choices. */
+export function resolveInitSource(input: {
+  readonly manifest: ManifestData | null;
+  readonly manifestAbsent: boolean;
+  readonly uninstallCopy: ManifestData | null;
+  readonly reset: boolean;
+}): InitSource {
+  const { manifest, manifestAbsent, uninstallCopy, reset } = input;
+  if (reset) return { kind: 'new', choices: null, hudOnly: null };
+  if (manifest === null && !manifestAbsent) return { kind: 'rejected', choices: null, hudOnly: null };
+  if (manifest !== null && !isHudOnlyManifest(manifest)) return { kind: 'saved', choices: manifest, hudOnly: null };
+  if (uninstallCopy !== null) return { kind: 'uninstall-copy', choices: uninstallCopy, hudOnly: manifest };
+  return { kind: 'new', choices: null, hudOnly: manifest };
+}
+
 /** Per-feature boolean state for the init seed. */
 export interface FeatureSeed {
   ambient: boolean;
