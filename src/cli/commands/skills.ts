@@ -7,7 +7,7 @@ import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { getAllSkillNames, prefixSkillName, skillFolderName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
 import { skillsDir } from '../../core/assets.js';
-import { escapeName } from '../../targets/claude-code/install-backup.js';
+import { DEFAULT_ENTRY_CAP, escapeName } from '../../targets/claude-code/install-backup.js';
 import { copyDirectory, validateSkillShadow, type SkillShadowState } from '../../targets/claude-code/installer.js';
 
 /**
@@ -194,15 +194,32 @@ export async function runSkillsAction(
     }
 
     const bareName = unprefixSkillName(name);
-    const requested = Buffer.from(bareName);
+    // Latin-1 preserves every name byte, so an invalid UTF-8 name cannot match by substitution.
+    const requested = Buffer.from(bareName).toString('latin1');
     const shadowsRoot = path.join(devflowDir, 'skills');
-    let shadow: Dirent<Buffer> | undefined;
+    let shadow: Dirent | undefined;
+    let opened = false;
     try {
-      const entries = await fs.readdir(shadowsRoot, { encoding: 'buffer', withFileTypes: true });
-      shadow = entries.find(entry => entry.name.equals(requested) && (entry.isDirectory() || entry.isSymbolicLink()));
+      const dir = await fs.opendir(shadowsRoot, { encoding: 'latin1' });
+      opened = true;
+      try {
+        for (let count = 0; count <= DEFAULT_ENTRY_CAP; count++) {
+          const entry = await dir.read();
+          if (entry === null) break;
+          if (count === DEFAULT_ENTRY_CAP) {
+            throw Object.assign(new Error('Too many shadow entries'), { code: 'shadow-entry-limit' });
+          }
+          if (entry.name === requested && (entry.isDirectory() || entry.isSymbolicLink())) {
+            shadow = entry;
+            break;
+          }
+        }
+      } finally {
+        await dir.close();
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT') {
+      if (opened || code !== 'ENOENT') {
         p.log.error(`Could not read skill shadows at ${escapeName(shadowsRoot)} (${code ?? 'unknown error'}).`);
         process.exit(1);
       }
@@ -217,7 +234,7 @@ export async function runSkillsAction(
       process.exit(1);
     }
 
-    const shadowPath = path.join(shadowsRoot, shadow.name.toString('utf8'));
+    const shadowPath = path.join(shadowsRoot, bareName);
     if (shadow.isSymbolicLink()) {
       await fs.unlink(shadowPath);
     } else {

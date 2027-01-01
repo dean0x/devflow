@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { skillFolderName } from '../../src/core/plugins.js';
 import { hashBytes, loadPackagedHashes } from '../../src/targets/claude-code/packaged-hashes.js';
@@ -117,6 +117,31 @@ describe('packaged hashes', () => {
     await sizeFile(file, EIGHT_MIB + 1);
 
     expect(await loadPackagedHashes(root)).toEqual({ ok: false, path: file, code: 'EFBIG' });
+  });
+
+  it('stops at the package entry limit and closes the directory', async () => {
+    const root = path.join(home.home, 'package');
+    const dist = path.join(root, 'dist');
+    await fs.mkdir(path.join(root, 'src', 'assets'), { recursive: true });
+    await fs.mkdir(path.join(dist, 'nested'), { recursive: true });
+    const [entry] = await fs.readdir(dist, { withFileTypes: true });
+    const dir = await fs.opendir(dist);
+    const read = vi.fn(async () => {
+      if (read.mock.calls.length > 10_001) throw new Error('Read beyond the entry limit');
+      return entry;
+    });
+    Object.assign(dir, { read });
+    const close = vi.spyOn(dir, 'close');
+    const open = fs.opendir.bind(fs);
+    const spy = vi.spyOn(fs, 'opendir').mockImplementation(async (file, opts) =>
+      file === dist ? dir : open(file, opts));
+    try {
+      expect(await loadPackagedHashes(root)).toEqual({ ok: false, path: dist, code: 'package-entry-limit' });
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      if (close.mock.calls.length === 0) await dir.close();
+    }
   });
 
   it('rejects the whole package set when a tree exceeds its depth bound', async () => {

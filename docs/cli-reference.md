@@ -72,6 +72,7 @@ It stops before it changes the install.
 `init` checks the files of a valid skill shadow only if it plans to copy that shadow.
 If a file fails this check, `init` names the file and stops before it changes the install.
 Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
+A selected shadow that exceeds the copy depth or entry limit also stops `init` before it changes the install.
 
 **Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 
@@ -640,6 +641,7 @@ Workflows that ship as skill folders do not use shadows.
 `skills unshadow` matches the shadow name exactly after it removes one optional `devflow:` prefix.
 If the name matches neither a shadow nor a known skill, `skills unshadow` exits 1 and changes nothing.
 For a known skill with no shadow, it exits 0 and changes nothing.
+The search stops when it finds the shadow. If the search exceeds 10,000 entries, it reports an error.
 After you remove a shadow, run `npx devflow-kit init` to restore Devflow's version.
 
 A shadow is seeded from the installed copy when there is one, else from the shipped source. The `compliance` skill is the exception: it is always seeded from the shipped source, because its installed copy is already stamped with this machine's frameworks — a shadow seeded from that would freeze the stamp, and a later `devflow compliance --set` could never change it.

@@ -271,6 +271,32 @@ fs.open = async (source, ...args) => {
     expect(await fs.readFile(at(home, 'skills/devflow:git/references/linked.md'), 'utf8')).toBe('my Rust skill\n');
   });
 
+  it('keeps the install intact if the selected shadow exceeds the copy depth', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const shadow = await makeShadow('git');
+    const deep = path.join(shadow, ...Array(9).fill('deep'));
+    await fs.mkdir(deep, { recursive: true });
+    const preload = path.join(home.home, 'listing-before-growth.cjs');
+    await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const readdir = fs.readdir;
+let first = true;
+fs.readdir = async (file, ...args) => {
+  const entries = await readdir(file, ...args);
+  if (first && file === ${JSON.stringify(shadow)}) {
+    first = false;
+    return entries.filter(entry => entry.name !== 'deep');
+  }
+  return entries;
+};`);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli(INIT_ARGS, 1, preload);
+
+    expectShadowError(output, deep, 'copy-source-depth-limit');
+    await expectUnchangedHome(before);
+  });
+
   it('copies a link to a regular file and does not read an excluded posting file', OPTIONS, async () => {
     const shadow = await makeShadow('git');
     await fs.symlink('../SKILL.md', path.join(shadow, 'references', 'linked.md'));

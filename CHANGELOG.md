@@ -17,7 +17,8 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
 - **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
 - **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
-- **`skills unshadow` removes only the shadow you name.** If the name matches neither a shadow nor a known skill, the command exits with code 1.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries or the name is unknown.
+- **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.

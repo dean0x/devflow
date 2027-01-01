@@ -23,7 +23,7 @@ import { complianceOffCopyExclusions, removeComplianceOffFiles } from './complia
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
 import { clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
-import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
+import { DEFAULT_ENTRY_CAP, escapeName, type BackupSession, type BackupSnapshot, type EntryKind, type PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent, stripGitTrackerStamp } from './tracker-servers.js';
@@ -349,25 +349,42 @@ interface CopySourceVisitor {
   file(source: string, relative: string): Promise<void>;
 }
 
+class CopySourceLimitError extends Error {
+  constructor(readonly code: 'copy-source-depth-limit' | 'copy-source-entry-limit', readonly path: string) {
+    super(`Could not read ${escapeName(path)} (${code}).`);
+  }
+}
+
 /** Walk the source once per operation. A link is a leaf, not a directory to enter. */
 async function walkCopySource(
   src: string,
   exclude: ReadonlySet<string> | undefined,
   visitor: CopySourceVisitor,
-  relative = '',
 ): Promise<void> {
-  if (!(await visitor.enterDirectory(src, relative))) return;
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    const source = path.join(src, entry.name);
-    if (exclude?.has(source)) continue;
-    const child = path.join(relative, entry.name);
-    if (entry.isDirectory()) {
-      await walkCopySource(source, exclude, visitor, child);
-    } else {
-      await visitor.file(source, child);
+  let entriesSeen = 0;
+  async function walk(folder: string, relative: string, depth: number): Promise<void> {
+    if (depth > MAX_REFERENCE_SWEEP_DEPTH) throw new CopySourceLimitError('copy-source-depth-limit', folder);
+    if (!(await visitor.enterDirectory(folder, relative))) return;
+    const dir = await fs.opendir(folder);
+    try {
+      for (; entriesSeen <= DEFAULT_ENTRY_CAP;) {
+        const entry = await dir.read();
+        if (entry === null) break;
+        if (++entriesSeen > DEFAULT_ENTRY_CAP) throw new CopySourceLimitError('copy-source-entry-limit', folder);
+        const source = path.join(folder, entry.name);
+        if (exclude?.has(source)) continue;
+        const child = path.join(relative, entry.name);
+        if (entry.isDirectory()) {
+          await walk(source, child, depth + 1);
+        } else {
+          await visitor.file(source, child);
+        }
+      }
+    } finally {
+      await dir.close();
     }
   }
+  await walk(src, '', 0);
 }
 
 /**
@@ -2167,7 +2184,11 @@ export async function checkSkillShadowReads(
         },
       });
     } catch (error) {
-      return { ok: false, kind: 'read', skill, path: current, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+      return {
+        ok: false, kind: 'read', skill,
+        path: error instanceof CopySourceLimitError ? error.path : current,
+        code: (error as NodeJS.ErrnoException).code ?? 'unknown error',
+      };
     }
     if (conflict !== undefined) return { ok: false, kind: 'install-target', skill, path: conflict };
   }

@@ -57,6 +57,8 @@ It stops before it changes the install.
 `init` checks the files of a valid skill shadow only if it plans to copy that shadow.
 If a file fails this check, `init` names the file and stops before it changes the install.
 Full and partial installs use the same list of installed and retired files for this check.
+The shadow check and the copy use the same walk of the source folder.
+The walk stops at more than 10,000 entries in total or more than eight levels below the source folder.
 
 Before `init` and the curation, compliance and rules toggles remove files, they move files that Devflow did not ship and name them.
 They retain the relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`.
