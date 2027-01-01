@@ -3044,17 +3044,18 @@ export const initCommand = new Command('init')
         captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
+      const installDir = path.join(claudeDir, 'agents', 'devflow');
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.
         ? reportInitAgentReapply(await reapplyAgentMappingLocked(handle, {
           includeAgent: name => name === SETUP_AGENT_NAME,
           linkPolicy: 'skip',
-          installDir: path.join(claudeDir, 'agents', 'devflow'),
+          installDir,
           devflowDir,
           proxyEnabled,
         }), verbose)
         : newLinkReport();
-      const unapplied = proxyEnabled ? await readUnappliedChoices(path.join(claudeDir, 'agents', 'devflow'), devflowDir) : undefined;
+      const unapplied = proxyEnabled ? await readUnappliedChoices(installDir, devflowDir) : undefined;
       return {
         unapplied,
         agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks),
