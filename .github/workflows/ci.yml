@@ -121,18 +121,20 @@ jobs:
       # The parts that act in another way on Windows: each limit, the hooks in Git Bash, the helper scripts and the profiles.
       - name: Limits, hooks and helper scripts on Windows
         if: ${{ !cancelled() }}
-        timeout-minutes: 12
+        timeout-minutes: 8
+        env:
+          # The TEMP of the runner holds a short name (RUNNER~1), and git prints long names.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
-          suites="tests/git.test.ts tests/typed-paths.test.ts tests/decisions/safe-path.test.ts tests/decisions/mkdir-lock.test.ts
-            tests/proxy-update-lock.test.ts tests/provider-refresh.test.ts tests/provider-session-start.test.ts
-            tests/proxy.test.ts tests/proxy-provider-command.test.ts tests/proxy-status-providers.test.ts
-            tests/memory.test.ts tests/commands/knowledge-list.test.ts tests/agents-command.test.ts tests/agent-models.test.ts
-            tests/migrations.test.ts tests/curation/curation-variants-install.test.ts
-            tests/security-command.test.ts tests/security-managed-removal.test.ts
-            tests/safe-delete.test.ts tests/safe-delete-command.test.ts tests/safe-delete-install.test.ts
-            tests/evidence-policy/report-copies.test.ts tests/lint-pack-template.test.ts"
           status=0
-          npx vitest run --no-file-parallelism $suites || status=1
-          npx vitest run --no-file-parallelism tests/shell-hooks.test.ts tests/eager-memory-refresh.test.ts tests/queue-append.test.ts \
-            -t 'git-marker helper|Windows hook limits|queue row transport' || status=1
+          npx vitest run --no-file-parallelism tests/windows-hooks.test.ts tests/typed-paths.test.ts tests/git.test.ts \
+            tests/decisions/safe-path.test.ts tests/decisions/mkdir-lock.test.ts tests/proxy-update-lock.test.ts \
+            tests/security-command.test.ts tests/security-managed-removal.test.ts tests/safe-delete-install.test.ts || status=1
+          # Most of these suites need routing, feature knowledge, file modes or fake shell programs. Run only the cases for Windows.
+          npx vitest run --no-file-parallelism tests/memory.test.ts tests/commands/knowledge-list.test.ts \
+            tests/proxy-provider-command.test.ts tests/proxy-status-providers.test.ts tests/agents-command.test.ts \
+            tests/agent-models.test.ts tests/migrations.test.ts tests/curation/curation-variants-install.test.ts \
+            tests/safe-delete.test.ts tests/safe-delete-command.test.ts tests/evidence-policy/report-copies.test.ts tests/lint-pack-template.test.ts \
+            -t 'on win32|on Windows|for win32|Windows PowerShell|lock path and code|collect with no saved copies|function-size check' || status=1
           exit "$status"

@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 function tempDir(prefix: string): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   cleanup.push(dir);
   return dir;
 }
@@ -1455,7 +1455,7 @@ describe('lint-pack template: function-size check', () => {
     expectRun(r.run(base), String.raw`function-size "src/a\\b.ts":2 function-size` + '\nLINT_PACK: matches 1\n', 1);
   });
 
-  it('rejects a drive path when the root has no drive', () => {
+  it.skipIf(process.platform === 'win32')('rejects a drive path when the root has no drive', () => {
     const { r, base } = sizeFixture(SIZE_CONF, [rule('C:/repo/src/a.ts:2:1')]);
     expectError(r.run(base), 'linter-exit 1');
   });

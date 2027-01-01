@@ -26,6 +26,8 @@ let lock: string;
 let holder: string;
 const token = '0'.repeat(32);
 const noWait = { wait: 'none' } as const;
+/** Windows gives no file owner and no file mode. */
+const onPosix = it.skipIf(process.platform === 'win32');
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'proxy-update-lock-'));
@@ -59,7 +61,7 @@ it('replaces a dead holder and releases only its new record', async () => {
   const held = await withProxyUpdateLock(dir, noWait, (handle) => {
     expect(lstatSync(lock).ino).toBe(entry.ino);
     expect(readFileSync(holder, 'utf8')).toMatch(new RegExp(`^${process.pid} [a-f0-9]{32}$`));
-    expect(lstatSync(holder).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(lstatSync(holder).mode & 0o777).toBe(0o600);
     return handle;
   });
   expect(held.ok).toBe(true);
@@ -93,8 +95,9 @@ it.each(['fresh', 'old', 'nonempty'])('breaks only a proven empty, old folder (%
   expect(existsSync(lock)).toBe(state !== 'old');
 });
 
-it.each([['broken', 0o600], [`42 ${token}`, 0o644], [`0 ${token}`, 0o600]])(
-  'does not break an unverified holder (%#)', async (record, mode) => {
+it.for([['broken', 0o600], [`42 ${token}`, 0o644], [`0 ${token}`, 0o600]] as const)(
+  'does not break an unverified holder (%#)', async ([record, mode], { skip }) => {
+    skip(process.platform === 'win32' && mode !== 0o600, 'Windows gives no file mode');
     seedHolder(record, mode);
     const work = vi.fn();
     expect(peekProxyUpdateLock(dir)).toBe('busy');
@@ -113,7 +116,7 @@ it('does not accept a symlink as the lock folder', async () => {
   expect(lstatSync(lock).isSymbolicLink()).toBe(true);
 });
 
-it.each([0o775, 0o702])('refuses a machine folder with group or other write access (%i)', async (mode) => {
+onPosix.each([0o775, 0o702])('refuses a machine folder with group or other write access (%i)', async (mode) => {
   chmodSync(dir, mode);
   const work = vi.fn();
 
@@ -133,7 +136,7 @@ it('refuses a link to the machine folder without changing its target', async () 
   expect(existsSync(lock)).toBe(false);
 });
 
-it('keeps the plain refusal for a machine folder with a different owner', async () => {
+onPosix('keeps the plain refusal for a machine folder with a different owner', async () => {
   chmodSync(dir, 0o775);
   const entry = lstatSync(dir);
   entry.uid += 1;
@@ -376,7 +379,7 @@ it.each([false, true])('checks the existing holder after a Windows mkdir refusal
   else expect(readFileSync(holder, 'utf8')).toBe(record);
 });
 
-it.each([
+onPosix.each([
   ['darwin', 'EPERM'], ['darwin', 'EBUSY'], ['linux', 'EPERM'], ['linux', 'EBUSY'],
 ] as const)('reports %s mkdir %s at once with the existing lock-io text', async (os, code) => {
   platform.override = os;

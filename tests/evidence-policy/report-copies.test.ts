@@ -127,7 +127,7 @@ describe('private report copies', () => {
       });
     });
 
-    it('gives no notice when the system has a user ID', () => {
+    it.skipIf(process.getuid === undefined)('gives no notice when the system has a user ID', () => {
       expect(collect(runDir(), ['security=agent-1'], false)).toEqual({
         code: 0, line: 'security: no copy', stderr: [],
       });

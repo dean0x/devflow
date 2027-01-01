@@ -277,7 +277,8 @@ describe('installToProfile', () => {
 describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
   let dir: string;
   const target = (shell: typeof shells[number], profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
-  const isRoot = process.getuid?.() === 0;
+  /** Root and Windows ignore a file mode that refuses a read or a write. */
+  const ignoresMode = process.platform === 'win32' || process.getuid?.() === 0;
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'safe-delete-setup-'));
@@ -367,7 +368,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(real, 'utf-8')).toBe('');
   });
 
-  it.skipIf(isRoot).each(['zsh', 'bash'] as const)('%s: changes no byte of a file it cannot write or cannot read, and goes on', async shell => {
+  it.skipIf(ignoresMode).each(['zsh', 'bash'] as const)('%s: changes no byte of a file it cannot write or cannot read, and goes on', async shell => {
     const readOnly = path.join(dir, 'read-only');
     const writeOnly = path.join(dir, 'write-only');
     const good = path.join(dir, 'good');
@@ -385,7 +386,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(writeOnly, 'utf-8')).toBe('b=2\n');
   });
 
-  it.skipIf(isRoot)('reports a block it cannot remove, and keeps the file', async () => {
+  it.skipIf(ignoresMode)('reports a block it cannot remove, and keeps the file', async () => {
     const file = path.join(dir, 'rc');
     await setUpSafeDelete([target('zsh', file)], 'trash');
     await fs.appendFile(file, 'a=1\n');
@@ -395,7 +396,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
   });
 
-  it.skipIf(isRoot)('says that it cannot read a file, not that the block is absent', async () => {
+  it.skipIf(ignoresMode)('says that it cannot read a file, not that the block is absent', async () => {
     const file = path.join(dir, 'rc');
     await setUpSafeDelete([target('zsh', file)], 'trash');
     await fs.chmod(file, 0o000);

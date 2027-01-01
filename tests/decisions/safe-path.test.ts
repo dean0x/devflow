@@ -64,20 +64,19 @@ describe('safePath', () => {
     });
 
     it('resolves an absolute path unchanged', () => {
-      const result = safePath('/tmp/foo');
-      expect(result).toBe('/tmp/foo');
+      const file = path.resolve('/tmp/foo');
+      expect(safePath(file)).toBe(file);
     });
 
     it('accepts a path within the allowed root', () => {
-      const root = '/tmp';
-      const result = safePath('/tmp/subdir/file.txt', root);
-      expect(result).toBe('/tmp/subdir/file.txt');
+      const root = path.resolve('/tmp');
+      const file = path.join(root, 'subdir', 'file.txt');
+      expect(safePath(file, root)).toBe(file);
     });
 
     it('accepts a path equal to the allowed root', () => {
-      const root = '/tmp';
-      const result = safePath('/tmp', root);
-      expect(result).toBe('/tmp');
+      const root = path.resolve('/tmp');
+      expect(safePath(root, root)).toBe(root);
     });
 
     it('throws when path escapes the allowed root', () => {

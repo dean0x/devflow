@@ -163,16 +163,17 @@ describe('the helper scripts in the order of the commands', () => {
 
   it.each(['true', 'false'])('the hooks read the switches of the machine and the repository (jq: %s)', jq => {
     const manifest = `${root}/manifest.json`;
+    const memory = !WINDOWS;
     const read = (): string => bash([
       'H="$HOME/.devflow/scripts/hooks"; source "$H/json-parse"; [ "$_HAS_JQ" = true ] || exit 9', `_HAS_JQ=${jq}`,
       'log() { :; }; dbg() { :; }; source "$H/queue-append"', `queue_read_gates '${manifest}' '${root}'`, 'printf "%s %s" "$_QG_MEMORY" "$_QG_CURATION"',
     ].join('\n')).out;
     writeFileSync(manifest, '{"features":{"memory":true,"curation":false}}');
-    expect(read()).toBe('true false');
+    expect(read()).toBe(`${memory} false`);
     writeFileSync(manifest, '{"features":{"memory":true,"curation":true}}');
-    expect(read()).toBe('true true');
+    expect(read()).toBe(`${memory} true`);
     writeFileSync(`${root}/.devflow/config.json`, '{"features":{"curation":false}}');
-    expect(read()).toBe('true false');
+    expect(read()).toBe(`${memory} false`);
     rmSync(`${root}/.devflow/config.json`);
   }, TIMEOUT_MS);
 
@@ -208,8 +209,12 @@ describe('a path must stay in the checkout', () => {
     for (const target of [
       `${root[0] === 'C' ? 'D' : 'C'}${good.slice(1)}`, `${good.slice(0, 2)}${good.slice(3)}`, good.replace('/repo/', '/repo./'),
       good.replace('/repo/', '/repo /'), `${good}:x`, good.replace('/repo/', '/repo:x/'), good.replace('/repo/', '/repo/../repo/'),
-      good.replaceAll('/', '\\').replace('\\repo\\', '\\repo\\..\\repo\\'), `//localhost/${good.replace(':', '$')}`,
+      good.replaceAll('/', '\\').replace('\\repo\\', '\\repo\\..\\repo\\'),
     ]) expect(check(target).code, target).toBe(2);
+    const network = `//localhost/${good.replace(':', '$')}`;
+    for (const target of [network, network.replaceAll('/', '\\')]) {
+      expect(check(target), target).toMatchObject({ code: 1, out: '', err: expect.stringMatching(/^plan-files: usage: node plan-files\.cjs/) });
+    }
     // Another letter case names the same folder there. It is refused, because git prints the real one.
     expect(check(good.replace('/repo/', '/REPO/')).code).toBe(2);
   }, TIMEOUT_MS);

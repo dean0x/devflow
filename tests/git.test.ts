@@ -175,7 +175,7 @@ describe('getGitRoot', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it('finds a repository from its root and subfolders', async () => {
     const actual = await vi.importActual<typeof import('child_process')>('child_process');
     mockedExecFile.mockImplementation(actual.execFile);
-    const plain = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-git-')));
+    const plain = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-git-')));
     try {
       const repo = join(plain, 'repo');
       const sub = join(repo, 'sub');

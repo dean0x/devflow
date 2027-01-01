@@ -129,7 +129,7 @@ describe('removeManagedDenyList', () => {
     expect(await fs.readFile(managedPath, 'utf-8')).toBe(body);
   });
 
-  it.skipIf(process.getuid?.() === 0)('a permission failure is the `failed` outcome, never a throw', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a permission failure is the `failed` outcome, never a throw', async () => {
     await fs.writeFile(managedPath, JSON.stringify({ permissions: { deny: await templateDeny() } }));
     // A read-only directory: the delete is refused with EACCES, as the real
     // root-owned system directory refuses a non-root user.
