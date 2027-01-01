@@ -29,10 +29,14 @@ let head = '';
 
 interface Run { readonly code: number; readonly out: string; readonly err: string }
 
-/** One Bash tool call. The prompts name the installed scripts; the sources are the same files. */
+/**
+ * One Bash tool call. The prompts name the installed scripts; the sources are the same files.
+ * The folder of the scripts and the checkout of a `cd` go to bash as variables, not as command text.
+ */
 function bash(line: string, cwd = root): Run {
-  const run = spawnSync('bash', ['-c', line.replaceAll('$HOME/.devflow/scripts', SCRIPTS)], {
-    cwd, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf-8', input: '', timeout: TIMEOUT_MS,
+  const run = spawnSync('bash', ['-c', line.replaceAll('$HOME/.devflow/scripts', '$DEVFLOW_TEST_SCRIPTS')], {
+    cwd, env: { ...process.env, HOME: home, USERPROFILE: home, DEVFLOW_TEST_SCRIPTS: SCRIPTS, DEVFLOW_TEST_ROOT: root },
+    encoding: 'utf-8', input: '', timeout: TIMEOUT_MS,
   });
   return { code: run.status ?? -1, out: run.stdout.replaceAll('\r\n', '\n').trimEnd(), err: run.stderr };
 }
@@ -44,8 +48,8 @@ function ok(line: string): string {
   return run.out.replace(/\n?exit=0$/, '');
 }
 
-const plan = (args: string): string => `(cd '${root}' && node "$HOME/.devflow/scripts/plan-files.cjs" ${args})`;
-const evidence = (args: string): string => `cd '${root}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" ${args}`;
+const plan = (args: string): string => `(cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/plan-files.cjs" ${args})`;
+const evidence = (args: string): string => `cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/verify-evidence.cjs" ${args}`;
 const valueOf = (name: string, text: string): string => new RegExp(`(?:^|\\s)${name}=(.+)$`, 'm').exec(text)?.[1] ?? '';
 
 const SETTINGS = (): string => `node "$HOME/.devflow/scripts/resolve-settings.cjs" "${root}" 2>/dev/null`;
@@ -84,7 +88,7 @@ describe('the helper scripts in the order of the commands', () => {
     for (const start of [root, runDir]) expect(ok(rootsOf(start))).toBe(`WORKTREE=${root}\nLEDGER=${root}`);
 
     design = `${root}/.devflow/docs/design/names.2027-01-01_0900.md`;
-    const claimed = ok(`(cd '${root}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '${design}')`);
+    const claimed = ok(`(cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '${design}')`);
     expect(claimed).toBe(`DIR=${root}/.devflow/docs/design\nOK=${design}`);
     writeFileSync(design, `# Names\n\n## Overview\n\nx\n\n## Implementation Plan\n\n1. x\n\nSize forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\n\n## Test Plan\n\n${TP}\n`);
     ok(evidence(`check tp '${design}' --section`));
@@ -98,7 +102,7 @@ describe('the helper scripts in the order of the commands', () => {
     const seeded = ok(evidence(`seed --evidence '${file}' --plan '${design}'`));
     expect(seeded).toMatch(/^SEEDED tp:1 sha256:[0-9a-f]{64}$/);
     expect(ok(`node "$HOME/.devflow/scripts/verify-evidence.cjs" render --plan "${file}"`)).toContain('TP-1');
-    expect(ok(`F="$(mktemp -d)/name" && printf 'main\\n' > "$F" && cd "${root}" && node "$HOME/.devflow/scripts/resolve-base.cjs" local --name-stdin < "$F"`)).toMatch(/\S/);
+    expect(ok(`F="$(mktemp -d)/name" && printf 'main\\n' > "$F" && cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/resolve-base.cjs" local --name-stdin < "$F"`)).toMatch(/\S/);
     const digest = seeded.split('sha256:')[1];
     ok(evidence(`claim --evidence '${file}' --head ${head} --tp-sha256 ${digest} TP-1=PASS:0`));
     for (const claim of ['gate', 'TP-1=PASS:0']) {
