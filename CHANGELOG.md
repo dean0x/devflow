@@ -11,7 +11,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 
 ### Fixed
 - **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
-- **`devflow uninstall` works on Windows** — it also removes what a stopped install of 3.38.0 or 3.39.0 left.
+- **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
 - **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
 

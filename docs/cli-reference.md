@@ -72,7 +72,7 @@ devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's
 
 ## Windows
 
-Devflow works on Windows with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit init` and `npx devflow-kit uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
+Devflow works on Windows from version 3.40.0, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit init` and `npx devflow-kit uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
@@ -91,7 +91,7 @@ A project must be on a drive with a letter. The workflow commands refuse a netwo
 
 If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
 
-In 3.39.0 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
+In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
 
 ## Plugin Management
 

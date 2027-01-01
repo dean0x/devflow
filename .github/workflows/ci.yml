@@ -108,6 +108,7 @@ jobs:
           # read and write files or start the CLI, and that pass there as they are. The rest stays out:
           # its fixtures use paths with `/`, POSIX modes, links or fake programs that are shell scripts.
           suites="tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts
+            tests/init-saved-models.test.ts
             tests/init-seed.test.ts tests/init-review-publication.test.ts tests/init-unsaved-manifest.test.ts tests/install-targets.test.ts
             tests/installer/explore-no-clobber.test.ts tests/installer/setup-no-clobber.test.ts tests/installer/track-no-clobber.test.ts
             tests/installer/variant-axes-install.test.ts tests/installer/workflow-folder-shadow.test.ts tests/compliance-rules-enable.test.ts
