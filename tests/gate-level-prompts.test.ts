@@ -178,7 +178,7 @@ describe('shouldRunGateLevelStep', () => {
       expected: true,
     },
     {
-      name: '--advanced flag / re-init banner path (mode=advanced, modePromptShown=false)',
+      name: '--customize flag / re-init banner path (mode=advanced, modePromptShown=false)',
       input: { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: false },
       expected: true,
     },
@@ -869,7 +869,7 @@ describe('resolveGateLevelForInit', () => {
       { name: '--recommended', mode: 'recommended', modePromptShown: false, isTTY: true },
       { name: 'non-TTY', mode: 'recommended', modePromptShown: false, isTTY: false },
       { name: 'interactive Recommended', mode: 'recommended', modePromptShown: true, isTTY: true },
-      { name: '--advanced / re-init', mode: 'advanced', modePromptShown: false, isTTY: true },
+      { name: '--customize / re-init', mode: 'advanced', modePromptShown: false, isTTY: true },
       { name: 'interactive Advanced', mode: 'advanced', modePromptShown: true, isTTY: true },
     ] as const;
 
@@ -1257,12 +1257,11 @@ describe('init gate level wiring', () => {
     return call[0];
   }
 
-  it('calls the one shared helper from both wizard paths', async () => {
+  it('calls the one shared helper in the question flow', async () => {
     const source = await fs.readFile(INIT_SOURCE, 'utf-8');
     const questions = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     expect(questions.match(/resolveGateLevelForInit\(\{/g)).toHaveLength(1);
-    expect(source.match(/await askInitQuestions\(\{ \.\.\.questionInput, mode: 'recommended' \}\)/g)).toHaveLength(1);
-    expect(source.match(/await askInitQuestions\(\{ \.\.\.questionInput, mode: 'advanced' \}\)/g)).toHaveLength(1);
+    expect(source.match(/await askInitQuestions\(questionInput\)/g)).toHaveLength(1);
   });
 
   it('takes the gate level and carried marker from the one decision', async () => {

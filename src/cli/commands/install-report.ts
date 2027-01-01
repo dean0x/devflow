@@ -70,7 +70,7 @@ export function formatUnaskedPlugins(
   const lines: SummaryLine[] = [{
     level: 'success',
     message: `Installed ${workflow.length} workflow plugins. Language plugins: ${languages.join(', ') || 'none'}.\n` +
-      `To change this, run: ${color.cyan('devflow init --advanced')}`,
+      `To change this, run: ${color.cyan('npx devflow-kit init --customize')}`,
   }];
   const missing = projectLanguages.map(shortPluginName).filter(name => !languages.includes(name));
   if (missing.length > 0) {

@@ -10,16 +10,29 @@ import { combineSafeDeleteStates, readSafeDeleteState, type SafeDeleteState } fr
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
 import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
-import { buildClackCompliancePrompts, runComplianceStep, shouldRunComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
+import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
-import { resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
+import { resolveUnaskedPlugins, type INIT_SETTINGS, type FeatureSeed, type InitSeed } from './init-seed.js';
 import { clackNote, clackSelect, type PromptOutcome } from './prompt-io.js';
-import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, shouldRunTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
+import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
-interface WizardPath {
-  readonly mode: 'recommended' | 'advanced';
-  readonly modePromptShown: boolean;
-  readonly isTTY: boolean;
+// Gate level and archive still use the old step interface.
+function legacyQuestionPath(ask: boolean, isTTY: boolean) {
+  const mode = ask ? 'advanced' as const : 'recommended' as const;
+  return { mode, isTTY, modePromptShown: false };
+}
+
+export type AskInitSetting = (key: keyof typeof INIT_SETTINGS, hasCliOverride?: boolean, canRunHere?: boolean) => boolean;
+
+export async function askRecommendedQuestion(): Promise<PromptOutcome<boolean>> {
+  return clackSelect({
+    message: 'Use the recommended settings?',
+    options: [
+      { value: true, label: 'Yes', hint: '' },
+      { value: false, label: 'No, I choose each setting', hint: '' },
+    ],
+    initialValue: true,
+  });
 }
 
 interface RoutingAnswer {
@@ -55,7 +68,11 @@ export interface InitAnswers extends SetupAnswers, DisplayAnswers {
   readonly safeDelete: SafeDeleteAction;
 }
 
-interface InitQuestionInput extends WizardPath {
+interface InitQuestionInput {
+  readonly askSetting: AskInitSetting;
+  readonly isTTY: boolean;
+  readonly emitMessages: boolean;
+  readonly routingAvailable: boolean;
   readonly archive: ArchiveInitChoice;
   readonly seed: Readonly<Pick<FeatureSeed, 'proxy' | 'compliance' | 'tracker' | 'gateLevel'>>;
   readonly manifest: ManifestData | null;
@@ -83,7 +100,9 @@ export interface InitQuestionPrompts {
   success(text: string): void;
 }
 
-interface ArchiveQuestionInput extends WizardPath {
+interface ArchiveQuestionInput {
+  readonly ask: boolean;
+  readonly isTTY: boolean;
   readonly devflowDir: string;
   readonly reset: boolean;
   readonly override?: boolean;
@@ -95,7 +114,7 @@ type InitQuestionOutcome = { readonly kind: 'resolved'; readonly answers: SetupA
 type PluginSeed = Readonly<Pick<InitSeed, 'workflowPlugins' | 'languagePlugins'>>;
 
 interface PluginQuestionInput {
-  readonly canAsk: boolean;
+  readonly ask: boolean;
   readonly seed: PluginSeed;
   readonly hasSavedSeed: boolean;
   readonly gitRoot: string | null;
@@ -162,7 +181,7 @@ export function shouldRetry(attempt: number, maxAttempts: number, accepted: bool
   return attempt < maxAttempts;
 }
 
-async function selectPlugins(seed: PluginSeed, prompts: PluginPromptIO): Promise<PluginQuestionOutcome> {
+async function selectPlugins(seed: PluginSeed, projectLanguages: readonly string[], prompts: PluginPromptIO): Promise<PluginQuestionOutcome> {
   const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
   const workflowChoices = workflow.map(pluginChoice);
   const languageChoices = language.map(pluginChoice);
@@ -171,7 +190,7 @@ async function selectPlugins(seed: PluginSeed, prompts: PluginPromptIO): Promise
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const workflowStep = workflowChoices.length > 0 ? await prompts.multiselect({
-      message: 'Step 1 — Workflow plugins',
+      message: 'Which commands?',
       options: workflowChoices,
       initialValues: [...seed.workflowPlugins],
       required: false,
@@ -179,7 +198,7 @@ async function selectPlugins(seed: PluginSeed, prompts: PluginPromptIO): Promise
     if (workflowStep.kind === 'cancel') return { kind: 'cancelled' };
 
     const languageStep = languageChoices.length > 0 ? await prompts.multiselect({
-      message: 'Step 2 — Language & ecosystem plugins',
+      message: 'Which languages?',
       options: languageChoices,
       initialValues: [...seed.languagePlugins],
       required: false,
@@ -187,15 +206,15 @@ async function selectPlugins(seed: PluginSeed, prompts: PluginPromptIO): Promise
     if (languageStep.kind === 'cancel') return { kind: 'cancelled' };
 
     const { plugins: selected, accepted } = combineSelection(workflowStep.value, languageStep.value);
-    if (accepted) return { kind: 'resolved', value: { selected, projectLanguages: [] } };
+    if (accepted) return { kind: 'resolved', value: { selected, projectLanguages } };
     if (shouldRetry(attempt, maxAttempts, accepted)) prompts.warn('Select at least one plugin.');
   }
   return { kind: 'no-plugins' };
 }
 
-/** Ask before Setup mode. An explicit plugin list takes precedence on either path. */
+/** Ask before the recommended settings. An explicit plugin list takes precedence on either path. */
 export async function askPluginQuestion(
-  { canAsk, seed, hasSavedSeed, gitRoot, override }: PluginQuestionInput,
+  { ask, seed, hasSavedSeed, gitRoot, override }: PluginQuestionInput,
   prompts = pluginPrompts,
   detect = detectLanguagePlugins,
 ): Promise<PluginQuestionOutcome> {
@@ -208,11 +227,13 @@ export async function askPluginQuestion(
     if (invalid.length > 0) return { kind: 'invalid', invalid };
     return { kind: 'resolved', value: { selected, projectLanguages: [] } };
   }
-  if (canAsk) return selectPlugins(seed, prompts);
-
   const projectLanguages = gitRoot === null
     ? []
     : await detect(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
+  if (ask) {
+    const languagePlugins = hasSavedSeed ? seed.languagePlugins : projectLanguages;
+    return selectPlugins({ ...seed, languagePlugins: [...languagePlugins] }, projectLanguages, prompts);
+  }
   const selected = resolveUnaskedPlugins(hasSavedSeed ? seed : null, projectLanguages, DEVFLOW_PLUGINS);
   return { kind: 'resolved', value: { selected, projectLanguages } };
 }
@@ -224,7 +245,7 @@ function readArchiveConsent(devflowDir: string): ArchiveConsentRead | undefined 
 
 /** The archive step comes before the rest of the feature questions on both paths. */
 export function askArchiveQuestion(
-  { devflowDir, ...input }: ArchiveQuestionInput,
+  { devflowDir, ask, isTTY, ...input }: ArchiveQuestionInput,
   prompts: Parameters<typeof runArchiveStep>[1] = { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn },
   readConsent = readArchiveConsent,
 ): Promise<ArchiveInitChoice> {
@@ -232,6 +253,7 @@ export function askArchiveQuestion(
   const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
   return runArchiveStep({
     ...input,
+    ...legacyQuestionPath(ask, isTTY),
     current: priorArchive?.all === true,
     hasEnabledProject: Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on'),
   }, prompts);
@@ -281,18 +303,18 @@ async function confirmFeature(
 
 /** HUD and knowledge are adjacent. Curation follows them in the Advanced path. */
 export async function askDisplayQuestions(
-  ask: boolean,
+  ask: Readonly<DisplayAnswers>,
   seed: DisplayAnswers,
   overrides: Readonly<Partial<DisplayAnswers>>,
   prompts = confirmPrompts,
 ): Promise<QuestionOutcome<DisplayAnswers>> {
-  const hud = await confirmFeature(ask, seed.hud, overrides.hud,
+  const hud = await confirmFeature(ask.hud, seed.hud, overrides.hud,
     'The HUD displays git branch, context usage, and session stats\n' +
     'in the Claude Code status bar. Configurable via devflow hud.',
     'HUD', 'Enable HUD? (Recommended)', prompts,
   );
   if (hud.kind === 'cancelled') return hud;
-  const knowledge = await confirmFeature(ask, seed.knowledge, overrides.knowledge,
+  const knowledge = await confirmFeature(ask.knowledge, seed.knowledge, overrides.knowledge,
     'Per-feature knowledge bases capture cross-cutting patterns,\n' +
     'conventions, and gotchas. /devflow:implement can create the first base\n' +
     'from durable knowledge. Workflows update bases in documented areas.\n' +
@@ -336,21 +358,22 @@ export async function readSafeDeleteSetup(
   return { info, available, files, paths, state };
 }
 
-interface SafeDeleteQuestionInput extends Pick<WizardPath, 'mode' | 'isTTY'> {
+interface SafeDeleteQuestionInput {
+  readonly ask: boolean;
+  readonly installByDefault: boolean;
   readonly paths: readonly string[];
   readonly info: Pick<SafeDeleteInfo, 'command'>;
   readonly state: SafeDeleteState | null;
 }
 
 export async function askSafeDeleteQuestion(
-  { mode, isTTY, paths, info, state }: SafeDeleteQuestionInput,
+  { ask, installByDefault, paths, info, state }: SafeDeleteQuestionInput,
   prompts = confirmPrompts,
-): Promise<SafeDeleteAction> {
+): Promise<QuestionOutcome<SafeDeleteAction>> {
   // An existing block shows that the user accepted it.
-  if (state === 'outdated') return 'upgrade';
-  if (state !== 'missing') return 'skip';
-  if (mode === 'recommended') return 'install';
-  if (!isTTY) return 'skip';
+  if (state === 'outdated') return resolved('upgrade');
+  if (state !== 'missing') return resolved('skip');
+  if (!ask) return resolved(installByDefault ? 'install' : 'skip');
   prompts.note(
     'Overrides rm to use your system trash CLI instead of permanent\n' +
     'deletion. Prevents accidental data loss from rm -rf.',
@@ -360,15 +383,14 @@ export async function askSafeDeleteQuestion(
     message: `Install safe-delete to ${paths.join(' and ')}? (uses ${info.command ?? 'recycle bin'})`,
     initialValue: true,
   });
-  // Cancel at this step means No. The rest of init continues.
-  return answer.kind === 'value' && answer.value ? 'install' : 'skip';
+  if (answer.kind === 'cancel') return { kind: 'cancelled' };
+  return resolved(answer.value ? 'install' : 'skip');
 }
 
 async function askRoutingQuestion(
-  mode: WizardPath['mode'], seed: boolean, override: boolean | undefined, prompts: ConfirmPromptIO,
+  ask: boolean, seed: boolean, override: boolean | undefined, prompts: ConfirmPromptIO,
 ): Promise<QuestionOutcome<RoutingAnswer>> {
-  // Recommended keeps the saved value unless a flag or platform limit replaces it.
-  if (override !== undefined || mode === 'recommended') {
+  if (!ask) {
     return { kind: 'resolved', value: { choice: override, enabled: override ?? seed } };
   }
 
@@ -404,20 +426,14 @@ export function trackerOverrideMessage(provider: TrackerProvider): TrackerStepMe
   };
 }
 
-/** D-TRACKER-CALLSHAPE: both paths share one gate and one prompt adapter. */
 async function runTrackerStepAt(
-  { mode, modePromptShown, isTTY }: WizardPath,
+  ask: boolean,
   seedProvider: TrackerProvider,
   cliTrackerOverride: TrackerFeatureState | undefined,
   prompts: InitQuestionPrompts,
   emitMessages: boolean,
 ): Promise<QuestionOutcome<TrackerProvider>> {
-  if (shouldRunTrackerStep({
-    mode,
-    modePromptShown,
-    isTTY,
-    hasCliOverride: cliTrackerOverride !== undefined,
-  })) {
+  if (ask) {
     const step = await runTrackerStep({ seed: { provider: seedProvider }, prompts: prompts.tracker });
     if (step.kind === 'cancelled') return step;
     if (emitMessages) emitStepMessages(step.messages, prompts);
@@ -443,11 +459,9 @@ function buildClackInitQuestionPrompts(): InitQuestionPrompts {
 
 /** Ask in screen order. Recommended uses its summary instead of per-step lines. */
 export async function askInitQuestions(
-  { archive, seed, manifest, reset, storedGate, overrides, ...path }: InitQuestionInput,
+  { archive, seed, manifest, reset, storedGate, overrides, askSetting, isTTY, emitMessages, routingAvailable }: InitQuestionInput,
   prompts = buildClackInitQuestionPrompts(),
 ): Promise<InitQuestionOutcome> {
-  const { mode, modePromptShown, isTTY } = path;
-  const emitMessages = mode === 'advanced';
   const carriedGate = carriedGateLevel({
     manifest,
     reset,
@@ -455,18 +469,22 @@ export async function askInitQuestions(
     seedLevel: seed.gateLevel,
   });
 
-  const routing = await askRoutingQuestion(mode, seed.proxy, overrides.routing, prompts.routing);
+  const routing = await askRoutingQuestion(
+    askSetting('proxy', overrides.routing !== undefined, routingAvailable), seed.proxy, overrides.routing, prompts.routing,
+  );
   if (routing.kind === 'cancelled') return routing;
 
   let compliance = overrides.compliance ?? seed.compliance;
-  if (shouldRunComplianceStep({ mode, modePromptShown, isTTY, hasCliOverride: overrides.compliance !== undefined })) {
+  if (askSetting('compliance', overrides.compliance !== undefined)) {
     const step = await runComplianceStep({ seed: seed.compliance, prompts: prompts.compliance });
     if (step.kind === 'cancelled') return step;
     compliance = step.state;
     if (emitMessages) emitStepMessages(step.messages, prompts);
   }
 
-  const tracker = await runTrackerStepAt(path, seed.tracker.provider, overrides.tracker, prompts, emitMessages);
+  const tracker = await runTrackerStepAt(
+    askSetting('tracker', overrides.tracker !== undefined), seed.tracker.provider, overrides.tracker, prompts, emitMessages,
+  );
   if (tracker.kind === 'cancelled') return tracker;
 
   // The helper alone decides: flag, then answer, then the raw stored level.
@@ -474,9 +492,7 @@ export async function askInitQuestions(
     cliLevel: overrides.gateLevel,
     stored: carriedGate.value,
     storedOrigin: carriedGate.origin,
-    mode,
-    modePromptShown,
-    isTTY,
+    ...legacyQuestionPath(askSetting('gateLevel', overrides.gateLevel !== undefined), isTTY),
     prompts: prompts.gateLevel,
   });
   if (gateDecision.kind === 'cancelled') return gateDecision;

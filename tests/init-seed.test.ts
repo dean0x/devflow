@@ -1298,51 +1298,20 @@ describe('init.ts tracker lifecycle call sites', () => {
 describe('init tracker question wiring', () => {
   const QUESTIONS_SOURCE = new URL('../src/cli/commands/init-questions.ts', import.meta.url);
 
-  /**
-   * Named collector: the `shouldRunTrackerStep({...})` call, verbatim.
-   *
-   * Throws rather than returning null — every assertion below reads this call,
-   * so a renamed predicate would otherwise leave them examining an empty string
-   * and passing.
-   */
-  function trackerGateCall(source: string): string {
-    const call = /shouldRunTrackerStep\(\{[\s\S]*?\}\)/.exec(source);
-    if (call === null) {
-      throw new Error(
-        'Cannot find the shouldRunTrackerStep call in init-questions.ts',
-      );
-    }
-    return call[0];
+  function trackerGateCall(source: string): string | null {
+    return /await runTrackerStepAt\(\s*([^\n]+)/.exec(source)?.[1] ?? null;
   }
 
-  /** Named collector: the `mode` argument line of a gate call, trimmed, or null. */
-  function gateModeArgument(call: string): string | null {
-    return call.split('\n').map(l => l.trim()).find(l => /^mode\s*[,:]/.test(l)) ?? null;
-  }
-
-  it('hands the gate the caller\'s mode, never a literal', async () => {
+  it('uses the setting gate for the tracker and gives the flag precedence', async () => {
     const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     const call = trackerGateCall(source);
-
-    // runTrackerStepAt takes `mode` and must forward THAT. A literal collapses
-    // the gate table to one row: `mode: 'advanced'` returns true on every TTY,
-    // so a user who reached the Setup-mode prompt and chose Recommended is asked
-    // a tracker question the Recommended contract says they never see — and the
-    // 'recommended' call site still reads correctly, so nothing at the call site
-    // shows it.
-    expect(gateModeArgument(call)).toBe('mode,');
-
-    // Known-bad probe: the same collector over a copy whose gate hardcodes the
-    // mode reports the literal, so the assertion above is a statement about the
-    // shipped call rather than about a shape the collector cannot express.
-    const wounded = call.replace('mode,', "mode: 'advanced',");
-    expect(wounded, 'the mutation must change the call, or it is not this mutation').not.toBe(call);
-    expect(gateModeArgument(wounded)).toBe("mode: 'advanced',");
+    expect(call).toContain("askSetting('tracker', overrides.tracker !== undefined)");
+    const wounded = source.replace("askSetting('tracker', overrides.tracker !== undefined)", 'true');
+    expect(trackerGateCall(wounded)).not.toBe(call);
   });
 
-  it('gates both wizard paths on the one shared shouldRunTrackerStep predicate', async () => {
+  it('runs the tracker step at one call site', async () => {
     const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
-    expect(source.match(/shouldRunTrackerStep\(\{/g)).toHaveLength(1);
     expect(source.match(/await runTrackerStepAt\(/g)).toHaveLength(1);
     expect(source.match(/await runTrackerStep\(\{/g)).toHaveLength(1);
     expect(source).toContain('overrides.tracker, prompts, emitMessages');

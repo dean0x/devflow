@@ -92,7 +92,7 @@ describe('init --recommended in a terminal', () => {
     expect(installed()).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
     expect(installed()).not.toContain('devflow-python');
     expect(out).toContain('Language plugins: go.');
-    expect(out).toContain('devflow init --advanced');
+    expect(out).toContain('npx devflow-kit init --customize');
   }, TEST_MS);
 
   it('keeps the saved selection on a second run, and names a language that is not installed', () => {

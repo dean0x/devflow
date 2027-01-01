@@ -10,7 +10,7 @@ The interactive wizard offers two modes:
 - **Recommended** (default) — Sensible defaults, quick setup
 - **Advanced** — Full interactive flow with all options, including one attribution question (Recommended never asks); the non-interactive path is `devflow flags --enable/--disable suppress-attribution` — there is no `--attribution` init flag
 
-For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
+For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--customize` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
 ### Init Options
 
@@ -32,7 +32,7 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras). With `--reset` or `--gate-level`, init exits 1 before anything is written |
 | `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
-| `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
+| `--customize` | Show all configuration prompts. Needs an interactive terminal. |
 | `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
 | `--verbose` | Show detailed output |
@@ -352,7 +352,7 @@ The machine default is stored in `~/.devflow/manifest.json` under `features.trac
 
 | Invocation | Asks? |
 |---|---|
-| `--advanced`, or a re-init with no mode flag (TTY) | Yes |
+| `--customize`, or a re-init with no mode flag (TTY) | Yes |
 | Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
 | Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
 | `--recommended` flag | No — applies the seeded value silently |
@@ -443,7 +443,7 @@ The other commands ignore the level. At depth `small`, `/devflow:plan` does the 
 
 | Invocation | Asks? |
 |---|---|
-| `--advanced`, or a re-init with no mode flag (TTY) | Yes |
+| `--customize`, or a re-init with no mode flag (TTY) | Yes |
 | Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
 | Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
 | `--recommended` flag | No — keeps the stored value, or records none on a first install |

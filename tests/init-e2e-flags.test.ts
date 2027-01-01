@@ -96,6 +96,27 @@ afterEach(async () => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('init e2e — flags Phase 6 integration', () => {
+  it.each(['--customize', '--advanced'])('refuses %s without a terminal or a file change', async flag => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', flag]), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf-8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).toContain('--customize requires an interactive terminal');
+    expect(await fs.readdir(path.join(tmpHome, '.claude'))).toEqual([]);
+    expect(await fs.readdir(path.join(tmpHome, '.devflow'))).toEqual([]);
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  it('lists only the current flag name in help', () => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', '--help']), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf-8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('--customize');
+    expect(result.stdout).not.toContain('--advanced');
+  }, SUBPROCESS_TIMEOUT_MS);
+
   it('old-format manifest (flags:[]) + viewMode in settings → FlagsRecord + viewMode preserved', async () => {
     // Seed a REAL old-format manifest (flags as string array) and settings with viewMode.
     // Non-vacuous: if the bridge removal regressed to string[], flags would be [] in the manifest.

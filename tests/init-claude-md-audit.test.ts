@@ -88,14 +88,14 @@ describe('claudeMdAuditStep (the one pure function both init paths use)', () => 
 describe('init.ts wiring (static)', () => {
   const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
 
-  it('the audit step has ONE call site, after the install and after both path branches', () => {
+  it('the audit step has ONE call site, after the install and the question flow', () => {
     const calls = [...source.matchAll(/claudeMdAuditStep\(/g)].map(m => m.index as number);
     // The definition and the single use.
     expect(calls).toHaveLength(2);
     const use = calls[1];
     expect(use).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
     expect(use).toBeGreaterThan(source.indexOf("p.note(summaryLines + `\\n\\nCustomize later"));
-    expect(use).toBeGreaterThan(source.indexOf('Advanced path: full interactive flow'));
+    expect(use).toBeGreaterThan(source.indexOf('await askInitQuestions(questionInput)'));
     expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
     const persistAt = source.indexOf('await persistManifestFailClosed({');
     expect(persistAt).toBeGreaterThan(-1);

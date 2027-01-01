@@ -17,7 +17,8 @@ const seed: Input['seed'] = {
   proxy: true,
 };
 const input: Input = {
-  mode: 'advanced', modePromptShown: false, isTTY: true, archive: { kind: 'keep' },
+  askSetting: (_key, override, available) => !override && available !== false,
+  isTTY: true, emitMessages: true, routingAvailable: true, archive: { kind: 'keep' },
   seed, manifest: null, reset: false, storedGate: { origin: 'rejected', value: rawGate }, overrides: {},
 };
 
@@ -53,7 +54,7 @@ describe('init question precedence', () => {
 
   it('keeps saved compliance when init asks nothing', async () => {
     const prompts = fakePrompts();
-    expect((await answerFor({ mode: 'recommended' }, prompts)).compliance).toEqual(seed.compliance);
+    expect((await answerFor({ askSetting: () => false, emitMessages: false }, prompts)).compliance).toEqual(seed.compliance);
     expect(prompts.compliance.select).not.toHaveBeenCalled();
   });
 
@@ -69,7 +70,7 @@ describe('init question precedence', () => {
 
   it('keeps the saved tracker when init asks nothing', async () => {
     const prompts = fakePrompts();
-    expect((await answerFor({ mode: 'recommended' }, prompts)).tracker).toBe('jira');
+    expect((await answerFor({ askSetting: () => false, emitMessages: false }, prompts)).tracker).toBe('jira');
     expect(prompts.tracker.selectProvider).not.toHaveBeenCalled();
   });
 
@@ -85,7 +86,7 @@ describe('init question precedence', () => {
 
   it('carries the exact raw gate level and its origin when init asks nothing', async () => {
     const prompts = fakePrompts();
-    const { gateLevel } = await answerFor({ mode: 'recommended' }, prompts);
+    const { gateLevel } = await answerFor({ askSetting: () => false, emitMessages: false }, prompts);
     expect(gateLevel).toEqual({ level: rawGate, carried: true, origin: 'rejected' });
     expect(gateLevel.level).toBe(rawGate);
     expect(prompts.gateLevel.selectLevel).not.toHaveBeenCalled();
@@ -104,7 +105,7 @@ describe('init question precedence', () => {
 
   it('keeps the saved routing choice when init asks nothing', async () => {
     const prompts = fakePrompts();
-    expect((await answerFor({ mode: 'recommended' }, prompts)).routing).toEqual({ enabled: true, choice: undefined });
+    expect((await answerFor({ askSetting: () => false, emitMessages: false }, prompts)).routing).toEqual({ enabled: true, choice: undefined });
     expect(prompts.routing.confirm).not.toHaveBeenCalled();
   });
 
@@ -120,7 +121,7 @@ describe('init question precedence', () => {
   it('prints the compliance and tracker outcomes only on the Advanced path', async () => {
     const recommended = fakePrompts();
     const advanced = fakePrompts();
-    await answerFor({ mode: 'recommended', modePromptShown: true }, recommended);
+    await answerFor({ askSetting: () => false, emitMessages: false }, recommended);
     await answerFor({}, advanced);
     expect(recommended.info).not.toHaveBeenCalled();
     expect(recommended.success).not.toHaveBeenCalled();
@@ -132,7 +133,7 @@ describe('init question precedence', () => {
     const overrides = { tracker: { provider: 'github' } } as const;
     const recommended = fakePrompts();
     const advanced = fakePrompts();
-    await answerFor({ mode: 'recommended', modePromptShown: true, overrides }, recommended);
+    await answerFor({ askSetting: () => false, emitMessages: false, overrides }, recommended);
     await answerFor({ overrides }, advanced);
     expect(recommended.info).not.toHaveBeenCalled();
     expect(recommended.success).not.toHaveBeenCalled();
@@ -142,7 +143,7 @@ describe('init question precedence', () => {
 
 describe('init plugin choice', () => {
   const seed = { workflowPlugins: ['devflow-implement'], languagePlugins: ['devflow-rust'] };
-  const input = { canAsk: true, seed, hasSavedSeed: true, gitRoot: '/repo' };
+  const input = { ask: true, seed, hasSavedSeed: true, gitRoot: '/repo' };
   function prompts() {
     return {
       multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: ['devflow-explore'] })),
@@ -163,7 +164,7 @@ describe('init plugin choice', () => {
     io.multiselect.mockResolvedValueOnce({ kind: 'value', value: ['devflow-explore'] });
     io.multiselect.mockResolvedValueOnce({ kind: 'value', value: ['devflow-react'] });
     expect(await askPluginQuestion(input, io, detect)).toEqual({
-      kind: 'resolved', value: { selected: ['devflow-explore', 'devflow-react'], projectLanguages: [] },
+      kind: 'resolved', value: { selected: ['devflow-explore', 'devflow-react'], projectLanguages: ['devflow-typescript'] },
     });
     expect(io.multiselect.mock.calls).toEqual([
       [expect.objectContaining({ initialValues: seed.workflowPlugins })],
@@ -173,14 +174,14 @@ describe('init plugin choice', () => {
 
   it('keeps the saved plugins when init asks nothing', async () => {
     const io = prompts();
-    expect(await askPluginQuestion({ ...input, canAsk: false }, io, detect)).toEqual({
+    expect(await askPluginQuestion({ ...input, ask: false }, io, detect)).toEqual({
       kind: 'resolved', value: { selected: ['devflow-implement', 'devflow-rust'], projectLanguages: ['devflow-typescript'] },
     });
     expect(io.multiselect).not.toHaveBeenCalled();
   });
 
   it('uses detected language plugins when init asks nothing and has no saved choice', async () => {
-    const outcome = await askPluginQuestion({ ...input, canAsk: false, hasSavedSeed: false }, prompts(), detect);
+    const outcome = await askPluginQuestion({ ...input, ask: false, hasSavedSeed: false }, prompts(), detect);
     expect(outcome).toMatchObject({
       kind: 'resolved', value: { selected: expect.arrayContaining(['devflow-implement', 'devflow-typescript']) },
     });
@@ -214,11 +215,11 @@ const confirmPrompts = (value = false) => ({
 const displaySeed = { hud: true, knowledge: true };
 const askToggle = {
   hud: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
-    const step = await askDisplayQuestions(ask, displaySeed, { hud: override, knowledge: true }, prompts);
+    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: override, knowledge: true }, prompts);
     return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.hud } : step;
   },
   knowledge: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
-    const step = await askDisplayQuestions(ask, displaySeed, { hud: true, knowledge: override }, prompts);
+    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: true, knowledge: override }, prompts);
     return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.knowledge } : step;
   },
   rules: (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) =>
@@ -255,18 +256,18 @@ it.each([true, false, undefined])('forces knowledge off at its platform limit wi
   const warn = vi.fn();
   const io = confirmPrompts(true);
   const knowledge = resolveKnowledgeOverride(flag, warn, 'Knowledge cannot run here.');
-  expect(await askDisplayQuestions(true, displaySeed, { hud: true, knowledge }, io))
+  expect(await askDisplayQuestions({ hud: true, knowledge: true }, displaySeed, { hud: true, knowledge }, io))
     .toEqual({ kind: 'resolved', value: { hud: true, knowledge: false } });
   expect(io.confirm).not.toHaveBeenCalled();
   expect(warn.mock.calls).toEqual(flag === true ? [['Knowledge cannot run here.']] : []);
 });
 
 describe('init safe-delete choice', () => {
-  const input = { isTTY: true, mode: 'advanced', paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
+  const input = { ask: true, installByDefault: false, paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
 
   it.each([true, false])('uses the answer %s when the block is missing', async value => {
     const io = confirmPrompts(value);
-    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toBe(value ? 'install' : 'skip');
+    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toEqual({ kind: 'resolved', value: value ? 'install' : 'skip' });
     expect(io.confirm).toHaveBeenCalledWith({ message: 'Install safe-delete to /home/u/.bashrc? (uses trash)', initialValue: true });
   });
 
@@ -274,20 +275,20 @@ describe('init safe-delete choice', () => {
     ['missing', 'install'], ['current', 'skip'], ['outdated', 'upgrade'], [null, 'skip'],
   ] as const)('does not ask on Recommended when the block is %s', async (state, action) => {
     const io = confirmPrompts(false);
-    expect(await askSafeDeleteQuestion({ ...input, mode: 'recommended', state }, io)).toBe(action);
+    expect(await askSafeDeleteQuestion({ ...input, ask: false, installByDefault: true, state }, io)).toEqual({ kind: 'resolved', value: action });
     expect(io.confirm).not.toHaveBeenCalled();
   });
 
   it('keeps the prior acceptance when the block needs an upgrade', async () => {
     const io = confirmPrompts(false);
-    expect(await askSafeDeleteQuestion({ ...input, state: 'outdated' }, io)).toBe('upgrade');
+    expect(await askSafeDeleteQuestion({ ...input, state: 'outdated' }, io)).toEqual({ kind: 'resolved', value: 'upgrade' });
     expect(io.confirm).not.toHaveBeenCalled();
   });
 
-  it('treats Cancel as No and lets init continue', async () => {
+  it('cancels init at safe-delete', async () => {
     const io = confirmPrompts();
     io.confirm.mockResolvedValue({ kind: 'cancel' });
-    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toBe('skip');
+    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toEqual({ kind: 'cancelled' });
   });
 
   it('does not offer safe-delete on Windows even if its command is available', async () => {
@@ -296,7 +297,7 @@ describe('init safe-delete choice', () => {
     const targets = () => [{ shell: 'bash', profilePath: '/home/u/.bashrc', terminal: true, claudeCode: true }] as const;
     const setup = await readSafeDeleteSetup('windows', { hasSafeDelete, targets, readState });
     const io = confirmPrompts(true);
-    expect(await askSafeDeleteQuestion({ ...input, ...setup }, io)).toBe('skip');
+    expect(await askSafeDeleteQuestion({ ...input, ...setup }, io)).toEqual({ kind: 'resolved', value: 'skip' });
     expect(hasSafeDelete).not.toHaveBeenCalled();
     expect(readState).not.toHaveBeenCalled();
     expect(io.confirm).not.toHaveBeenCalled();
@@ -308,7 +309,7 @@ describe('init archive question precedence', () => {
   const saved = (all: boolean): ArchiveConsentRead => ({
     ok: true, value: { kind: 'valid', consent: { v: 1, all, bundle: source.version, projects: {} } },
   });
-  const options = { mode: 'advanced', modePromptShown: false, isTTY: true, reset: false, devflowDir: '/test/.devflow' } as const;
+  const options = { ask: true, isTTY: true, reset: false, devflowDir: '/test/.devflow' } as const;
   const archivePrompts = (value: boolean) => ({ note: vi.fn(), info: vi.fn(), warn: vi.fn(),
     select: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value })),
   });
@@ -330,7 +331,7 @@ describe('init archive question precedence', () => {
 
   it('keeps saved archive consent when init asks nothing', async () => {
     const prompts = archivePrompts(false);
-    expect(await askArchiveQuestion({ ...options, mode: 'recommended' }, prompts, () => saved(true))).toEqual({ kind: 'keep' });
+    expect(await askArchiveQuestion({ ...options, ask: false }, prompts, () => saved(true))).toEqual({ kind: 'keep' });
     expect(prompts.select).not.toHaveBeenCalled();
   });
 });

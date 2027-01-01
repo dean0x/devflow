@@ -1,12 +1,13 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
 import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal, trash } from './init-pty-helpers.js';
 
-const WORKFLOWS = 'Step 1 — Workflow plugins';
-const LANGUAGES = 'Step 2 — Language & ecosystem plugins';
-const SETUP = 'Setup mode';
+const WORKFLOWS = 'Which commands?';
+const LANGUAGES = 'Which languages?';
+const SETUP = 'Use the recommended settings?';
 const ARCHIVE = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
 const PROXY = 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?';
 const COMPLIANCE = 'Enable compliance?';
@@ -26,9 +27,9 @@ const ADVANCED = [
 ];
 const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
 const BASELINE = {
-  Recommended: [WORKFLOWS, LANGUAGES, SETUP, ...ARCHIVE_QUESTIONS, ...COMMON],
+  Recommended: [WORKFLOWS, LANGUAGES, SETUP],
   Advanced: [WORKFLOWS, LANGUAGES, SETUP, ...ARCHIVE_QUESTIONS, ...ADVANCED, SAFE_DELETE, DENY, MANAGED],
-  Second: [WORKFLOWS, LANGUAGES, ...ARCHIVE_QUESTIONS, ...ADVANCED, DENY, MANAGED],
+  Second: [] as string[],
 };
 type Mode = keyof typeof BASELINE;
 type Sandbox = ReturnType<typeof createInitSandbox>;
@@ -80,12 +81,59 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       expect(first.status, first.output.slice(-3000)).toBe(0);
       expect(first.questions).toEqual(BASELINE.Recommended);
     }
+    const path = join(sandbox.home, '.devflow', 'manifest.json');
+    const previous = mode === 'Second' ? JSON.parse(readFileSync(path, 'utf8')).features : null;
     const result = await runInitTerminal(sandbox, answers(sandbox, mode));
+    if (mode === 'Second') expect(JSON.parse(readFileSync(path, 'utf8')).features).toEqual(previous);
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE[mode]);
     expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it('preselects the languages in the project', async () => {
+    const sandbox = sandboxForTest();
+    writeFileSync(join(sandbox.repo, 'sample.ts'), 'export const value = 1;');
+    const result = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.plugins).toContain('devflow-typescript');
+  }, TIMEOUT);
+
+  it('asks only the missing setting after a partial install', async () => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    expect(first.status).toBe(0);
+    const path = join(sandbox.home, '.devflow', 'manifest.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.knownSettings = Object.fromEntries(Object.values(INIT_SETTINGS)
+      .filter(({ id }) => id !== 'compliance').map(({ id, since }) => [id, since]));
+    writeFileSync(path, JSON.stringify(manifest));
+
+    const partial = await runInitTerminal(sandbox, () => undefined, ['--plugin', 'plan']);
+    expect(partial.status).toBe(0);
+    expect(partial.questions).toEqual([]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toEqual(manifest.knownSettings);
+    const next = await runInitTerminal(sandbox, question => question === COMPLIANCE ? ENTER : undefined);
+    expect(next.status, next.output.slice(-3000)).toBe(0);
+    expect(next.questions).toEqual([COMPLIANCE]);
+  }, TIMEOUT + 2 * SUBPROCESS_TIMEOUT_MS);
+
+  it.each(['--customize', '--advanced'])('asks the setting questions directly with %s', async flag => {
+    const sandbox = sandboxForTest();
+    const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'), [flag]);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE.Advanced.filter(question => question !== SETUP));
+  }, TIMEOUT);
+
+  it('can cancel explicit managed settings in a terminal without a file change', async () => {
+    const sandbox = sandboxForTest();
+    const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
+    const result = await runInitTerminal(sandbox, question => question === MANAGED ? CANCEL : undefined, ['--security', 'managed', '--plugin', 'plan']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual([MANAGED]);
+    expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
+  }, TIMEOUT);
 
   it('starts from new install values after HUD-only when there is no uninstall copy', async () => {
     const sandbox = sandboxForTest();
@@ -148,29 +196,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(warning).toBeLessThan(result.output.indexOf(WORKFLOWS));
   }, TIMEOUT);
 
-  it.each([COMPLIANCE, TRACKER, GATE, ...ARCHIVE_QUESTIONS, PROXY, WORKFLOWS, LANGUAGES, HUD, KNOWLEDGE, RULES])(
-    'cancels at "%s" without a change to HOME', async question => {
+  it.each(BASELINE.Advanced)(
+    'cancels at "%s" without a file change', async question => {
       const sandbox = sandboxForTest();
-      const before = snapshotHome(sandbox.home);
+      const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
       const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced', question));
       expect(result.status, result.output.slice(-3000)).toBe(0);
-      expect(result.questions.at(-1)).toBe(question);
+      expect(questionKey(sandbox, result.questions.at(-1) ?? '')).toBe(question);
       expect(result.output).toContain('Installation cancelled.');
-      const after = snapshotHome(sandbox.home);
-      expect([...new Set([...before.keys(), ...after.keys()])].filter(file => before.get(file) !== after.get(file))).toEqual([]);
+      expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
       expect(existsSync(sandbox.claudeCalls)).toBe(false);
     }, TIMEOUT,
   );
 
-  it('treats Cancel at safe-delete as No and still installs', async () => {
-    const sandbox = sandboxForTest();
-    const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced', SAFE_DELETE));
-    expect(result.status, result.output.slice(-3000)).toBe(0);
-    expect(result.output).not.toContain('Installation cancelled.');
-    expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE.Advanced);
-    expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
-    expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
-    expect(existsSync(join(sandbox.home, '.claude', 'settings.json'))).toBe(true);
-    expect(existsSync(sandbox.claudeCalls)).toBe(false);
-  }, TIMEOUT);
 });
