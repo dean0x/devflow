@@ -244,6 +244,21 @@ fs.open = async (file, ...args) => {
     expect(await exists(manifest)).toBe(false);
   });
 
+  it('stops before the first change when a packaged settings template cannot be read', CASE, async () => {
+    await put(home, SETUP, BYTES);
+    const template = path.join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'settings.json');
+    expect(await exists(template)).toBe(true);
+    const preload = await refuseRead(template);
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1, preload);
+
+    expect(out).toContain('Installation failed');
+    expect(out).toContain(`${template} (EACCES)`);
+    expect(await treeSnapshot(home.home)).toEqual(before);
+    expect(await exists(manifest)).toBe(false);
+  });
+
   it('reports complete copies if a later source cannot be read', CASE, async () => {
     const first = await put(home, SETUP, BYTES);
     const refused = await put(home, COMMAND, BYTES);

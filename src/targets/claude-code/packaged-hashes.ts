@@ -31,7 +31,9 @@ export async function loadPackagedHashes(
   platform: NodeJS.Platform = process.platform,
 ): Promise<PackagedHashesResult> {
   const hashes = new Set<string>();
-  const pending = ['src/assets', 'dist'].map(root => ({ dir: path.join(packageRoot, root), depth: 0 }));
+  const templates = path.join(packageRoot, 'src/targets/claude-code/templates');
+  const pending = [path.join(packageRoot, 'src/assets'), path.join(packageRoot, 'dist'), templates]
+    .map(dir => ({ dir, depth: 0 }));
   let entriesSeen = 0;
 
   for (let visit = 0; visit <= MAX_ENTRIES; visit++) {
@@ -58,7 +60,9 @@ export async function loadPackagedHashes(
         }
       }
     } catch (error) {
-      return fileFailure(at, error);
+      const failure = fileFailure(at, error);
+      if (at === templates && failure.code === 'ENOENT') continue;
+      return failure;
     }
   }
   return { ok: false, path: packageRoot, code: 'package-entry-limit' };
