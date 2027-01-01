@@ -16,6 +16,8 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
 
 ### Changed
+- **Plans say where new files go** — they follow the layout your project chose.
+- **A test that reads one folder by chance does not set the layout** — the plan keeps the check and makes it cover the new folder.
 - **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
 
 ---
