@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv, sandboxInheritedEnv } from './helpers.js';
 import { isolatedEnv, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
-import { probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
+import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
@@ -101,6 +101,54 @@ describe('Claude directory use in the session start hook', () => {
   const lines = source.replace(resolver, '').split(/\r?\n/).map(line => line.trim())
     .filter(line => line !== '' && !line.startsWith('#') && !/^COMPACT_SECTION='[^']*'$/.test(line));
   const resolveCall = '_sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"';
+  const marker = 'refused-claude-dir-7d3ce4';
+  const networkPaths = [`//host/${marker}`, `\\\\host\\${marker}`, `/\\host/${marker}`, `\\/host/${marker}`];
+
+  it.each([
+    `C:${marker}`,
+    `relative/${marker}`,
+    ...(process.platform === 'win32' ? networkPaths : []),
+  ])('uses the fallback and passes no refused path %j to a file call', config => {
+    const home = mkdtempSync(join(tmpdir(), TEMP_HOME_PREFIX)).replaceAll('\\', '/');
+    try {
+      mkdirSync(join(home, '.devflow'));
+      const startup = join(home, 'trace.bash').replaceAll('\\', '/');
+      // Set the test input and PS4 before the trace starts. Bash can ignore PS4 from the env.
+      writeFileSync(startup, [
+        'export CLAUDE_CONFIG_DIR="$REFUSED_CONFIG"',
+        'unset REFUSED_CONFIG',
+        "PS4='+df-trace:${FUNCNAME[0]:-main}: '",
+        'set -x',
+        '',
+      ].join('\n'));
+      const env = sandboxEnv(home, { BASH_ENV: startup, REFUSED_CONFIG: config });
+      const bash = process.platform === 'darwin' ? '/bin/bash' : bashFor(env.PATH);
+      const hook = join(HOOKS_DIR, 'session-start-context').replaceAll('\\', '/');
+      const run = spawnSync(bash, [hook], {
+        cwd: home, env, input: JSON.stringify({ cwd: home, source: 'startup' }),
+        encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+      });
+
+      expect(run.error).toBeUndefined();
+      expect(run.status, run.stderr.slice(-2_000)).toBe(0);
+      const trace = run.stderr.split(/\r?\n/);
+      const assignment = /^\++df-trace:_sc_resolve_claude_dir: local '?dir=[^'\s]+'? letters=[A-Za-z]+$/;
+      const resolverInput = trace.findIndex(line => assignment.test(line) && line.includes(marker));
+      expect(resolverInput, 'resolver trace must show the refused input').toBeGreaterThan(0);
+      expect(trace[resolverInput - 1]).toMatch(/^\++df-trace:[^:]+: _sc_resolve_claude_dir \S+/);
+      const fallback = `/${basename(home)}/.claude/CLAUDE.md`;
+      const audit = trace.slice(resolverInput + 1).filter(line => /^\++df-trace:_sc_audit_no_root: /.test(line));
+      expect(audit.some(line => /(?:\[|'\[') -e /.test(line) && line.replaceAll('\\', '/').includes(fallback)),
+        `hook must test the fallback path:\n${audit.join('\n')}`).toBe(true);
+
+      const caseMatch = /^\++df-trace:_sc_resolve_claude_dir: case /;
+      expect(trace.filter(line => line.includes(marker) && !assignment.test(line) && !caseMatch.test(line))).toEqual([]);
+      // Bash xtrace does not print redirect targets. The resolver must have no redirects or substitutions.
+      expect(resolver.exec(source)?.[0]).not.toMatch(/[<>`]|\$\(/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 15_000);
 
   it('expands CLAUDE_CONFIG_DIR only in the resolver', () => {
     const expansion = /\$(?:\{[!#]?)?CLAUDE_CONFIG_DIR\b/;
