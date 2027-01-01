@@ -1335,16 +1335,25 @@ export const initCommand = new Command('init')
       ? await readConfigIfPresent(gitRoot)
       : null;
     const userSettings = await readUserDenySettings(target.settingsPath);
-    if (!userSettings.ok) {
-      p.log.error(`Init cannot check ${target.settingsPath}. No files changed.`);
-      process.exit(1);
-    }
     const managedSettings = await readManagedSettings();
-    if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
-      p.log.error(`Init cannot check ${managedSettings.error.path}. No files changed.`);
-      process.exit(1);
+    const uncheckedDenyFiles = [
+      ...(!userSettings.ok ? [target.settingsPath] : []),
+      ...(!managedSettings.ok && managedSettings.error.kind !== 'unsupported' ? [managedSettings.error.path] : []),
+    ];
+    const denyFilesChecked = uncheckedDenyFiles.length === 0;
+    const partialUserDenyFlag = !denyFilesChecked && userSettings.ok &&
+      (options.security === 'user' || options.security === 'none') ? options.security : undefined;
+    if (!denyFilesChecked) {
+      const effect = partialUserDenyFlag === undefined
+        ? 'The deny list stays unchanged.'
+        : 'Init can change the deny list only in user settings.';
+      p.log.warn(`Init cannot check ${uncheckedDenyFiles.join(' or ')}. ${effect}`);
     }
-    const earlySettingsJson = userSettings.value?.json;
+    const checkedUserSettings = userSettings.ok ? userSettings.value : null;
+    const uncheckedUserJson = !userSettings.ok && userSettings.error.kind === 'invalid-settings'
+      ? userSettings.error.json : undefined;
+    const canConfigureUserSettings = userSettings.ok || uncheckedUserJson !== undefined;
+    const earlySettingsJson = checkedUserSettings?.json ?? uncheckedUserJson;
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -1431,6 +1440,7 @@ export const initCommand = new Command('init')
       ...(routingLimit !== null ? [INIT_SETTINGS.proxy.id] : []),
       ...(memoryLimit !== null ? [INIT_SETTINGS.memory.id] : []),
       ...(!safeDeleteSetup.available ? [INIT_SETTINGS.safeDelete.id] : []),
+      ...(!denyFilesChecked ? [INIT_SETTINGS.security.id] : []),
     ]);
     const recommendedFeatures = resolveSeedFeatures(null, 'recommended');
     const recommendation = hudOnly === null ? recommendedFeatures : {
@@ -1664,7 +1674,7 @@ export const initCommand = new Command('init')
 
     const managedFile = managedSettings.ok ? managedSettings.value : null;
     const managedDeny = managedFile?.kind === 'present' ? managedFile.settings.permissions?.deny ?? [] : [];
-    const userDenyDetected = hasDevflowDenyEntries(userSettings.value?.entries ?? []);
+    const userDenyDetected = hasDevflowDenyEntries(checkedUserSettings?.entries ?? []);
     const managedDenyDetected = hasDevflowDenyEntries(managedDeny);
     let disk: DenyPlacement = userDenyDetected ? 'user' : 'none';
     if (managedDenyDetected) disk = userDenyDetected ? 'both' : 'managed';
@@ -1682,12 +1692,14 @@ export const initCommand = new Command('init')
 
     const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
       !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
-    const denyAction = resolveSecurityAction({
-      flag: options.security, answer: denyAnswer, saved: savedDeny, disk,
-      userFile: userSettings.value !== null,
-      start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
-      uninstallCopy: savedChoices !== null,
-    });
+    const denyAction = denyFilesChecked || partialUserDenyFlag !== undefined
+      ? resolveSecurityAction({
+        flag: denyFilesChecked ? options.security : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
+        userFile: checkedUserSettings !== null,
+        start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
+        uninstallCopy: savedChoices !== null,
+      })
+      : { target: 'none', action: 'keep', notice: undefined } as const;
     let securityMode = denyAction.target;
     let writeManaged = false;
     let removeManaged = false;
@@ -2005,8 +2017,8 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
-    // This step is best effort. The final settings pass reports its own read, parse, and write failures.
-    await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    // Do not create settings over a file that init could not read or parse.
+    if (canConfigureUserSettings) await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
@@ -2255,8 +2267,10 @@ export const initCommand = new Command('init')
 
       let reportedFlagKeys: readonly string[] = [];
       let settingsSucceeded = false;
-      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
-      try {
+      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
+      if (!canConfigureUserSettings) {
+        enabledFlags = seedManifest?.features.flags ?? {};
+      } else try {
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
 
@@ -2349,6 +2363,8 @@ export const initCommand = new Command('init')
       const installRecord = installRecordFor(variantConverge.converged, switches);
       const priorSettings = options.reset ? undefined : currentManifest?.knownSettings;
       const knownSettings = { ...newItems.knownSettings, ...priorSettings };
+      const priorDenyKnown = currentManifest?.knownSettings?.security;
+      if (!denyFilesChecked && priorDenyKnown !== undefined) knownSettings.security = priorDenyKnown;
       const describedSettings = new Set<string>([INIT_SETTINGS.tdd.id, INIT_SETTINGS.design.id]);
       const completedSettings = newItems.settings.filter(({ id }) => {
         if (options.plugin !== undefined) return false;
@@ -2385,7 +2401,7 @@ export const initCommand = new Command('init')
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
-          security: securityMode,
+          security: denyFilesChecked ? securityMode : currentManifest?.features.security,
           // Final resolved value — may be forced off by preflight failure.
           proxy: proxyEnabled,
           ...additionalFeatures,
@@ -2420,7 +2436,10 @@ export const initCommand = new Command('init')
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
+        captureIO: {
+          readFile: canConfigureUserSettings ? fs.readFile : () => Promise.reject(new Error('Cannot read settings.json')),
+          writeSettings: writeTargetSettings,
+        },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       if (options.reset || trackerLifecycle.manifestWritten) {
@@ -2669,7 +2688,9 @@ export const initCommand = new Command('init')
     }
 
     if (!askPlugins && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
-    logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', installSource.kind === 'new'));
+    if (denyFilesChecked) {
+      logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', installSource.kind === 'new'));
+    }
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

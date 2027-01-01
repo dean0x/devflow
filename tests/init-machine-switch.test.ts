@@ -419,7 +419,7 @@ describe('init checks before it changes managed settings', () => {
 
   it('checks the managed file before it selects an action', () => {
     const read = src.indexOf('await readManagedSettings()');
-    const decision = src.indexOf('const denyAction = resolveSecurityAction(');
+    const decision = src.indexOf('resolveSecurityAction({');
     expect(read).toBeGreaterThan(-1);
     expect(decision).toBeGreaterThan(read);
     expect(src.slice(read, decision)).toContain('Init cannot check');

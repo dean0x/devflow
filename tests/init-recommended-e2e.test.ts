@@ -247,30 +247,93 @@ describe('init --recommended in a terminal', () => {
     expect(userDenyList()).toBeUndefined();
   }, TEST_MS);
 
-  const checkSettingsFailure = (settings: string, body: string, fault?: 'read' | 'read-user') => {
-    writeFileSync(settings, body);
-    const paths = [manifestPath(), userSettingsPath(), settings, path.join(repo, '.gitignore')];
-    const before = paths.map(file => readFileSync(file));
+  const faultPreload = path.join(import.meta.dirname, 'fixtures', 'managed-settings-faults.cjs');
+  const customDeny = 'Bash(example-command)';
 
-    const preload = path.join(import.meta.dirname, 'fixtures', 'managed-settings-faults.cjs');
-    const { status, out } = runNode(['-r', terminal, '-r', preload, CLI, 'init', '--recommended', '--security', 'none'], repo, fault);
-
-    expect(status, out).toBe(1);
-    expect(out).toContain(`Init cannot check`);
-    expect(out).toContain(path.basename(settings));
+  function expectSkippedDenyCheck({ status, out }: Run, file: string): void {
+    expect(status, out).toBe(0);
+    expect(out.match(/Init cannot check[^\r\n]*/g)).toEqual([
+      expect.stringContaining(path.basename(file)),
+    ]);
     expect(out).not.toContain(QUESTION);
-    expect(paths.map(file => readFileSync(file))).toEqual(before);
-  };
+  }
 
-  it.each(['{', '{"permissions":{"deny":1}}', 'read-user'] as const)('does not write if user settings fail the %s check', body => {
-    initWithNoTerminal();
-    checkSettingsFailure(userSettingsPath(), body === 'read-user' ? '{}' : body, body === 'read-user' ? body : undefined);
-  }, TEST_MS);
+  it.each(['{', '{"permissions":{"deny":1}}', 'read-user'] as const)(
+    'installs without a saved deny mode if user settings fail the %s check', body => {
+      const settings = body === 'read-user' ? '{}' : body;
+      writeFileSync(userSettingsPath(), settings);
+      const fault = body === 'read-user' ? body : undefined;
+
+      const result = runNode(['-r', terminal, '-r', faultPreload, CLI, 'init', '--recommended'], repo, fault);
+
+      expectSkippedDenyCheck(result, userSettingsPath());
+      expect(installed()).toContain('devflow-plan');
+      expect(readManifest().features).not.toHaveProperty('security');
+      expect(readManifest().knownSettings).not.toHaveProperty('security');
+      if (body === '{"permissions":{"deny":1}}') {
+        expect(userDenyList()).toBe(1);
+        expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('session-start');
+      } else {
+        expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+      }
+      expect(existsSync(managedSettings)).toBe(false);
+    }, TEST_MS,
+  );
 
   it.skipIf(!hasManagedSettings).each(['{', '{"permissions":{"deny":1}}', 'read'] as const)(
-    'does not write if managed settings fail the %s check', body => {
+    'continues a reinstall and keeps the saved deny mode if managed settings fail the %s check', body => {
       initWithNoTerminal();
-      checkSettingsFailure(managedSettings, body === 'read' ? '{}' : body, body === 'read' ? body : undefined);
+      const before = userDenyList();
+      const settings = body === 'read' ? '{}' : body;
+      writeFileSync(managedSettings, settings);
+      const fault = body === 'read' ? body : undefined;
+
+      const result = runNode(['-r', terminal, '-r', faultPreload, CLI, 'init', '--recommended', '--no-hud'], repo, fault);
+
+      expectSkippedDenyCheck(result, managedSettings);
+      expect(readManifest().features).toMatchObject({ security: 'user', hud: false });
+      expect(userDenyList()).toEqual(before);
+      expect(readFileSync(managedSettings, 'utf-8')).toBe(settings);
+    }, TEST_MS,
+  );
+
+  it.skipIf(!hasManagedSettings).each(['user', 'managed', 'none'] as const)(
+    'respects --security %s in readable user settings only', mode => {
+      initWithNoTerminal();
+      const installedDeny = userDenyList() ?? [];
+      expect(installedDeny.length).toBeGreaterThan(0);
+      const deny = mode === 'user' ? [customDeny] : [...installedDeny, customDeny];
+      writeFileSync(userSettingsPath(), JSON.stringify({ permissions: { deny } }));
+      writeFileSync(managedSettings, '{');
+
+      const result = runInTerminal('--recommended', '--security', mode);
+
+      expectSkippedDenyCheck(result, managedSettings);
+      expect(readFileSync(managedSettings, 'utf-8')).toBe('{');
+      if (mode === 'user') expect(userDenyList()).toEqual([customDeny, ...installedDeny]);
+      if (mode === 'none') expect(userDenyList()).toEqual([customDeny]);
+      if (mode === 'managed') {
+        expect(userDenyList()).toEqual(deny);
+        expect(result.out).toContain('The deny list stays unchanged.');
+      }
+    }, TEST_MS,
+  );
+
+  it.skipIf(!hasManagedSettings).each(['user', 'managed', 'none'] as const)(
+    'keeps both lists without a password question for --security %s if user settings fail the check', mode => {
+      initWithNoTerminal();
+      const settings = readFileSync(userSettingsPath(), 'utf-8');
+      const managed = JSON.stringify({ permissions: { deny: userDenyList() } });
+      writeFileSync(managedSettings, managed);
+      saveDenyListMode('managed');
+
+      const result = runNode(['-r', terminal, '-r', faultPreload, CLI, 'init', '--security', mode], repo, 'read-user');
+
+      expectSkippedDenyCheck(result, userSettingsPath());
+      expect(result.out).toContain('The deny list stays unchanged.');
+      expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+      expect(readFileSync(managedSettings, 'utf-8')).toBe(managed);
+      expect(readManifest().features.security).toBe('managed');
     }, TEST_MS,
   );
 

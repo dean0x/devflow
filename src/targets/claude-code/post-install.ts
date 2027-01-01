@@ -773,22 +773,29 @@ function decodeSettings(bytes: Buffer): string {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
-/** A missing user file is valid. A failed read or parse is not. */
+type UserDenyReadError =
+  | { kind: 'read-failed' | 'invalid-json' }
+  | { kind: 'invalid-settings'; json: string };
+
+/** A missing user file is valid. Keep valid JSON for settings unrelated to the deny list. */
 export async function readUserDenySettings(target: string): Promise<Result<{
   json: string;
   entries: readonly string[];
-} | null, 'read-failed' | 'invalid-json' | 'invalid-settings'>> {
+} | null, UserDenyReadError>> {
   const bytes = await readFileBytes(target, MAX_DENY_SETTINGS_BYTES);
   if (bytes === 'absent') return { ok: true, value: null };
-  if (!Buffer.isBuffer(bytes)) return { ok: false, error: 'read-failed' };
+  if (!Buffer.isBuffer(bytes)) return { ok: false, error: { kind: 'read-failed' } };
   let json: string;
   try {
     json = decodeSettings(bytes);
   } catch {
-    return { ok: false, error: 'invalid-json' };
+    return { ok: false, error: { kind: 'invalid-json' } };
   }
   const settings = parseDenySettings(json);
-  return settings.ok ? { ok: true, value: { json, entries: settings.value.permissions?.deny ?? [] } } : settings;
+  if (settings.ok) return { ok: true, value: { json, entries: settings.value.permissions?.deny ?? [] } };
+  return settings.error === 'invalid-settings'
+    ? { ok: false, error: { kind: 'invalid-settings', json } }
+    : { ok: false, error: { kind: 'invalid-json' } };
 }
 
 function isCode(error: unknown, code: string): boolean {

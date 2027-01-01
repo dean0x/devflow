@@ -337,6 +337,24 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('managed');
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
+  it('asks about the deny list after the managed file can be checked again', async () => {
+    const sandbox = sandboxForTest();
+    const managed = join(sandbox.home, 'managed-settings.json');
+    writeFileSync(managed, '{');
+
+    const first = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'));
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+    expect(first.questions).not.toContain(DENY);
+    expect(first.questions).not.toContain(MANAGED);
+    expect(first.output).toContain('Init cannot check');
+    expect(readFileSync(managed, 'utf8')).toBe('{');
+
+    writeFileSync(managed, '{}');
+    const second = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'));
+    expect(second.status, second.output.slice(-3000)).toBe(0);
+    expect(second.questions).toContain(DENY);
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
   it.each([CANCEL, NEXT + ENTER])('keeps a managed list when the removal question is not approved', async answer => {
     const sandbox = sandboxForTest();
     const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', '--security', 'user']);
