@@ -83,6 +83,7 @@ export interface FeatureSeed {
 
 interface InitSetting<Value = unknown> {
   readonly id: string;
+  /** The first version in which init asked for this setting. */
   readonly since: string;
   readonly label: string;
   readonly command: string;
@@ -134,7 +135,7 @@ export const INIT_SETTINGS = {
     needsYes: false, question: true, start: GITHUB_TRACKER, recommended: GITHUB_TRACKER,
   },
   gateLevel: {
-    id: 'gate-level', since: '3.7.0', label: 'Gate level', command: `${CLI} gates --set lean`,
+    id: 'gate-level', since: '3.8.0', label: 'Gate level', command: `${CLI} gates --set lean`,
     needsYes: false, question: true, start: DEFAULT_GATE_LEVEL, recommended: 'lean',
   },
   safeDelete: {

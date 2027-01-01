@@ -85,7 +85,7 @@ describe('init settings registry', () => {
     expect(INIT_SETTINGS).toMatchObject({
       archive: { since: '3.33.0', start: false, recommended: false, question: true },
       knowledge: { start: false, recommended: true, question: true },
-      gateLevel: { since: '3.7.0', start: 'standard', recommended: 'lean' },
+      gateLevel: { since: '3.8.0', start: 'standard', recommended: 'lean' },
       security: { start: 'user', recommended: 'none', question: true },
       ambient: { start: false, recommended: false, question: false },
       tdd: { since: '3.13.0', start: true, recommended: true, question: false },
