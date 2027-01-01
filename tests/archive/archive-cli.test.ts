@@ -260,7 +260,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(enabled);
     expect(enabled.stdout).toMatch(/^Unified long-term memory\nOne memory for all your Claude Code sessions\.\n\nKeeps private copies of your sessions on this computer\nfor this Git project only\./u);
     expect(enabled.stdout).toMatch(/150,000 tokens a day\.\ninitialized\n$/u);
-    expect(enabled.stdout).not.toContain('for eligible Git projects');
+    expect(enabled.stdout).not.toContain('for all Git projects');
     expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'on' } } });
   });
 
@@ -643,7 +643,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const enabled = run([...init, '--archive']);
     ok(enabled);
     expect(out(enabled)).toContain('One memory for all your Claude Code sessions.');
-    expect(out(enabled)).toContain('for eligible Git projects. Parts go to Claude to write lessons.');
+    expect(out(enabled)).toContain('for all Git projects. Parts go to Claude to write lessons.');
     expect(calls()).toEqual([
       { args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile },
       { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
@@ -664,7 +664,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it.each(['off-during-setup', 'off-during-failed-setup'])('undoes project enable for %s', mode => {
     const result = archiveWith(yes, { mode });
     expect(result.status).toBe(1);
-    expect(out(result)).toContain('Unified long-term memory went off during setup.');
+    expect(out(result)).toContain('Unified long-term memory was turned off during the setup.');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'uninstall']);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('off');
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
@@ -674,7 +674,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'off-during-setup' });
     ok(result);
-    expect(out(result)).toContain('Unified long-term memory went off during setup.');
+    expect(out(result)).toContain('Unified long-term memory was turned off during the setup.');
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(result.stdout).not.toContain(OTHER_PROJECTS);
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);

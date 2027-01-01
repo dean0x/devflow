@@ -2,7 +2,7 @@ export const ARCHIVE_NAME = 'Unified long-term memory';
 export const ARCHIVE_TAGLINE = 'One memory for all your Claude Code sessions.';
 
 export function archiveDisclosure(scope: 'machine' | 'project' | 'recommended'): string {
-  const projectScope = scope === 'project' ? 'this Git project only' : 'eligible Git projects';
+  const projectScope = scope === 'project' ? 'this Git project only' : 'all Git projects';
   return [
     ARCHIVE_TAGLINE,
     '',

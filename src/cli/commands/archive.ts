@@ -175,7 +175,7 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
     case 'no-consent': ctx.out(`${ARCHIVE_NAME} has no consent for this project.\n`); return notReady(0);
     case 'turned-off':
-      ctx.out(`${ARCHIVE_NAME} went off during setup.\n`);
+      ctx.out(`${ARCHIVE_NAME} was turned off during the setup.\n`);
       return { ...notReady(1), turnedOff: true };
     case 'ready':
     case 'failed': {
