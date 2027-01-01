@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DOCTOR_POLL_DEADLINE_MS } from './doctor-json.js';
-import { readOwnFileSync } from './read-own-file.js';
+import { HAS_NO_FILE_OWNER, readOwnFileSync } from './read-own-file.js';
 
 export const PROXY_UPDATE_LOCK_NAME = '.proxy-update.lock';
 export const PROXY_SPAWN_LOCK_NAME = '.proxy-spawn.lock';
@@ -67,11 +67,11 @@ function errorCode(err: unknown): string | undefined {
 }
 
 function isDirectoryOwnedByUser(stat: fs.Stats): boolean {
-  return stat.isDirectory() && stat.uid === process.getuid?.();
+  return stat.isDirectory() && (HAS_NO_FILE_OWNER || stat.uid === process.getuid?.());
 }
 
 function isOwnDirectory(stat: fs.Stats): boolean {
-  return isDirectoryOwnedByUser(stat) && (stat.mode & 0o022) === 0;
+  return isDirectoryOwnedByUser(stat) && (HAS_NO_FILE_OWNER || (stat.mode & 0o022) === 0);
 }
 
 function sameEntry(a: fs.Stats, b: fs.Stats): boolean {
@@ -205,7 +205,9 @@ function removeLock(dir: string): void {
 
 function createError(err: unknown): { ok: false; error: 'busy' | 'lock-io' } {
   const code = errorCode(err);
-  return { ok: false, error: code === 'EEXIST' || code === 'ENOENT' ? 'busy' : 'lock-io' };
+  // Windows refuses a name with EPERM or EBUSY while the folder of the last holder goes away.
+  const goingAway = HAS_NO_FILE_OWNER && (code === 'EPERM' || code === 'EBUSY');
+  return { ok: false, error: code === 'EEXIST' || code === 'ENOENT' || goingAway ? 'busy' : 'lock-io' };
 }
 
 function writeNewHolder(dir: string, entry: fs.Stats, target: 'holder' | 'temp'): LockResult<HeldEntry> {

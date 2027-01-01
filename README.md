@@ -133,6 +133,8 @@ Open a new Claude Code session, type `/devflow:plan` and describe what you want 
 
 You need [Claude Code](https://claude.ai/download), Node.js 22.15 or later (not version 23), git and the [`gh`](https://cli.github.com/) command.
 
+On Windows you also need [Git for Windows](https://git-scm.com/downloads/win): the hooks run in its Git Bash. Some parts do not work there: see [Windows](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows).
+
 ## Go deeper
 
 [Commands](https://github.com/dean0x/devflow/blob/main/docs/commands.md) · [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) · [What init sets up, your data and uninstall](https://github.com/dean0x/devflow/blob/main/docs/privacy.md) · [Architecture](https://github.com/dean0x/devflow/blob/main/docs/reference/architecture.md) · [Contributing](https://github.com/dean0x/devflow/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/dean0x/devflow/blob/main/CHANGELOG.md)

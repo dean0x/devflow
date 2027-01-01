@@ -36,21 +36,43 @@ export function runHookSuffix(marker: string): string {
   return `${HOOKS_DIR_SUFFIX}run-hook ${marker}`;
 }
 
+/**
+ * The settings.json command that runs one of devflow's shell scripts.
+ *
+ * D-WINDOWS-SCRIPT-COMMAND: on Windows, Claude Code gives a command to Git Bash. Git Bash reads a
+ * backslash as an escape, splits a path at a space, and starts only a file that begins with `#!`.
+ * So the command there names `bash` and holds the path with slashes, in double quotes.
+ */
+export function scriptCommand(script: string, args = '', platform: NodeJS.Platform = process.platform): string {
+  const tail = args === '' ? '' : ` ${args}`;
+  if (platform !== 'win32') return `${script}${tail}`;
+  return `bash "${script.replaceAll('\\', '/').replace(/[\\"$`]/g, '\\$&')}"${tail}`;
+}
+
+/**
+ * A hook or status line command as `<path> <args>` with slashes, without the wrapper of {@link scriptCommand}.
+ * Devflow writes the wrapper only on Windows, so a command with one is the user's own on other systems.
+ */
+export function normalizeScriptCommand(command: string, platform: NodeJS.Platform = process.platform): string {
+  const bare = platform === 'win32' ? command.trim().replace(/^bash "([^"]*)"/, '$1') : command.trim();
+  return bare.replace(/\\/g, '/');
+}
+
 /** The command devflow registers for the `run-hook <marker>` hook under `devflowDir`. */
 export function runHookCommand(devflowDir: string, marker: string): string {
-  return `${path.join(devflowDir, 'scripts', 'hooks', 'run-hook')} ${marker}`;
+  return scriptCommand(path.join(devflowDir, 'scripts', 'hooks', 'run-hook'), marker);
 }
 
 /**
  * A predicate matching a hook whose command ends in any of `suffixes`, read with
- * surrounding whitespace trimmed and backslashes as slashes (a Windows install).
+ * {@link normalizeScriptCommand}.
  * A missing or non-string command — a hand-edited settings.json — matches nothing.
  */
 export function endsWithAny(suffixes: readonly string[]): HookPredicate {
   return (hook) => {
     const raw = (hook as { command?: unknown }).command;
     if (typeof raw !== 'string') return false;
-    const command = raw.trim().replace(/\\/g, '/');
+    const command = normalizeScriptCommand(raw);
     return suffixes.some((suffix) => command.endsWith(suffix));
   };
 }

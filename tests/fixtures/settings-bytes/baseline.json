@@ -514,6 +514,7 @@
       ".devflow/scripts/core/routing-providers.js",
       ".devflow/scripts/core/tokenmeter-bin-state.js",
       ".devflow/scripts/core/tracked-areas.js",
+      ".devflow/scripts/core/windows-limits.js",
       ".devflow/scripts/hooks/assets/orchestrator-charter.md",
       ".devflow/scripts/hooks/background-memory-update",
       ".devflow/scripts/hooks/capture-prompt",

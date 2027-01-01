@@ -28,6 +28,7 @@ import {
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
+import { limitHere } from '../../core/windows-limits.js';
 import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, RELAY_HOLD_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -370,7 +371,7 @@ export function renderFrame(
   const keybindingsText = '  ↑↓ agent   tab field   ←→/space cycle   d default   enter save   esc cancel';
   const keybindingsLine = dim(truncateVisible(keybindingsText, dims.cols));
   const proxyHintLine = !proxyEnabled
-    ? dim(truncateVisible('  Run devflow proxy --enable to use external models.', dims.cols))
+    ? dim(truncateVisible(`  ${limitHere('routing') ?? 'Run devflow proxy --enable to use external models.'}`, dims.cols))
     : '';
   const providerHintLines = wrapProviderHints(providerHint, dims.cols, dims.rows).map(dim);
 

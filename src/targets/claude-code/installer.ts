@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, unprefixSkillName, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -19,6 +19,7 @@ import {
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { generatedReferenceManifest, installedReferenceManifest, PR_HOST_DESTINATION_ROOT, SKILL_REFS_SKILL_NAME, TRACKER_DESTINATION_ROOT, WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import { sweepOrphanedReferences, MAX_REFERENCE_SWEEP_DEPTH, type ReferenceSweepDelegate } from '../../core/reference-sweep.js';
+import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
@@ -374,7 +375,7 @@ export async function copyDirectory(
       await copyDirectory(srcPath, destPath, exclude, links);
     } else {
       if (links !== undefined && !(await clearLinkForWrite(destPath, links))) continue;
-      await fs.copyFile(srcPath, destPath);
+      await copyPromptFile(srcPath, destPath);
     }
   }
 }
@@ -1980,7 +1981,7 @@ async function writeStampedAgent(
   warn: (msg: string) => void,
 ): Promise<void> {
   try {
-    const source = await fs.readFile(srcFile, 'utf-8');
+    const source = installedPromptText(srcFile, await fs.readFile(srcFile, 'utf-8'));
     const stamped = stampAgentTools(source, trackerServerTools(servers));
     if (!stamped.ok) {
       warn(`tracker servers: ${path.basename(target)} could not be stamped (${stamped.error}); left as it is`);
@@ -2116,7 +2117,7 @@ async function removeDeselectedSkills(
   const removed: string[] = [];
   const failed: Array<{ name: string; error: unknown }> = [];
   for (const name of names) {
-    const folder = path.join(skillsDir, prefixSkillName(name));
+    const folder = path.join(skillsDir, skillFolderName(name));
     const state = await directoryState(folder);
     switch (state) {
       case 'absent':
@@ -2238,7 +2239,8 @@ function isUnderOverlayOwnedPath(relative: string, owned: ReadonlySet<string>): 
  */
 function isUnregisteredSkillFolder(relative: string, registry: ReadonlySet<string>): boolean {
   const top = relative.split('/', 1)[0];
-  return top.startsWith(SKILL_NAMESPACE) && !registry.has(unprefixSkillName(top));
+  const skill = skillNameOfFolder(top);
+  return skill !== null && !registry.has(skill);
 }
 
 /**
@@ -2475,7 +2477,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
         );
       }
       const commandTarget = path.join(commandsTarget, mdFileName(name));
-      if (await clearLinkForWrite(commandTarget, opts.links)) await fs.copyFile(srcFile, commandTarget);
+      if (await clearLinkForWrite(commandTarget, opts.links)) await copyPromptFile(srcFile, commandTarget);
     }
   }
 
@@ -2507,7 +2509,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
       if (isTrackerStampedAgent(agentName)) {
         await writeStampedAgent(srcFile, agentTarget, trackerServers, opts.links, warn);
       } else if (await clearLinkForWrite(agentTarget, opts.links)) {
-        await fs.copyFile(srcFile, agentTarget);
+        await copyPromptFile(srcFile, agentTarget);
       }
       const applied = opts.appliedAgents?.get(agentName);
       if (applied !== undefined) await carryAppliedModel(agentTarget, applied, opts.links);
@@ -2626,7 +2628,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const rulesTarget = path.join(claudeDir, 'rules', 'devflow');
   // Read before the pre-clean removes the files. An install must not put a saved external model back on the shipped one.
   const appliedAgents = await readAppliedExternalAgents(agentsTarget, devflowDir);
-  const skillFolder = (name: string): string => path.join(skillsRoot, prefixSkillName(name));
+  const skillFolder = (name: string): string => path.join(skillsRoot, skillFolderName(name));
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
   const keptAgents = new Set([mdFileName(SETUP_AGENT_NAME)]);
@@ -2751,7 +2753,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     recordSweep(report, 'skill', await sweepOrphanedAssets(
       skillsRoot,
       registrySkills,
-      (entry) => entry.startsWith(SKILL_NAMESPACE) ? unprefixSkillName(entry) : null,
+      (entry) => skillNameOfFolder(entry),
       async (entryPath) => {
         await backups.removeListed(entryPath);
         return false;
@@ -2913,7 +2915,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   spinner.message('Installing skills...');
   const skillsToInstall = skillsRefused ? [] : [...omitGatedSkills(skillsMap, switches).keys()];
   for (const skillName of skillsToInstall) {
-    const skillTarget = path.join(claudeDir, 'skills', prefixSkillName(skillName));
+    const skillTarget = path.join(claudeDir, 'skills', skillFolderName(skillName));
 
     // A full install's pre-clean replaced a link at the skill or its references entry. A partial
     // install has no pre-clean, and a link the pre-clean could not remove is still standing, so the

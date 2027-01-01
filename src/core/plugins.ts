@@ -29,6 +29,30 @@ export function unprefixSkillName(name: string): string {
 }
 
 /**
+ * The start of each Devflow skill folder name under `skills/`.
+ *
+ * D-SKILL-FOLDER-NAME: Windows allows no `:` in a file name, so a skill folder there starts with
+ * `devflow.`. The name that users, commands and agents use stays `devflow:{skill-name}` on every
+ * system, because Claude Code also takes it from `name:` in the skill's `SKILL.md`, which the install
+ * sets there (D-WINDOWS-PROMPT-TEXT in targets/claude-code/prompt-text.ts).
+ */
+export function skillFolderPrefix(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'devflow.' : SKILL_NAMESPACE;
+}
+
+/** The folder name of a skill under `skills/`, from its bare or `devflow:`-prefixed name. */
+export function skillFolderName(name: string, platform: NodeJS.Platform = process.platform): string {
+  const bare = unprefixSkillName(name);
+  return `${skillFolderPrefix(platform)}${platform === 'win32' ? bare.replaceAll(':', '.') : bare}`;
+}
+
+/** The bare skill name of a folder under `skills/`, or null when the folder is not in the Devflow namespace. */
+export function skillNameOfFolder(folder: string, platform: NodeJS.Platform = process.platform): string | null {
+  const prefix = skillFolderPrefix(platform);
+  return folder.startsWith(prefix) ? folder.slice(prefix.length) : null;
+}
+
+/**
  * Plugin definition with metadata
  */
 export interface PluginDefinition {

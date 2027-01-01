@@ -9,7 +9,7 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, skillFolderName, skillNameOfFolder, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
 import { machineSwitches } from '../../core/curation-variants.js';
 import { readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
 import { saveUninstallCopy } from '../../core/uninstall-copy.js';
@@ -162,7 +162,7 @@ function devflowFolderChain(claudeDir: string, target: string): string[] | null 
   if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   const parts = rel.split(path.sep);
   const inFileFolder = DEVFLOW_FILE_FOLDERS.includes(parts[0]) && parts[1] === 'devflow';
-  const inSkillFolder = parts[0] === 'skills' && parts[1] !== undefined && parts[1].startsWith(SKILL_NAMESPACE);
+  const inSkillFolder = parts[0] === 'skills' && parts[1] !== undefined && skillNameOfFolder(parts[1]) !== null;
   if (!inFileFolder && !inSkillFolder) return null;
   const chain = [path.join(claudeDir, parts[0], parts[1])];
   for (let depth = 2; depth < parts.length - 1; depth++) {
@@ -1243,7 +1243,7 @@ export async function isDevFlowInstalled(claudeDir: string): Promise<boolean> {
   // Check for any installed skill under the devflow: namespace
   try {
     const entries = await fs.readdir(path.join(claudeDir, 'skills'));
-    if (entries.some(e => e.startsWith(SKILL_NAMESPACE))) return true;
+    if (entries.some(e => skillNameOfFolder(e) !== null)) return true;
   } catch { /* skills dir absent or unreadable */ }
 
   return false;
@@ -1347,7 +1347,7 @@ export async function enumerateDryRunExtras(
   const prefixedSkillNames = new Set([...getAllSkillNames(folderWorkflows), ...LEGACY_SKILL_NAMES, ...FEATURE_OWNED_SKILLS]);
   const skillsDir = path.join(claudeDir, 'skills');
   for (const skillName of prefixedSkillNames) {
-    const prefixedPath = path.join(skillsDir, prefixSkillName(skillName));
+    const prefixedPath = path.join(skillsDir, skillFolderName(skillName));
     try { await fs.access(prefixedPath); extras.push(prefixedPath); } catch { /* absent */ }
   }
   const bareSkills = await planBareLegacySkills(skillsDir);
@@ -2780,7 +2780,7 @@ export async function removeAllDevFlow(
   // name sets to avoid deleting foreign dirs:
   //
   //   Prefixed pass (devflow:name): live registry ∪ LEGACY_SKILL_NAMES ∪ FEATURE_OWNED_SKILLS.
-  //     prefixSkillName() is idempotent for already-prefixed legacy entries.
+  //     skillFolderName() is idempotent for already-prefixed legacy entries.
   //     FEATURE_OWNED_SKILLS (compliance) is included so full uninstall removes
   //     devflow:compliance even though it left the plugin registry (step 1.5).
   //   Bare pass (name or devflow-name legacy): LEGACY_SKILL_NAMES ONLY, and only a folder
@@ -2795,7 +2795,7 @@ export async function removeAllDevFlow(
   let skillsRemoved = 0;
   for (const skillName of prefixedSkillNames) {
     // Remove prefixed variant (devflow:name) — current naming
-    const prefixedPath = path.join(skillsDir, prefixSkillName(skillName));
+    const prefixedPath = path.join(skillsDir, skillFolderName(skillName));
     try {
       await fs.stat(prefixedPath);
       if (!(await mayChange(prefixedPath))) continue;
@@ -2916,7 +2916,7 @@ export async function sweepDevflowNamespaces(
   const skillsSweep = await sweep(
     skillsDir,
     new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]),
-    (entry) => entry.startsWith(SKILL_NAMESPACE) ? unprefixSkillName(entry) : null,
+    (entry) => skillNameOfFolder(entry),
   );
 
   const byKind = [
@@ -2999,7 +2999,7 @@ export async function removeSelectedPlugins(
     // in init.ts; live-registry skills never had bare installs (the devflow:
     // namespace shipped in dcecda3, 2026-03-30), so a bare dir for a current
     // registry name is by construction foreign.
-    const skillPath = path.join(skillsDir, prefixSkillName(skill));
+    const skillPath = path.join(skillsDir, skillFolderName(skill));
     if (!(await guard(skillPath))) continue;
     try {
       await fs.rm(skillPath, { recursive: true, force: true });

@@ -1,15 +1,12 @@
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { LEGACY_COMMAND_NAMES, LEGACY_RULE_NAMES } from '../../core/plugins.js';
+import { LEGACY_COMMAND_NAMES, LEGACY_RULE_NAMES, SKILL_NAMESPACE, skillFolderName } from '../../core/plugins.js';
 import { RETIRED_SHIPPED } from '../../core/retired-shipped-names.js';
 import type { BackupSession } from './install-backup.js';
 import { LEGACY_SKILL_NAMES } from './legacy.js';
 import { BARE_LEGACY_SKILL_HASHES } from './legacy-skill-hashes.js';
 import { directoryState, isUnrealFolder, type LinkReport } from './linked-folder.js';
-
-/** The prefix of a skill folder in devflow's own namespace. A folder without it is bare. */
-const NAMESPACE_PREFIX = 'devflow:';
 
 /** What {@link sweepLegacyDevflowFiles} did. */
 export interface LegacySweepResult {
@@ -207,13 +204,13 @@ export async function sweepLegacySkillFolders(opts: {
   if ((await directoryState(skillsDir)) !== 'real') return { kept };
 
   for (const name of opts.legacySkills ?? LEGACY_SKILL_NAMES) {
-    const folder = path.join(skillsDir, name);
+    const folder = path.join(skillsDir, name.startsWith(SKILL_NAMESPACE) ? skillFolderName(name) : name);
     if (backups.isKept(folder) || backups.classifyAt(folder, 'directory') === 'shipped') continue;
     const listed = Object.hasOwn(retiredFiles, name) && retiredFiles[name].length > 0;
     if (listed && (await directoryState(folder)) === 'real') {
       await backups.prepass([folder]);
       await backups.removeListed(folder);
-    } else if (name.startsWith(NAMESPACE_PREFIX)) {
+    } else if (name.startsWith(SKILL_NAMESPACE)) {
       await backups.moveWhole(folder);
     } else {
       const verdict = await judgeBareLegacySkill(folder, name, released);

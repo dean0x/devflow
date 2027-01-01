@@ -25,7 +25,9 @@ import * as path from 'path';
 import { skillsDir, rulesDir } from '../../core/assets.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { parseComplianceFragment, composeComplianceSkill, composeComplianceRule, type ComplianceFragment } from '../../core/compliance-compose.js';
+import { skillFolderName } from '../../core/plugins.js';
 import { swapFolderIn } from './folder-swap.js';
+import { installedPromptText } from './prompt-text.js';
 import type { BackupSession } from './install-backup.js';
 import { copyDirectory, validateSkillShadow, validateRuleShadow } from './installer.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
@@ -87,7 +89,7 @@ const ALL_FRAMEWORK_IDS: readonly string[] = COMPLIANCE_FRAMEWORKS.map(fw => fw.
 
 /** Installed compliance skill dir: {claudeDir}/skills/devflow:compliance/ */
 function skillTarget(claudeDir: string): string {
-  return path.join(claudeDir, 'skills', 'devflow:compliance');
+  return path.join(claudeDir, 'skills', skillFolderName('compliance'));
 }
 
 /** The folder the compliance skill is built in before it is renamed into place: {claudeDir}/skills/devflow:compliance.tmp */
@@ -216,7 +218,7 @@ async function installSkillDir(
       fragments,
     );
     for (const w of skillWarnings) warn(`compliance: ${w}`);
-    await fs.writeFile(path.join(tmpTarget, 'SKILL.md'), composedSkill, 'utf-8');
+    await fs.writeFile(path.join(tmpTarget, 'SKILL.md'), installedPromptText('SKILL.md', composedSkill), 'utf-8');
 
     // Always-present reference files (detection.md, sources.md) from the canonical
     // references/ directory — these are not framework-specific.

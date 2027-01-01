@@ -47,10 +47,11 @@ import {
   type WorkflowFolder,
 } from '../../core/mds-variants.js';
 import { isContainedIn } from '../../core/paths.js';
-import { prefixSkillName } from '../../core/plugins.js';
+import { skillFolderName } from '../../core/plugins.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { formatCappedList, type BackupSession } from './install-backup.js';
 import { directoryState, refuseUnrealFolder, type LinkReport } from './linked-folder.js';
+import { installedPromptBytes } from './prompt-text.js';
 
 /** The deepest level of a folder that is read or compared: `references/<file>` is level 1. */
 const MAX_FOLDER_DEPTH = 4;
@@ -117,7 +118,7 @@ export async function readWorkflowFolder(
       if (!(await fs.lstat(source)).isFile()) {
         return { ok: false, reason: `${source} is not a plain file` };
       }
-      files.push({ file: rel, bytes: await fs.readFile(source) });
+      files.push({ file: rel, bytes: installedPromptBytes(rel, await fs.readFile(source)) });
     } catch (err) {
       return { ok: false, reason: `${source} could not be read (${errorMessage(err)})` };
     }
@@ -243,7 +244,7 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
     return { name, outcome: 'failed', reason: describeWorkflowFolderError({ kind: 'bad-folder-name', folder: name, error: named.error }) };
   }
   const skillsDir = path.join(claudeDir, 'skills');
-  const target = path.join(skillsDir, prefixSkillName(name));
+  const target = path.join(skillsDir, skillFolderName(name));
   const escaping = files.find(({ file }) => !isContainedIn(target, file));
   if (escaping !== undefined) {
     return { name, outcome: 'failed', reason: `workflow folder '${name}' names the file '${escaping.file}', which leaves the folder` };

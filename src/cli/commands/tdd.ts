@@ -25,7 +25,7 @@ import * as path from 'path';
 import { isMachineFeatureOn, writeMachineFeature } from '../../core/feature-switch.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { readInstalledVariants, variantRecordStatus, type VariantRecordStatus } from '../../core/installed-variants.js';
-import { TDD_GATED_SKILLS, prefixSkillName } from '../../core/plugins.js';
+import { TDD_GATED_SKILLS, skillFolderName } from '../../core/plugins.js';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
@@ -189,7 +189,7 @@ export async function readTddStatus(opts: {
     ok: true,
     value: {
       enabled,
-      skillInstalled: await pathExists(path.join(opts.claudeDir, 'skills', prefixSkillName(TDD_GATED_SKILLS[0]))),
+      skillInstalled: await pathExists(path.join(opts.claudeDir, 'skills', skillFolderName(TDD_GATED_SKILLS[0]))),
       record: variantRecordStatus(readInstalledVariants(read.raw.installedVariants), 'tdd', enabled),
     },
   };

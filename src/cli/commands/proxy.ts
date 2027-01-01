@@ -99,6 +99,7 @@ import {
   getHomeDirectory,
 } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
+import { limitHere } from '../../core/windows-limits.js';
 import {
   devflowHookOwner,
   ensureHook,
@@ -1230,6 +1231,8 @@ async function runStatus(): Promise<void> {
   const pidPath = path.join(devflowDir, 'proxy.pid');
 
   p.intro(color.bgBlue(color.white(' Devflow Proxy Status ')));
+  const limit = limitHere('routing');
+  if (limit !== null) p.log.info(limit);
 
   // Feature state: manifest + proxy.json
   const manifest = await readGateManifest(devflowDir);
@@ -1355,7 +1358,7 @@ async function runStatus(): Promise<void> {
       `${color.cyan('devflow proxy --status')}   Refresh status`,
       'Management',
     );
-  } else {
+  } else if (limit === null) {
     p.note(
       `${color.cyan('devflow proxy --enable')}   Enable external model routing\n` +
       `${color.cyan('devflow proxy --status')}   Refresh status`,
@@ -1781,6 +1784,12 @@ async function checkEnableCodeMode(claudeDir: string, devflowDir: string): Promi
 }
 
 async function runEnable(portOption: string | undefined): Promise<void> {
+  const limit = limitHere('routing');
+  if (limit !== null) {
+    p.log.error(limit);
+    process.exitCode = 1;
+    return;
+  }
   // Refuse before the lock setup creates the machine directory. Check again under the lock.
   if (!(await checkEnableCodeMode(getClaudeDirectory(), getDevFlowDirectory()))) return;
   await runProxyUpdate((handle) => runEnableLocked(handle, portOption));

@@ -52,7 +52,7 @@ import { loadSettingsModule, personalConfigTrackedWarning, repoTrackerSelection,
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { SKILL_REFS_SKILL_NAME, installedReferenceManifest } from '../../core/mds-variants.js';
-import { prefixSkillName } from '../../core/plugins.js';
+import { skillFolderName } from '../../core/plugins.js';
 import {
   TRACKER_STAMPED_AGENTS,
   restampTrackerAgents,
@@ -127,7 +127,7 @@ export type TrackerMechanicsState =
  * Never throws.
  */
 export async function readTrackerMechanics(claudeDir: string, compliance: boolean): Promise<TrackerMechanicsState> {
-  const root = path.join(claudeDir, 'skills', prefixSkillName(SKILL_REFS_SKILL_NAME), 'references');
+  const root = path.join(claudeDir, 'skills', skillFolderName(SKILL_REFS_SKILL_NAME), 'references');
   let present = 0;
   for (const rel of installedReferenceManifest({ compliance })) {
     try {

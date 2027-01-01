@@ -30,7 +30,7 @@ import { constants as fsConstants, promises as fs } from 'fs';
 import * as path from 'path';
 
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../core/compliance-off-files.js';
-import { unprefixSkillName } from '../../core/plugins.js';
+import { SKILL_NAMESPACE, skillFolderName, unprefixSkillName } from '../../core/plugins.js';
 
 /** An entry that was not handled, and why. */
 export interface ComplianceOffFileRefusal {
@@ -69,6 +69,16 @@ function entrySegments(entry: string): { ok: true; segments: string[] } | { ok: 
   const segments = entry.split('/');
   const plain = segments.length >= 2 && segments.every(segment => segment !== '' && segment !== '.' && segment !== '..' && !segment.includes('\\'));
   return plain ? { ok: true, segments } : { ok: false, reason: 'the entry is not a plain relative path' };
+}
+
+/** The entry's segments as they are on disk: the first one is the folder name of the skill on this system. */
+function diskSegments([skill, ...below]: readonly string[]): string[] {
+  return [skill.startsWith(SKILL_NAMESPACE) ? skillFolderName(skill) : skill, ...below];
+}
+
+/** The path of an entry below the skills directory. */
+export function complianceOffFilePath(skillsDir: string, entry: string): string {
+  return path.join(skillsDir, ...diskSegments(entry.split('/')));
 }
 
 /** Walk the directories above the entry's last segment with `lstat`. */
@@ -138,14 +148,14 @@ export async function removeComplianceOffFiles(
       refused.push({ entry, reason: parsed.reason });
       continue;
     }
-    const ancestors = await inspectAncestors(skillsDir, parsed.segments);
+    const ancestors = await inspectAncestors(skillsDir, diskSegments(parsed.segments));
     if (ancestors.kind === 'absent') continue;
     if (ancestors.kind === 'refused') {
       refused.push({ entry, reason: ancestors.reason });
       continue;
     }
 
-    const target = path.join(skillsDir, ...parsed.segments);
+    const target = complianceOffFilePath(skillsDir, entry);
     let stat;
     try {
       stat = await fs.lstat(target);
@@ -246,7 +256,7 @@ export async function restoreComplianceOffFiles(opts: RestoreComplianceOffFilesO
     }
     const { segments } = parsed;
 
-    const ancestors = await inspectAncestors(skillsDir, segments);
+    const ancestors = await inspectAncestors(skillsDir, diskSegments(segments));
     if (ancestors.kind === 'refused') {
       refused.push({ entry, reason: ancestors.reason });
       continue;
@@ -264,7 +274,7 @@ export async function restoreComplianceOffFiles(opts: RestoreComplianceOffFilesO
       continue;
     }
 
-    const target = path.join(skillsDir, ...segments);
+    const target = complianceOffFilePath(skillsDir, entry);
     let existing: 'absent' | 'file' | 'link' | 'directory' | 'other' = 'absent';
     try {
       const stat = await fs.lstat(target);

@@ -121,6 +121,7 @@ import {
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { modelCacheDir } from '../../core/cache.js';
+import { limitHere } from '../../core/windows-limits.js';
 import { buildModelChoices } from '../../core/model-choices.js';
 
 // ---------------------------------------------------------------------------
@@ -211,7 +212,7 @@ const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with
 
 const SET_PROVIDERS = ['claude', ...Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)
   .filter(id => ROUTING_PROVIDERS[id].activation !== 'never')].join(', ');
-const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then run this command again or open `devflow agents`.';
+const FILL_MODEL_CACHE = limitHere('routing') ?? 'To fill the model list, run `devflow proxy --enable`, then run this command again or open `devflow agents`.';
 
 function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
   const owner = providerOfEntry(catalog, selection, relayVersion);
@@ -332,7 +333,7 @@ function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, vi
 
   const warnings: string[] = [];
   if (view.phase === 'disabled') {
-    warnings.push('External model saved — inactive until you run devflow proxy --enable');
+    warnings.push(`External model saved — ${limitHere('routing') ?? 'inactive until you run devflow proxy --enable'}`);
   }
 
   const { provider } = owner;

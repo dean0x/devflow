@@ -36,6 +36,7 @@ import * as path from 'path';
 import { scriptsDir as packagedScriptsDir } from '../../core/assets.js';
 import { writeFileAtomicExclusive } from '../../core/fs-atomic.js';
 import { DEVFLOW_PLUGINS, registeredPluginNames } from '../../core/plugins.js';
+import { installedPromptText } from './prompt-text.js';
 
 /** The charter, relative to the scripts directory (packaged and installed alike). */
 export const CHARTER_RELPATH = 'hooks/assets/orchestrator-charter.md';
@@ -363,7 +364,7 @@ export async function installRenderedCharter(opts: InstallRenderedCharterOptions
       const source = await fs.readFile(path.join(root, CHARTER_RELPATH), 'utf-8');
       const rendered = renderCharter(source, inventory.commands, inventory.agents);
       if (!rendered.ok) warn(`charter render: ${describeFailure(rendered)}`);
-      return await writeIfChanged(charterTarget, current, rendered.ok ? rendered.content : source);
+      return await writeIfChanged(charterTarget, current, installedPromptText(charterTarget, rendered.ok ? rendered.content : source));
     } catch (err) {
       warn(`charter render: could not install the charter (${charterTarget}) — ${String(err)}`);
       return 'failed';

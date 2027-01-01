@@ -693,6 +693,18 @@ describe('writeProxyState → readProxyState round-trip', () => {
   });
 });
 
+describe('isProxyEnabled', () => {
+  it('reads a saved "enabled" as off on Windows, where routing does not work, and keeps the file', async () => {
+    await writeProxyState(tmpDir, buildProxyState({
+      enabled: true, port: 9090, binPath: null, configPath: null, devflowVersion: null, nodePath: null, cliPath: null,
+    }));
+    expect(await proxyState.isProxyEnabled(tmpDir, 'darwin')).toBe(true);
+    expect(await proxyState.isProxyEnabled(tmpDir, 'linux')).toBe(true);
+    expect(await proxyState.isProxyEnabled(tmpDir, 'win32')).toBe(false);
+    expect(await readProxyState(tmpDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // readProxyState — field-level tolerance (TEST-2)
 // ---------------------------------------------------------------------------

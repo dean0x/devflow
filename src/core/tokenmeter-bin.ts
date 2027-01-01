@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { HAS_NO_FILE_OWNER } from './read-own-file.js';
 import { readTokenmeterBin } from './tokenmeter-bin-state.js';
 
 const PACKAGE_NAME = '@dean0x/tokenmeter';
@@ -58,6 +59,8 @@ export async function installTokenmeterState(devflowDir: string): Promise<Result
   } catch {
     return { ok: false, error: 'Could not save the Codex usage tool path. Run devflow init again.' };
   }
+  // The HUD needs the owner of the tool's files, and Windows gives none: no advice here can help.
+  if (HAS_NO_FILE_OWNER) return { ok: true, value: {} };
   if (readTokenmeterBin(devflowDir) !== binPath) {
     return { ok: true, value: {
       warning: 'The HUD cannot use the saved Codex usage tool path. ' +

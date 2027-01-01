@@ -2291,6 +2291,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     ['command substitution', 'proj$(whoami)'],
     ['backtick', 'proj`id`'],
     ['semicolon', 'proj;echo'],
+    // Only a drive letter at the start of a root may have one.
+    ['colon', 'c:proj'],
   ];
 
   for (const [label, infix] of OUTSIDE_ALLOWLIST) {
@@ -2338,8 +2340,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
       'each gated value needs its own matcher — one over a concatenation suppresses ' +
       'a section by a value that section never interpolates',
     ).toBe(3);
-    expect(gate, 'the ledger root is gated on its own').toContain('case "$LEDGER_ROOT" in');
-    expect(gate, 'the project root is gated on its own').toContain('case "$PROJECT_ROOT" in');
+    expect(gate, 'the ledger root is gated on its own').toContain('case "${LEDGER_ROOT#[A-Za-z]:}" in');
+    expect(gate, 'the project root is gated on its own').toContain('case "${PROJECT_ROOT#[A-Za-z]:}" in');
     expect(gate, 'the global root is gated on its own').toContain('case "$TRACKER_DEVFLOW_DIR" in');
   });
 

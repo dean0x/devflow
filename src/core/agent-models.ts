@@ -34,6 +34,7 @@ import { decideMode, readProviderView, type FrontmatterGate, type ProviderView }
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
 import { inspectRoutingBase, isProxyEnabled, readProxyState, readRoutingBase, readRoutingProviders, resolveProxyBin } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
+import { limitHere } from './windows-limits.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
 import * as path from 'path';
@@ -1319,6 +1320,7 @@ export async function readAgentRelayProof(devflowDir: string) {
  * because the next session starts that one. Another program on the port, or another saved path, gives undefined.
  */
 export async function readAgentRelay(devflowDir: string): Promise<{ readonly version: string | null; readonly capable: boolean } | undefined> {
+  if (limitHere('routing') !== null) return undefined;
   const proxy = await readProxyState(devflowDir);
   if (!proxy.ok || !proxy.value.enabled) return undefined;
   const { port, binPath } = proxy.value;

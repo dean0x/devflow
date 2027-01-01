@@ -833,7 +833,17 @@ function runGit(exec, cwd, args, maxBuffer, baseEnv) {
 }
 
 /**
- * The repository root of `dir`.
+ * A path in the spelling of git. On Windows, git prints `C:/repo`, while Node gives `C:\repo` and a
+ * shell can keep a small drive letter. Each other part keeps its letter case.
+ *
+ * @param {string} p
+ */
+function gitSpelling(p) {
+  return process.platform === 'win32' ? p.replaceAll('\\', '/').replace(/^[a-z]:/, drive => drive.toUpperCase()) : p;
+}
+
+/**
+ * The repository root of `dir`, as gitSpelling writes it.
  *   root     exit 0 with exactly one absolute path plus its newline
  *   none     git ANSWERED non-zero — not a repository; only the machine layer applies
  *   unknown  git did not answer, or answered 0 with an unusable path ⇒ fail closed
@@ -848,7 +858,7 @@ function gitToplevel(exec, dir) {
   if (!res.ok) return { kind: 'none' };
   const text = res.stdout.toString('utf8').replace(/\r?\n$/, '');
   if (text === '' || /[\r\n\0]/.test(text) || !path.isAbsolute(text)) return { kind: 'unknown' };
-  return { kind: 'root', root: text };
+  return { kind: 'root', root: gitSpelling(text) };
 }
 
 /**
@@ -1066,7 +1076,7 @@ function ledgerRootOf(toplevel, deps) {
     if (text.split('\n', 1)[0] === PATH_FORMAT_ECHO) return { kind: 'root', root: toplevel };
     if (text === '' || /[\r\n\0]/.test(text) || !path.isAbsolute(text)) return { kind: 'unknown' };
     if (!text.endsWith('/.git')) return { kind: 'root', root: toplevel };
-    const main = text.slice(0, -'/.git'.length);
+    const main = gitSpelling(text).slice(0, -'/.git'.length);
     return { kind: 'root', root: main !== '' && holdsLedger(main) ? main : toplevel };
   } catch (_) {
     return { kind: 'unknown' };
@@ -1496,6 +1506,7 @@ module.exports = Object.freeze({
   readLedgerCuration,
   machineSwitchOn,
   defaultExec,
+  gitSpelling,
   gitToplevel,
   ledgerRootOf,
   resolveSettings,

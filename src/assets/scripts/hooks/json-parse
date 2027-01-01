@@ -16,6 +16,11 @@ _HAS_NODE=false
 command -v jq &>/dev/null && _HAS_JQ=true
 command -v node &>/dev/null && _HAS_NODE=true
 
+# On Windows, jq ends each line with CR LF, and a command substitution keeps the CR. `-b` stops that.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) [ "$_HAS_JQ" = "false" ] || jq() { command jq -b "$@"; } ;;
+esac
+
 if [ "$_HAS_JQ" = "false" ] && [ "$_HAS_NODE" = "false" ]; then
   _JSON_AVAILABLE=false
   return 0 2>/dev/null || exit 0

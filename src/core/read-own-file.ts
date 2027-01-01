@@ -16,16 +16,31 @@ export interface TrustedPathDeps {
   readonly lstat?: (path: string) => PathStat;
 }
 
+/**
+ * True on a system where Node reports no owner and no permission bits for a file.
+ *
+ * D-WINDOWS-FILE-TRUST: on Windows, `stat` gives uid 0 and a mode made from the read-only flag, so
+ * neither proves anything. The access list that a folder takes from the user profile protects the
+ * files there. The link, type and identity checks stay on every system.
+ */
+export const HAS_NO_FILE_OWNER = process.platform === 'win32';
+
 /** @D-OWN-FILE-READ Prove the opened entry before a bounded read. Never follow a final link. */
 export function readOwnFileSync(file: string, policy: OwnFilePolicy): OwnFileRead {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   const uid = process.getuid?.();
-  if (uid === undefined || !O_NOFOLLOW || !O_NONBLOCK) return { kind: 'rejected', reason: 'platform' };
+  if (!HAS_NO_FILE_OWNER && (uid === undefined || !O_NOFOLLOW || !O_NONBLOCK)) return { kind: 'rejected', reason: 'platform' };
   if (!Number.isSafeInteger(policy.maxBytes) || policy.maxBytes < 0) return { kind: 'rejected', reason: 'size' };
 
   let fd: number;
+  let named: fs.Stats | null = null;
   try {
-    fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    // Windows has no O_NOFOLLOW: the entry with the name must be the file that opens.
+    if (HAS_NO_FILE_OWNER) {
+      named = fs.lstatSync(file);
+      if (named.isSymbolicLink()) return { kind: 'rejected', reason: 'link' };
+    }
+    fd = fs.openSync(file, HAS_NO_FILE_OWNER ? O_RDONLY : O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return { kind: 'absent' };
@@ -36,9 +51,10 @@ export function readOwnFileSync(file: string, policy: OwnFilePolicy): OwnFileRea
     try {
       const stat = fs.fstatSync(fd);
       if (!stat.isFile()) return { kind: 'rejected', reason: 'not-file' };
-      if (stat.uid !== uid) return { kind: 'rejected', reason: 'owner' };
-      if ((policy.mode === 'exact-0600' && (stat.mode & 0o777) !== 0o600) ||
-          (policy.mode === 'private' && (stat.mode & 0o077) !== 0)) return { kind: 'rejected', reason: 'mode' };
+      if (named !== null && (named.dev !== stat.dev || named.ino !== stat.ino)) return { kind: 'rejected', reason: 'link' };
+      if (!HAS_NO_FILE_OWNER && stat.uid !== uid) return { kind: 'rejected', reason: 'owner' };
+      if (!HAS_NO_FILE_OWNER && ((policy.mode === 'exact-0600' && (stat.mode & 0o777) !== 0o600) ||
+          (policy.mode === 'private' && (stat.mode & 0o077) !== 0))) return { kind: 'rejected', reason: 'mode' };
       if (stat.size > policy.maxBytes) return { kind: 'rejected', reason: 'size' };
 
       // The extra byte detects growth after fstat.

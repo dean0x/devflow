@@ -1,4 +1,5 @@
 import { createPathSet, type RetiredSet } from './path-set.js';
+import { SKILL_NAMESPACE, skillFolderName } from './plugins.js';
 
 /**
  * The names that earlier releases of devflow installed and the current release does not.
@@ -320,7 +321,7 @@ export function retiredPathSet(): RetiredSet {
   for (const name of RETIRED_SHIPPED.agents) paths.push(`agents/devflow/${name}.md`);
   for (const name of RETIRED_SHIPPED.rules) paths.push(`rules/devflow/${name}.md`);
   for (const [skill, files] of Object.entries(RETIRED_SHIPPED.skillFiles)) {
-    for (const file of files) paths.push(`skills/${skill}/${file}`);
+    for (const file of files) paths.push(`skills/${skill.startsWith(SKILL_NAMESPACE) ? skillFolderName(skill) : skill}/${file}`);
   }
   return createPathSet(paths);
 }

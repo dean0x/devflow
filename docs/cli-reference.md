@@ -70,6 +70,29 @@ Devflow's install folders belong to devflow, so keep your own files in their sta
 
 devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's built-in agent of the same name in every session, plan mode included. Claude Code matches agents by exact name, so a lowercase `explore` or `plan` is a different agent. If an agent file under your agents directory already defines `Explore` or `Plan`, `init` skips devflow's copy of that agent and warns. `uninstall` removes devflow's copies, and the built-ins apply again. Your own agent files stay as they are. devflow's Plan agent defaults to Opus at high effort; `devflow agents --set plan --model <model>` and `--effort <level>` change that. devflow's Plan reads with Read and Bash only, so it has no web tools. The Plan agent comes with the plan plugin. A project's own `.claude/agents` `Explore` or `Plan` agent wins in that project, and `init` does not check it.
 
+## Windows
+
+Devflow works on Windows from version 3.40.0, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit init` and `npx devflow-kit uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
+
+Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
+
+These parts do not work on Windows, or only in part. `init` does not offer them there, and a flag such as `init --memory` prints the limit and leaves the part off:
+
+| Part | On Windows |
+|---|---|
+| [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` prints this limit and changes nothing. |
+| [Session archive](#session-archive) | Not available. `devflow archive --enable` prints this limit and changes nothing. |
+| [Safe-delete](#safe-delete) | Only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
+| [Working memory](#working-memory) | Not available. `devflow memory --enable` prints this limit and changes nothing. |
+| [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. |
+| Codex usage in the [HUD](#hud-status-line) | Not shown. |
+
+A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
+
+If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
+
+In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
+
 ## Plugin Management
 
 | Command | Result |
@@ -577,7 +600,7 @@ Claude Code [runs its commands in zsh or bash](https://code.claude.com/docs/en/t
 
 In `~/.zshrc` and `~/.bashrc`, the function is at the start of the file. Some of these files stop at their first lines when the shell is not interactive, and Claude Code uses a shell that is not interactive. The function thus also applies to `rm` lines in the file itself, and to other shells that read the file. For example, bash reads `~/.bashrc` for `ssh <host> '<command>'`.
 
-On Windows, safe-delete works only in your own PowerShell terminal, not in Claude Code sessions. The PowerShell tool of Claude Code loads no profile on any system, so it does not get the function.
+On Windows, safe-delete works only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. The PowerShell tool of Claude Code loads no profile on any system, so it does not get the function.
 
 ## Skill Shadowing
 

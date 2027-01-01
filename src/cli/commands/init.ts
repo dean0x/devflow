@@ -61,6 +61,7 @@ import { readOverride, unreadableOverrideMessage } from '../../core/proxy-provid
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
+import { limitHere } from '../../core/windows-limits.js';
 import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -932,6 +933,11 @@ export async function drainDisabledFeatureQueues(
   return refused;
 }
 
+/** What init prints when the install stops in the middle: the files it wrote stay on disk. */
+export const INCOMPLETE_INSTALL_HELP =
+  'The install is not complete. Correct the cause, then run `npx devflow-kit init` again: it repairs this install. ' +
+  'To remove the files instead, run `npx devflow-kit uninstall`.';
+
 export type ManifestLockResult<T> = Awaited<ReturnType<typeof withProxyUpdateLock<T | null>>>;
 
 interface ManifestSettlementIO {
@@ -1655,8 +1661,17 @@ export const initCommand = new Command('init')
     // proxy: Advanced-only; Recommended path carries seed value unchanged.
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
     // --reset → false (resolveResetGatedInputs null-seeds the manifest).
+    // Where a part can not run (D-WINDOWS-LIMITS), its choice is always "off", and no step asks.
+    const routingLimit = limitHere('routing');
+    if (options.proxy === true && routingLimit !== null) p.log.warn(routingLimit);
     let proxyEnabled = seed.features.proxy;
-    let proxyChoice = options.proxy;
+    let proxyChoice = routingLimit === null ? options.proxy : false;
+    const memoryLimit = limitHere('memory');
+    if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
+    const memoryOption = memoryLimit === null ? options.memory : false;
+    const knowledgeLimit = limitHere('knowledge');
+    if (options.knowledge === true && knowledgeLimit !== null) p.log.warn(knowledgeLimit);
+    const knowledgeOption = knowledgeLimit === null ? options.knowledge : false;
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1778,7 +1793,8 @@ export const initCommand = new Command('init')
     // Safe-delete detection (both paths need this)
     const platform = detectPlatform();
     const safeDeleteInfo = getSafeDeleteInfo(platform);
-    const safeDeleteAvailable = hasSafeDelete(platform);
+    // On Windows the function can not reach a Claude Code session, so init does not offer it there.
+    const safeDeleteAvailable = platform !== 'windows' && hasSafeDelete(platform);
     const safeDeleteFiles = safeDeleteTargets();
     const safeDeletePaths = safeDeleteFiles.map(target => target.profilePath);
     // The blocks before this run; null when no profile was checked.
@@ -1839,12 +1855,12 @@ export const initCommand = new Command('init')
       // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
       const effectiveFeatures = applyCliToggles(seed.features, {
         ambient: options.ambient,
-        memory: options.memory,
+        memory: memoryOption,
         hud: options.hud,
-        knowledge: options.knowledge,
+        knowledge: knowledgeOption,
         curation: options.curation,
         rules: options.rules,
-        proxy: options.proxy,
+        proxy: proxyChoice,
         behavior: options.behavior,
         compliance: cliComplianceOverride ?? wizardCompliance,
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
@@ -1875,10 +1891,11 @@ export const initCommand = new Command('init')
 
       // Print summary
       const defaultFlagCount = countActiveFlags(enabledFlags);
+      const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
         `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : 'disabled (turn on: devflow memory --enable)'}`,
+        `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
@@ -1929,8 +1946,8 @@ export const initCommand = new Command('init')
         ambientEnabled = ambientChoice as boolean;
       }
 
-      if (options.memory !== undefined) {
-        memoryEnabled = options.memory;
+      if (memoryOption !== undefined) {
+        memoryEnabled = memoryOption;
       } else {
         p.note(workingMemoryNote(), 'Working Memory');
         const memoryChoice = await p.confirm({
@@ -1963,8 +1980,8 @@ export const initCommand = new Command('init')
         hudEnabled = hudChoice;
       }
 
-      if (options.knowledge !== undefined) {
-        knowledgeEnabled = options.knowledge;
+      if (knowledgeOption !== undefined) {
+        knowledgeEnabled = knowledgeOption;
       } else {
         p.note(
           'Per-feature knowledge bases capture cross-cutting patterns,\n' +
@@ -2051,8 +2068,8 @@ export const initCommand = new Command('init')
       }
 
       // External model routing (Advanced-only; default OFF; never part of Recommended)
-      if (options.proxy !== undefined) {
-        proxyEnabled = options.proxy;
+      if (proxyChoice !== undefined) {
+        proxyEnabled = proxyChoice;
       } else {
         p.note(
           'Routes compatible agents through a local relay that forwards requests to\n' +
@@ -2490,6 +2507,7 @@ export const initCommand = new Command('init')
     } catch (error) {
       s.stop('Installation failed');
       p.log.error(`${error}`);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
       backupReport.print();
       process.exit(1);
@@ -3110,10 +3128,10 @@ export const initCommand = new Command('init')
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
-      execSync('command -v jq', { stdio: 'ignore' });
+      execSync(process.platform === 'win32' ? 'where jq' : 'command -v jq', { stdio: 'ignore' });
     } catch {
       p.log.warn('jq not found — some hook features will have reduced functionality');
-      p.log.info(`Install: ${color.cyan('brew install jq')}`);
+      p.log.info(`Install: ${color.cyan(process.platform === 'win32' ? 'winget install jqlang.jq' : 'brew install jq')}`);
     }
 
     // === Summary ===

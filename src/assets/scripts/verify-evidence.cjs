@@ -165,6 +165,7 @@ const childProcess = require('child_process');
 
 const PE = require(path.join(__dirname, 'pr-evidence.cjs'));
 const { checkFolderChain, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
+const { gitSpelling } = require(path.join(__dirname, 'resolve-settings.cjs'));
 const { DEVFLOW_SPELLINGS, gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
 // D-READINESS-CLASSIFIER: the CI classifier, the merge gate and the workflow-list probe
 // are ci-wait's own, so the two scripts cannot disagree; only ci-wait polls until its
@@ -585,15 +586,20 @@ function parseSeedArgs(tail) {
   if (tail.length < 3 || tail.length > 6) return USAGE_ARGS;
   const f = parseFlags(tail, { '--evidence': 'value', '--plan': 'value', '--tp-file': 'value', '--no-plan': 'switch', '--exceptions': 'value' });
   if (f === null) return USAGE_ARGS;
-  const evidence = flagValue(f, '--evidence');
-  const plan = flagValue(f, '--plan');
-  const tpFile = flagValue(f, '--tp-file');
+  // The paths get the spelling of git, which the folder check compares with the checkout root.
+  const pathOf = (/** @type {string} */ flag) => {
+    const value = flagValue(f, flag);
+    return value === null ? null : gitSpelling(value);
+  };
+  const evidence = pathOf('--evidence');
+  const plan = pathOf('--plan');
+  const tpFile = pathOf('--tp-file');
   const choices = Number(plan !== null) + Number(tpFile !== null) + Number(f.has('--no-plan'));
   if (evidence === null || choices !== 1) return USAGE_ARGS;
   let source = null;
   if (plan !== null) source = /** @type {const} */ ({ kind: 'plan', file: plan });
   if (tpFile !== null) source = /** @type {const} */ ({ kind: 'tp-file', file: tpFile });
-  return { kind: 'seed', evidence, source, exceptions: flagValue(f, '--exceptions') };
+  return { kind: 'seed', evidence, source, exceptions: pathOf('--exceptions') };
 }
 
 /**
@@ -689,7 +695,8 @@ function parseClaimArgs(tail) {
   const f = parseFlags(tail.slice(0, flagCount), {
     '--evidence': 'value', '--head': 'value', '--plan': 'value', '--tp-sha256': 'value',
   });
-  const evidence = f === null ? null : flagValue(f, '--evidence');
+  const typed = f === null ? null : flagValue(f, '--evidence');
+  const evidence = typed === null ? null : gitSpelling(typed);
   const head = f === null ? null : flagValue(f, '--head');
   const plan = f === null ? null : flagValue(f, '--plan');
   const digest = f === null ? null : flagValue(f, '--tp-sha256');
@@ -2586,7 +2593,11 @@ function runCheck(io, args) {
  * @returns {boolean}
  */
 function seedPathOk(file) {
-  return path.isAbsolute(file) && path.normalize(file) === file && !/['\x00-\x1f\x7f]/.test(file);
+  // A path without a drive can name another computer, and the folder check would open it.
+  if (process.platform === 'win32' && !/^[A-Z]:\//.test(file)) return false;
+  // On Windows, git and the prompts write `C:/repo`, and normalize() gives `C:\repo`.
+  const normal = process.platform === 'win32' ? path.normalize(file).replaceAll('\\', '/') : path.normalize(file);
+  return path.isAbsolute(file) && normal === file && !/['\x00-\x1f\x7f]/.test(file);
 }
 
 /**

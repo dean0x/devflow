@@ -30,6 +30,7 @@ import {
   type Settings,
 } from '../../targets/claude-code/hooks.js';
 import { readMachineFeature, writeMachineFeature } from '../../core/feature-switch.js';
+import { limitHere } from '../../core/windows-limits.js';
 import { loadSettingsModule, narrowedSwitchLabel, personalConfigTrackedWarning } from '../../core/evidence-policy.js';
 
 /**
@@ -429,7 +430,10 @@ export const memoryCommand = new Command('memory')
       settingsContent = '{}';
     }
 
+    const limit = limitHere('memory');
+
     if (options.status) {
+      if (limit !== null) p.log.info(limit);
       // D-FEATURES-NARROW-ONLY: the machine switch, the manifest's, is reported
       // first. The hook count is reported beside it because the hooks are how that
       // switch takes effect. A repository layer can only narrow it, and says so on
@@ -466,6 +470,11 @@ export const memoryCommand = new Command('memory')
     // input (malformed JSON), and the switch must not be recorded unless the
     // hooks that enact it can follow.
     const enabled = options.enable === true;
+    if (enabled && limit !== null) {
+      p.log.error(limit);
+      process.exitCode = 1;
+      return;
+    }
     let converged: string;
     try {
       converged = convergeMemoryHooks(settingsContent, enabled, devflowDir);

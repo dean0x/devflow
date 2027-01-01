@@ -5,7 +5,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
-import { getAllSkillNames, prefixSkillName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
+import { getAllSkillNames, prefixSkillName, skillFolderName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
 import { skillsDir } from '../../core/assets.js';
 import { copyDirectory, validateSkillShadow, type SkillShadowState } from '../../targets/claude-code/installer.js';
 
@@ -225,7 +225,7 @@ export async function runSkillsAction(
         const shadowState: SkillShadowState = shadowDirSet.has(skill)
           ? await validateSkillShadow(path.join(shadowsRoot, skill))
           : 'none';
-        const installed = await dirExists(path.join(claudeDir, 'skills', prefixSkillName(skill)));
+        const installed = await dirExists(path.join(claudeDir, 'skills', skillFolderName(skill)));
         return { skill, shadowState, installed };
       }),
     );

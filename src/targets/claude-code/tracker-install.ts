@@ -21,6 +21,7 @@ import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from './linked-folder.js';
+import { installedPromptText } from './prompt-text.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ export async function convergeTrackerArtifacts(
     warn(`tracker: cannot read the Setup agent source (${source}) — ${bytes}`);
     return finish(false, 'unchanged');
   }
-  const stamped = stampAgentTools(bytes.toString('utf-8'), trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT));
+  const stamped = stampAgentTools(installedPromptText(source, bytes.toString('utf-8')), trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT));
   if (!stamped.ok) {
     warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
     return finish(false, 'unchanged');

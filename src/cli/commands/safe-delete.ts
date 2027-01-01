@@ -78,7 +78,7 @@ function readerOf(target: SafeDeleteTarget): string {
 function warnIfClaudeCodeIsNotCovered(targets: readonly SafeDeleteTarget[]): void {
   if (targets.some(target => target.claudeCode)) return;
   p.log.warn(process.platform === 'win32'
-    ? 'Claude Code sessions: not covered. On Windows, safe-delete works only in your own PowerShell terminal.'
+    ? 'Claude Code sessions: not covered. On Windows, safe-delete works only in your own PowerShell 7 terminal.'
     : 'Claude Code sessions: not covered. No zsh or bash was found.');
 }
 
