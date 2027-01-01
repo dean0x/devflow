@@ -1278,19 +1278,19 @@
     },
     {
       "id": "architect-body-max",
-      "ceiling": 3847,
-      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_847",
+      "ceiling": 3949,
+      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_949",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,709 to 3,847. Reason: use the project error style."
+      "description": "Measured ceiling: 3,847 to 3,949. Reason: accept a folder that follows a project rule or serves a separate feature."
     },
     {
       "id": "architect-body-curation-off-max",
-      "ceiling": 3281,
-      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281",
+      "ceiling": 3383,
+      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_383",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,143 to 3,281. Reason: use the project error style."
+      "description": "Measured ceiling: 3,281 to 3,383. Reason: accept a folder that follows a project rule or serves a separate feature."
     },
     {
       "id": "explore-body-max",
@@ -1310,11 +1310,11 @@
     },
     {
       "id": "skill-gap-analysis-max",
-      "ceiling": 5545,
-      "pattern": "['gap-analysis', 5_545],",
+      "ceiling": 5691,
+      "pattern": "['gap-analysis', 5_691],",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "src/assets/skills/gap-analysis/SKILL.md, in bytes. The Design agent preloads it, so every turn of every Design spawn reads it. Added by #714 (lean Plan path group) at 5,575, after the cut from 6,519. Lowered by #706 (lean always-loaded descriptions) to 5553. Lowered by #756 (caching gap only on a stated or measured hot path) to the measured 5545."
+      "description": "src/assets/skills/gap-analysis/SKILL.md, in bytes. The Design agent preloads it, so every turn of every Design spawn reads it. Added by #714 (lean Plan path group) at 5,575, after the cut from 6,519. Lowered by #706 (lean always-loaded descriptions) to 5553. Lowered by #756 (caching gap only on a stated or measured hot path) to the measured 5545. #1002 raises it from 5,545 to 5,691. Reason: flag only a break from the layout the project chose."
     },
     {
       "id": "skill-design-review-max",

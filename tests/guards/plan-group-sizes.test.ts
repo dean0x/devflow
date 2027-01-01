@@ -8,7 +8,7 @@
  * files, #764, which raised the Plan agent ceiling for parity with the built-in Plan agent, by
  * maintainer decision, and #774, which raised the Design ceilings for the report-path check and write
  * text after cuts in the same files, and #922, which explains how to report open questions.
- * #1002 raises the Plan ceiling from 3,924 to 5,256 bytes to name places for new files and keep checks over new folders.
+ * #1002 raises ceilings to name places for new files, keep checks over new folders and respect the chosen layout.
  * Each raise states its bytes in its row.
  */
 
@@ -22,9 +22,9 @@ const DESIGN_BODY_MAX_BYTES = 3_618
 /** The Design agent body of the curation-off build, dist/curation-off/agents/design.md, in bytes. */
 const DESIGN_BODY_CURATION_OFF_MAX_BYTES = 3_052
 /** The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_MAX_BYTES = 3_847
+const ARCHITECT_BODY_MAX_BYTES = 3_949
 /** The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281
+const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_383
 /** The Explore agent body (hand-authored, one build), in bytes. */
 const EXPLORE_BODY_MAX_BYTES = 2_768
 /** The Plan agent body (hand-authored, one build), in bytes. */
@@ -32,7 +32,7 @@ const PLAN_BODY_MAX_BYTES = 5_256
 
 /** [skill, ceiling of its SKILL.md in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
-  ['gap-analysis', 5_545],
+  ['gap-analysis', 5_691],
   ['design-review', 5_193],
 ]
 

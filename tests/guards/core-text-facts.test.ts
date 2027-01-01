@@ -10,6 +10,8 @@ const REQUIRED_LINES = [
   ['src/assets/skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
   ['src/assets/rules/reliability.md', '# Reliability', ASSERT_RULE],
   ['src/assets/rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],
+  ['src/assets/skills/gap-analysis/SKILL.md', '### 2. Architecture', '- Implied patterns violating existing conventions — new module structure that contradicts a layout the project chose (docs, layout check, language, framework, repeated folders or file names), not one that only a test or script happens to hold in place'],
+  ['src/assets/agents/architect.mds', '## Responsibilities', '5. **Minimum lens** — Flag a step above the lowest rung that meets the acceptance criteria, and name that rung (not needed, reuse, standard library, installed dependency, one-line change, new code). Flag an option, layer or config key with no ask and no concrete case. A new folder is not above the rung when its `Place:` note names a project rule or a separate feature. Never flag a trust-boundary, security, data-loss or fail-closed guard, or its test.'],
 ] as const
 
 function collectLineDefects(text: string, expected: string): string[] {
