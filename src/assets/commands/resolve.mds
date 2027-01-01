@@ -88,7 +88,7 @@ Per worktree:
 - Scan the 10 newest directories by name under `{worktree}/.devflow/docs/bug-analysis/{branch-slug}/`, newest first.
 - Set TARGET_DIR to the first with a focus report (`security.md`, `functional.md`, `integration.md` or `usability.md`) and no `resolution-summary.md`. Reviews take priority.
 - With `*.md.cut` or `*.md.part` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.
-- If none match, skip this worktree: "No open review or bug analysis. If installed, run `/devflow:code-review`." If STAMPS > COUNT, say instead: "A review has no complete summary. If installed, run `/devflow:code-review` again."
+- If none match, skip this worktree: "No open review or bug analysis. If either command is installed, run that command: `/devflow:code-review` or `/devflow:bug-analysis`." If STAMPS > COUNT, say instead: "A review has no complete summary. If installed, run `/devflow:code-review` again."
 
 <!-- compliance:on -->
 Set `TARGET_DIR_REL` to `TARGET_DIR` relative to the worktree root. Only the relative path may reach a PR comment.
