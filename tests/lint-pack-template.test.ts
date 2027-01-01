@@ -1581,11 +1581,11 @@ describe('lint-pack template: function-size check', () => {
 
   it('runs the linter from the repository root', () => {
     const r = newRepo();
-    const stub = '#!/usr/bin/env bash\npwd -P > cwd.txt\nexit 0\n';
+    const stub = '#!/usr/bin/env bash\ntouch started-here.txt\nexit 0\n';
     const base = r.commit({ ...pack(SIZE_CONF), [STUB]: stub, 'src/a.ts': 'x\n' }, 'base');
     r.commit({ 'src/a.ts': 'y\n' }, 'head');
     expectRun(r.run(base, { cwd: path.join(r.dir, 'src') }), 'LINT_PACK: clean\n', 0);
-    expect(fs.readFileSync(path.join(r.dir, 'cwd.txt'), 'utf8').trim()).toBe(r.dir);
+    expect(fs.existsSync(path.join(r.dir, 'started-here.txt'))).toBe(true);
   });
 });
 

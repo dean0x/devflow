@@ -212,8 +212,9 @@ describe('a path must stay in the checkout', () => {
       good.replaceAll('/', '\\').replace('\\repo\\', '\\repo\\..\\repo\\'),
     ]) expect(check(target).code, target).toBe(2);
     const network = `//localhost/${good.replace(':', '$')}`;
-    for (const target of [network, network.replaceAll('/', '\\')]) {
-      expect(check(target), target).toMatchObject({ code: 1, out: '', err: expect.stringMatching(/^plan-files: usage: node plan-files\.cjs/) });
+    // Bash makes the `\\` spelling itself: the start of bash from Node joins two backslashes in the command text.
+    for (const target of [`'${network}'`, `"$(printf %s '${network}' | tr / '\\134')"`]) {
+      expect(bash(plan(`check ${target}`)), target).toMatchObject({ code: 1, out: '', err: expect.stringMatching(/^plan-files: usage: node plan-files\.cjs/) });
     }
     // Another letter case names the same folder there. It is refused, because git prints the real one.
     expect(check(good.replace('/repo/', '/REPO/')).code).toBe(2);
