@@ -1244,71 +1244,67 @@ describe('the init prompt and devflow gates describe the same levels', () => {
   });
 });
 
-// ── init.ts wiring: both wizard paths reach the one shared helper ──────────────
+// ── Both wizard paths reach one gate decision ─────────────────────────────────
 
-/**
- * A spawned child has no TTY, so the end-to-end suite cannot reach the prompt.
- * These read init.ts and pin the wiring that the tests above assume: one shared
- * helper, called once on each wizard path, with the caller's own mode and
- * modePromptShown. A literal mode would collapse the gate table to one row.
- */
-describe('init.ts wiring', () => {
+describe('init gate level wiring', () => {
   const INIT_SOURCE = new URL('../src/cli/commands/init.ts', import.meta.url);
+  const QUESTIONS_SOURCE = new URL('../src/cli/commands/init-questions.ts', import.meta.url);
 
   /** The `resolveGateLevelForInit({...})` call, verbatim. Throws when it is not findable. */
   function gateCall(source: string): string {
     const call = /resolveGateLevelForInit\(\{[\s\S]*?\}\)/.exec(source);
-    if (call === null) {
-      throw new Error('the resolveGateLevelForInit call is not findable in init.ts, so no assertion below reads it');
-    }
+    if (call === null) throw new Error('Cannot find the resolveGateLevelForInit call in init-questions.ts');
     return call[0];
   }
 
-  it('calls the one shared helper, once on each wizard path', async () => {
+  it('calls the one shared helper from both wizard paths', async () => {
     const source = await fs.readFile(INIT_SOURCE, 'utf-8');
-    expect((source.match(/resolveGateLevelForInit\(\{/g) ?? []).length).toBe(1);
-    expect((source.match(/await runGateLevelStepAt\('recommended'\)/g) ?? []).length).toBe(1);
-    expect((source.match(/await runGateLevelStepAt\('advanced'\)/g) ?? []).length).toBe(1);
+    const questions = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
+    expect(questions.match(/resolveGateLevelForInit\(\{/g)).toHaveLength(1);
+    expect(source.match(/await askInitQuestions\(\{ \.\.\.questionInput, mode: 'recommended' \}\)/g)).toHaveLength(1);
+    expect(source.match(/await askInitQuestions\(\{ \.\.\.questionInput, mode: 'advanced' \}\)/g)).toHaveLength(1);
   });
 
-  it('assigns the gate decision in exactly three places: its start, and the step outcome on each path', async () => {
+  it('takes the gate level and carried marker from the one decision', async () => {
+    const questions = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
+    expect(questions.match(/\bconst gateDecision = await resolveGateLevelForInit\(/g)).toHaveLength(1);
+    expect(questions).toContain('gateLevel: { level: gateDecision.level, carried: gateDecision.carried, origin: carriedGate.origin },');
     const source = await fs.readFile(INIT_SOURCE, 'utf-8');
-    expect((source.match(/\blet gateDecision\b/g) ?? []).length).toBe(1);
-    expect((source.match(/\blet gateDecision: GateLevelDecision = \{ level: carriedGate\.value, carried: true \};/g) ?? []).length).toBe(1);
-    expect((source.match(/\bgateDecision = /g) ?? []).length).toBe(2);
-    expect((source.match(/gateDecision = await runGateLevelStepAt\('recommended'\)/g) ?? []).length).toBe(1);
-    expect((source.match(/gateDecision = await runGateLevelStepAt\('advanced'\)/g) ?? []).length).toBe(1);
-    expect(source).not.toMatch(/const runGateLevelStepAt = async \([^)]*\): Promise<void>/);
+    expect(source).not.toMatch(/\b(?:carriedGateLevel|resolveGateLevelForInit)\(/);
+    expect(source).toContain('{ gateLevel: answers.gateLevel.level }');
   });
 
-  it('starts the gate level from the one shared decision, over the seed and the stored reading', async () => {
-    const source = await fs.readFile(INIT_SOURCE, 'utf-8');
+  it('starts the gate level from the one shared decision over the seed and stored reading', async () => {
+    const init = await fs.readFile(INIT_SOURCE, 'utf-8');
+    const input = /const questionInput = \{[\s\S]*?\n    \};/.exec(init);
+    expect(input?.[0]).toContain('seed: seed.features, manifest: existingManifest, reset: !!options.reset, storedGate,');
+    const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     const call = /const carriedGate = carriedGateLevel\(\{[\s\S]*?\}\);/.exec(source);
-    expect(call, 'the carriedGateLevel call is not findable in init.ts').not.toBeNull();
+    expect(call, 'Cannot find the carriedGateLevel call in init-questions.ts').not.toBeNull();
     const lines = (call?.[0] ?? '').split('\n').map(line => line.trim());
-    expect(lines).toContain('manifest: existingManifest,');
-    expect(lines).toContain('reset: !!options.reset,');
+    expect(lines).toContain('manifest,');
+    expect(lines).toContain('reset,');
     expect(lines).toContain('stored: storedGate,');
-    expect(lines).toContain('seedLevel: seed.features.gateLevel,');
+    expect(lines).toContain('seedLevel: seed.gateLevel,');
   });
 
   it('forwards the caller\'s mode and modePromptShown, never a literal', async () => {
-    const lines = gateCall(await fs.readFile(INIT_SOURCE, 'utf-8')).split('\n').map(line => line.trim());
+    const lines = gateCall(await fs.readFile(QUESTIONS_SOURCE, 'utf-8')).split('\n').map(line => line.trim());
     expect(lines).toContain('mode,');
     expect(lines).toContain('modePromptShown,');
   });
 
-  it('forwards the carried level and where it was found to the prompt', async () => {
-    const lines = gateCall(await fs.readFile(INIT_SOURCE, 'utf-8')).split('\n').map(line => line.trim());
-    expect(lines).toContain('stored: gateDecision.level,');
+  it('forwards the carried level and where init found it', async () => {
+    const lines = gateCall(await fs.readFile(QUESTIONS_SOURCE, 'utf-8')).split('\n').map(line => line.trim());
+    expect(lines).toContain('stored: carriedGate.value,');
     expect(lines).toContain('storedOrigin: carriedGate.origin,');
   });
 
   it('tells the summary the stored level was kept only when it is the carried level of a refused manifest', async () => {
     const source = await fs.readFile(INIT_SOURCE, 'utf-8');
-    const call = /logSummaryLines\(formatGateLevelSummary\(\{\s*level: gateDecision\.level,[\s\S]*?\}\)\);/.exec(source);
+    const call = /logSummaryLines\(formatGateLevelSummary\(\{\s*level: answers\.gateLevel\.level,[\s\S]*?\}\)\);/.exec(source);
     expect(call, 'the init summary call is not findable in init.ts').not.toBeNull();
     const lines = (call?.[0] ?? '').split('\n').map(line => line.trim());
-    expect(lines).toContain("kept: gateDecision.carried && carriedGate.origin === 'rejected',");
+    expect(lines).toContain("kept: answers.gateLevel.carried && answers.gateLevel.origin === 'rejected',");
   });
 });

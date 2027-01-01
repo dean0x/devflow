@@ -9,7 +9,8 @@ devflow/
 ├── src/
 │   ├── cli.ts                        # CLI entry point
 │   ├── cli/                          # CLI command modules
-│   │   ├── commands/                 # init.ts, init-seed.ts, curation-move-step.ts, curation-move-io.ts, memory.ts, curation.ts, ambient.ts,
+│   │   ├── commands/                 # init.ts, init-seed.ts, init-questions.ts, curation-move-step.ts,
+│   │   │                             #   curation-move-io.ts, memory.ts, curation.ts, ambient.ts,
 │   │   │                             #   flags.ts, rules.ts, skills.ts, context.ts, hud.ts,
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
 │   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,

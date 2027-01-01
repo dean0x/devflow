@@ -46,6 +46,7 @@ interface CliStart {
   line: number;
   command: string | undefined;
   preloaded: boolean;
+  viaSpread?: boolean;
   call: string;
 }
 
@@ -120,21 +121,31 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
   for (const call of calls) {
     const callee = call.expression.getText(source);
     if (hasPreload && callee === 'managedCliArgs') continue;
-    const add = (command: string | undefined, preloaded: boolean) => found.push({
+    const add = (command: string | undefined, preloaded: boolean, viaSpread = false) => found.push({
       line: source.getLineAndCharacterOfPosition(call.getStart(source)).line + 1,
-      command, preloaded, call: call.getText(source).split('\n')[0],
+      command, preloaded, viaSpread, call: call.getText(source).split('\n')[0],
     });
-    for (const arg of call.arguments) {
+    const inspectVector = (arg: ts.Expression, protectedByParent: boolean, viaSpread = false) => {
       const resolved = resolve(arg);
       const inner = preloadArg(resolved);
       const vector = inner ? resolve(inner) : resolved;
-      if (!vector || !ts.isArrayLiteralExpression(vector)) continue;
+      if (!vector || !ts.isArrayLiteralExpression(vector)) return;
+      const preloaded = protectedByParent || inner !== undefined;
       const index = vector.elements.findIndex(isCli);
-      if (index < 0) continue;
-      const next = vector.elements[index + 1];
-      const spread = next && ts.isSpreadElement(next) ? resolve(next.expression) : undefined;
-      const command = text(spread && ts.isArrayLiteralExpression(spread) ? spread.elements[0] : next);
-      add(command, inner !== undefined || (arg === call.arguments[0] && forwarding.get(callee) === true));
+      if (index >= 0) {
+        const next = vector.elements[index + 1];
+        const spread = next && ts.isSpreadElement(next) ? resolve(next.expression) : undefined;
+        add(text(spread && ts.isArrayLiteralExpression(spread) ? spread.elements[0] : next), preloaded, viaSpread);
+      }
+      return { vector, preloaded };
+    };
+    for (const arg of call.arguments) {
+      const outer = inspectVector(arg, arg === call.arguments[0] && forwarding.get(callee) === true);
+      if (!outer) continue;
+      // A terminal bridge takes the Node arguments as one spread after its own options.
+      for (const element of outer.vector.elements) {
+        if (ts.isSpreadElement(element)) inspectVector(element.expression, outer.preloaded, true);
+      }
     }
     const first = call.arguments[0];
     if (!first || !childApi.test(callee)) continue;
@@ -155,7 +166,6 @@ const UNKNOWN_STARTS = [
   { path: 'tests/feature-status-narrow.test.ts', call: "spawnSync(process.execPath, [CLI, feature, '--status'], {", reason: 'Feature is a union of feature switches.' },
   { path: 'tests/feature-toggle-config.test.ts', call: 'spawnSync(process.execPath, [CLI, feature, flag], {', reason: 'The cases pass feature switches only.' },
   { path: 'tests/gates-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test gates and help.' },
-  { path: 'tests/provider-picker-pty-e2e.test.ts', call: "await import('./dist/cli.js');", reason: 'The terminal launcher passes agents to this script.' },
   { path: 'tests/provider-session-start.test.ts', call: "spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) })", reason: 'The provider refresh callback supplies the proxy command.' },
   { path: 'tests/tdd-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test tdd only.' },
 ] as const;
@@ -188,8 +198,8 @@ function findUnguardedManagedSpawns(corpus: readonly CorpusEntry[]): UnguardedSp
       if (start.command === undefined && UNKNOWN_STARTS.some(known => known.path === entry.path && known.call === start.call)) continue;
       found.push({ path: entry.path, line: start.line, arg: start.command ?? `unknown command in ${start.call}`, missing: 'preload' });
     }
-    // The legacy token check applies to in-process tests, not to preloaded argument vectors.
-    if (starts.some(start => start.preloaded) || (hasImport && hasSkip)) continue;
+    // A preload inside a spread must not exempt other tokens in the file.
+    if (starts.some(start => start.preloaded && !start.viaSpread) || (hasImport && hasSkip)) continue;
     const missing = !hasImport && !hasSkip ? 'import and skipIf' : !hasImport ? 'import' : 'skipIf';
     for (const { name, pattern } of MANAGED_REMOVAL_ARGS) {
       if (pattern.test(entry.content)) {
@@ -228,6 +238,7 @@ describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYST
     expect(corpus.length).toBeGreaterThan(100);
     for (const [file, command] of [
       ['tests/archive/archive-package-contract.test.ts', 'init'],
+      ['tests/init-pty-helpers.ts', 'init'],
       ['tests/uninstall-legacy-local.test.ts', 'uninstall'],
     ]) {
       const starts = corpus.filter(entry => entry.path === file).flatMap(collectCliStarts);
@@ -268,6 +279,28 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
       "spawnSync(process.execPath, [CLI, 'security', '--disable']);",
     ].join('\n');
     expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.line)).toEqual([4]);
+  });
+
+  it('reports the bare init spread beside a preloaded terminal start', () => {
+    const content = [
+      "import { managedCliArgs } from './helpers.js';",
+      "spawn('/usr/bin/python3', ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init', ...args])]);",
+      "spawn('/usr/bin/python3', ['-I', bridge, ...[requireBuiltCli(), 'init', ...args]]);",
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
+      { path: FILE, line: 3, arg: 'init', missing: 'preload' },
+    ]);
+  });
+
+  it('still checks in-process removal beside a preloaded spread', () => {
+    const content = [
+      "import { managedCliArgs } from './helpers.js';",
+      "spawn('/usr/bin/python3', ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init'])]);",
+      "runInit(repo, '--security', 'none');",
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
+      { path: FILE, line: 3, arg: '--security none', missing: 'import and skipIf' },
+    ]);
   });
 
   it('reports plain init through an argument-forwarding helper', () => {

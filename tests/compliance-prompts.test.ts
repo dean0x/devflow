@@ -2,7 +2,6 @@
  * Tests for src/cli/commands/compliance-prompts.ts
  *
  * Covers:
- *   - shouldRunComplianceStep: all 8 gate rows from the B1 table
  *   - runComplianceStep: step semantics via fake recorded IO (injectable prompts)
  *   - Shared helpers: frameworkChoices, formatFrameworkCatalogue
  *   - TP-43 (AC-37): the compiled prompts that run the compliance lens — gated on the
@@ -17,7 +16,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import {
-  shouldRunComplianceStep,
   runComplianceStep,
   frameworkChoices,
   formatFrameworkCatalogue,
@@ -58,83 +56,6 @@ function makePrompts(noteFn?: (message: string, title: string) => void) {
 
   return { prompts, selectQueue, multiselectQueue, getLastMultiselectOpts: () => lastMultiselectOpts };
 }
-
-// ── shouldRunComplianceStep — all 8 gate rows ─────────────────────────────────
-
-describe('shouldRunComplianceStep', () => {
-  it('row 1: --recommended flag (mode=recommended, modePromptShown=false, isTTY=true) → false', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'recommended',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(false);
-  });
-
-  it('row 2: !isTTY fallback (mode=recommended, modePromptShown=false, isTTY=false) → false', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'recommended',
-      modePromptShown: false,
-      isTTY: false,
-      hasCliOverride: false,
-    })).toBe(false);
-  });
-
-  it('row 3: interactive mode-prompt → Recommended (modePromptShown=true, mode=recommended, isTTY=true) → true', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'recommended',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 4: --advanced flag (mode=advanced, modePromptShown=false, isTTY=true) → true', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 5: re-init banner path (mode=advanced, modePromptShown=false, isTTY=true) → true', () => {
-    // Same gate inputs as --advanced flag; both are mode=advanced with no prompt shown.
-    expect(shouldRunComplianceStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 6: interactive mode-prompt → Advanced (mode=advanced, modePromptShown=true, isTTY=true) → true', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'advanced',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: false,
-    })).toBe(true);
-  });
-
-  it('row 7: CLI override wins (hasCliOverride=true, mode=recommended, modePromptShown=true, isTTY=true) → false', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'recommended',
-      modePromptShown: true,
-      isTTY: true,
-      hasCliOverride: true,
-    })).toBe(false);
-  });
-
-  it('row 8: CLI override wins (hasCliOverride=true, mode=advanced, isTTY=true) → false', () => {
-    expect(shouldRunComplianceStep({
-      mode: 'advanced',
-      modePromptShown: false,
-      isTTY: true,
-      hasCliOverride: true,
-    })).toBe(false);
-  });
-});
 
 // ── runComplianceStep — step semantics ────────────────────────────────────────
 

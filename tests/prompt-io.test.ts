@@ -1,81 +1,54 @@
-/**
- * Tests for the shared wizard predicate in src/cli/commands/prompt-io.ts.
- *
- * `shouldRunPromptedWizardStep` is the one gate table for a wizard step that runs on the
- * Advanced path and on a Recommended path the user chose in the Setup-mode prompt. It keys
- * on `modePromptShown`, never on the mode name, so `--recommended` and the non-TTY fallback
- * keep their promptless contract. The table below covers every row the compliance, tracker
- * and gate-level docs list, plus the one combination none of them lists (a CLI override on
- * the non-TTY fallback).
- */
-import { describe, it, expect } from 'vitest';
-import { shouldRunPromptedWizardStep } from '../src/cli/commands/prompt-io.js';
+import { describe, it, expect, vi } from 'vitest';
+import { shouldRunComplianceStep } from '../src/cli/commands/compliance-prompts.js';
+import * as promptIO from '../src/cli/commands/prompt-io.js';
+import { shouldRunTrackerStep } from '../src/cli/commands/tracker-prompts.js';
 
-describe('shouldRunPromptedWizardStep', () => {
-  const rows: Array<{
-    name: string;
-    input: Parameters<typeof shouldRunPromptedWizardStep>[0];
-    expected: boolean;
-  }> = [
-    {
-      name: '--recommended flag (mode=recommended, modePromptShown=false, isTTY=true)',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: true, hasCliOverride: false },
-      expected: false,
-    },
-    {
-      name: '!isTTY fallback (mode=recommended, modePromptShown=false, isTTY=false)',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: false, hasCliOverride: false },
-      expected: false,
-    },
-    {
-      name: 'interactive mode-prompt → Recommended (modePromptShown=true)',
-      input: { mode: 'recommended', modePromptShown: true, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: '--advanced flag / re-init banner path (mode=advanced, modePromptShown=false)',
-      input: { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: 'interactive mode-prompt → Advanced (modePromptShown=true)',
-      input: { mode: 'advanced', modePromptShown: true, isTTY: true, hasCliOverride: false },
-      expected: true,
-    },
-    {
-      name: 'a CLI override on the Recommended path',
-      input: { mode: 'recommended', modePromptShown: true, isTTY: true, hasCliOverride: true },
-      expected: false,
-    },
-    {
-      name: 'a CLI override on the Advanced path',
-      input: { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: true },
-      expected: false,
-    },
-    {
-      name: 'a CLI override on the non-TTY fallback',
-      input: { mode: 'recommended', modePromptShown: false, isTTY: false, hasCliOverride: true },
-      expected: false,
-    },
-  ];
+type Input = Parameters<typeof promptIO.shouldRunPromptedWizardStep>[0];
+type Row = [Input['mode'], Input['modePromptShown'], Input['isTTY'], Input['hasCliOverride'], boolean];
 
-  it('has exactly 8 rows', () => {
-    expect(rows).toHaveLength(8);
+// Mode, Setup prompt shown, terminal, CLI override, expected result.
+const rows: Row[] = [
+  ['recommended', false, false, false, false],
+  ['recommended', false, false, true, false],
+  ['recommended', false, true, false, false],
+  ['recommended', false, true, true, false],
+  ['recommended', true, false, false, false],
+  ['recommended', true, false, true, false],
+  ['recommended', true, true, false, true],
+  ['recommended', true, true, true, false],
+  ['advanced', false, false, false, false],
+  ['advanced', false, false, true, false],
+  ['advanced', false, true, false, true],
+  ['advanced', false, true, true, false],
+  ['advanced', true, false, false, false],
+  ['advanced', true, false, true, false],
+  ['advanced', true, true, false, true],
+  ['advanced', true, true, true, false],
+];
+
+describe('wizard step gates', () => {
+  it('covers all 16 input combinations once', () => {
+    expect(rows).toHaveLength(16);
+    expect(new Set(rows.map(row => row.slice(0, 4).join(':'))).size).toBe(16);
   });
 
-  for (const row of rows) {
-    it(`${row.name} → ${row.expected}`, () => {
-      expect(shouldRunPromptedWizardStep(row.input)).toBe(row.expected);
-    });
-  }
+  it.each(rows)('mode=%s, prompt shown=%s, terminal=%s, override=%s → %s', (mode, modePromptShown, isTTY, hasCliOverride, expected) => {
+    const input = { mode, modePromptShown, isTTY, hasCliOverride };
+    expect({
+      shared: promptIO.shouldRunPromptedWizardStep(input),
+      compliance: shouldRunComplianceStep(input),
+      tracker: shouldRunTrackerStep(input),
+    }).toEqual({ shared: expected, compliance: expected, tracker: expected });
+  });
 
-  it('answers false on a non-TTY run for every mode and prompt state, without a CLI override', () => {
-    for (const mode of ['recommended', 'advanced'] as const) {
-      for (const modePromptShown of [false, true]) {
-        expect(
-          shouldRunPromptedWizardStep({ mode, modePromptShown, isTTY: false, hasCliOverride: false }),
-        ).toBe(false);
-      }
+  it('uses the shared decision for compliance and tracker', () => {
+    const input: Input = { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: false };
+    const gate = vi.spyOn(promptIO, 'shouldRunPromptedWizardStep').mockReturnValue(false);
+    try {
+      expect({ compliance: shouldRunComplianceStep(input), tracker: shouldRunTrackerStep(input) })
+        .toEqual({ compliance: false, tracker: false });
+    } finally {
+      gate.mockRestore();
     }
   });
 });
