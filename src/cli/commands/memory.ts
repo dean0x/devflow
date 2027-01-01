@@ -483,7 +483,18 @@ export const memoryCommand = new Command('memory')
 
     if (enabled) {
       p.log.success('Working memory enabled in every project (a repository can opt out)');
-      p.log.info(color.dim('Session context will be automatically preserved across conversations'));
+      p.note(
+        'Preserves session context across /clear, restarts, and context\n' +
+        'compaction. Clear your session at any point and resume right\n' +
+        'where you left off.\n\n' +
+        'Runs a background agent on session stop that consumes additional\n' +
+        'tokens. Consider skipping if token usage is a concern.\n' +
+        'Note limit: 8 KB (8,192 bytes). Use one worktree for each parallel session.\n' +
+        `Needs Claude Code ${MEMORY_MIN_PERMISSION_VERSION} or newer.\n` +
+        'Applies to every project.\n\n' +
+        'Working memory does not fit a session that runs other sessions.',
+        'Working Memory',
+      );
       return;
     }
 

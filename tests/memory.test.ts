@@ -3,8 +3,13 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execFileSync } from 'child_process';
-import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
+import * as p from '@clack/prompts';
+import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, memoryCommand, MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
+import { readManifest, writeManifest } from '../src/core/manifest.js';
 import { probeTrackedArea } from '../src/core/tracked-areas.js';
+import { makeManifest } from './helpers.js';
+
+vi.mock('@clack/prompts', { spy: true });
 
 // A pass-through spy: every test below runs the real probe unless it swaps one in.
 vi.mock('../src/core/tracked-areas.js', async (importOriginal) => {
@@ -968,6 +973,53 @@ describe('memory hook ownership is exact (#391)', () => {
   ])('on %s, still recognises and removes an old install\'s %s hook', (event, _label, command) => {
     const input = JSON.stringify({ hooks: { [event]: [{ hooks: [{ type: 'command', command }] }] } });
     expect(JSON.parse(removeMemoryHooks(input)).hooks).toBeUndefined();
+  });
+});
+
+describe('memory --enable (TP-19)', () => {
+  const devflowDir = path.join(os.homedir(), '.devflow');
+  const claudeDir = path.join(os.homedir(), '.claude');
+  let exitCode: typeof process.exitCode;
+
+  beforeEach(async () => {
+    exitCode = process.exitCode;
+    process.exitCode = 0;
+    const manifest = makeManifest();
+    await writeManifest(devflowDir, { ...manifest, features: { ...manifest.features, memory: false } });
+    await fs.mkdir(claudeDir, { recursive: true });
+    vi.mocked(p.note).mockImplementation(() => undefined);
+    vi.spyOn(p.log, 'success').mockImplementation(() => undefined);
+    vi.spyOn(p.log, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    process.exitCode = exitCode;
+  });
+
+  it('explains when working memory does not fit without asking a question', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Object.create(process.stdin, { isTTY: { value: true } }));
+    vi.mocked(p.confirm).mockResolvedValue(false);
+    vi.mocked(p.select).mockResolvedValue('cancel');
+
+    await memoryCommand.parseAsync(['--enable'], { from: 'user' });
+
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.select).not.toHaveBeenCalled();
+    expect((await readManifest(devflowDir))?.features.memory).toBe(true);
+    expect(p.note).toHaveBeenCalledWith(expect.stringContaining('Working memory does not fit a session that runs other sessions.'), 'Working Memory');
+    expect(p.note).toHaveBeenCalledWith(expect.stringContaining('Note limit: 8 KB (8,192 bytes).'), 'Working Memory');
+  });
+
+  it('refuses to enable memory on Windows before it prints the note', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+    await memoryCommand.parseAsync(['--enable'], { from: 'user' });
+
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledWith('Working memory does not work on Windows. Working memory stays off.');
+    expect(p.note).not.toHaveBeenCalled();
+    expect((await readManifest(devflowDir))?.features.memory).toBe(false);
   });
 });
 
