@@ -341,8 +341,13 @@ describe('init archive question precedence', () => {
   });
 
   it('keeps saved archive consent when init asks nothing', async () => {
-    const prompts = archivePrompts(false);
-    expect(await askArchiveQuestion({ ...options, ask: false }, prompts, () => saved(true))).toEqual({ kind: 'keep' });
-    expect(prompts.select).not.toHaveBeenCalled();
+    const resolver = vi.spyOn(archiveBundle, 'resolveArchivePackage').mockResolvedValue({ ok: true, value: source });
+    try {
+      const prompts = archivePrompts(false);
+      expect(await askArchiveQuestion({ ...options, ask: false }, prompts, () => saved(true))).toEqual({ kind: 'keep' });
+      expect(prompts.select).not.toHaveBeenCalled();
+    } finally {
+      resolver.mockRestore();
+    }
   });
 });

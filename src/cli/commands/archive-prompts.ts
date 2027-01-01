@@ -27,6 +27,7 @@ export async function runArchiveStep(input: {
   readonly isTTY: boolean;
   readonly current: boolean;
   readonly hasEnabledProject: boolean;
+  readonly nameOff?: boolean;
   readonly reset: boolean;
   readonly override?: boolean;
 }, prompts: WizardPromptIO & {
@@ -36,20 +37,20 @@ export async function runArchiveStep(input: {
   const ask = shouldRunPromptedWizardStep({ ...input, hasCliOverride: input.override !== undefined });
   // A non-interactive reset cannot change archive consent without an archive flag.
   if (input.override === false) return { kind: 'disable' };
-  if (!ask && input.isTTY && input.reset && input.override === undefined) {
-    return { kind: 'disable', offNotice: {} };
-  }
-  if (!ask && input.override !== true) return { kind: 'keep' };
+  const enable = input.override === true;
+  const terminalReset = input.isTTY && input.reset && !enable;
+  const staysOn = input.current || input.hasEnabledProject;
+  if (!ask && !enable && !terminalReset && !staysOn && !(input.isTTY && input.nameOff)) return { kind: 'keep' };
 
-  // Adopt the optional archive package for its managed lifecycle and bundled workers.
   const source = await resolveArchivePackage();
   if (!source.ok) {
     const reason = formatArchiveError(source.error);
-    if (ask && input.reset) return { kind: 'disable', offNotice: { reason } };
-    const staysOn = input.current || input.hasEnabledProject;
+    if (terminalReset) return { kind: 'disable', offNotice: { reason } };
     prompts.warn(staysOn ? `${reason} The archive stays on. To turn it off, run devflow init --no-archive.` : reason);
     return { kind: 'unavailable' };
   }
+  if (!ask && terminalReset) return { kind: 'disable', offNotice: {} };
+  if (!ask && !enable) return { kind: 'keep' };
 
   prompts.note(`Current setting: ${input.current ? 'on' : 'off'}\n\n${COST}\n\n${RETENTION}`, 'Session archive');
   if (ask) {

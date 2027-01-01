@@ -55,8 +55,8 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     return output;
   }
 
-  it.each(['recommended', 'advanced'])('defaults to no on a first %s install', mode => {
-    const out = init({ mode });
+  it('defaults to no on a first customized install', () => {
+    const out = init({ mode: 'advanced', flags: ['--customize'] });
     expect(out).toContain('Current setting: off');
     expect(out).toContain(QUESTION);
     expect(out).toContain('keep the archive off for new projects');
@@ -64,23 +64,37 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(existsSync(consent)).toBe(false);
   });
 
-  it.each(['recommended', 'advanced'])('keeps stored consent on Enter in %s', mode => {
+  it('leaves the archive off without a question on a first recommended install', () => {
+    const out = init({ mode: 'recommended' });
+    expect(out).not.toContain(QUESTION);
+    expect(out).not.toContain(FIRST_SESSION);
+    expect(existsSync(consent)).toBe(false);
+  });
+
+  it('keeps stored consent on Enter during customization', () => {
     init({ flags: ['--archive'] });
-    // Prior archive consent can exist without an install manifest.
-    if (mode === 'recommended') rmSync(join(home, '.devflow', 'manifest.json'));
     const before = readFileSync(consent, 'utf8');
-    const out = init({ mode });
+    const out = init({ mode: 'advanced', flags: ['--customize'] });
     expect(out).toContain(QUESTION);
     expect(out).toContain('Current setting: on');
     expect(out).toContain(FIRST_SESSION);
     expect(readFileSync(consent, 'utf8')).toBe(before);
   });
 
+  it('keeps stored consent without an install manifest on the recommended path', () => {
+    init({ flags: ['--archive'] });
+    rmSync(join(home, '.devflow', 'manifest.json'));
+    const before = readFileSync(consent, 'utf8');
+    const out = init({ mode: 'recommended' });
+    expect(out).not.toContain(QUESTION);
+    expect(readFileSync(consent, 'utf8')).toBe(before);
+  });
+
   it('turns off consent when a re-init answer changes from yes to no', () => {
-    const yes = init({ mode: 'recommended', answer: 'yes' });
+    const yes = init({ mode: 'advanced', flags: ['--customize'], answer: 'yes' });
     expect(yes).toContain(FIRST_SESSION);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });
-    const no = init({ mode: 'advanced', answer: 'no' });
+    const no = init({ mode: 'advanced', flags: ['--customize'], answer: 'no' });
     expect(no).toContain('Current setting: on');
     expect(no).toContain('turn off the archive for every project and keep the stores');
     expect(no).not.toContain(FIRST_SESSION);
@@ -100,7 +114,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   });
 
   it('shows each cost before the consent question', () => {
-    const out = init({ mode: 'recommended' });
+    const out = init({ mode: 'advanced', flags: ['--customize'] });
     expect(out).toContain(QUESTION);
     const before = out.slice(0, out.indexOf(QUESTION));
     expect(before).toContain('one MCP server process');
@@ -156,14 +170,17 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     }
   });
 
-  it.each(['machine', 'project'])('keeps %s consent and names the off command when the package is missing', scope => {
+  it.each([
+    ['machine', 'recommended', ['--recommended']],
+    ['project', '', []],
+  ] as const)('keeps %s consent and warns when the package is missing', (scope, mode, flags) => {
     init(scope === 'machine' ? { flags: ['--archive'] } : {});
     if (scope === 'project') storedProject();
     const before = readFileSync(consent, 'utf8');
-    const out = init({ mode: 'advanced', runtime: 'missing' });
+    const out = init({ mode, flags: [...flags], runtime: 'missing' });
     expect(readFileSync(consent, 'utf8')).toBe(before);
     expect(out).not.toContain(QUESTION);
-    expect(/archive stays on[^\n]*devflow init --no-archive/i.test(out), 'one warning with the off command').toBe(true);
+    expect(out.match(/archive package is not available[^\n]*archive stays on[^\n]*devflow init --no-archive/gi)).toHaveLength(1);
   });
 
   it('does not report a change on a reset when the package is missing and the archive is off', () => {
@@ -190,7 +207,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
 
   it('shows the old setting but defaults to no at an interactive reset', () => {
     init({ flags: ['--archive'] });
-    const out = init({ mode: 'recommended', flags: ['--reset'] });
+    const out = init({ mode: 'advanced', flags: ['--reset', '--customize'] });
     expect(out).toContain(QUESTION);
     expect(out).toContain('Current setting: on');
     expect(out).not.toContain(FIRST_SESSION);

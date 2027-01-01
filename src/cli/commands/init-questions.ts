@@ -260,7 +260,7 @@ function readArchiveConsent(devflowDir: string): ArchiveConsentRead | undefined 
 }
 
 /** The archive step comes before the rest of the feature questions on both paths. */
-export function askArchiveQuestion(
+export async function askArchiveQuestion(
   { devflowDir, ask, isTTY, nameOff, ...input }: ArchiveQuestionInput,
   prompts: Parameters<typeof runArchiveStep>[1] = { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn },
   readConsent = readArchiveConsent,
@@ -269,11 +269,12 @@ export function askArchiveQuestion(
   const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
   const current = priorArchive?.all === true;
   const hasEnabledProject = Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on');
-  if (nameOff && !ask && input.override === undefined && !current && !hasEnabledProject && savedArchive?.ok === true) {
+  const choice = await runArchiveStep({ ...input, ...legacyQuestionPath(ask, isTTY), current, hasEnabledProject, nameOff }, prompts);
+  if (choice.kind === 'keep' && nameOff && !ask && !current && !hasEnabledProject && savedArchive?.ok === true) {
     const { label, command } = INIT_SETTINGS.archive;
     prompts.info(`${label} is off. To turn it on: ${command}`);
   }
-  return runArchiveStep({ ...input, ...legacyQuestionPath(ask, isTTY), current, hasEnabledProject }, prompts);
+  return choice;
 }
 
 /** D-WINDOWS-LIMITS: warn before the other platform limits and do not ask about routing. */
