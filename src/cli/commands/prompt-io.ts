@@ -1,14 +1,8 @@
 /**
  * Shared wizard prompt-IO seam for devflow init wizard steps.
  *
- * One-definition seam: PromptOutcome and WizardPromptIO were byte-identical
- * duplicates across attribution-prompts.ts and compliance-prompts.ts
- * (architecture-03 / consistency-06). They are defined ONCE here and re-used
- * via import.
- *
- * D-PROMPT-IO: WizardPromptIO is the base DI seam for all two-action wizard
- * steps (note + boolean select). Modules that add a third prompt extend this
- * interface with an intersection type (e.g. CompliancePromptIO).
+ * WizardPromptIO supplies the shared note and boolean select. Steps that
+ * need another prompt extend this interface.
  *
  * The shared wizard gate predicate (shouldRunPromptedWizardStep) lives here too,
  * beside the seam every prompted step already imports.

@@ -107,6 +107,18 @@ describe('init e2e — flags Phase 6 integration', () => {
     expect(await fs.readdir(path.join(tmpHome, '.devflow'))).toEqual([]);
   }, SUBPROCESS_TIMEOUT_MS);
 
+  it('turns on working memory with --memory only on supported platforms', async () => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', '--recommended', '--memory']), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const supported = process.platform !== 'win32';
+    expect((await readManifest(tmpHome)).features.memory).toBe(supported);
+    const warning = 'Working memory does not work on Windows. Working memory stays off.';
+    expect((result.stdout + result.stderr).includes(warning)).toBe(!supported);
+  }, SUBPROCESS_TIMEOUT_MS);
+
   it('lists only the current flag name in help', () => {
     const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', '--help']), {
       cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf-8',

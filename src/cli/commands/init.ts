@@ -52,7 +52,7 @@ import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import type { SafeDeleteInfo } from '../../core/safe-delete.js';
 import { setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
-import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
+import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
@@ -84,7 +84,6 @@ import { resolveAsk, shouldAsk } from './prompt-io.js';
 import { INIT_SETTINGS, isHudOnlyManifest, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveSeedFeatures, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
-import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
 import {
   applyTrackerSentinel,
@@ -99,13 +98,6 @@ import {
 import { formatTrackerSummary } from './tracker-prompts.js';
 import { formatGateLevelRow, formatGateLevelSummary, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
-import {
-  shouldRunAttributionStep,
-  runAttributionStep,
-  buildClackAttributionPrompts,
-  applyAttributionAnswer,
-  attributionSeedFrom,
-} from './attribution-prompts.js';
 import { convergeVariantAxes, describePostingLeft, installedVersionMatches, readRunningVersion } from '../../targets/claude-code/curation-install.js';
 import { VARIANT_AXES, machineSwitches } from '../../core/curation-variants.js';
 import { POSTING_OFF_NOTICE, installRecordFor, postingNoticeDue, readInstalledVariants } from '../../core/installed-variants.js';
@@ -1460,21 +1452,17 @@ export const initCommand = new Command('init')
       process.exit(0);
     }
 
-    // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
-    let ambientEnabled = seed.features.ambient;
-    let memoryEnabled = seed.features.memory;
-    let curationEnabled = seed.features.curation;
     const routingLimit = limitHere('routing');
     const routing = resolveRoutingOverride(options.proxy, p.log.warn, routingLimit);
     const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
-    const memoryOption = memoryLimit === null ? options.memory : false;
+    const { ambient: ambientEnabled, memory: memoryEnabled, curation: curationEnabled, behavior: behaviorEnabled } =
+      applyCliToggles(seed.features, {
+        ambient: options.ambient, memory: memoryLimit === null ? options.memory : false,
+        curation: options.curation, behavior: options.behavior,
+      });
     const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn, knowledgeLimit);
     const displayOverrides = { hud: options.hud, knowledge };
-    // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
-    // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
-    // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
-    let behaviorEnabled = seed.features.behavior;
     // tdd: a machine switch init only carries: the seed holds the prior manifest value (on when the
     // manifest has none, and under --reset), and no flag or wizard step changes it. `devflow tdd`
     // is the only command that changes the value; `init --reset` turns it back on.
@@ -1484,8 +1472,7 @@ export const initCommand = new Command('init')
     // with it and writes it back to the manifest. Absent stays absent (the default list).
     const trackerServers = seed.features.tracker.servers;
     let enabledFlags = seed.flags;
-    // Resolve ownership again from the latest file, not the values from the prompt seed.
-    let requestedFlags = seed.requestedFlags;
+    const { requestedFlags } = seed;
     let claudeignoreEnabled = !!gitRoot;
     const discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
@@ -1504,114 +1491,16 @@ export const initCommand = new Command('init')
       knowledge: askSetting('knowledge', options.knowledge !== undefined, knowledgeLimit === null),
     };
 
-    const effectiveFeatures = applyCliToggles(seed.features, {
-      ambient: options.ambient, memory: memoryOption, curation: options.curation, behavior: options.behavior,
-    });
-    ambientEnabled = effectiveFeatures.ambient;
-    memoryEnabled = effectiveFeatures.memory;
-    curationEnabled = effectiveFeatures.curation;
-    behaviorEnabled = effectiveFeatures.behavior;
-
-    if (ask === 'all') {
-      if (options.ambient !== undefined) {
-        ambientEnabled = options.ambient;
-      } else {
-        p.note(
-          'Puts every session (git repos only) in orchestrator posture:\n' +
-          'a charter of up to ~850 tokens at session start plus a per-prompt reminder\n' +
-          'steer the main model to delegate work to agents and devflow workflows\n' +
-          'instead of doing it mainline.',
-          'Ambient Mode',
-        );
-        const ambientChoice = await p.select({
-          message: 'Enable ambient mode?',
-          options: [
-            { value: true, label: 'Yes', hint: 'Charter and per-prompt reminder' },
-            { value: false, label: 'No', hint: 'Plain sessions — no charter, no reminder' },
-          ],
-          initialValue: seed.features.ambient,
-        });
-        if (p.isCancel(ambientChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        ambientEnabled = ambientChoice as boolean;
-      }
-
-      if (memoryOption !== undefined) {
-        memoryEnabled = memoryOption;
-      } else {
-        p.note(workingMemoryNote(), 'Working Memory');
-        const memoryChoice = await p.confirm({
-          message: 'Enable working memory?',
-          initialValue: seed.features.memory,
-        });
-        if (p.isCancel(memoryChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        memoryEnabled = memoryChoice;
-      }
-    }
-
     const display = await askDisplayQuestions(askDisplay, seed.features, displayOverrides);
     if (display.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);
     }
 
-    if (ask === 'all') {
-      if (options.curation !== undefined) {
-        curationEnabled = options.curation;
-      } else {
-        p.note(
-          'Detects architectural decisions and pitfalls from your session\n' +
-          'dialogs. Runs a background agent on session stop that consumes\n' +
-          'additional tokens. Applies to every project.',
-          'Curation (Decision/Pitfall Tracking)',
-        );
-        const curationChoice = await p.confirm({
-          message: 'Enable curation?',
-          initialValue: seed.features.curation,
-        });
-        if (p.isCancel(curationChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        curationEnabled = curationChoice;
-      }
-    }
-
     const rules = await askRulesQuestion(askSetting('rules', options.rules !== undefined), seed.features.rules, options.rules);
     if (rules.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);
-    }
-
-
-    // Behavior rule (Advanced-only; opt-in, default OFF; D-BEHAVIOR-OPT-IN). Runs after the
-    // rules step because the rule installs only while rules are on, and the gate knows it.
-    // A skipped gate leaves the seeded value, which --behavior/--no-behavior replace.
-    if (ask === 'all' && shouldRunBehaviorStep({
-      isTTY,
-      hasCliOverride: options.behavior !== undefined,
-      rulesEnabled: rules.value,
-    })) {
-      const behaviorStep = await runBehaviorStep({
-        seed: behaviorEnabled,
-        prompts: buildClackBehaviorPrompts(),
-      });
-      if (behaviorStep.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-      behaviorEnabled = behaviorStep.enabled;
-      for (const msg of behaviorStep.messages) {
-        if (msg.level === 'success') p.log.success(msg.text);
-        else p.log.info(msg.text);
-      }
-    } else if (options.behavior !== undefined) {
-      behaviorEnabled = options.behavior;
     }
 
     const questions = await askInitQuestions(questionInput);
@@ -1621,36 +1510,8 @@ export const initCommand = new Command('init')
     }
 
     if (ask === 'all') {
-      if (!options.reset && shouldRunAttributionStep({ mode: 'advanced', isTTY })) {
-        const attributionStep = await runAttributionStep({
-          // attributionSeedFrom keeps the seed a real boolean regardless of the stored
-          // FlagsRecord value type — undefined/null/false all map to false.
-          seed: attributionSeedFrom(enabledFlags),
-          prompts: buildClackAttributionPrompts(),
-        });
-        if (attributionStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        // D27: applyAttributionAnswer is the single merge site for the wizard answer.
-        enabledFlags = applyAttributionAnswer(enabledFlags, attributionStep);
-        requestedFlags = applyAttributionAnswer(requestedFlags, attributionStep);
-        // Advanced path emits an outcome line (mirrors compliance step pattern).
-        for (const msg of attributionStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      }
-
-      /**
-       * D40: init applies seeded flag defaults non-interactively. Flags are customized
-       * exclusively via `devflow flags`; re-init preserves existing values and adopts
-       * registry defaults only for absent flags. No TUI is opened during init.
-       */
-      {
-        const activeCount = countActiveFlags(enabledFlags);
-        p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
-      }
+      const activeCount = countActiveFlags(enabledFlags);
+      p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
 
       // .claudeignore prompt
       if (gitRoot) {

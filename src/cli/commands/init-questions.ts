@@ -318,7 +318,7 @@ async function confirmFeature(
   return answer.kind === 'cancel' ? { kind: 'cancelled' } : resolved(answer.value);
 }
 
-/** HUD and knowledge are adjacent. Curation follows them in the Advanced path. */
+/** Ask about the HUD before feature knowledge. */
 export async function askDisplayQuestions(
   ask: Readonly<DisplayAnswers>,
   seed: DisplayAnswers,

@@ -23,11 +23,7 @@ const DENY = 'How should Devflow install the deny list?';
 const MANAGED = 'Continue with managed settings?';
 const SAFE_DELETE = 'Install safe-delete';
 const COMMON = [COMPLIANCE, TRACKER, GATE];
-const ADVANCED = [
-  'Enable ambient mode?', 'Enable working memory?', HUD, KNOWLEDGE, 'Enable curation?', RULES,
-  'Enable the behavior rule?', PROXY, ...COMMON, 'Suppress AI attribution in commits and PRs?',
-  'Create .claudeignore? (Recommended)',
-];
+const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON, 'Create .claudeignore? (Recommended)'];
 const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
 const BASELINE = {
   Recommended: [WORKFLOWS, LANGUAGES, SETUP],
@@ -93,6 +89,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it.each([true, false])('keeps the five saved switches at %s without a question', async enabled => {
+    const sandbox = sandboxForTest();
+    const toggles = ['ambient', 'memory', 'curation', 'behavior'].map(name => `--${enabled ? '' : 'no-'}${name}`);
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', ...toggles]);
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+    const flag = spawnSync(process.execPath, managedCliArgs([
+      requireBuiltCli(), 'flags', enabled ? '--enable' : '--disable', 'suppress-attribution',
+    ]), { cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    expect(flag.status, flag.stderr + flag.stdout).toBe(0);
+
+    const path = join(sandbox.home, '.devflow', 'manifest.json');
+    const saved = {
+      ambient: enabled, memory: enabled, curation: enabled, behavior: enabled,
+      flags: { 'suppress-attribution': enabled },
+    };
+    expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
+    for (const mode of ['Second', 'Advanced'] as const) {
+      const result = await runInitTerminal(sandbox, answers(sandbox, mode), mode === 'Advanced' ? ['--customize'] : []);
+      expect(result.status, result.output.slice(-3000)).toBe(0);
+      expect(result.questions.map(text => questionKey(sandbox, text)))
+        .toEqual(BASELINE[mode].filter(question => question !== SETUP && question !== SAFE_DELETE));
+      expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
+    }
+  }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
   it('preselects the languages in the project', async () => {
     const sandbox = sandboxForTest();
