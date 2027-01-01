@@ -174,7 +174,8 @@ describe('HUD Codex usage source', () => {
     expectClean([
       ...codexDocs(), currentChangelog(), ...hudSources(), ...goldens, ...tokenmeterTests.map(entry),
       ...['package.json', 'package-lock.json', 'src/core/cache.ts', 'src/core/fs-atomic.ts', BIN_OWNER, BIN_READER,
-        'src/cli/commands/init.ts', 'src/cli/commands/uninstall.ts', 'src/targets/claude-code/installer.ts'].map(entry),
+        'src/cli/commands/init.ts', 'src/cli/commands/init-questions.ts', 'src/cli/commands/uninstall.ts',
+        'src/targets/claude-code/installer.ts'].map(entry),
     ], hasLocalPath);
   });
 
