@@ -7,6 +7,8 @@ const ASSERT_RULE = '- Assert the preconditions and invariants that types do not
 const INDIRECTION_RULE = '- Limit indirection depth — no pointer-to-pointer, Box<Box<T>>, or triple-nested references'
 const REQUIRED_LINES = [
   ['src/assets/skills/testing/SKILL.md', '## Test Doubles', '"Mock roles, not objects" — mock interfaces you own, never third-party internals.'],
+  ['src/assets/skills/testing/SKILL.md', '## Iron Law', '> A test should fail when behavior breaks, not when implementation or folder layout changes, unless it guards the layout. Mock at'],
+  ['src/assets/agents/code.mds', '## Responsibilities', '2. **Implement the plan**: Match existing patterns. If the plan names no path for a new file, follow the layout the project chose (docs, layout check, language, framework, repeated folders or file names). If none, do not put a second feature among the files of the first: give it its own folder, and make each check that guards the old folder cover it. Do not move existing files unless asked. Type everything. Use Result types where used.'],
   ['src/assets/skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
   ['src/assets/rules/reliability.md', '# Reliability', ASSERT_RULE],
   ['src/assets/rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],

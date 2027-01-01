@@ -80,7 +80,7 @@ disallowedTools:
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
 {{code.decisions_orient()}}
 
-2. **Implement the plan**: Match existing patterns. Type everything. Use Result types where used.
+2. **Implement the plan**: Match existing patterns. If the plan names no path for a new file, follow the layout the project chose (docs, layout check, language, framework, repeated folders or file names). If none, do not put a second feature among the files of the first: give it its own folder, and make each check that guards the old folder cover it. Do not move existing files unless asked. Type everything. Use Result types where used.
 
 <!-- tdd:on -->
 3. **Write tests**: Write one failing test first for each acceptance-criterion behaviour (else each behaviour your steps' Must lines name). Report each inline in the Implementation Report as `Red run: {test}: {failure you saw}`, or `Red run: {test}: no failing run ({reason})`. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths.

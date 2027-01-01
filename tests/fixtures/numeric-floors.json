@@ -646,27 +646,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 10710,
-      "pattern": "const CODE_BODY_MAX_BYTES = 10_710",
+      "ceiling": 11052,
+      "pattern": "const CODE_BODY_MAX_BYTES = 11_052",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted. Old value: 10537. New value: 10588. Reason: Code takes the real place of a finding from its brief. Old value: 10588. New value: 10710. Reason: The report names the first failing run of each new test."
+      "description": "Measured ceiling: 10,710 to 11,052. Reason: tell Code where new files go and extend checks to the new folder."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10580,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580",
+      "ceiling": 10922,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_922",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted. Old value: 10545. New value: 10596. Reason: Code takes the real place of a finding from its brief. Old value: 10596. New value: 10580. Reason: Cut repeated text in step 1."
+      "description": "Measured ceiling: 10,580 to 10,922. Reason: tell Code where new files go and extend checks to the new folder."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 10228,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_228",
+      "ceiling": 10570,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_570",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code. Raised from 10,056 to 10,193: an approved removal of a named check is permitted. Old value: 10193. New value: 10244. Reason: Code takes the real place of a finding from its brief. Old value: 10244. New value: 10228. Reason: Cut repeated text in step 1."
+      "description": "Measured ceiling: 10,228 to 10,570. Reason: tell Code where new files go and extend checks to the new folder."
     },
     {
       "id": "fix-body-max",
