@@ -25,7 +25,7 @@ import { describe, it, expect } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { DEVFLOW_PLUGINS, getAllSkillNames, getAllAgentNames, getAllRuleNames, getAllCommandNames } from '../src/core/plugins.js';
-import { BUILT_IN_SPAWN_TYPES, collectOperationNames, compiledBuilds, compiledCommandTrees, resolveAgentSource } from './helpers.js';
+import { BUILT_IN_SPAWN_TYPES, collectOperationNames, compiledBuilds, compiledCommandTrees, normalizeAgentName, resolveAgentSource, spawnedRegistryNames } from './helpers.js';
 import { GIT_OPERATIONS, TRACK_OPERATIONS } from '../src/core/mds-variants.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -302,40 +302,6 @@ describe('Guard 4 (command integrity): declared commands ↔ source files', () =
 // admits by exact name (spawnedRegistryNames), is empty.
 // Fails LOUD when dist/commands/ is absent — a silent skip is not a guard.
 
-// Matches both Agent(subagent_type="Name") and subagent_type: "Name" syntax.
-const SPAWN_RE = /subagent_type[=:]\s*"([^"]+)"/gi;
-
-// Also matches agentType: "Name" (the option form of a fenced spawn).
-// Harvesting this signal lets Guard 5 verify the agents such spawns name without a blanket exemption.
-const AGENT_TYPE_RE = /agentType:\s*"([^"]+)"/gi;
-
-/**
- * Normalize an agent name for comparison across naming conventions:
- *   - Registry uses filenames:   debug, code
- *   - subagent_type uses frontmatter name field: Debug, Code
- * Strip hyphens and lowercase so both representations collapse to the same key.
- */
-const normalize = (name: string) => name.replace(/-/g, '').toLowerCase();
-
-/**
- * Named collector (pure): the normalized agent names a compiled command spawns, by `subagent_type` or
- * `agentType`. A `subagent_type` that byte-equals an entry of BUILT_IN_SPAWN_TYPES is skipped BEFORE
- * `normalize`: a built-in without an agent file is declared by no plugin. The compare is on the raw text, so
- * a type outside the set, `general-purpose` included, reaches `normalize` and is reported as undeclared. The
- * `agentType` harvest has no such exemption: it names roster agents only.
- */
-export function spawnedRegistryNames(content: string): Set<string> {
-  const spawned = new Set<string>();
-  for (const m of content.matchAll(SPAWN_RE)) {
-    if (BUILT_IN_SPAWN_TYPES.includes(m[1])) continue;
-    spawned.add(normalize(m[1]));
-  }
-  for (const m of content.matchAll(AGENT_TYPE_RE)) {
-    spawned.add(normalize(m[1]));
-  }
-  return spawned;
-}
-
 describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', () => {
   const distCommandsDir = path.join(ROOT, 'dist', 'commands');
 
@@ -380,7 +346,7 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
       // If the command uses no known spawn syntax at all, skip both checks.
       if (spawned.size === 0) continue;
 
-      const declaredAgents = new Set(plugin.agents.map(normalize));
+      const declaredAgents = new Set(plugin.agents.map(normalizeAgentName));
 
       // Forward: spawned → declared (per-command)
       for (const agentNorm of spawned) {
@@ -406,7 +372,7 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
       const aggregate = pluginAggregateSpawned.get(plugin.name);
       if (aggregate === undefined) continue; // no known spawn syntax in any command — skip
 
-      const declaredAgents = new Set(plugin.agents.map(normalize));
+      const declaredAgents = new Set(plugin.agents.map(normalizeAgentName));
       for (const agentNorm of declaredAgents) {
         if (!aggregate.has(agentNorm)) {
           violations.push(

@@ -115,13 +115,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
-  it('preselects the languages in the project', async () => {
+  it('preselects the four starter commands and both detected languages', async () => {
     const sandbox = sandboxForTest();
     writeFileSync(join(sandbox.repo, 'sample.ts'), 'export const value = 1;');
+    writeFileSync(join(sandbox.repo, 'main.go'), 'package main\n');
     const result = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
-    expect(manifest.plugins).toContain('devflow-typescript');
+    expect(manifest.plugins).toEqual([
+      'devflow-core-skills', 'devflow-plan', 'devflow-implement', 'devflow-code-review',
+      'devflow-resolve', 'devflow-typescript', 'devflow-go',
+    ]);
     expect(manifest.features).toMatchObject({ knowledge: true, security: 'none', gateLevel: 'lean' });
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
     expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);

@@ -33,10 +33,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
-import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { collectSkillRefs, managedCliArgs, normalizeAgentName, requireBuiltCli, sandboxEnv, spawnedRegistryNames } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 import { installedReferenceManifest } from '../src/core/mds-variants.js';
-import { DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS, CURATION_GATED_SKILLS, prefixSkillName, skillsOf, getAllSkillNames } from '../src/core/plugins.js';
+import {
+  CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS,
+  PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, TEMPLATE_SKILL_REFS,
+  getAllSkillNames, prefixSkillName, skillFolderName, skillsOf,
+} from '../src/core/plugins.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS } from '../src/core/compliance.js';
 
 const CLI_PATH = requireBuiltCli();
@@ -214,17 +218,42 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     ).toContain('Setup agent installed');
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('the default install carries the non-optional closure, not every registry skill', async () => {
-    expect(init().status).toBe(0);
-    // Plus the feature-owned compliance skill, which converge installs on every
-    // machine (D-COMPLIANCE-INSTALL-ALWAYS) — it belongs to no plugin. Minus the
-    // curation-gated skills: this install runs with curation off (D-LEARNING-VARIANT-INSTALL).
-    const gated: readonly string[] = CURATION_GATED_SKILLS;
-    const expected = [...skillsOf(DEVFLOW_PLUGINS.filter(p => !p.optional)), ...FEATURE_OWNED_SKILLS]
-      .filter(skill => !gated.includes(skill))
-      .map(prefixSkillName).sort();
-    expect(await listSkills()).toEqual(expected);
-    expect(expected.length, 'scoping must actually narrow something').toBeLessThan(getAllSkillNames().length);
+  it.each([
+    { label: 'starter commands', args: [], names: STARTER_COMMAND_PLUGINS },
+    { label: 'resolve alone', args: ['--plugin=resolve'], names: ['devflow-resolve'] },
+    { label: 'Go alone', args: ['--plugin=go'], names: ['devflow-go'] },
+  ])('installs the commands, agents and skills for $label', async ({ args, names }) => {
+    const result = init(args);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const plugins = DEVFLOW_PLUGINS.filter(plugin => names.includes(plugin.name) || plugin.name === 'devflow-core-skills');
+    expect(plugins.map(plugin => plugin.name)).toEqual(['devflow-core-skills', ...names]);
+
+    const commands = plugins.flatMap(plugin => plugin.commands.map(name => `${name.slice(1)}.md`));
+    const commandRoot = path.join(claudeDir(), 'commands', 'devflow');
+    expect(await listFiles(commandRoot)).toEqual(commands.sort());
+
+    const gatedAgents: readonly string[] = CURATION_GATED_AGENTS;
+    const agents = new Set(plugins.flatMap(plugin => plugin.agents).filter(name => !gatedAgents.includes(name)));
+    expect(await listFiles(path.join(claudeDir(), 'agents', 'devflow'))).toEqual([...agents].map(name => `${name}.md`).sort());
+    const agentTypes = new Set([...agents].map(normalizeAgentName));
+
+    const gatedSkills: readonly string[] = CURATION_GATED_SKILLS;
+    const skills = new Set([...skillsOf(plugins), ...FEATURE_OWNED_SKILLS].filter(name => !gatedSkills.includes(name)));
+    expect(await listSkills()).toEqual([...skills].map(name => skillFolderName(name)).sort());
+    expect(skills.size).toBeLessThan(getAllSkillNames().length);
+    for (const skill of skills) {
+      await expect(fs.access(path.join(claudeDir(), 'skills', skillFolderName(skill), 'SKILL.md'))).resolves.toBeUndefined();
+    }
+
+    for (const command of commands) {
+      const body = await fs.readFile(path.join(commandRoot, command), 'utf-8');
+      const spawned = spawnedRegistryNames(body);
+      expect(spawned.size, command).toBeGreaterThan(0);
+      for (const agent of spawned) expect(agentTypes, command).toContain(agent);
+      const refs = collectSkillRefs(body, command).filter(ref => !TEMPLATE_SKILL_REFS.some(t => t.literal === ref.raw));
+      expect(refs.length, command).toBeGreaterThan(0);
+      for (const ref of refs) expect(skills, command).toContain(ref.token);
+    }
   }, SUBPROCESS_TIMEOUT_MS);
 
   /**
@@ -377,8 +406,8 @@ describe('partial install and selective uninstall', () => {
     expect(after.length).toBeLessThan(before.length);
   }, SUBPROCESS_TIMEOUT_MS * 2);
 
-  it('uninstall --plugin drops the plugin from manifest.plugins, so the next plain init does not install it again (D-UNINSTALL-DROPS-PLUGIN)', async () => {
-    expect(init().status).toBe(0);
+  it('keeps the old command selection after a plugin uninstall and plain init', async () => {
+    expect(init([`--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`]).status).toBe(0);
     const manifestFile = path.join(devflowDir(), 'manifest.json');
     const exploreCommand = path.join(claudeDir(), 'commands', 'devflow', 'explore.md');
     const readManifest = async (): Promise<Record<string, unknown> & { plugins: string[] }> =>

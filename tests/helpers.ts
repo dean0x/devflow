@@ -716,6 +716,37 @@ export const PR_ONLY_KEYS = ['ISSUE_NUMBER', 'ISSUE_PR_LINK', 'PR_EXCEPTIONS'] a
  */
 export const BUILT_IN_SPAWN_TYPES: readonly string[] = Object.freeze([])
 
+/** Compare registry filenames with Claude Code agent type names. */
+export const normalizeAgentName = (name: string): string => name.replace(/-/g, '').toLowerCase()
+
+/** Collect explicit spawn types from a compiled command. */
+export function spawnedRegistryNames(content: string): Set<string> {
+  const spawned = new Set<string>()
+  for (const [, name] of content.matchAll(/subagent_type[=:]\s*"([^"]+)"/gi)) {
+    if (!BUILT_IN_SPAWN_TYPES.includes(name)) spawned.add(normalizeAgentName(name))
+  }
+  for (const [, name] of content.matchAll(/agentType:\s*"([^"]+)"/gi)) {
+    spawned.add(normalizeAgentName(name))
+  }
+  return spawned
+}
+
+/** One namespaced skill reference and the file that contains it. */
+export interface RawRef {
+  readonly raw: string
+  readonly token: string
+  readonly file: string
+}
+
+/** Collect skill references, not slash-command references or comment markers. */
+export function collectSkillRefs(body: string, file: string): RawRef[] {
+  const refs: RawRef[] = []
+  for (const [, left, token] of body.matchAll(/(.{0,5})devflow:([A-Za-z0-9_{}-]+)/g)) {
+    if (!left.endsWith('/') && !left.includes('<!--')) refs.push({ raw: `devflow:${token}`, token, file })
+  }
+  return refs
+}
+
 export interface CodeSpawnSite {
   readonly file: string
   /** 1-based line the spawn starts on. */

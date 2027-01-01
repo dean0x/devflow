@@ -25,7 +25,7 @@ import { type FeatureConfig } from '../../core/feature-config.js';
 import { isOptInFeatureOn, readStoredMachineFeature } from '../../core/feature-switch.js';
 import { DEFAULT_GATE_LEVEL, type GateLevel } from '../../core/gate-level.js';
 import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
-import { partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
+import { PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
 
@@ -272,10 +272,9 @@ export function resolveNewInitItems(
   const flags = (options.flags ?? FLAG_REGISTRY).filter(flag =>
     !Object.hasOwn(manifest.features.flags, flag.id) && !isNeutral(flag, defaultValueOf(flag)),
   );
-  const knownPlugins = new Set(manifest.knownPlugins);
-  const installedPlugins = new Set(manifest.plugins);
-  const commands = manifest.knownPlugins === undefined ? [] : partitionSelectablePlugins(plugins).workflow.filter(plugin =>
-    !plugin.optional && plugin.commands.length > 0 && !knownPlugins.has(plugin.name) && !installedPlugins.has(plugin.name),
+  const knownPlugins = new Set([...PREVIOUS_COMMAND_PLUGINS, ...manifest.knownPlugins ?? [], ...manifest.plugins]);
+  const commands = partitionSelectablePlugins(plugins).workflow.filter(plugin =>
+    !plugin.optional && !knownPlugins.has(plugin.name),
   );
   const offIfUnanswered = settings.filter(({ id, start, recommended }) =>
     (start === true || recommended === true) &&
@@ -364,68 +363,21 @@ export function resolveSeedFlags(
 /**
  * Resolve the plugin selection buckets for the init seed.
  *
- * @param manifestPlugins - Plugin names stored in the existing manifest,
- *                          or null for a fresh install.
- * @param knownPlugins    - Plugin name snapshot from the last install
- *                          (manifest.knownPlugins), or undefined when the
- *                          manifest pre-dates the snapshot feature.
- * @param allPlugins      - Full plugin registry.
- *
- * Rules:
- *   - null manifestPlugins (fresh) → non-optional workflow plugins preselected,
- *     empty language list (matches current init UI defaults)
- *   - knownPlugins === undefined → split existing into workflow/language buckets,
- *     adopt nothing new
- *   - Otherwise → split + adopt newly-added non-optional selectable plugins
- *     whose name is ∉ knownPlugins and ∉ manifestPlugins
- *
- * The plugins init adds itself (devflow-core-skills, devflow-ambient) are filtered
- * out by partitionSelectablePlugins and never appear in the returned buckets.
+ * Null selects the starter commands. An empty saved list selects no commands.
+ * The caller uses detected languages as defaults only on a fresh install.
  */
 export function resolveSeedPlugins(
-  manifestPlugins: string[] | null,
-  knownPlugins: string[] | undefined,
+  manifestPlugins: readonly string[] | null,
   allPlugins: PluginDefinition[],
 ): { workflowPlugins: string[]; languagePlugins: string[] } {
   const { workflow, language } = partitionSelectablePlugins(allPlugins);
   const workflowNames = new Set(workflow.map(p => p.name));
   const languageNames = new Set(language.map(p => p.name));
 
-  // Fresh install → non-optional workflow plugins preselected, empty language
-  if (manifestPlugins === null) {
-    return {
-      workflowPlugins: workflow.filter(p => !p.optional).map(p => p.name),
-      languagePlugins: [],
-    };
-  }
-
-  // Split existing manifest plugins into the selectable buckets
-  const workflowPlugins = manifestPlugins.filter(n => workflowNames.has(n));
-  const languagePlugins = manifestPlugins.filter(n => languageNames.has(n));
-
-  // Old manifest (no knownPlugins snapshot) → adopt nothing new
-  if (knownPlugins === undefined) {
-    return { workflowPlugins, languagePlugins };
-  }
-
-  // Re-init with a knownPlugins snapshot: adopt new non-optional selectable plugins
-  const knownSet = new Set(knownPlugins);
-  const manifestSet = new Set(manifestPlugins);
-
-  for (const plugin of allPlugins) {
-    if (plugin.optional) continue;            // never auto-adopt optional plugins
-    if (knownSet.has(plugin.name)) continue;  // was known at last install
-    if (manifestSet.has(plugin.name)) continue; // already in the selection
-
-    if (workflowNames.has(plugin.name)) {
-      workflowPlugins.push(plugin.name);
-    } else if (languageNames.has(plugin.name)) {
-      languagePlugins.push(plugin.name);
-    }
-    // Neither bucket includes the core or ambient plugin.
-  }
-
-  return { workflowPlugins, languagePlugins };
+  return {
+    workflowPlugins: (manifestPlugins ?? STARTER_COMMAND_PLUGINS).filter(n => workflowNames.has(n)),
+    languagePlugins: manifestPlugins?.filter(n => languageNames.has(n)) ?? [],
+  };
 }
 
 /**
@@ -440,16 +392,15 @@ export function resolveUnaskedPlugins(
   projectLanguages: readonly string[],
   allPlugins: PluginDefinition[],
 ): string[] {
-  const kept = saved === null ? [] : [...saved.workflowPlugins, ...saved.languagePlugins];
-  if (kept.length > 0) return kept;
-  return [...resolveSeedPlugins(null, undefined, allPlugins).workflowPlugins, ...projectLanguages];
+  if (saved !== null) return [...saved.workflowPlugins, ...saved.languagePlugins];
+  return [...resolveSeedPlugins(null, allPlugins).workflowPlugins, ...projectLanguages];
 }
 
 /**
  * The plugins an init run installs, from the selection and the ambient switch.
  *
- * An empty selection starts with all non-optional plugins except `devflow-ambient`.
- * Every non-empty install includes `devflow-core-skills`.
+ * No selection starts with the starter commands. An empty selection adds no commands.
+ * Every install includes `devflow-core-skills`.
  *
  * D-AMBIENT-FOLLOWS-SWITCH: The default selection, wizard and re-init seed
  * exclude `devflow-ambient` so the switch controls it on each path. An explicit
@@ -458,16 +409,15 @@ export function resolveUnaskedPlugins(
  * Pure function — no I/O; returns a new array, never mutates its inputs.
  */
 export function resolvePluginsToInstall(
-  selectedPlugins: readonly string[],
+  selectedPlugins: readonly string[] | null,
   ambientEnabled: boolean,
   allPlugins: readonly PluginDefinition[],
 ): PluginDefinition[] {
-  let pluginsToInstall = selectedPlugins.length > 0
-    ? allPlugins.filter(p => selectedPlugins.includes(p.name))
-    : allPlugins.filter(p => !p.optional && p.name !== 'devflow-ambient');
+  const selection = selectedPlugins ?? STARTER_COMMAND_PLUGINS;
+  let pluginsToInstall = allPlugins.filter(p => selection.includes(p.name));
 
   const coreSkillsPlugin = allPlugins.find(p => p.name === 'devflow-core-skills');
-  if (pluginsToInstall.length > 0 && coreSkillsPlugin && !pluginsToInstall.includes(coreSkillsPlugin)) {
+  if (coreSkillsPlugin && !pluginsToInstall.includes(coreSkillsPlugin)) {
     pluginsToInstall = [coreSkillsPlugin, ...pluginsToInstall];
   }
 
@@ -487,9 +437,7 @@ export function resolveInitSeed(
 ): InitSeed {
   const requestedFlags = resolveSeedFlags(seedManifest?.features.flags ?? null);
   const flags = seedInitFlags(settingsSnapshot, requestedFlags, ownedFlags);
-  const { workflowPlugins, languagePlugins } = resolveSeedPlugins(
-    seedManifest?.plugins ?? null, seedManifest?.knownPlugins, plugins,
-  );
+  const { workflowPlugins, languagePlugins } = resolveSeedPlugins(seedManifest?.plugins ?? null, plugins);
   return { features: resolveSeedFeatures(seedManifest), requestedFlags, flags, workflowPlugins, languagePlugins };
 }
 

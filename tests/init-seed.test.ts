@@ -133,21 +133,25 @@ describe('resolveNewInitItems', () => {
     expect(result.settings.map(row => row.id)).toEqual(expected);
   });
 
-  it('names only new default-on flags and new default workflow commands', () => {
-    const installed = 'devflow-implement';
+  it.each([{ knownPlugins: undefined }, { knownPlugins: ['devflow-known-workflow'] }])('finds new flags and commands with known plugins $knownPlugins', ({ knownPlugins }) => {
+    const workflow = { name: 'devflow-future-workflow', description: 'Fixture', commands: ['/future-workflow'], agents: [], skills: [], requires: [], rules: [] };
     const prior = makeManifest({
       version: '3.33.0',
-      plugins: [installed],
-      knownPlugins: ['devflow-plan'],
+      plugins: ['devflow-implement', 'devflow-installed-workflow'],
+      knownPlugins,
       features: { ...makeManifest().features, flags: { 'flag-a': false, 'flag-b': null } },
     });
-    const plugins = DEVFLOW_PLUGINS.filter(p => [installed, 'devflow-plan', 'devflow-code-review', 'devflow-ambient'].includes(p.name));
+    const plugins = [
+      ...DEVFLOW_PLUGINS, workflow,
+      { ...workflow, name: 'devflow-optional-workflow', optional: true },
+      { ...workflow, name: 'devflow-installed-workflow' },
+      ...(knownPlugins ?? []).map(name => ({ ...workflow, name })),
+    ];
     const result = resolveNewInitItems(prior, plugins, { flags: MOCK_FLAGS });
 
     expect(result.settings).toEqual([]);
     expect(result.flags.map(flag => flag.id)).toEqual(['flag-d']);
-    expect(result.commands.map(plugin => plugin.name)).toEqual(['devflow-code-review']);
-    expect(resolveNewInitItems({ ...prior, knownPlugins: undefined }, plugins).commands).toEqual([]);
+    expect(result.commands.map(plugin => plugin.name)).toEqual([workflow.name]);
   });
 
   it('keeps a new default-on switch off when the manifest reader supplied its value', async () => {
@@ -355,66 +359,44 @@ describe('resolveSeedFlags', () => {
 // ── resolveSeedPlugins ────────────────────────────────────────────────────────
 
 describe('resolveSeedPlugins', () => {
-  it('fresh (null manifestPlugins) → non-optional workflow plugins preselected, empty language', () => {
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
+  it('preselects the four starter commands and no language in the fresh seed', () => {
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve']);
     expect(languagePlugins).toEqual([]);
-    // All returned workflow plugins must be non-optional
-    for (const name of workflowPlugins) {
-      const plugin = DEVFLOW_PLUGINS.find(p => p.name === name);
-      expect(plugin).toBeDefined();
-      expect(plugin!.optional).toBeFalsy();
-    }
-    // Should include core workflow plugins like devflow-implement
-    expect(workflowPlugins).toContain('devflow-implement');
   });
 
   it('omits core-skills and ambient from both plugin lists on a fresh install', () => {
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
     expect(all).not.toContain('devflow-ambient');
   });
 
-  it('knownPlugins === undefined → split existing into buckets, adopt nothing', () => {
+  it('splits saved plugins into command and language groups', () => {
     const manifest = ['devflow-implement', 'devflow-code-review', 'devflow-typescript'];
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, undefined, DEVFLOW_PLUGINS);
-    expect(workflowPlugins.sort()).toEqual(['devflow-code-review', 'devflow-implement'].sort());
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(['devflow-implement', 'devflow-code-review']);
     expect(languagePlugins).toEqual(['devflow-typescript']);
   });
 
-  it('re-init with knownPlugins: new non-optional workflow plugin ∉ knownPlugins is adopted', () => {
-    // Simulate: devflow-resolve is a new non-optional plugin not seen at last install
-    const manifest = ['devflow-implement', 'devflow-code-review'];
-    const known = ['devflow-implement', 'devflow-code-review']; // devflow-resolve not in known
-
-    const { workflowPlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
-    // devflow-resolve is non-optional and not in known → adopted
-    expect(workflowPlugins).toContain('devflow-resolve');
+  it('does not add commands missing from a saved selection and its known list', () => {
+    const plugins = ['devflow-implement', 'devflow-code-review'];
+    const saved = makeManifest({ plugins, knownPlugins: plugins });
+    const { workflowPlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(plugins);
   });
 
-  it('optional plugin is never auto-adopted even when absent from knownPlugins', () => {
-    const manifest = ['devflow-implement'];
-    const known = ['devflow-implement']; // all optional plugins are "new"
-
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
-    // devflow-typescript, devflow-rust etc. are optional → not adopted
-    const all = [...workflowPlugins, ...languagePlugins];
-    for (const name of all) {
-      const plugin = DEVFLOW_PLUGINS.find(p => p.name === name);
-      if (plugin) {
-        // optional plugins must not have been auto-added unless they were in manifest
-        if (!manifest.includes(name)) {
-          expect(plugin.optional).toBeFalsy();
-        }
-      }
-    }
+  it('does not add optional plugins to a saved selection', () => {
+    const plugins = ['devflow-implement'];
+    const saved = makeManifest({ plugins, knownPlugins: plugins });
+    const { languagePlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
+    expect(languagePlugins).toEqual([]);
   });
 
-  it('plugin already in manifestPlugins is not duplicated when re-adopted', () => {
-    const manifest = ['devflow-implement', 'devflow-resolve'];
-    const known: string[] = []; // all new — but implement and resolve already in manifest
-
-    const { workflowPlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
+  it('lists each selected plugin once even if the known list is empty', () => {
+    const plugins = ['devflow-implement', 'devflow-resolve'];
+    const saved = makeManifest({ plugins, knownPlugins: [] });
+    const { workflowPlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
     expect(workflowPlugins.filter(n => n === 'devflow-implement')).toHaveLength(1);
     expect(workflowPlugins.filter(n => n === 'devflow-resolve')).toHaveLength(1);
   });
@@ -422,7 +404,7 @@ describe('resolveSeedPlugins', () => {
   it('existing manifest plugin that is no longer selectable is excluded from buckets', () => {
     // devflow-core-skills is in manifest (stored from full install) but not selectable
     const manifest = ['devflow-core-skills', 'devflow-implement'];
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, undefined, DEVFLOW_PLUGINS);
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
     expect(all).toContain('devflow-implement');
@@ -434,12 +416,15 @@ describe('resolveSeedPlugins', () => {
 describe('resolvePluginsToInstall', () => {
   const names = (plugins: readonly { name: string }[]): string[] => plugins.map(p => p.name);
 
-  it('fresh default selection with ambient OFF does not install devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS))).not.toContain('devflow-ambient');
+  it('uses the starter commands when there is no selection', () => {
+    expect(names(resolvePluginsToInstall(null, false, DEVFLOW_PLUGINS))).toEqual([
+      'devflow-core-skills', 'devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve',
+    ]);
   });
 
-  it('fresh default selection with ambient ON installs devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toContain('devflow-ambient');
+  it('preserves an empty selection while ambient follows its switch', () => {
+    expect(names(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS))).toEqual(['devflow-core-skills']);
+    expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toEqual(['devflow-core-skills', 'devflow-ambient']);
   });
 
   it('adds core-skills to the implement selection and adds ambient when the mode is on', () => {
@@ -455,8 +440,8 @@ describe('resolvePluginsToInstall', () => {
   });
 
   it.each([true, false])('a re-init seeded from the first install installs the same list (ambient %s, #388 AC-3)', (ambient) => {
-    const first = names(resolvePluginsToInstall([], ambient, DEVFLOW_PLUGINS));
-    const seed = resolveSeedPlugins(first, DEVFLOW_PLUGINS.map(p => p.name), DEVFLOW_PLUGINS);
+    const first = names(resolvePluginsToInstall(null, ambient, DEVFLOW_PLUGINS));
+    const seed = resolveSeedPlugins(first, DEVFLOW_PLUGINS);
     const second = names(resolvePluginsToInstall(
       [...seed.workflowPlugins, ...seed.languagePlugins], ambient, DEVFLOW_PLUGINS,
     ));
@@ -692,18 +677,20 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
   });
 
   describe('resolveUnaskedPlugins', () => {
-    const workflowDefaults = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS).workflowPlugins;
+    const workflowDefaults = resolveSeedPlugins(null, DEVFLOW_PLUGINS).workflowPlugins;
 
-    it.each([
-      ['no saved settings', null],
-      ['a HUD-only install, which saved no plugin', { workflowPlugins: [], languagePlugins: [] }],
-    ])('%s gives the defaults and the languages of the project', (_, saved) => {
-      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([...workflowDefaults, 'devflow-go']);
+    it('uses the defaults and detected languages when no selection is saved', () => {
+      expect(resolveUnaskedPlugins(null, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([...workflowDefaults, 'devflow-go']);
     });
 
-    it('a saved selection stays as it is', () => {
-      const saved = { workflowPlugins: ['devflow-plan'], languagePlugins: ['devflow-rust'] };
-      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual(['devflow-plan', 'devflow-rust']);
+    it.each([
+      { workflowPlugins: ['devflow-plan'], languagePlugins: ['devflow-rust'] },
+      { workflowPlugins: ['devflow-plan'], languagePlugins: [] },
+      { workflowPlugins: [], languagePlugins: [] },
+    ])('keeps the saved selection %j', saved => {
+      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([
+        ...saved.workflowPlugins, ...saved.languagePlugins,
+      ]);
     });
   });
 

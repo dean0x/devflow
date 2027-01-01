@@ -102,6 +102,17 @@ export interface PluginDefinition {
   rules: string[];
 }
 
+/** Workflow plugins selected on a new install. */
+export const STARTER_COMMAND_PLUGINS: readonly string[] = [
+  'devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve',
+];
+
+/** The fixed set of workflow plugins known before init asked about new commands. */
+export const PREVIOUS_COMMAND_PLUGINS: readonly string[] = [
+  'devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve',
+  'devflow-debug', 'devflow-explore', 'devflow-research', 'devflow-release', 'devflow-self-review', 'devflow-bug-analysis',
+];
+
 /**
  * Available Devflow plugins
  */

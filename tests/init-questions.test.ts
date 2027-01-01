@@ -208,6 +208,15 @@ describe('init plugin choice', () => {
     expect(io.multiselect).toHaveBeenCalledTimes(screen);
   });
 
+  it('accepts an already saved empty selection on customize', async () => {
+    const io = prompts();
+    io.multiselect.mockResolvedValue({ kind: 'value', value: [] });
+    const saved = { workflowPlugins: [], languagePlugins: [] };
+    expect(await askPluginQuestion({ ...input, seed: saved }, io, detect)).toEqual({
+      kind: 'resolved', value: { selected: [], projectLanguages: ['devflow-typescript'] },
+    });
+  });
+
   it('stops after three empty selections and warns before each retry', async () => {
     const io = prompts();
     io.multiselect.mockResolvedValue({ kind: 'value', value: [] });

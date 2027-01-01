@@ -197,7 +197,12 @@ export function shouldRetry(attempt: number, maxAttempts: number, accepted: bool
   return attempt < maxAttempts;
 }
 
-async function selectPlugins(seed: PluginSeed, projectLanguages: readonly string[], prompts: PluginPromptIO): Promise<PluginQuestionOutcome> {
+async function selectPlugins(
+  seed: PluginSeed,
+  projectLanguages: readonly string[],
+  prompts: PluginPromptIO,
+  allowEmpty: boolean,
+): Promise<PluginQuestionOutcome> {
   const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
   const workflowChoices = workflow.map(pluginChoice);
   const languageChoices = language.map(pluginChoice);
@@ -222,7 +227,7 @@ async function selectPlugins(seed: PluginSeed, projectLanguages: readonly string
     if (languageStep.kind === 'cancel') return { kind: 'cancelled' };
 
     const { plugins: selected, accepted } = combineSelection(workflowStep.value, languageStep.value);
-    if (accepted) return { kind: 'resolved', value: { selected, projectLanguages } };
+    if (accepted || allowEmpty) return { kind: 'resolved', value: { selected, projectLanguages } };
     if (shouldRetry(attempt, maxAttempts, accepted)) prompts.warn('Select at least one plugin.');
   }
   return { kind: 'no-plugins' };
@@ -248,7 +253,8 @@ export async function askPluginQuestion(
     : await detect(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
   if (ask) {
     const languagePlugins = hasSavedSeed ? seed.languagePlugins : projectLanguages;
-    return selectPlugins({ ...seed, languagePlugins: [...languagePlugins] }, projectLanguages, prompts);
+    const allowEmpty = hasSavedSeed && seed.workflowPlugins.length === 0 && languagePlugins.length === 0;
+    return selectPlugins({ ...seed, languagePlugins: [...languagePlugins] }, projectLanguages, prompts, allowEmpty);
   }
   const selected = resolveUnaskedPlugins(hasSavedSeed ? seed : null, projectLanguages, DEVFLOW_PLUGINS);
   return { kind: 'resolved', value: { selected, projectLanguages } };
