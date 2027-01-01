@@ -1,7 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { shouldRunComplianceStep } from '../src/cli/commands/compliance-prompts.js';
+import { describe, it, expect } from 'vitest';
 import * as promptIO from '../src/cli/commands/prompt-io.js';
-import { shouldRunTrackerStep } from '../src/cli/commands/tracker-prompts.js';
 
 type Input = Parameters<typeof promptIO.shouldRunPromptedWizardStep>[0];
 type Row = [Input['mode'], Input['modePromptShown'], Input['isTTY'], Input['hasCliOverride'], boolean];
@@ -78,22 +76,6 @@ describe('wizard step gates', () => {
   });
 
   it.each(rows)('mode=%s, prompt shown=%s, terminal=%s, override=%s → %s', (mode, modePromptShown, isTTY, hasCliOverride, expected) => {
-    const input = { mode, modePromptShown, isTTY, hasCliOverride };
-    expect({
-      shared: promptIO.shouldRunPromptedWizardStep(input),
-      compliance: shouldRunComplianceStep(input),
-      tracker: shouldRunTrackerStep(input),
-    }).toEqual({ shared: expected, compliance: expected, tracker: expected });
-  });
-
-  it('uses the shared decision for compliance and tracker', () => {
-    const input: Input = { mode: 'advanced', modePromptShown: false, isTTY: true, hasCliOverride: false };
-    const gate = vi.spyOn(promptIO, 'shouldRunPromptedWizardStep').mockReturnValue(false);
-    try {
-      expect({ compliance: shouldRunComplianceStep(input), tracker: shouldRunTrackerStep(input) })
-        .toEqual({ compliance: false, tracker: false });
-    } finally {
-      gate.mockRestore();
-    }
+    expect(promptIO.shouldRunPromptedWizardStep({ mode, modePromptShown, isTTY, hasCliOverride })).toBe(expected);
   });
 });

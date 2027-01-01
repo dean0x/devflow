@@ -103,7 +103,7 @@ export interface WizardPromptIO {
   note: (message: string, title: string) => void;
   select: (opts: {
     message: string;
-    options: Array<{ value: boolean; label: string; hint: string }>;
+    options: Array<{ value: boolean; label: string; hint?: string }>;
     initialValue: boolean;
   }) => Promise<PromptOutcome<boolean>>;
 }
@@ -124,8 +124,7 @@ export interface WizardPromptIO {
  *
  * A step that wires only the Recommended path is dead on every re-init, because re-init
  * is Advanced-only by construction, so each step calls this predicate from both paths.
- * The archive, compliance, tracker and gate-level steps delegate here. The attribution step is Advanced-only by design
- * and does not use this table.
+ * The archive and gate-level steps delegate here.
  *
  * Pure predicate — no side effects, fully testable without a TTY.
  */
@@ -168,7 +167,7 @@ export function clackNote(message: string, title: string): void {
  */
 export async function clackSelect<T>(opts: {
   message: string;
-  options: Array<{ value: T; label: string; hint: string }>;
+  options: Array<{ value: T; label: string; hint?: string }>;
   initialValue: T;
 }): Promise<PromptOutcome<T>> {
   const result = await p.select<T>(opts as unknown as SelectOptions<T>);

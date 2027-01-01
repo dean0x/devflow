@@ -3,7 +3,7 @@
  *
  * Covers:
  *   - runTrackerStep: step semantics via fake recorded IO (injectable prompts)
- *   - providerChoices / formatTrackerSummary / TRACKER_SELECT_MESSAGE
+ *   - formatTrackerSummary: install summary text
  *
  * runTrackerStep never calls process.exit and never throws — the
  * returned discriminated union drives every caller decision.
@@ -12,17 +12,9 @@
  * what it claims to.
  */
 import { describe, it, expect, vi } from 'vitest';
-import {
-  runTrackerStep,
-  providerChoices,
-  formatProviderCatalogue,
-  formatTrackerSummary,
-  TRACKER_SELECT_MESSAGE,
-  type TrackerPromptIO,
-} from '../src/cli/commands/tracker-prompts.js';
+import { runTrackerStep, formatTrackerSummary, type TrackerPromptIO } from '../src/cli/commands/tracker-prompts.js';
 import type { PromptOutcome } from '../src/cli/commands/prompt-io.js';
 import {
-  TRACKER_PROVIDERS,
   TRACKER_PROVIDER_IDS,
   type TrackerProvider,
 } from '../src/core/tracker.js';
@@ -40,9 +32,6 @@ function makePrompts(noteFn?: (message: string, title: string) => void) {
 
   const prompts: TrackerPromptIO = {
     note: noteFn ?? vi.fn(),
-    select: async (): Promise<PromptOutcome<boolean>> => {
-      throw new Error('runTrackerStep must not use the boolean select — it asks a 3-value question');
-    },
     selectProvider: async (opts): Promise<PromptOutcome<TrackerProvider>> => {
       lastProviderOpts = opts;
       const next = providerQueue.shift();
@@ -84,7 +73,7 @@ describe('runTrackerStep', () => {
     const opts = getLastProviderOpts();
     expect(opts).not.toBeNull();
     expect(opts!.initialValue).toBe('linear');
-    expect(opts!.message).toBe(TRACKER_SELECT_MESSAGE);
+    expect(opts!.message).toBe('Which issue tracker?');
   });
 
   it('keeping github → resolved with an info-level outcome line', async () => {
@@ -155,7 +144,7 @@ describe('runTrackerStep', () => {
     await runTrackerStep({ seed: { provider: 'jira' }, prompts });
 
     expect(capturedNote).toContain('Current setting:');
-    expect(capturedNote).toMatch(/Current setting:.*jira/);
+    expect(capturedNote).toMatch(/Current setting: Jira$/);
   });
 
   it('note copy for a github seed names it as the default', async () => {
@@ -165,47 +154,55 @@ describe('runTrackerStep', () => {
 
     await runTrackerStep({ seed: { provider: 'github' }, prompts });
 
-    expect(capturedNote).toContain('Current setting: github (default)');
+    expect(capturedNote).toMatch(/Current setting: GitHub \(default\)$/);
   });
 
-  it('never mentions MCP in any rendered copy (standing prohibition)', async () => {
+  it('names the MCP prerequisite only in the box and keeps pull requests on GitHub', async () => {
     let capturedNote = '';
-    const { prompts, providerQueue } = makePrompts((message) => { capturedNote = message; });
+    const { prompts, providerQueue, getLastProviderOpts } = makePrompts((message) => { capturedNote = message; });
     providerQueue.push({ kind: 'value', value: 'jira' });
 
     const result = await runTrackerStep({ seed: { provider: 'github' }, prompts });
 
-    expect(capturedNote).not.toMatch(/MCP/i);
-    expect(TRACKER_SELECT_MESSAGE).not.toMatch(/MCP/i);
-    if (result.kind === 'resolved') {
-      for (const msg of result.messages) expect(msg.text).not.toMatch(/MCP/i);
-    }
+    expect(capturedNote).toContain('Jira and Linear need their MCP server in Claude Code.');
+    expect(capturedNote).toContain('Pull requests stay on GitHub.');
+    expect(getLastProviderOpts()?.message).toBe('Which issue tracker?');
+    expect(result).toMatchObject({ kind: 'resolved', messages: [{ text: 'Tracker: jira' }] });
   });
 });
 
-// ── Shared helpers ────────────────────────────────────────────────────────────
+describe('tracker providers in the wizard', () => {
+  it('shows simple provider labels in registry order', async () => {
+    const { prompts, providerQueue, getLastProviderOpts } = makePrompts();
+    providerQueue.push({ kind: 'value', value: 'github' });
 
-describe('providerChoices', () => {
-  it('returns one entry per TRACKER_PROVIDERS entry, in registry order', () => {
-    const choices = providerChoices();
-    expect(choices).toHaveLength(TRACKER_PROVIDERS.length);
-    for (const [i, provider] of TRACKER_PROVIDERS.entries()) {
-      expect(choices[i]).toEqual({ value: provider.id, label: provider.label, hint: provider.hint });
-    }
+    await runTrackerStep({ seed: { provider: 'github' }, prompts });
+
+    expect(getLastProviderOpts()?.options).toEqual([
+      { value: 'github', label: 'GitHub' }, { value: 'jira', label: 'Jira' }, { value: 'linear', label: 'Linear' },
+    ]);
   });
 
-  it('TRACKER_SELECT_MESSAGE names the tracker question', () => {
-    expect(TRACKER_SELECT_MESSAGE.toLowerCase()).toContain('tracker');
-  });
-});
+  it('uses the short question below one tracker box', async () => {
+    const note = vi.fn();
+    const { prompts, providerQueue, getLastProviderOpts } = makePrompts(note);
+    providerQueue.push({ kind: 'value', value: 'github' });
 
-describe('formatProviderCatalogue', () => {
-  it('includes each provider id and hint', () => {
-    const catalogue = formatProviderCatalogue();
-    for (const provider of TRACKER_PROVIDERS) {
-      expect(catalogue).toContain(provider.id);
-      expect(catalogue).toContain(provider.hint);
-    }
+    await runTrackerStep({ seed: { provider: 'github' }, prompts });
+
+    expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Current setting: GitHub (default)'), 'Issue tracker');
+    expect(getLastProviderOpts()?.message).toBe('Which issue tracker?');
+  });
+
+  it('shows the selected provider without a copy of the provider list', async () => {
+    const note = vi.fn();
+    const { prompts, providerQueue } = makePrompts(note);
+    providerQueue.push({ kind: 'value', value: 'linear' });
+
+    await runTrackerStep({ seed: { provider: 'linear' }, prompts });
+
+    expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Current setting: Linear$/), 'Issue tracker');
+    expect(note).not.toHaveBeenCalledWith(expect.stringContaining('Valid provider IDs:'), 'Issue tracker');
   });
 });
 

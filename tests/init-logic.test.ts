@@ -225,7 +225,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE',
     });
     const select = vi.mocked(p.select).mockImplementation(async ({ message }) => {
-      if (message === 'Issue tracker for this machine') return 'linear';
+      if (message === 'Which issue tracker?') return 'linear';
       if (message === 'How should Devflow install the deny list?') return 'user';
       if (message === 'Suppress AI attribution in commits and PRs?') return false;
       throw new Error(`Unexpected init prompt: ${message}`);

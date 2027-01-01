@@ -1,22 +1,7 @@
-/**
- * Compliance prompt helpers for devflow init.
- *
- * CLI-layer module: prompt-rendering logic lives in src/cli/commands/,
- * core business logic stays in src/core/compliance.ts.
- *
- * Every wizard gate keys on `modePromptShown` (was the Setup-mode
- * p.select prompt actually shown?), never on the mode name, so --recommended (flag,
- * no prompt) and the non-TTY fallback preserve their promptless contracts.
- * runComplianceStep never calls process.exit() or throws — callers
- * own the cancel idiom (p.cancel + process.exit(0)), keeping try/finally cleanup safe.
- *
- * Shared DI seam (PromptOutcome, WizardPromptIO, clackNote, clackSelect) lives in
- * prompt-io.ts — one definition, both wizard modules import from there.
- */
-
+/** Compliance question for devflow init and choices for devflow compliance. */
 import * as p from '@clack/prompts';
 import { COMPLIANCE_FRAMEWORKS, type ComplianceFeatureState } from '../../core/compliance.js';
-import { clackNote, clackSelect, shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
+import { clackNote, clackSelect, formatQuestionBox, type WizardPromptIO } from './prompt-io.js';
 
 // Re-export PromptOutcome so callers that import it from this module continue
 // to compile (e.g. tests/compliance-prompts.test.ts).
@@ -37,38 +22,19 @@ export function frameworkChoices(): Array<{ value: string; label: string; hint: 
   }));
 }
 
-/**
- * Format a padded framework catalogue suitable for a clack note body.
- * Produces: `  gdpr       — General Data Protection Regulation`
- */
-export function formatFrameworkCatalogue(): string {
-  return 'Valid framework IDs:\n' +
-    COMPLIANCE_FRAMEWORKS.map(fw => `  ${fw.id.padEnd(10)} — ${fw.hint}`).join('\n');
-}
-
-/**
- * Format compliance state for the Recommended-mode summary line and note header.
- *
- * Pure function — no I/O, no side effects.
- * Canonical source lives here; init.ts re-exports it for backward compatibility
- * (tests/init-logic.test.ts imports from init.ts).
- */
+/** Format compliance state for the install summary. */
 export function formatComplianceSummary(enabled: boolean, frameworks: string[]): string {
   if (!enabled) return 'disabled';
   if (frameworks.length > 0) return `enabled (${frameworks.join(', ')})`;
   return 'enabled (generic controls only)';
 }
 
-// ── Gate predicate ─────────────────────────────────────────────────────────────
-
-/** Use the shared wizard gate. A compliance flag overrides the prompt. */
-export function shouldRunComplianceStep(input: {
-  mode: 'recommended' | 'advanced';
-  modePromptShown: boolean;
-  isTTY: boolean;
-  hasCliOverride: boolean;
-}): boolean {
-  return shouldRunPromptedWizardStep(input);
+function formatCurrentCompliance({ enabled, frameworks }: ComplianceFeatureState): string {
+  const labels = frameworks.map(framework =>
+    COMPLIANCE_FRAMEWORKS.find(({ id }) => id === framework)?.label ?? framework,
+  ).join(', ');
+  if (enabled) return `On (${labels || 'general checks'})`;
+  return labels ? `Off (saved: ${labels})` : 'not set';
 }
 
 // ── DI seam ────────────────────────────────────────────────────────────────────
@@ -83,7 +49,7 @@ export function shouldRunComplianceStep(input: {
 export interface CompliancePromptIO extends WizardPromptIO {
   multiselect: (opts: {
     message: string;
-    options: Array<{ value: string; label: string; hint: string }>;
+    options: Array<{ value: string; label: string }>;
     initialValues: string[];
     required: boolean;
   }) => Promise<import('./prompt-io.js').PromptOutcome<string[]>>;
@@ -135,53 +101,24 @@ export interface ComplianceStepCancelled {
 
 export type ComplianceStepOutcome = ComplianceStepResolved | ComplianceStepCancelled;
 
-/**
- * Run the compliance wizard step.
- *
- * Flow:
- *   1. Note — "Current setting: …" header then the framework catalogue.
- *   2. Enable select — labeled Yes / No with hints (seeded from prior state);
- *      p.select is immune to Enter-through muscle memory while still preserving
- *      the seeded value (ambient-prompt style).
- *   3. If Yes — framework multiselect (seeded, required:false).
- *
- * Returns:
- *   {kind:'resolved', state, messages} — step completed; `state` is the chosen
- *     ComplianceFeatureState; `messages` are emitted by the caller.
- *   {kind:'cancelled'} — user pressed Escape; caller runs p.cancel + process.exit(0).
- *
- * Invariants:
- *   - Never calls process.exit(), never throws.
- *   - Returned arrays never alias seed arrays (defensive copies throughout).
- *   - All I/O is routed through the `prompts` parameter (injectable for tests).
- */
+/** Show the saved state. Ask for standards only after Yes. */
 export async function runComplianceStep(opts: {
   seed: ComplianceFeatureState;
   prompts: CompliancePromptIO;
 }): Promise<ComplianceStepOutcome> {
   const { seed, prompts } = opts;
 
-  const currentStr = formatComplianceSummary(seed.enabled, seed.frameworks);
-  prompts.note(
-    `Current setting: ${currentStr}\n\n` +
-    'Stamps the compliance rule with active framework labels and installs\n' +
-    'framework reference files into the compliance skill. Only the\n' +
-    'frameworks you select are included — zero selection = generic controls.\n\n' +
-    'Compliance on also installs the steps that post test-plan evidence, review\n' +
-    'and resolution summaries, backlog entries, review-thread replies,\n' +
-    'plan artifacts and release back-links to GitHub or a tracker.\n' +
-    'Compliance off installs none of them; results stay in local files under\n' +
-    '.devflow/docs/.\n\n' +
-    formatFrameworkCatalogue(),
-    'Compliance',
-  );
+  prompts.note(formatQuestionBox({
+    text: 'Adds checks for GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 or SOX.\n' +
+      'It posts test and review results to GitHub or your issue tracker.\n' +
+      'After Yes you choose the standards. None selected = general checks.',
+    cost: 'Cost: one more reviewer in each code review.',
+    current: formatCurrentCompliance(seed),
+  }), 'Compliance');
 
   const enableOutcome = await prompts.select({
-    message: 'Enable compliance?',
-    options: [
-      { value: true, label: 'Yes', hint: 'stamps frameworks into the rule and skill; installs the steps that post to GitHub or a tracker' },
-      { value: false, label: 'No', hint: 'no step that posts is installed; enable later with devflow compliance --enable' },
-    ],
+    message: 'Turn on compliance?',
+    options: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }],
     initialValue: seed.enabled,
   });
 
@@ -203,8 +140,8 @@ export async function runComplianceStep(opts: {
 
   // enabled=true: show framework multiselect
   const multiselectOutcome = await prompts.multiselect({
-    message: FRAMEWORK_SELECT_MESSAGE,
-    options: frameworkChoices(),
+    message: 'Which standards?',
+    options: COMPLIANCE_FRAMEWORKS.map(({ id, label }) => ({ value: id, label })),
     // Defensive copy: never alias seed.frameworks.
     initialValues: [...seed.frameworks],
     required: false,

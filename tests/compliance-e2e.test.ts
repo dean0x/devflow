@@ -735,8 +735,7 @@ describe('S13b: --recommended re-init preserves prior compliance state (promptle
   afterEach(async () => { await fs.rm(tmpHome, { recursive: true, force: true }); });
 
   it('S13b: second --recommended does not reset compliance — state preserved from manifest seed', async () => {
-    // shouldRunComplianceStep returns false (--recommended flag → modePromptShown=false)
-    // so the wizard step is skipped. The manifest seed carries the prior enabled/frameworks.
+    // Recommended skips the question and keeps the saved standards.
     const result = run('init', '--recommended');
     expect(result.status, `re-init failed:\n${result.stderr}`).toBe(0);
 
@@ -763,8 +762,7 @@ describe('S13c: --recommended --compliance hipaa → framework applied without p
   afterEach(async () => { await fs.rm(tmpHome, { recursive: true, force: true }); });
 
   it('S13c: --compliance hipaa applies on first install without a wizard prompt', async () => {
-    // cliComplianceOverride is set → shouldRunComplianceStep returns false (hasCliOverride=true)
-    // → the wizard is bypassed entirely; the CLI flag alone configures the feature.
+    // The flag configures compliance without a question.
     const result = run('init', '--recommended', '--compliance', 'hipaa');
     expect(result.status, `init failed:\n${result.stderr}`).toBe(0);
 

@@ -12,8 +12,9 @@ const LANGUAGES = 'Which languages?';
 const SETUP = 'Use the recommended settings?';
 const ARCHIVE = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
 const PROXY = 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?';
-const COMPLIANCE = 'Enable compliance?';
-const TRACKER = 'Issue tracker for this machine';
+const COMPLIANCE = 'Turn on compliance?';
+const STANDARDS = 'Which standards?';
+const TRACKER = 'Which issue tracker?';
 const GATE = 'Gate level for this machine';
 const HUD = 'Enable HUD? (Recommended)';
 const KNOWLEDGE = 'Enable feature knowledge bases? (Recommended)';
@@ -122,24 +123,57 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.stdout).toContain('Safe-delete is off. To turn it on, run:');
   }, TIMEOUT);
 
-  it('asks only the missing setting after a partial install', async () => {
+  it.each([
+    ['compliance', COMPLIANCE, ['--no-compliance']],
+    ['tracker', TRACKER, ['--tracker', 'linear']],
+  ] as const)('asks only the missing %s setting after a partial install unless a flag supplies it', async (id, prompt, flags) => {
     const sandbox = sandboxForTest();
     const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
     expect(first.status).toBe(0);
     const path = join(sandbox.home, '.devflow', 'manifest.json');
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
     manifest.knownSettings = Object.fromEntries(Object.values(INIT_SETTINGS)
-      .filter(({ id }) => id !== 'compliance').map(({ id, since }) => [id, since]));
+      .filter(setting => setting.id !== id).map(setting => [setting.id, setting.since]));
     writeFileSync(path, JSON.stringify(manifest));
 
     const partial = await runInitTerminal(sandbox, () => undefined, ['--plugin', 'plan']);
     expect(partial.status).toBe(0);
     expect(partial.questions).toEqual([]);
     expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toEqual(manifest.knownSettings);
-    const next = await runInitTerminal(sandbox, question => question === COMPLIANCE ? ENTER : undefined);
+    const override = await runInitTerminal(sandbox, () => undefined, flags);
+    expect(override.status, override.output.slice(-3000)).toBe(0);
+    expect(override.questions).toEqual([]);
+    const next = await runInitTerminal(sandbox, question => question === prompt ? ENTER : undefined);
     expect(next.status, next.output.slice(-3000)).toBe(0);
-    expect(next.questions).toEqual([COMPLIANCE]);
-  }, TIMEOUT + 2 * SUBPROCESS_TIMEOUT_MS);
+    expect(next.questions).toEqual([prompt]);
+  }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
+
+  it('shows saved compliance and tracker choices in 80 columns and keeps them on Enter', async () => {
+    const sandbox = sandboxForTest();
+    const frameworks = ['gdpr', 'hipaa', 'pci-dss', 'soc2', 'iso-27001', 'sox'];
+    const first = await runInitTerminal(sandbox, () => undefined, [
+      '--recommended', '--compliance', frameworks.join(','), '--tracker', 'linear',
+    ]);
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+    const answer = answers(sandbox, 'Advanced');
+    const result = await runInitTerminal(sandbox, question => question === STANDARDS ? ENTER : answer(question), ['--customize']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+
+    for (const [title, question, current] of [
+      ['Compliance', COMPLIANCE, 'On (GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001, SOX)'],
+      ['Issue tracker', TRACKER, 'Linear'],
+    ]) {
+      const boxes = [...result.output.matchAll(new RegExp(`◇ {2}${title} ─[^╯]+╯[^◆]*◆ {2}([^\\n]+)`, 'gu'))];
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]?.[1]).toBe(question);
+      expect(boxes[0]?.[0]).toContain(`Current setting: ${current}`);
+      expect(boxes[0]?.[0].split('\n').every(line => line.length <= 80)).toBe(true);
+    }
+    expect(result.questions.slice(result.questions.indexOf(COMPLIANCE), result.questions.indexOf(TRACKER) + 1))
+      .toEqual([COMPLIANCE, STANDARDS, TRACKER]);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.features).toMatchObject({ compliance: { enabled: true, frameworks }, tracker: { provider: 'linear' } });
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it.each(['--customize', '--advanced'])('asks the setting questions directly with %s', async flag => {
     const sandbox = sandboxForTest();

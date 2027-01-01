@@ -25,11 +25,8 @@ import type { FlagsRecord } from '../../core/flags.js';
 /**
  * Determines whether the attribution wizard step should run for a given init invocation.
  *
- * D27 — ADVANCED-ONLY. The attribution question is reachable from the Advanced path
- * and nowhere else. This DIVERGES DELIBERATELY from shouldRunComplianceStep, which also
- * runs on interactive Recommended: attribution rewrites the user's git history metadata,
- * so Recommended stays a zero-question path and silently applies the seeded value
- * (fresh install: off). Do not "restore symmetry" with the compliance gate.
+ * Ask about attribution only on the Advanced path. Other paths use the saved value.
+ * On a new install, attribution changes are off.
  *
  * Gate table:
  *

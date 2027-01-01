@@ -6,7 +6,7 @@ import {
 import type { SafeDeleteState } from '../src/core/safe-delete-install.js';
 import * as archiveBundle from '../src/core/archive-bundle.js';
 import type { ArchiveConsentRead } from '../src/core/archive-consent.js';
-import type { PromptOutcome } from '../src/cli/commands/prompt-io.js';
+import { shouldAsk, type PromptOutcome } from '../src/cli/commands/prompt-io.js';
 
 type Input = Parameters<typeof askInitQuestions>[0];
 const rawGate = { old: 'level' };
@@ -27,7 +27,7 @@ function fakePrompts() {
   const select = vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value: false }));
   return {
     compliance: { note, select, multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: [] })) },
-    tracker: { note, select, selectProvider: vi.fn(async () => ({ kind: 'value', value: 'linear' }) as const) },
+    tracker: { note, selectProvider: vi.fn(async () => ({ kind: 'value', value: 'linear' }) as const) },
     gateLevel: { note, select, selectLevel: vi.fn(async () => ({ kind: 'value', value: 'lean' }) as const) },
     routing: { note, confirm: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value: false })) },
     info: vi.fn(), success: vi.fn(),
@@ -41,6 +41,17 @@ async function answerFor(options: Partial<Input>, prompts: InitQuestionPrompts) 
 }
 
 describe('init question precedence', () => {
+  it.each(['compliance', 'tracker'] as const)('asks only the new setting when it is %s', async newSetting => {
+    const prompts = fakePrompts();
+    const { compliance, tracker } = await answerFor({
+      askSetting: (key, hasCliOverride = false, canRunHere = true) =>
+        shouldAsk({ ask: 'new', isNew: key === newSetting, hasCliOverride, canRunHere }),
+    }, prompts);
+
+    expect(compliance).toMatchObject({ enabled: newSetting !== 'compliance', frameworks: ['gdpr'] });
+    expect(tracker).toBe(newSetting === 'tracker' ? 'linear' : 'jira');
+  });
+
   it('uses the compliance flag instead of the answer or saved frameworks', async () => {
     const prompts = fakePrompts();
     const compliance = { enabled: true, frameworks: ['soc2'] };

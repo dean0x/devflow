@@ -3,7 +3,7 @@
  *
  * Covers:
  *   - runComplianceStep: step semantics via fake recorded IO (injectable prompts)
- *   - Shared helpers: frameworkChoices, formatFrameworkCatalogue
+ *   - Shared framework choices for the compliance command
  *   - TP-43 (AC-37): the compiled prompts that run the compliance lens — gated on the
  *     settings line, loading only the framework references they are given
  *
@@ -18,7 +18,6 @@ import * as path from 'path';
 import {
   runComplianceStep,
   frameworkChoices,
-  formatFrameworkCatalogue,
   FRAMEWORK_SELECT_MESSAGE,
   type CompliancePromptIO,
   type PromptOutcome,
@@ -116,7 +115,7 @@ describe('runComplianceStep', () => {
     // Verify multiselect was seeded with existing frameworks
     const msOpts = getLastMultiselectOpts();
     expect(msOpts).not.toBeNull();
-    expect(msOpts!.initialValues).toEqual(['gdpr']);
+    expect(msOpts).toMatchObject({ message: 'Which standards?', initialValues: ['gdpr'], required: false });
   });
 
   it('disable-keeps-frameworks: No on a seed with frameworks → state preserves the frameworks', async () => {
@@ -215,71 +214,65 @@ describe('runComplianceStep', () => {
     expect(result.state.frameworks).not.toBe(seedFrameworks);
   });
 
-  it('note copy includes "Current setting:" as the first line', async () => {
-    let capturedNote = '';
-    const { prompts, selectQueue } = makePrompts((message) => { capturedNote = message; });
+  it('ends the box with all saved standards', async () => {
+    const note = vi.fn();
+    const { prompts, selectQueue } = makePrompts(note);
     selectQueue.push({ kind: 'value', value: false });
 
     await runComplianceStep({
-      seed: { enabled: true, frameworks: ['gdpr'] },
+      seed: { enabled: true, frameworks: ['gdpr', 'hipaa', 'pci-dss', 'soc2', 'iso-27001', 'sox'] },
       prompts,
     });
 
-    expect(capturedNote).toContain('Current setting:');
-    // Current setting should reflect the seed state
-    expect(capturedNote).toMatch(/Current setting:.*enabled/);
+    expect(note).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/Current setting: On \(GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001, SOX\)$/), 'Compliance',
+    );
   });
 
-  it('note for disabled seed says "Current setting: disabled"', async () => {
-    let capturedNote = '';
-    const { prompts, selectQueue } = makePrompts((message) => { capturedNote = message; });
+  it.each([
+    [[], 'not set'],
+    [['hipaa'], 'Off (saved: HIPAA)'],
+  ] as const)('shows the off state with saved standards %j', async (frameworks, current) => {
+    const note = vi.fn();
+    const { prompts, selectQueue } = makePrompts(note);
     selectQueue.push({ kind: 'value', value: false });
 
-    await runComplianceStep({
-      seed: { enabled: false, frameworks: [] },
-      prompts,
-    });
+    await runComplianceStep({ seed: { enabled: false, frameworks: [...frameworks] }, prompts });
 
-    expect(capturedNote).toContain('Current setting: disabled');
+    expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`Current setting: ${current}`), 'Compliance');
   });
 });
 
 // ── AC-32 (#648): the wizard names the posting effect ───────────────────────────
 
 describe('runComplianceStep names the posting effect (AC-32)', () => {
-  /** A fake IO that records the note and the enable select options; the select answers `answer`. */
   function recordingPrompts(answer: boolean) {
-    const seen: { note: string; options: Array<{ value: boolean; label: string; hint: string }> } = { note: '', options: [] };
-    const prompts: CompliancePromptIO = {
-      note: (message) => { seen.note = message; },
-      select: async (opts): Promise<PromptOutcome<boolean>> => {
-        seen.options = opts.options;
-        return { kind: 'value', value: answer };
-      },
-      multiselect: async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: [] }),
-    };
-    return { prompts, seen };
+    const note = vi.fn<CompliancePromptIO['note']>();
+    const select = vi.fn<CompliancePromptIO['select']>().mockResolvedValue({ kind: 'value', value: answer });
+    const multiselect = vi.fn<CompliancePromptIO['multiselect']>().mockResolvedValue({ kind: 'value', value: [] });
+    return { prompts: { note, select, multiselect } };
   }
 
-  it('the note says compliance on installs the steps that post and compliance off installs none', async () => {
-    const { prompts, seen } = recordingPrompts(false);
+  it('says where compliance posts results and names the cost once', async () => {
+    const { prompts } = recordingPrompts(false);
     await runComplianceStep({ seed: { enabled: false, frameworks: [] }, prompts });
 
-    expect(seen.note).toContain('installs the steps that post');
-    expect(seen.note).toContain('GitHub or a tracker');
-    expect(seen.note).toContain('installs none of them');
-    expect(seen.note).toContain('.devflow/docs/');
+    expect(prompts.note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(
+      'It posts test and review results to GitHub or your issue tracker.',
+    ), 'Compliance');
+    expect(prompts.note.mock.calls[0]?.[0]).toContain('Cost: one more reviewer in each code review.');
   });
 
-  it('the Yes hint says the posting steps are installed and the No hint says none is', async () => {
-    const { prompts, seen } = recordingPrompts(false);
+  it('asks only the short Yes or No question below the box', async () => {
+    const { prompts } = recordingPrompts(false);
     await runComplianceStep({ seed: { enabled: false, frameworks: [] }, prompts });
 
-    const hint = (value: boolean): string => seen.options.find(o => o.value === value)?.hint ?? '';
-    expect(hint(true), 'non-vacuity: the select has a Yes option').not.toBe('');
-    expect(hint(true)).toContain('installs the steps that post');
-    expect(hint(false)).toContain('no step that posts is installed');
-    expect(hint(false)).toContain('devflow compliance --enable');
+    expect(prompts.select).toHaveBeenCalledExactlyOnceWith({
+      message: 'Turn on compliance?',
+      options: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }],
+      initialValue: false,
+    });
+    expect(prompts.multiselect).not.toHaveBeenCalled();
   });
 
   it('the disabled message says no posting step is installed', async () => {
@@ -323,22 +316,30 @@ describe('frameworkChoices', () => {
   });
 });
 
-describe('formatFrameworkCatalogue', () => {
-  it('includes each framework id and hint', () => {
-    const catalogue = formatFrameworkCatalogue();
-    for (const fw of COMPLIANCE_FRAMEWORKS) {
-      expect(catalogue).toContain(fw.id);
-      expect(catalogue).toContain(fw.hint);
-    }
+describe('compliance standards in the wizard', () => {
+  it('offers each standard by name and saves its ID', async () => {
+    const { prompts, selectQueue, multiselectQueue, getLastMultiselectOpts } = makePrompts();
+    selectQueue.push({ kind: 'value', value: true });
+    multiselectQueue.push({ kind: 'value', value: ['soc2'] });
+
+    const result = await runComplianceStep({ seed: { enabled: false, frameworks: [] }, prompts });
+
+    expect(getLastMultiselectOpts()?.options).toEqual([
+      { value: 'gdpr', label: 'GDPR' }, { value: 'hipaa', label: 'HIPAA' }, { value: 'pci-dss', label: 'PCI DSS' },
+      { value: 'soc2', label: 'SOC 2' }, { value: 'iso-27001', label: 'ISO 27001' }, { value: 'sox', label: 'SOX' },
+    ]);
+    expect(result).toMatchObject({ kind: 'resolved', state: { frameworks: ['soc2'] } });
   });
 
-  it('uses padEnd alignment (each id padded to at least 10 chars)', () => {
-    const catalogue = formatFrameworkCatalogue();
-    const lines = catalogue.split('\n').slice(1); // skip header
-    for (const line of lines) {
-      // Expect format: "  <id padded> — <hint>"
-      expect(line).toMatch(/^  \S.{8,} — /);
-    }
+  it('describes a choice with no standards in place of a catalogue', async () => {
+    const note = vi.fn();
+    const { prompts, selectQueue } = makePrompts(note);
+    selectQueue.push({ kind: 'value', value: false });
+
+    await runComplianceStep({ seed: { enabled: true, frameworks: [] }, prompts });
+
+    expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('None selected = general checks.'), 'Compliance');
+    expect(note).toHaveBeenCalledWith(expect.stringContaining('Current setting: On (general checks)'), 'Compliance');
   });
 });
 
