@@ -187,6 +187,49 @@ describe('OKF write-back check', () => {
     expect(f.check('b')).toEqual(fixed('ok (new)', `${KB.replace('/a/', '/b/')}, ${INDEX}`));
   });
 
+  const lineEndings: [string, { attributes?: string; autocrlf?: string }][] = [
+    ['text=auto eol=lf', { attributes: '* text=auto eol=lf\n' }],
+    ['text=auto', { attributes: '* text=auto\n' }],
+    ['eol=crlf', { attributes: '* text eol=crlf\n' }],
+    ['-text', { attributes: '* -text\n' }],
+    ['autocrlf=true', { autocrlf: 'true' }],
+    ['autocrlf=input', { autocrlf: 'input' }],
+  ];
+  const applyRule = (f: ReturnType<typeof fixture>, rule: { attributes?: string; autocrlf?: string }) => {
+    if (rule.attributes) f.write('.gitattributes', rule.attributes);
+    if (rule.autocrlf) f.git('config', 'core.autocrlf', rule.autocrlf);
+  };
+
+  it.each(lineEndings)('allows LF knowledge with only the line-ending rule %s', (_name, rule) => {
+    const f = fixture();
+    applyRule(f, rule);
+    expect(f.check()).toEqual(fixed('ok (new)', `${KB}, ${INDEX}`));
+    f.tracked(COMPLETE, COMPLETE_INDEX);
+    expect(f.check()).toEqual(fixed('ok (existing)', `${KB}, ${INDEX}`));
+  });
+
+  it.each(lineEndings)('refuses a CRLF file with the line-ending rule %s', (_name, rule) => {
+    const f = fixture();
+    f.tracked(COMPLETE.replaceAll('\n', '\r\n'), COMPLETE_INDEX);
+    expect(f.check()).toEqual(fixed('ok (existing)', `${KB}, ${INDEX}`));
+    applyRule(f, rule);
+    expect(f.check()).toEqual(fixed('refused (unsupported git transform)', KB, 2));
+  });
+
+  it.each(['filter=fixture', 'ident', 'working-tree-encoding=UTF-16'])('refuses %s next to a line-ending rule', (attribute) => {
+    const f = fixture();
+    f.tracked(COMPLETE, COMPLETE_INDEX);
+    f.write('.gitattributes', `* text=auto eol=lf\n${KB} ${attribute}\n`);
+    f.git('config', 'core.autocrlf', 'input');
+    expect(f.check()).toEqual(fixed('refused (unsupported git transform)', KB, 2));
+  });
+
+  it('refuses an unknown core.autocrlf value', () => {
+    const f = fixture();
+    f.git('config', 'core.autocrlf', 'maybe');
+    expect(f.check()).toEqual(fixed('refused (error)', 'none', 1));
+  });
+
   it.each(['--batch-check', '--batch'])('rejects a truncated blob proof from %s', (phase) => {
     const f = fixture();
     f.tracked();
