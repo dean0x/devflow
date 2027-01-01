@@ -96,7 +96,9 @@ jobs:
       # Users type these commands in one of these two shells. The home folder is the one of the runner.
       - name: Install from PowerShell
         shell: pwsh
-        run: node dist/cli.js init --recommended
+        run: |
+          New-Item -ItemType Directory -Force "$HOME/.claude" | Out-Null
+          node dist/cli.js init --recommended
       - name: Uninstall from the Command Prompt
         shell: cmd
         run: node dist/cli.js uninstall --yes

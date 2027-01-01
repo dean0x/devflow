@@ -147,6 +147,29 @@ describe('the helper scripts in the order of the commands', () => {
     expect(bash(one.replace('{worktree}', root).replaceAll('{slug}', 'names')).out).toBe('OK');
   }, TIMEOUT_MS);
 
+  it('the hooks and the commands find one ledger from a linked worktree', () => {
+    const tree = `${root.slice(0, root.lastIndexOf('/'))}/tree`;
+    expect(bash(`git worktree add -q '${tree}' -b feat/tree`).code).toBe(0);
+    expect(ok(rootsOf(tree))).toBe(`WORKTREE=${tree}\nLEDGER=${root}`);
+    const hooks = 'H="$HOME/.devflow/scripts/hooks"; source "$H/resolve-project-root"';
+    expect(bash(`${hooks}; df_resolve_roots '${tree}'; printf '%s %s' "$DF_ROOT" "$DF_LEDGER_ROOT"`).out).toBe(`${tree} ${root}`);
+  }, TIMEOUT_MS);
+
+  it.each(['true', 'false'])('the hooks read the switches of the machine and the repository (jq: %s)', jq => {
+    const manifest = `${root}/manifest.json`;
+    const read = (): string => bash([
+      'H="$HOME/.devflow/scripts/hooks"; source "$H/json-parse"; [ "$_HAS_JQ" = true ] || exit 9', `_HAS_JQ=${jq}`,
+      'log() { :; }; dbg() { :; }; source "$H/queue-append"', `queue_read_gates '${manifest}' '${root}'`, 'printf "%s %s" "$_QG_MEMORY" "$_QG_CURATION"',
+    ].join('\n')).out;
+    writeFileSync(manifest, '{"features":{"memory":true,"curation":false}}');
+    expect(read()).toBe('true false');
+    writeFileSync(manifest, '{"features":{"memory":true,"curation":true}}');
+    expect(read()).toBe('true true');
+    writeFileSync(`${root}/.devflow/config.json`, '{"features":{"curation":false}}');
+    expect(read()).toBe('true false');
+    rmSync(`${root}/.devflow/config.json`);
+  }, TIMEOUT_MS);
+
   it('a post goes through the scrubber with files from mktemp', () => {
     const line = 'RAW="$(mktemp)"; OUT="$(mktemp)"; printf "plain text\\n" > "$RAW"; node "$HOME/.devflow/scripts/redact-secrets.cjs" "$RAW" "$OUT" >/dev/null && cat "$OUT"; rm -- "$RAW" "$OUT"';
     expect(bash(line).out).toContain('plain text');
