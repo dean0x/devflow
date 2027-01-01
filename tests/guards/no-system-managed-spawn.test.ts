@@ -130,7 +130,7 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
     else writes.set(name, [value]);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+    if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name) && node.initializer) {
       record(node.name.text, node.initializer);
       const value = node.initializer;
       if (ts.isArrowFunction(value) && !ts.isBlock(value.body)) returns.set(node.name.text, value.body);
@@ -380,6 +380,21 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
     expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
       { path: FILE, line: 4, arg: command, missing: 'sandboxEnv' },
       { path: FILE, line: 5, arg: command, missing: 'sandboxEnv' },
+    ]);
+  });
+
+  it.each([
+    { vector: '[cli, ...args]', env: '{ env: sandboxEnv(home) }', missing: 'preload' },
+    { vector: 'managedCliArgs([cli, ...args])', env: '{ env: process.env }', missing: 'sandboxEnv' },
+  ])('requires $missing when the CLI path is a destructured default', ({ vector, env, missing }) => {
+    const content = [
+      "import { managedCliArgs, sandboxEnv } from './helpers.js';",
+      "const INIT = ['init', '--recommended'];",
+      'const { cli = requireBuiltCli(), args = INIT } = options;',
+      `spawnSync(process.execPath, ${vector}, ${env});`,
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
+      { path: FILE, line: 4, arg: 'init', missing },
     ]);
   });
 
