@@ -18,7 +18,6 @@ d .claude/agents/
 d .claude/agents/devflow/
 - .claude/agents/devflow/architect.md
 - .claude/agents/devflow/code.md
-- .claude/agents/devflow/debug.md
 - .claude/agents/devflow/design.md
 - .claude/agents/devflow/evaluate.md
 - .claude/agents/devflow/explore.md
@@ -28,7 +27,6 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/knowledge.md
 - .claude/agents/devflow/plan.md
 - .claude/agents/devflow/polish.md
-- .claude/agents/devflow/research.md
 - .claude/agents/devflow/review.md
 - .claude/agents/devflow/setup.md
 - .claude/agents/devflow/skim.md
@@ -39,16 +37,10 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/validate.md
 d .claude/commands/
 d .claude/commands/devflow/
-- .claude/commands/devflow/bug-analysis.md
 - .claude/commands/devflow/code-review.md
-- .claude/commands/devflow/debug.md
-- .claude/commands/devflow/explore.md
 - .claude/commands/devflow/implement.md
 - .claude/commands/devflow/plan.md
-- .claude/commands/devflow/release.md
-- .claude/commands/devflow/research.md
 - .claude/commands/devflow/resolve.md
-- .claude/commands/devflow/self-review.md
 d .claude/rules/
 d .claude/rules/devflow/
 - .claude/rules/devflow/compliance.md
@@ -260,16 +252,6 @@ d .claude/skills/devflow:reliability/references/
 - .claude/skills/devflow:reliability/references/patterns.md
 - .claude/skills/devflow:reliability/references/sources.md
 - .claude/skills/devflow:reliability/references/violations.md
-d .claude/skills/devflow:research-codebase/
-- .claude/skills/devflow:research-codebase/SKILL.md
-d .claude/skills/devflow:research-competitor/
-- .claude/skills/devflow:research-competitor/SKILL.md
-d .claude/skills/devflow:research-external/
-- .claude/skills/devflow:research-external/SKILL.md
-d .claude/skills/devflow:research-market/
-- .claude/skills/devflow:research-market/SKILL.md
-d .claude/skills/devflow:research-technology/
-- .claude/skills/devflow:research-technology/SKILL.md
 d .claude/skills/devflow:review-methodology/
 - .claude/skills/devflow:review-methodology/SKILL.md
 d .claude/skills/devflow:review-methodology/references/
@@ -448,7 +430,6 @@ x .devflow/scripts/verify-evidence.cjs
 - .devflow/tokenmeter.json
 
 ## install: repo
-- .claudeignore
 d .devflow/
 - .devflow/.root-gitignore-configured-v6
 - .devflow/config.json
@@ -533,13 +514,7 @@ d sub/
     "devflow-plan",
     "devflow-implement",
     "devflow-code-review",
-    "devflow-resolve",
-    "devflow-debug",
-    "devflow-explore",
-    "devflow-research",
-    "devflow-release",
-    "devflow-self-review",
-    "devflow-bug-analysis"
+    "devflow-resolve"
   ],
   "scope": "user",
   "knownPlugins": [
@@ -564,6 +539,24 @@ d sub/
     "devflow-python",
     "devflow-rust"
   ],
+  "knownSettings": {
+    "archive": "3.33.0",
+    "hud": "1.8.0",
+    "knowledge": "2.0.0",
+    "rules": "2.0.0",
+    "proxy": "2.0.0",
+    "compliance": "2.0.0",
+    "tracker": "2.5.0",
+    "gate-level": "3.8.0",
+    "security": "1.0.0",
+    "ambient": "1.1.0",
+    "memory": "1.0.0",
+    "curation": "2.0.0",
+    "behavior": "3.5.0",
+    "suppress-attribution": "2.4.0",
+    "tdd": "3.13.0",
+    "design": "3.22.0"
+  },
   "features": {
     "ambient": false,
     "memory": false,
@@ -651,7 +644,6 @@ d <HOME>/.devflow/
 d <HOME>/.devflow/uninstall-copy/
 - <HOME>/.devflow/uninstall-copy/manifest.json
 - <HOME>/.devflow/uninstall-copy/settings.json
-- <REPO>/.claudeignore
 d <REPO>/.devflow/
 - <REPO>/.devflow/.root-gitignore-configured-v6
 - <REPO>/.devflow/config.json
