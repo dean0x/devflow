@@ -37,10 +37,10 @@ export const TEMP_HOME_PREFIX = 'devflow-test-home-';
  */
 export const ORIGINAL_HOME_VAR = 'DEVFLOW_TEST_ORIGINAL_HOME';
 
-/** Resolve symlinks and Windows short names (`RUNNER~1`) where the path exists (macOS `/var` → `/private/var`), else normalise. */
+/** Resolve symlinks where the path exists (macOS `/var` → `/private/var`), else normalise. */
 export function canonical(p: string): string {
   const resolved = path.resolve(p);
-  return existsSync(resolved) ? realpathSync.native(resolved) : resolved;
+  return existsSync(resolved) ? realpathSync(resolved) : resolved;
 }
 
 /** True when `target` is `folder` or lies below it. Both are compared as written. */

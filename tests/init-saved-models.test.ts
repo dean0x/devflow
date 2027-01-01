@@ -1,7 +1,7 @@
 /** A second `devflow init` keeps the saved external models, whatever the age of the cached model list. */
 
 import { spawnSync, type ChildProcess } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,7 +70,7 @@ describe('init with saved external models', () => {
   }
 
   beforeAll(async () => {
-    home = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'devflow-saved-models-')));
+    home = realpathSync(await fs.mkdtemp(join(tmpdir(), 'devflow-saved-models-')));
     await fs.mkdir(join(home, '.claude'), { recursive: true });
     init('--no-proxy');
     shipped = await code();

@@ -179,10 +179,13 @@ describe('the helper scripts in the order of the commands', () => {
 });
 
 describe('a path must stay in the checkout', () => {
+  /** One folder for both tests: two claims in one second have no free name. */
+  let runDir = '';
+  beforeAll(() => { runDir = valueOf('RUN_DIR', ok(plan('claim'))); }, TIMEOUT_MS);
+
   const check = (target: string): Run => bash(plan(`check '${target}'`));
 
   it('refuses a path that leaves the folder, a wrong root and a name that is not plain', () => {
-    const runDir = valueOf('RUN_DIR', ok(plan('claim')));
     const below = runDir.slice(root.length);
     for (const target of [
       `${root}/.devflow/../.devflow/docs/plan/${runDir.slice(-17)}/a-1.md`,
@@ -193,7 +196,6 @@ describe('a path must stay in the checkout', () => {
   }, TIMEOUT_MS);
 
   it.runIf(WINDOWS)('gives one answer for each spelling on Windows, and none for another drive or a stream', () => {
-    const runDir = valueOf('RUN_DIR', ok(plan('claim')));
     const good = `${runDir}/a-1.md`;
     expect(check(good.replaceAll('/', '\\')).out).toBe(`OK=${good}`);
     expect(check(good[0].toLowerCase() + good.slice(1)).out).toBe(`OK=${good}`);
