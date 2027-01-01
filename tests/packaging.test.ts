@@ -419,7 +419,7 @@ describe('Guard 4 (commands source): every dist/commands/*.md has a known source
  *   - `dist/`         compiled CLI entry point and compiled commands
  *   - `src/assets/`   skills, agents, rules, hook scripts, and the MDS generator
  *                     sources (*.mds under commands/ and agents/)
- *   - `src/targets/claude-code/templates/`  install templates (.claudeignore, settings.json)
+ *   - `src/targets/claude-code/templates/`  Claude Code settings templates
  *
  * It must also ship `templates/lint-pack/`, the project-owned lint-pack template that
  * a project copies and owns. The installer never reads it.
@@ -454,7 +454,7 @@ describe('Guard 5 (files[] coverage): package.json includes required directories
     },
     {
       entry: 'src/targets/claude-code/templates/',
-      reason: 'install templates (.claudeignore, settings.json) used by devflow init',
+      reason: 'Claude Code settings templates used by devflow init',
     },
     {
       entry: 'templates/lint-pack/',

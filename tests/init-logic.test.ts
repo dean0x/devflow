@@ -14,8 +14,6 @@ import {
   persistManifestThenConvergeTracker,
   buildTrackerLifecycleIO,
   projectRoots,
-  resolveClaudeignoreOutcome,
-  formatClaudeignoreStatus,
   initCommand,
   type TrackerLifecycleIO,
 } from '../src/cli/commands/init.js';
@@ -44,8 +42,6 @@ import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import {
   installManagedSettings,
-  installClaudeignore,
-  hasClaudeignore,
   stripUserDenyList,
   detectDenyState,
   resolveSecurityAction,
@@ -2586,100 +2582,6 @@ describe('discoverProjectGitRoots', () => {
   });
 });
 
-describe('installClaudeignore return value', () => {
-  let tmpDir: string;
-  let rootDir: string;
-
-  beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-claudeignore-test-'));
-    rootDir = path.join(tmpDir, 'root');
-    await fs.mkdir(path.join(rootDir, 'src', 'targets', 'claude-code', 'templates'), { recursive: true });
-    await fs.writeFile(
-      path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'claudeignore.template'),
-      '# .claudeignore\nnode_modules/\n',
-      'utf-8',
-    );
-  });
-
-  afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
-
-  it('returns created when it writes a new .claudeignore file', async () => {
-    const gitRoot = path.join(tmpDir, 'project');
-    await fs.mkdir(gitRoot, { recursive: true });
-
-    const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe('created');
-
-    const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
-    expect(content).toContain('node_modules/');
-  });
-
-  it('returns present when .claudeignore already exists', async () => {
-    const gitRoot = path.join(tmpDir, 'project');
-    await fs.mkdir(gitRoot, { recursive: true });
-    await fs.writeFile(path.join(gitRoot, '.claudeignore'), '# existing', 'utf-8');
-
-    const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe('present');
-
-    // Should not overwrite existing file
-    const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
-    expect(content).toBe('# existing');
-  });
-
-  it('reports a count when all writes fail and shows the reason only in verbose mode', async () => {
-    const missing = [path.join(tmpDir, 'missing-a'), path.join(tmpDir, 'missing-b')];
-    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
-    try {
-      const results = await Promise.all(missing.map(async root => ({
-        root,
-        outcome: await installClaudeignore(root, rootDir, false),
-      })));
-      expect(warn).not.toHaveBeenCalled();
-      await installClaudeignore(missing[0], rootDir, true);
-      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Could not create \.claudeignore: .*ENOENT/));
-      expect(formatClaudeignoreStatus(results)).toEqual([
-        { level: 'warn', message: 'Could not create 2 .claudeignore files.' },
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('reports a failed write and lists only the file that it created', async () => {
-    const repo = await fs.mkdtemp(path.join(tmpDir, 'project-'));
-    const missing = path.join(tmpDir, 'missing');
-    const results = await Promise.all([repo, missing].map(async root => ({
-      root,
-      outcome: await installClaudeignore(root, rootDir, false),
-    })));
-    expect(formatClaudeignoreStatus(results)).toEqual([
-      { level: 'success', message: '.claudeignore:   created 1 file' },
-      { level: 'info', message: path.join(repo, '.claudeignore') },
-      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
-      { level: 'warn', message: 'Could not create 1 .claudeignore file.' },
-    ]);
-  });
-
-  // The Recommended summary checks what is present before the install.
-  // The check and the exclusive create both treat a dangling symlink as present.
-  it('hasClaudeignore agrees with installClaudeignore: absent, a file, a dangling symlink', async () => {
-    const shapes: Array<[string, (root: string) => Promise<void>, boolean]> = [
-      ['no file', async () => {}, false],
-      ['a regular file', root => fs.writeFile(path.join(root, '.claudeignore'), '# existing', 'utf-8'), true],
-      ['a dangling symlink', root => fs.symlink(path.join(tmpDir, 'nowhere'), path.join(root, '.claudeignore')), true],
-    ];
-    for (const [label, seed, present] of shapes) {
-      const gitRoot = await fs.mkdtemp(path.join(tmpDir, 'project-'));
-      await seed(gitRoot);
-      expect(await hasClaudeignore(gitRoot), label).toBe(present);
-      expect(await installClaudeignore(gitRoot, rootDir, false), label).toBe(present ? 'present' : 'created');
-    }
-  });
-});
-
 describe('projectRoots', () => {
   it('is every discovered project when there are any', () => {
     expect(projectRoots(['/a', '/b'], '/repo')).toEqual(['/a', '/b']);
@@ -2691,66 +2593,6 @@ describe('projectRoots', () => {
 
   it('is empty outside a repository with nothing discovered', () => {
     expect(projectRoots([], null)).toEqual([]);
-  });
-});
-
-describe('resolveClaudeignoreOutcome', () => {
-  it('defines the rule for what init reports before and after the writes', async () => {
-    const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
-    const definition = source.match(/\/\*\*[^*]*(?:\*[^/][^*]*)*\*\/\s*export function resolveClaudeignoreOutcome\(/)?.[0];
-    expect(definition).toContain('D-INIT-REAL-OUTCOME:');
-  });
-
-  it('plans to create a file without claiming success before the write', () => {
-    expect(resolveClaudeignoreOutcome([true, false, true])).toBe('will try to create');
-    expect(resolveClaudeignoreOutcome([false])).toBe('will try to create');
-  });
-
-  it('is "already present" when every targeted project has one — the re-init that changes nothing', () => {
-    expect(resolveClaudeignoreOutcome([true, true])).toBe('already present');
-  });
-
-  it('is "skipped" when the run targets no project', () => {
-    expect(resolveClaudeignoreOutcome([])).toBe('skipped');
-  });
-});
-
-describe('formatClaudeignoreStatus', () => {
-  it('lists the file created in the current repo and gives the undo', () => {
-    const roots = projectRoots([], 'repo');
-    expect(formatClaudeignoreStatus(roots.map(root => ({ root, outcome: 'created' })))).toEqual([
-      { level: 'success', message: '.claudeignore:   created 1 file' },
-      { level: 'info', message: path.join('repo', '.claudeignore') },
-      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
-    ]);
-  });
-
-  it('lists every created path and omits existing files', () => {
-    const results = [
-      { root: 'unchanged', outcome: 'present' },
-      ...Array.from({ length: 12 }, (_, i) => ({ root: `repo-${i}`, outcome: 'created' as const })),
-    ] as const;
-    const messages = formatClaudeignoreStatus(results).map(({ message }) => message);
-    expect(messages).toEqual([
-      '.claudeignore:   created 12 files',
-      ...Array.from({ length: 12 }, (_, i) => path.join(`repo-${i}`, '.claudeignore')),
-      'To undo this change, delete the .claudeignore files this run created.',
-    ]);
-  });
-
-  it('reports no new files when all files already exist', () => {
-    expect(formatClaudeignoreStatus([{ root: 'unchanged', outcome: 'present' }])).toEqual([
-      { level: 'info', message: 'No .claudeignore files created. All files already exist.' },
-    ]);
-  });
-
-  it('replaces control characters in paths before display', () => {
-    const messages = formatClaudeignoreStatus([{ root: 'repo\n\x1b\x9b', outcome: 'created' }]).map(({ message }) => message);
-    expect(messages).toContain(path.join('repo???', '.claudeignore'));
-  });
-
-  it('says nothing when there are no target repos', () => {
-    expect(formatClaudeignoreStatus([])).toEqual([]);
   });
 });
 

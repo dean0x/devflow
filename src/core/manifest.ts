@@ -62,6 +62,8 @@ export function isKnownSetting(since: string, version: unknown): boolean {
  */
 export interface ManifestData {
   version: string;
+  /** Version of the scripts if a HUD-only run installed a different version. */
+  scriptsVersion?: string;
   plugins: string[];
   /**
    * Always `'user'` (D-MANIFEST-SCOPE-PINNED): an older devflow's reader requires
@@ -376,6 +378,8 @@ export async function readManifest(
 
     const manifest: ManifestData = {
       version: data.version as string,
+      ...(typeof data.scriptsVersion === 'string' && compareSemver(data.scriptsVersion, data.scriptsVersion) !== null
+        ? { scriptsVersion: data.scriptsVersion } : {}),
       plugins: data.plugins as string[],
       // D-MANIFEST-SCOPE-PINNED: the on-disk value is not consulted.
       scope: 'user',

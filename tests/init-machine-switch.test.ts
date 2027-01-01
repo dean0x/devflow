@@ -43,10 +43,10 @@ function fullInstall(): ManifestData {
 }
 
 describe('buildHudOnlyManifest', () => {
-  it('over a prior install keeps every value and turns only the HUD on', () => {
+  it('keeps the prior choices and records the HUD and scripts version', () => {
     const prior = fullInstall();
     const result = buildHudOnlyManifest(prior, '9.9.9', NOW);
-    expect(result).toEqual({ ...prior, features: { ...prior.features, hud: true }, updatedAt: NOW });
+    expect(result).toEqual({ ...prior, scriptsVersion: '9.9.9', features: { ...prior.features, hud: true }, updatedAt: NOW });
   });
 
   it('keeps the prior version — --hud-only reinstalls no plugin', () => {

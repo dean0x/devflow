@@ -24,7 +24,7 @@ const MANAGED = 'Write the system file?';
 const REMOVE_MANAGED = 'Change the system file?';
 const SAFE_DELETE = 'Turn on safe-delete?';
 const COMMON = [COMPLIANCE, TRACKER, GATE];
-const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON, 'Create .claudeignore? (Recommended)'];
+const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON];
 const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
 const BASELINE = {
   Recommended: [WORKFLOWS, LANGUAGES, SETUP],

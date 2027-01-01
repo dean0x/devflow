@@ -54,8 +54,8 @@ const DEVFLOW_GITIGNORE_SENTINEL_V3 = '!.devflow/conventions.md';
 const DEVFLOW_GITIGNORE_SENTINEL_V2 = '!.devflow/features/*/KNOWLEDGE.md';
 
 /**
- * The block's final line: ignore the devflow-managed `.claudeignore` file.
- * NOT a sentinel — users legitimately author this line themselves.
+ * The block's final line ignores `.claudeignore` in Git.
+ * This is not a sentinel. Users can add this line themselves.
  */
 const CLAUDEIGNORE_LINE = '.claudeignore';
 
@@ -1259,42 +1259,6 @@ export async function installSettings(
       p.log.warn(`Could not configure settings: ${cause}`);
     }
     return { ok: false, error: { kind: 'failed', cause } };
-  }
-}
-
-export type ClaudeignoreResult = 'created' | 'present' | 'failed';
-
-/** Create .claudeignore in the repository root without replacing an existing file. */
-export async function installClaudeignore(
-  gitRoot: string,
-  rootDir: string,
-  verbose: boolean,
-): Promise<ClaudeignoreResult> {
-  const claudeignorePath = path.join(gitRoot, '.claudeignore');
-  const claudeignoreTemplatePath = path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'claudeignore.template');
-
-  try {
-    const claudeignoreContent = await fs.readFile(claudeignoreTemplatePath, 'utf-8');
-    await fs.writeFile(claudeignorePath, claudeignoreContent, { encoding: 'utf-8', flag: 'wx' });
-    return 'created';
-  } catch (error: unknown) {
-    if (isNodeSystemError(error) && error.code === 'EEXIST') return 'present';
-    if (verbose) p.log.warn(`Could not create .claudeignore: ${error}`);
-    return 'failed';
-  }
-}
-
-/**
- * Whether `gitRoot` already holds a `.claudeignore`, as
- * {@link installClaudeignore}'s exclusive create sees it: lstat, not stat, so a
- * dangling symlink counts as present — the create refuses one too.
- */
-export async function hasClaudeignore(gitRoot: string): Promise<boolean> {
-  try {
-    await fs.lstat(path.join(gitRoot, '.claudeignore'));
-    return true;
-  } catch {
-    return false;
   }
 }
 

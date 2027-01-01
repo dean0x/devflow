@@ -110,7 +110,12 @@ The concurrency and depth defaults devflow ships for parallel waves assume the n
 Working practice that follows from it:
 
 - Use parallel execution where possible
-- Leverage `.claudeignore` for context reduction
+
+## File access
+
+| Assumption | Date verified | Observable symptom if it drifts |
+|---|---|---|
+| Claude Code does not read `.claudeignore`. To limit file reads, use `Read` deny rules in the Claude Code settings. | 2027-01-01 | A path listed only in `.claudeignore` stays readable. If Claude Code starts to read this file, review the init notice. |
 
 ## Running commands and the stall watchdog
 

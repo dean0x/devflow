@@ -25,7 +25,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -33,8 +33,6 @@ import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifac
 import {
   installSettings,
   installManagedSettings,
-  installClaudeignore,
-  hasClaudeignore,
   discoverProjectGitRoots,
   ensureDevflowGitignore,
   applyUserSecurityDenyList,
@@ -45,7 +43,6 @@ import {
   assertHistoricalDenySuperset,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
-  type ClaudeignoreResult,
   type DenyPlacement,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
@@ -283,39 +280,6 @@ function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkRe
 export function projectRoots(discoveredProjects: readonly string[], gitRoot: string | null): string[] {
   if (discoveredProjects.length > 0) return [...discoveredProjects];
   return gitRoot ? [gitRoot] : [];
-}
-
-/**
- * D-INIT-REAL-OUTCOME: Report the plan from the state init finds. Report the actual results after the writes.
- * A hint must name only a step the user can still take.
- */
-export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'will try to create' | 'already present' | 'skipped' {
-  if (present.length === 0) return 'skipped';
-  return present.every(Boolean) ? 'already present' : 'will try to create';
-}
-
-export function formatClaudeignoreStatus(results: readonly { readonly root: string; readonly outcome: ClaudeignoreResult }[]): SummaryLine[] {
-  if (results.length === 0) return [];
-  const created = results.filter(result => result.outcome === 'created');
-  const failed = results.filter(result => result.outcome === 'failed').length;
-  if (created.length === 0 && failed === 0) {
-    return [{ level: 'info', message: 'No .claudeignore files created. All files already exist.' }];
-  }
-
-  const lines: SummaryLine[] = [];
-  if (created.length > 0) {
-    const files = created.length === 1 ? 'file' : 'files';
-    lines.push({ level: 'success', message: `.claudeignore:   created ${created.length} ${files}` });
-    for (const { root } of created) {
-      lines.push({ level: 'info', message: describeMoveText(path.join(root, '.claudeignore')) });
-    }
-    lines.push({ level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' });
-  }
-  if (failed > 0) {
-    const files = failed === 1 ? 'file' : 'files';
-    lines.push({ level: 'warn', message: `Could not create ${failed} .claudeignore ${files}.` });
-  }
-  return lines;
 }
 
 /** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
@@ -879,8 +843,8 @@ export async function settleManifestStep<T>(input: {
  * machine, the next re-init seeded every feature off, and with
  * memory/curation/knowledge switched by the manifest alone
  * (D-FEATURES-NARROW-ONLY) a HUD install would have really disabled them
- * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
- * bumped version would make the next init skip the upgrade it still owes.
+ * everywhere. Keep the plugin version so the next full init still upgrades them.
+ * Record a different scripts version separately.
  *
  * With no prior manifest, the record describes only the HUD. It has no plugin
  * snapshot. If init rejects the prior manifest, an empty snapshot marks this as
@@ -893,8 +857,10 @@ export function buildHudOnlyManifest(
   refused?: Pick<StoredGateLevel, 'value'>,
 ): ManifestData {
   if (existing !== null) {
+    const scriptsVersion = version === 'unknown' ? existing.scriptsVersion : version;
     return {
       ...existing,
+      scriptsVersion: scriptsVersion === existing.version ? undefined : scriptsVersion,
       features: { ...existing.features, hud: true },
       updatedAt: now,
     };
@@ -1055,6 +1021,17 @@ export function formatManagedConfigWriteError(error: ManagedConfigWriteError): s
  */
 async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<string[]> {
   return withoutHomeRoots(await discoverProjectGitRoots(claudeDir), homeDir);
+}
+
+function initUpgradeNoticeDue(manifest: ManifestData | null, runningVersion: string | null): boolean {
+  if (manifest === null || isHudOnlyManifest(manifest)) return false;
+  return initFlowNoticeDue(manifest.version, runningVersion) &&
+    (manifest.scriptsVersion === undefined || initFlowNoticeDue(manifest.scriptsVersion, runningVersion));
+}
+
+async function reportClaudeignoreIfPresent(root: string): Promise<void> {
+  const file = await fs.stat(path.join(root, '.claudeignore')).catch(() => undefined);
+  if (file?.isFile()) logSummaryLines(formatClaudeignoreNotice());
 }
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
@@ -1249,6 +1226,10 @@ export const initCommand = new Command('init')
 
       const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
       if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
+      if (hudManifestWritten && initUpgradeNoticeDue(existingHudManifest, runningVersion)) {
+        const root = await getGitRoot();
+        if (root !== null && !await isSameLocation(root, homeDir)) await reportClaudeignoreIfPresent(root);
+      }
 
       p.log.success('HUD installed');
       p.log.info(`Configure later: ${color.cyan('devflow hud --status')}`);
@@ -1285,7 +1266,7 @@ export const initCommand = new Command('init')
     }
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
-    // would be the machine root's), no .claudeignore, no .gitignore block, no
+    // would be the machine root's), no .gitignore block, no
     // per-project migration or queue drain.
     const cwdGitRoot = await getGitRoot();
     const homeRootedRepo = cwdGitRoot !== null && await isSameLocation(cwdGitRoot, homeDir);
@@ -1536,8 +1517,6 @@ export const initCommand = new Command('init')
       }
       pluginSelection = { ...pluginSelection, selected: [...pluginSelection.selected, ...answer.value] };
     }
-    let claudeignoreEnabled = !!gitRoot;
-    const discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
     const savedSwitches = seedManifest === null ? undefined : storedFeatures;
     const questionInput = {
       archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
@@ -1575,50 +1554,9 @@ export const initCommand = new Command('init')
       process.exit(0);
     }
 
-    if (ask === 'all') {
-      if (canConfigureUserSettings) {
-        const activeCount = countActiveFlags(enabledFlags);
-        p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
-      }
-
-      // .claudeignore prompt
-      if (gitRoot) {
-        p.note(
-          'Scans all projects Claude has worked on and creates a\n' +
-          '.claudeignore in each git repository. Excludes secrets,\n' +
-          'API keys, dependencies, and build artifacts from context.',
-          '.claudeignore',
-        );
-        if (discoveredProjects.length > 0) {
-          const maxShow = 5;
-          const projectLines = discoveredProjects.slice(0, maxShow).join('\n');
-          const overflow = discoveredProjects.length > maxShow
-            ? `\n... (${discoveredProjects.length - maxShow} more)`
-            : '';
-          p.note(projectLines + overflow, `Discovered ${discoveredProjects.length} projects`);
-          const claudeignoreChoice = await p.confirm({
-            message: `Install .claudeignore to ${discoveredProjects.length} projects? (Recommended)`,
-            initialValue: true,
-          });
-          if (p.isCancel(claudeignoreChoice)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          claudeignoreEnabled = claudeignoreChoice;
-        } else {
-          const claudeignoreChoice = await p.confirm({
-            message: 'Create .claudeignore? (Recommended)',
-            initialValue: true,
-          });
-          if (p.isCancel(claudeignoreChoice)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          claudeignoreEnabled = claudeignoreChoice;
-        }
-      } else {
-        claudeignoreEnabled = false;
-      }
+    if (ask === 'all' && canConfigureUserSettings) {
+      const activeCount = countActiveFlags(enabledFlags);
+      p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
     }
 
     const safeDelete = await askSafeDeleteQuestion({
@@ -1649,12 +1587,6 @@ export const initCommand = new Command('init')
     }
 
     if (ask === 'none') {
-      // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
-      // .claudeignore row comes from what each project the install targets holds.
-      const claudeignorePresent = await Promise.all(
-        (claudeignoreEnabled ? projectRoots(discoveredProjects, gitRoot) : []).map(hasClaudeignore),
-      );
-
       // Print summary
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
@@ -1678,7 +1610,6 @@ export const initCommand = new Command('init')
         `Gate level:      ${formatGateLevelRow(answers.gateLevel.level, answers.gateLevel.origin)}`,
         canConfigureUserSettings && `View mode:       ${readViewMode(enabledFlags)}`,
         canConfigureUserSettings && `Claude Code flags: ${defaultFlagCount} configured`,
-        `.claudeignore:   ${resolveClaudeignoreOutcome(claudeignorePresent)}`,
         SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
       ].filter(l => typeof l === 'string' && l.trim()).join('\n');
 
@@ -1804,6 +1735,8 @@ export const initCommand = new Command('init')
     }
     const backups = openedBackups.session;
     backupReport.begin(backups);
+
+    const discoveredProjects = await discoverRepoRoots(claudeDir, homeDir);
 
     // D32/D35: Apply one-time migrations (global + per-project) tracked at ~/.devflow/migrations.json.
     // Migrations clean up ~/.devflow runtime data and never touch the installer's copy
@@ -2064,16 +1997,6 @@ export const initCommand = new Command('init')
     const existingHud = loadHudConfig();
     saveHudConfig({ ...existingHud, enabled: answers.hud });
 
-    // File extras — into the projects the Recommended summary's .claudeignore row checked.
-    if (claudeignoreEnabled) {
-      const results = await Promise.all(
-        projectRoots(discoveredProjects, gitRoot).map(async root => ({
-          root,
-          outcome: await installClaudeignore(root, rootDir, verbose),
-        })),
-      );
-      logSummaryLines(formatClaudeignoreStatus(results));
-    }
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
     // hook covers projects that never re-run init; this covers the init-time path so a
@@ -2710,6 +2633,9 @@ export const initCommand = new Command('init')
       manifestWritten: trackerLifecycle.manifestWritten,
       saved: { ...savedFeatures, ambient: canConfigureUserSettings && savedFeatures.ambient },
     }));
+    if (trackerLifecycle.manifestWritten && gitRoot !== null && initUpgradeNoticeDue(existingManifest, runningVersion)) {
+      await reportClaudeignoreIfPresent(gitRoot);
+    }
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
     // both paths, through claudeMdAuditStep. Global roots always; the project's roots when init

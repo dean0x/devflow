@@ -17,6 +17,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory (`devflow memory`), the update of feature knowledge and Unified long-term memory (`devflow archive`) do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Init leaves `.claudeignore` alone.** Existing files stay. Claude Code does not read this file. Move your entries to Read deny rules in the Claude Code settings.
 - **Unified long-term memory** is the new name for the session archive. The command stays `devflow archive`.
 
 ---

@@ -15,7 +15,7 @@ import type { SecurityMode } from '../../targets/claude-code/post-install.js';
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
-import type { ManifestData } from '../../core/manifest.js';
+import { detectUpgrade, type ManifestData } from '../../core/manifest.js';
 import type { ArchiveBundleError } from '../../core/archive-bundle.js';
 import { ARCHIVE_NAME } from './archive-copy.js';
 import { formatArchiveError } from './archive.js';
@@ -79,6 +79,23 @@ export function formatFlagSettingsLine(keys: readonly string[], reset: boolean):
   if (keys.length === 0) return null;
   const label = reset ? 'Reset Claude Code settings' : 'Kept Claude Code settings set by hand';
   return `${label}: ${keys.join(', ')}.`;
+}
+
+/** First release with the new init flow. Set this to the release version before publication. */
+export const INIT_FLOW_VERSION = '3.40.0';
+
+/** Check for a saved version below the release and a running version at or above it. */
+export function initFlowNoticeDue(prior: string | null, running: string | null): boolean {
+  if (running === null || typeof prior !== 'string') return false;
+  const next = detectUpgrade(running, INIT_FLOW_VERSION);
+  return (next.isUpgrade || next.isSameVersion) && detectUpgrade(INIT_FLOW_VERSION, prior).isUpgrade;
+}
+
+export function formatClaudeignoreNotice(): SummaryLine[] {
+  return [{ level: 'info', message:
+    'Claude Code does not read .claudeignore, and this project has one.\n' +
+    'Move your entries to Read deny rules in the Claude Code settings.',
+  }];
 }
 
 /** Report moved defaults from the feature snapshot the run saved. */
