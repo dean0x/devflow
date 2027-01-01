@@ -17,7 +17,7 @@ it('stops before it loads the entry point when scratch HOME is missing', () => {
       env: sandboxEnv(home, { HOME: '' }), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect(result.status).toBe(1);
-    expect(result.stderr.trim()).toBe('Init test preload requires a scratch HOME');
+    expect(result.stderr.trim()).toBe('Init test preload requires an absolute HOME that matches the system home');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -26,14 +26,23 @@ it('stops before it loads the entry point when scratch HOME is missing', () => {
 it.each([
   ['fs', 'routes every exported filesystem path to the scratch folder'],
   ['child', 'refuses sudo and managed paths before a child can start'],
-])('%s: %s', (probe) => {
+  ['non-enumerable', 'routes non-enumerable filesystem methods'],
+  ['relative-glob', 'routes glob patterns relative to their cwd'],
+  ['native-resolution', 'uses the native resolver for the temp folder'],
+  ['sudo-arg', 'refuses sudo in the argument array'],
+  ['sudo-shell', 'refuses sudo after a shell separator'],
+  ['missing-method', 'refuses a missing filesystem method', 'cannot replace fs.promises.writeFile'],
+  ['account-home', 'refuses the account home even under TMPDIR', 'rejects the account home or its parent'],
+  ['parent-of-account-home', 'refuses a parent of the account home', 'rejects the account home or its parent'],
+] as const)('%s: %s', (probe, _label, error?: string) => {
   const home = mkdtempSync(join(tmpdir(), 'devflow-preload-'));
   try {
     const result = spawnSync(process.execPath, [join(import.meta.dirname, 'fixtures', 'managed-settings-probe.cjs'), probe], {
       cwd: home, env: sandboxEnv(home, { DEVFLOW_TEST_MANAGED_PROBE: '1' }), encoding: 'utf8',
       timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
-    expect(result.status, result.stderr).toBe(0);
+    expect(result.status, result.stderr).toBe(error ? 1 : 0);
+    if (error) expect(result.stderr.trim()).toBe(`Init test preload ${error}`);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
