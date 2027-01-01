@@ -131,7 +131,10 @@ describe('init moves the project ledger folder (TP-7, TP-8, TP-14)', () => {
     expect(await fs.readFile(path.join(newDir(), LEDGER_FILE), 'utf-8')).toBe(ledger);
   });
 
-  it.each(['inside', 'outside'])('reads history once and moves the other project on re-init %s a repository', { timeout: MULTI_RUN_TIMEOUT_MS }, async (location) => {
+  it.each([
+    ['reads history once and moves the other project on re-init inside a repository', true],
+    ['reads no history and moves no project on re-init outside a repository', false],
+  ])('%s', { timeout: MULTI_RUN_TIMEOUT_MS }, async (_name, inside) => {
     runInit(repo);
     const other = path.join(base, 'other-project');
     await fs.mkdir(other);
@@ -152,11 +155,14 @@ describe('init moves the project ledger folder (TP-7, TP-8, TP-14)', () => {
       };
     `);
     const result = spawnSync(process.execPath, managedCliArgs(['--require', preload, CLI, 'init']), {
-      cwd: location === 'inside' ? repo : base, encoding: 'utf-8', env: sandboxEnv(tmpHome),
+      cwd: inside ? repo : base, encoding: 'utf-8', env: sandboxEnv(tmpHome),
       timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(await fs.readFile(reads, 'utf-8').catch(() => '')).toBe('read\n');
+    expect(await fs.readFile(reads, 'utf-8').catch(() => '')).toBe(inside ? 'read\n' : '');
+    expect(await exists(oldDir(other))).toBe(!inside);
+    expect(await exists(newDir(other))).toBe(inside);
+    if (!inside) return;
     expect(await fs.readFile(path.join(newDir(other), LEDGER_FILE), 'utf-8')).toBe(LEDGER);
     expect(await exists(oldDir(other))).toBe(false);
   });

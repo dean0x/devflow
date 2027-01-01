@@ -1736,7 +1736,8 @@ export const initCommand = new Command('init')
     const backups = openedBackups.session;
     backupReport.begin(backups);
 
-    const discoveredProjects = await discoverRepoRoots(claudeDir, homeDir);
+    // Outside a repository, init changes no project (D-INIT-NOT-HOME).
+    const discoveredProjects = gitRoot === null ? [] : await discoverRepoRoots(claudeDir, homeDir);
 
     // D32/D35: Apply one-time migrations (global + per-project) tracked at ~/.devflow/migrations.json.
     // Migrations clean up ~/.devflow runtime data and never touch the installer's copy
