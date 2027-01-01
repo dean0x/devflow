@@ -19,7 +19,9 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 npx devflow-kit init --recommended
 ```
 
-Have a branch open now? Open a new Claude Code session, run `/devflow:code-review` and see what your last review missed.
+On a new install, this adds `/devflow:plan`, `/devflow:implement`, `/devflow:code-review` and `/devflow:resolve`. It sets the gate level to `lean`. The deny list is off. To turn it on, run `npx devflow-kit security --enable`. Unified long-term memory is off by default.
+
+If you have an open branch and installed `/devflow:code-review`, run it in a new Claude Code session.
 
 ## It catches the bug before you merge it
 
@@ -129,7 +131,9 @@ npx devflow-kit init --recommended
 
 It asks no questions and adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init`.
 
-Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
+To add commands later, name their plugins. For example, run `npx devflow-kit init --plugin=debug,release`.
+
+If you installed `/devflow:plan`, type it in a new Claude Code session. Describe what you want to build.
 
 You need [Claude Code](https://claude.ai/download), Node.js 22.15 or later (not version 23), git and the [`gh`](https://cli.github.com/) command.
 
