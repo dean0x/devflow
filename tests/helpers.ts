@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, realpathSync, statSync, promises as fsp } from 'fs'
+import { accessSync, constants, readFileSync, readdirSync, existsSync, realpathSync, statSync, promises as fsp } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -28,6 +28,16 @@ const DIST_COMMANDS_DIR = path.join(ROOT, 'dist', 'commands')
 /** Put the managed-settings redirect before the CLI and any test-specific preloads. Use with sandboxEnv. */
 export function managedCliArgs(args: readonly string[]): string[] {
   return ['--require', path.join(ROOT, 'tests', 'fixtures', 'managed-settings-preload.cjs'), ...args]
+}
+
+export function requireTerminalPython(): string {
+  const python = '/usr/bin/python3'
+  try {
+    accessSync(python, constants.X_OK)
+  } catch {
+    throw new Error(`Terminal tests need an executable ${python}. Install Python 3 at that path.`)
+  }
+  return python
 }
 
 /** On commands and every emitted off command tree. Paths are relative to the repo. */

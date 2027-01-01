@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { stripAnsi } from '../src/core/ansi.js';
-import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, requireTerminalPython, sandboxEnv } from './helpers.js';
 
 export const SUBPROCESS_TIMEOUT_MS = 30_000;
 export const ENTER = '\r';
@@ -62,7 +62,7 @@ export async function runInitTerminal(
   args: readonly string[] = [],
 ) {
   const bridge = join(import.meta.dirname, 'fixtures', 'terminal.py');
-  const child = spawn('/usr/bin/python3', ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init', ...args])], {
+  const child = spawn(requireTerminalPython(), ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init', ...args])], {
     cwd: sandbox.repo, env: sandbox.env, detached: true,
   });
   const decoder = new StringDecoder('utf8');
