@@ -284,6 +284,142 @@ const initGitRepo = useGitRepoTemplate((dir) => {
   git('-c', 'maintenance.auto=false', 'commit', '-qm', 'init');
 });
 
+describe('Windows hook limits', () => {
+  let tmpDir: string;
+  let hooksDir: string;
+  let homeDir: string;
+  let projectDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emr-platform-'));
+    hooksDir = path.join(tmpDir, 'scripts', 'hooks');
+    homeDir = path.join(tmpDir, 'home');
+    projectDir = path.join(tmpDir, 'project');
+    fs.cpSync(HOOKS_DIR, hooksDir, { recursive: true });
+    fs.symlinkSync(path.join(HOOKS_DIR, '..', 'resolve-settings.cjs'), path.join(hooksDir, '..', 'resolve-settings.cjs'));
+    fs.mkdirSync(projectDir);
+    initGitRepo(projectDir);
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function platformEnv(machine: string, osType: string, backend: 'jq' | 'node' | 'none', tools: Record<string, string> = {}) {
+    const jsonParse = path.join(hooksDir, 'json-parse');
+    // Bash owns BASH_VERSINFO. Substitute only its machine text in the copy.
+    const source = fs.readFileSync(jsonParse, 'utf8').replace('${BASH_VERSINFO[5]}', machine);
+    fs.writeFileSync(jsonParse, source);
+    const parsers: Record<string, string> = {};
+    if (backend !== 'none') parsers.node = process.execPath;
+    if (backend === 'jq') {
+      const jq = resolveOnPath('jq', process.env.PATH ?? '');
+      if (jq === undefined) throw new Error('jq is required for this case');
+      parsers.jq = jq;
+    }
+    const farm = buildToolFarm([], { ...tools, ...parsers });
+    for (const name of ['jq', 'node']) {
+      expect(resolveOnPath(name, farm)).toBe(parsers[name] ? path.join(farm, name) : undefined);
+    }
+    return { PATH: farm, OSTYPE: osType };
+  }
+
+  function runPlatformScript(env: Record<string, string>, script: string, args: string[] = []) {
+    const scriptPath = path.join(tmpDir, 'platform-test');
+    fs.writeFileSync(scriptPath, `set -e\nsource "$1/json-parse"\n${script}\n`);
+    const result = spawnSync(bashFor(env.PATH), [scriptPath, hooksDir, ...args], {
+      env: { ...process.env, ...env, HOME: homeDir },
+      encoding: 'utf8',
+      timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  }
+
+  function readGates(env: Record<string, string>) {
+    const manifest = path.join(homeDir, '.devflow', 'manifest.json');
+    return runPlatformScript(env, `source "$1/queue-append"
+queue_read_gates "$2" "$3"
+echo "$_QG_MEMORY $_QG_CURATION"`, [manifest, projectDir]);
+  }
+
+  it.each([
+    ['x86_64-pc-cygwin', 'linux-gnu', '-b'],
+    ['x86_64-pc-msys', '', '-b'],
+    ['x86_64-pc-linux-gnu', 'msys', '-r'],
+    ['arm64-apple-darwin', 'msys', '-r'],
+  ])('selects the jq mode from %s, not OSTYPE=%j', (machine, osType, firstArg) => {
+    const env = platformEnv(machine, osType, 'jq');
+    writeFakeExecutable(path.join(env.PATH, 'jq'), '#!/bin/bash\nprintf "%s\\n" "$1"\n');
+
+    expect(runPlatformScript(env, 'json_field cwd </dev/null')).toBe(firstArg);
+  });
+
+  it.each([
+    ['x86_64-pc-cygwin', 'linux-gnu', 'jq', false],
+    ['x86_64-pc-cygwin', '', 'node', false],
+    ['x86_64-pc-msys', '', 'jq', false],
+    ['x86_64-pc-msys', 'linux-gnu', 'node', false],
+    ['x86_64-pc-linux-gnu', 'msys', 'jq', true],
+    ['x86_64-pc-linux-gnu', 'msys', 'node', true],
+    ['arm64-apple-darwin', 'msys', 'jq', true],
+    ['arm64-apple-darwin', 'msys', 'node', true],
+  ] as const)('captures only enabled queues on %s with OSTYPE=%j and %s', (machine, osType, backend, memoryOn) => {
+    const env = platformEnv(machine, osType, backend);
+    writeMachineFeatures(homeDir, { memory: true, curation: true });
+
+    const run = runHook(path.join(hooksDir, 'capture-prompt'), {
+      cwd: projectDir, prompt: 'keep this prompt', session_id: 'session-1',
+    }, homeDir, env);
+
+    expect(run.exitCode, run.stderr).toBe(0);
+    const curationQueue = path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
+    expect(JSON.parse(fs.readFileSync(curationQueue, 'utf8'))).toMatchObject({ role: 'user', content: 'keep this prompt' });
+    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(memoryOn);
+  }, HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
+
+  it.each(['jq', 'node'] as const)('keeps memory off on Windows and preserves the curation answer (%s)', (backend) => {
+    const env = platformEnv('x86_64-pc-cygwin', 'linux-gnu', backend);
+    const manifest = path.join(homeDir, '.devflow', 'manifest.json');
+
+    expect.soft(readGates(env)).toBe('false true');
+    writeMachineFeatures(homeDir, { memory: true, curation: false });
+    expect.soft(readGates(env)).toBe('false false');
+    fs.writeFileSync(manifest, '{"features":{"curation":false');
+    expect(readGates(env)).toBe('false true');
+  }, HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
+
+  it.each([
+    ['x86_64-pc-cygwin', 'linux-gnu', 'false', 'false true'],
+    ['x86_64-pc-linux-gnu', 'msys', 'true', 'true true'],
+  ])('sets the gate from %s even without a parser', (machine, osType, fromEnv, gates) => {
+    const env = platformEnv(machine, osType, 'none');
+    expect(readGates({ ...env, _DF_WINDOWS: fromEnv })).toBe(gates);
+  });
+
+  it.each(['jq', 'node'] as const)('does not try to start the relay on Windows (%s)', (backend) => {
+    const uname = resolveOnPath('uname', process.env.PATH ?? '');
+    if (uname === undefined) throw new Error('uname is required for this case');
+    const env = platformEnv('x86_64-pc-cygwin', backend === 'jq' ? 'linux-gnu' : '', backend, { uname });
+    const configPath = path.join(homeDir, '.devflow', 'proxy.json');
+    const binPath = path.join(tmpDir, 'relay.cjs');
+    const marker = path.join(tmpDir, 'relay-called');
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(binPath, `
+      require('node:fs').writeFileSync(${JSON.stringify(marker)}, '');
+      if (process.argv[2] === '--version') console.log('0.14.0');
+      else process.exitCode = 1;
+    `);
+    fs.writeFileSync(configPath, JSON.stringify({ enabled: true, port: 0, binPath, configPath }));
+
+    const run = runHook(path.join(hooksDir, 'ensure-proxy'), { cwd: projectDir }, homeDir, env);
+
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(run.stdout).toBe('');
+  }, HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
+});
+
 // =============================================================================
 // S1 — AC-F2/F3/C3: background-memory-update happy path
 //

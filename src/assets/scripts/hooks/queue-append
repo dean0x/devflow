@@ -648,6 +648,9 @@ queue_read_gates() {
       ;;
   esac
 
+  # Windows does not support working memory. Keep the curation answer.
+  if [ "${_DF_WINDOWS:-}" = "true" ]; then _QG_MEMORY="false"; fi
+
   # Explicit return: this function's meaning is "populate _QG_* outputs," not a
   # success/failure signal, so its exit status must never leak the truthiness of
   # the last internal test into a `set -e` caller that invokes this function as
