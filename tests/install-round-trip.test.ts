@@ -172,7 +172,7 @@ describe('files with a shipped name', () => {
 });
 
 describe('skill shadows', () => {
-  it.each(['Rust', 'rust.'])('unshadow refuses %j and leaves both shadows in place', name => {
+  it.each(['Rust', 'rust.'])('unshadow refuses %j and removes only the exact name', name => {
     const shadows = join(home, '.devflow', 'skills');
     for (const skill of ['rust', 'testing']) {
       mkdirSync(join(shadows, skill), { recursive: true });
@@ -182,7 +182,13 @@ describe('skill shadows', () => {
     const run = devflow('skills', 'unshadow', name);
 
     expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`No skill shadow named "${name}".`);
     expect(readFileSync(join(shadows, 'rust', 'SKILL.md'), 'utf-8')).toBe('rust');
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
+
+    devflowOk('skills', 'unshadow', 'rust');
+
+    expect(readdirSync(shadows)).toEqual(['testing']);
     expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
   }, TEST_TIMEOUT_MS);
 });
