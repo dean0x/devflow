@@ -38,7 +38,7 @@ describe('init with saved external models', () => {
   const init = (proxy: '--proxy' | '--no-proxy' = '--proxy') => run('init', '--recommended', '--plugin', 'implement', proxy,
     '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules');
 
-  async function save(choice: { model: string; provider: string }): Promise<void> {
+  async function save(choice: { model: string; provider?: string }): Promise<void> {
     await fs.writeFile(machine('agent-models.json'), JSON.stringify({ version: 1, agents: { code: choice } }));
   }
   const routed = () => shipped.replace(/^model: .*$/m, 'model: sol\nprovider: codex');
@@ -119,14 +119,31 @@ describe('init with saved external models', () => {
     ['of another provider', { model: 'sol', provider: 'kimi' }, true], ['of another provider', { model: 'sol', provider: 'kimi' }, false],
     ['that the relay no longer has', { model: 'nova-old', provider: 'codex' }, true],
     ['that the relay no longer has', { model: 'nova-old', provider: 'codex' }, false],
+    ['that the relay no longer has', { model: 'nova-old' }, true], ['that the relay no longer has', { model: 'nova-old' }, false],
   ] as const)('does not keep a model %s: %j, running relay: %s', async (_name, choice, running) => {
     await cacheList(EARLIER_VERSION, 0);
     await save(choice);
-    await fs.writeFile(codeFile(), routed().replace('model: sol\nprovider: codex', `model: ${choice.model}\nprovider: ${choice.provider}`));
+    await fs.writeFile(codeFile(), routed().replace('model: sol\nprovider: codex', 
+      `model: ${choice.model}${'provider' in choice ? `\nprovider: ${choice.provider}` : ''}`));
     if (running) await startRelay();
     expect(init()).toContain(CHOOSE);
     expect(await code()).toBe(shipped);
     expect(run('agents', '--list')).toContain(CHOOSE);
+  }, INIT_MS);
+
+  it('keeps the exact id of a listed model, and a name that the user routes', async () => {
+    await cacheList(EARLIER_VERSION, 0);
+    await save({ model: 'gpt-6.2-sol', provider: 'codex' });
+    await fs.writeFile(codeFile(), shipped);
+    expect(init()).not.toContain('These agents');
+    expect(await code()).toBe(routed().replace('model: sol', 'model: gpt-6.2-sol'));
+
+    await fs.writeFile(machine('proxy-routing.json'), JSON.stringify({ port, providers: { codex: { aliases: { mine: 'gpt-6.2-sol' } } } }), { mode: 0o600 });
+    await save({ model: 'mine', provider: 'codex' });
+    const aliased = routed().replace('model: sol', 'model: mine');
+    await fs.writeFile(codeFile(), aliased);
+    expect(init()).not.toContain('of these agents');
+    expect(await code()).toBe(aliased);
   }, INIT_MS);
 
   it('names the sign-in that an agent waits for, and keeps a file that holds the saved model', async () => {

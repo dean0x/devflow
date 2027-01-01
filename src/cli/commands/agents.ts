@@ -1211,7 +1211,7 @@ export const agentsCommand = new Command('agents')
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
-      const unapplied = await findUnappliedChoices({ installDir, mapping, view, catalog, relayVersion });
+      const unapplied = await findUnappliedChoices({ installDir, devflowDir, mapping, view, catalog, relayVersion });
       for (const line of formatUnappliedChoices(unapplied)) process.stdout.write(`${line}\n`);
       if (options.list) return;
       process.stderr.write(

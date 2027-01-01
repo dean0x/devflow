@@ -32,7 +32,7 @@ import { discoverExternalModels, getExternalModelsCached, isCatalogOfRelay, prov
 import { ACCESS_WORDS, asksForCursorRoute, checkModelLinePair, isRoutingProviderId, isSavedCursorChoice, namesCursorRoute, parseQualifiedModel, ROUTING_PROVIDERS, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
-import { isProxyEnabled, readProxyState, readRoutingProviders, resolveProxyBin } from './proxy-state.js';
+import { inspectRoutingBase, isProxyEnabled, readProxyState, readRoutingBase, readRoutingProviders, resolveProxyBin } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
@@ -1066,6 +1066,19 @@ function hasNoProvider(pair: EntryProvider): boolean {
   return pair.kind === 'unproven' || (pair.kind === 'legacy' && pair.provider === null);
 }
 
+/** The names that the user routes in the routing config. The list of the relay does not show them. */
+export function readUserRoutes(devflowDir: string): ReadonlySet<string> | undefined {
+  const routing = inspectRoutingBase(readRoutingBase(devflowDir));
+  return routing.ok ? new Set([...routing.value.providerAliases, ...routing.value.routes]) : undefined;
+}
+
+/** The relay has no route for the saved name and sends it to Anthropic, so an agent file must not hold it. */
+export function isGoneFromRelay(entry: ModelLineEntry, catalog: ExternalModelCatalog, relayVersion: string | null | undefined,
+  userRoutes: ReadonlySet<string> | undefined): boolean {
+  return entry.model !== undefined && userRoutes !== undefined && !userRoutes.has(entry.model) &&
+    isCatalogOfRelay(catalog, relayVersion) && hasNoProvider(providerOfEntry(catalog, entry, relayVersion));
+}
+
 /** True if `catalog` is not the list of this relay and a saved choice waits for that list. */
 export function needsModelList(
   choices: Readonly<Record<string, ModelLineEntry>>, catalog: ExternalModelCatalog, relayVersion?: string | null,
@@ -1129,8 +1142,9 @@ export interface UnappliedChoices {
 }
 
 /** A provider that the user turned off is left out. */
-export async function findUnappliedChoices({ installDir, mapping, view, catalog, relayVersion }: {
+export async function findUnappliedChoices({ installDir, devflowDir, mapping, view, catalog, relayVersion }: {
   installDir: string;
+  devflowDir: string;
   mapping: AgentMappingFile;
   view: ProviderView;
   catalog: ExternalModelCatalog;
@@ -1140,12 +1154,13 @@ export async function findUnappliedChoices({ installDir, mapping, view, catalog,
   const choose: string[] = [];
   const signIn = new Map<RoutingProviderId, readonly string[]>();
   if (view.phase === 'disabled') return { apply, choose, signIn };
+  const userRoutes = readUserRoutes(devflowDir);
   for (const [name, entry] of Object.entries(agentOnlyMapping(mapping))) {
     const pair = providerOfEntry(catalog, entry, relayVersion);
     if (pair.kind === 'claude') continue;
     const content = await readInstalledAgentText(installDir, name);
     if (content === undefined) continue;
-    if (pair.kind === 'mismatch' || (pair.kind === 'unproven' && isCatalogOfRelay(catalog, relayVersion))) {
+    if (pair.kind === 'mismatch' || isGoneFromRelay(entry, catalog, relayVersion, userRoutes)) {
       choose.push(name);
       continue;
     }
@@ -1169,7 +1184,7 @@ export async function readUnappliedChoices(installDir: string, devflowDir: strin
   const mapping = await readAgentMapping(devflowDir);
   if (!mapping.ok || !hasAgentMappingEntries(mapping.value)) return { apply: [], choose: [], signIn: new Map() };
   const relayVersion = (await readAgentRelay(devflowDir))?.version;
-  return findUnappliedChoices({ installDir, mapping: mapping.value, view: await readProviderView(devflowDir),
+  return findUnappliedChoices({ installDir, devflowDir, mapping: mapping.value, view: await readProviderView(devflowDir),
     catalog: getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true }), relayVersion });
 }
 
@@ -1334,8 +1349,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
     : getExternalModelsCached(modelCacheDir(opts.devflowDir), relayVersion ?? undefined, { displayFallback: true }));
   const gate = (agentName: string, model: string, pair: EntryProvider): FrontmatterGate => {
     if (!proxyEnabled || pair.kind === 'mismatch') return 'default';
-    // The relay does not know this name and sends it to Anthropic, so the file must not hold it.
-    if (pair.kind === 'unproven') return isCatalogOfRelay(catalog, relayVersion) ? 'default' : 'keep';
+    if (pair.kind === 'unproven') return 'keep';
     if (opts.agentGate !== undefined) return opts.agentGate(agentName, model);
     if (view === undefined || !('provider' in pair) || pair.provider === null) return 'keep';
     const { gate } = view.providers[pair.provider];
@@ -1366,6 +1380,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
     Object.fromEntries(Object.entries(agentOnlyMapping(mapping)).filter(([name]) => opts.includeAgent?.(name) !== false)),
     cachedCatalog, relayVersion, opts.devflowDir, opts.discoverCatalog);
 
+  const userRoutes = readUserRoutes(opts.devflowDir);
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
   // A full reapply also includes configured agents that are not in the registry.
@@ -1432,8 +1447,9 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       const entry = mapping.agents[agentName] ?? {};
       const pair = providerOfEntry(catalog, entry, relayVersion);
       if (pair.kind === 'mismatch') localWarn(pairWarning(agentName, entry));
-      if (proxyEnabled && pair.kind === 'unproven' && !isCatalogOfRelay(catalog, relayVersion)) return { bucket: 'unchanged', localWarnings };
-      const modelGate = pair.kind === 'mismatch' ? 'default' : entry.model !== undefined && isDormantExternalModel(entry.model, false)
+      const gone = isGoneFromRelay(entry, catalog, relayVersion, userRoutes);
+      if (proxyEnabled && pair.kind === 'unproven' && !gone) return { bucket: 'unchanged', localWarnings };
+      const modelGate = pair.kind === 'mismatch' || gone ? 'default' : entry.model !== undefined && isDormantExternalModel(entry.model, false)
         ? gate(agentName, entry.model, pair) : 'external';
       const allowNamed = proxyEnabled && pair.kind === 'claude';
       const namedSource = allowNamed ? opts.namedSources?.get(agentName) : undefined;

@@ -174,7 +174,11 @@ export function isCatalogOfRelay(catalog: ExternalModelCatalog, relayVersion?: s
 
 function provedBareOwner(catalog: ExternalModelCatalog, model: string | undefined, relayVersion?: string | null): RoutingProviderId | undefined {
   if (model === undefined || !isCatalogOfRelay(catalog, relayVersion)) return undefined;
-  return catalog.bareLines.get(model)?.provider;
+  const line = catalog.bareLines.get(model);
+  if (line !== undefined) return line.provider;
+  // The relay also routes the exact id of a model that it lists by a bare name.
+  const owners = new Set([...catalog.bareLines.values()].filter(row => row.resolvedId === model).map(row => row.provider));
+  return owners.size === 1 ? [...owners][0] : undefined;
 }
 
 interface ParsedClaudeCatalog {

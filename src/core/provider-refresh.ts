@@ -3,7 +3,7 @@ import { rmSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { agentOnlyMapping, loadShippedAgentDefaults, needsModelList, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
+import { agentOnlyMapping, isGoneFromRelay, loadShippedAgentDefaults, needsModelList, readAgentMapping, readUserRoutes, readInstalledFallbackSources, readInstalledFallbackUses,
   reapplyAgentMappingLocked, resetCursorRouteFilesLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
@@ -311,10 +311,11 @@ function nextNotice(prior: ProviderNotice | null | undefined, items: readonly No
 }
 
 function unprovedOffAgents(choices: Readonly<Record<string, AgentMapping>>, provider: RoutingProviderId,
-  catalog: ExternalModelCatalog, version: string | null | undefined): readonly string[] {
+  catalog: ExternalModelCatalog, version: string | null | undefined, userRoutes: ReadonlySet<string> | undefined): readonly string[] {
   return Object.entries(choices).filter(([, entry]) => {
+    if (isGoneFromRelay(entry, catalog, version, userRoutes)) return false;
     const pair = providerOfEntry(catalog, entry, version);
-    return (pair.kind === 'unproven' && entry.provider === provider && !isCatalogOfRelay(catalog, version)) || (pair.kind === 'legacy' && pair.provider === null);
+    return (pair.kind === 'unproven' && entry.provider === provider) || (pair.kind === 'legacy' && pair.provider === null);
   }).map(([name]) => name);
 }
 
@@ -426,7 +427,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     if (applicable.known) catalog = applicable;
   }
   const off = opts.explicitOff;
-  const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion());
+  const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion(), readUserRoutes(devflowDir));
   // D-SAVED-CHOICE-PROOF: The list of another relay must not hold back a saved choice. Ask once.
   let asked: ExternalModelCatalog | undefined;
   if ((initialListener.ok || relay === 'absent') && exact != null &&
