@@ -3,9 +3,12 @@
  *
  * D-WINDOWS-PROMPT-TEXT: the sources name a skill folder `skills/devflow:<name>`, and Windows allows
  * no `:` in a folder name (D-SKILL-FOLDER-NAME in core/plugins.ts). So an install on Windows changes
- * three things in each prompt file that it writes:
+ * these things in each prompt file that it writes:
  *   - a skill folder path gets the folder name of that system;
  *   - the line that reads `CLAUDE_CONFIG_DIR` also accepts a path with a drive letter;
+ *   - a line that compares the current folder with a path asks for the form `C:/…`, which git and the
+ *     prompts use. `$PWD` has the form `/c/…` in Git Bash;
+ *   - `jq` gets `-b`, so that it ends a line with LF and not with CR LF;
  *   - `SKILL.md` states the full name `devflow:<name>`, since the folder no longer gives it.
  * On macOS and Linux every file keeps the bytes of its source. The change is the same when it is made
  * twice, so a comparison of an installed file with its source can apply it to both.
@@ -18,6 +21,10 @@ import { SKILL_NAMESPACE, skillFolderPrefix } from '../../core/plugins.js';
 const SKILL_FILE = 'SKILL.md';
 const POSIX_ABSOLUTE_CASE = 'case "$d" in /*) ;;';
 const WINDOWS_ABSOLUTE_CASE = 'case "$d" in /*|?:*) ;;';
+/** The current folder on one side of a comparison, with its quotes and the start of the other side. */
+const CURRENT_FOLDER_TEST = /(\[\[? "?)\$PWD("? = ["'])/g;
+/** A call of jq with options. `gh … --jq` is not one: gh has its own jq. */
+const JQ_CALL = /(?<![-\w])jq -(?!b )/g;
 /** The `name:` key of the frontmatter, up to its value, when the value has no namespace. */
 const BARE_SKILL_NAME = new RegExp(`^(---\\r?\\n(?:(?!---)[^\\n]*\\n)*?name:[ \\t]*["']?)(?!["' \\t]|${SKILL_NAMESPACE})`);
 
@@ -31,7 +38,9 @@ export function installedPromptText(file: string, text: string, platform: NodeJS
   if (!isChanged(file, platform)) return text;
   const paths = text
     .replaceAll(`skills/${SKILL_NAMESPACE}`, `skills/${skillFolderPrefix(platform)}`)
-    .replaceAll(POSIX_ABSOLUTE_CASE, WINDOWS_ABSOLUTE_CASE);
+    .replaceAll(POSIX_ABSOLUTE_CASE, WINDOWS_ABSOLUTE_CASE)
+    .replace(CURRENT_FOLDER_TEST, '$1$(pwd -W)$2')
+    .replace(JQ_CALL, 'jq -b -');
   return path.basename(file) === SKILL_FILE ? paths.replace(BARE_SKILL_NAME, `$1${SKILL_NAMESPACE}`) : paths;
 }
 

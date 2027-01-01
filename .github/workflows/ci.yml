@@ -76,7 +76,8 @@ jobs:
         run: npx vitest run --no-file-parallelism tests/eager-memory-refresh.test.ts -t 'S17|S31|S32|S33|S34|S35|S36|REL-3a'
 
   # devflow installs on Windows under other folder names, and its hooks run in Git Bash there.
-  # This job installs, installs again, repairs a broken install, runs each hook and uninstalls.
+  # This job installs, installs again, repairs a broken install, runs each hook and uninstalls. It also
+  # runs the helper scripts that the workflow commands call, on a repository below `C:/`.
   windows-install:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -95,5 +96,5 @@ jobs:
       - name: Install, repair and uninstall on Windows
         run: |
           # The full suite does not run here: most suites use POSIX modes, links or paths with `/`.
-          suites="tests/install-round-trip.test.ts tests/windows-names.test.ts"
+          suites="tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts"
           npx vitest run --no-file-parallelism $suites

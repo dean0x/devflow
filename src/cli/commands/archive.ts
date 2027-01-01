@@ -387,6 +387,8 @@ export function cleanDisabledArchiveProjects(
 }
 
 function status(ctx: ArchiveContext, projectOnly: boolean): number {
+  const platform = ctx.runtime.checkArchivePlatform();
+  if (!platform.ok && platform.error === 'UNSUPPORTED_PLATFORM') ctx.out(`${formatArchiveError(platform.error)}\n`);
   if (!checkLinks(ctx)) return 1;
   const selected = ctx.consent.readConsent(ctx.dir);
   if (!selected.ok) return problem(ctx, 'The archive consent file is invalid.');

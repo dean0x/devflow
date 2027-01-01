@@ -146,7 +146,7 @@ import { LANGUAGE_STAMPED_COMMANDS, stampForConverge } from './language-stamp.js
 import { sweepLegacyDevflowFiles, type LegacySweepResult } from './legacy-sweep.js';
 import { directoryState, newLinkReport, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { convergeReferences, type ConvergeReferencesResult } from './reference-converge.js';
-import { installedPromptBytes } from './prompt-text.js';
+import { installedPromptBytes, installedPromptText } from './prompt-text.js';
 import { installWorkflowFolder, readWorkflowFolder } from './workflow-folder-install.js';
 
 // ── Bounds ─────────────────────────────────────────────────────────────────
@@ -690,7 +690,7 @@ export async function convergeGatedAgents(
     if (source === undefined) return fail('the shipped Curate source is missing or unreadable');
     if (await directoryState(folder) === 'absent') await fs.mkdir(folder, { recursive: true });
     if (await refuseUnrealFolder(links, folder)) return finish('failed', refusedFolderMessage(folder));
-    if (!(await writeFileReplacingLink(target, source.bytes.toString('utf-8'), links))) {
+    if (!(await writeFileReplacingLink(target, installedPromptText(fileName, source.bytes.toString('utf-8')), links))) {
       return fail('could not write the file');
     }
     return finish('installed');

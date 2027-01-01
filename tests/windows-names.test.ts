@@ -36,7 +36,7 @@ describe('skill folder names', () => {
 
 describe('prompt text on Windows', () => {
   /** Each Markdown file an install can copy: the sources, and the built files of every variant. */
-  const shipped = ['src/assets/skills', 'src/assets/agents', 'dist'].flatMap(dir =>
+  const shipped = ['src/assets/skills', 'src/assets/agents', 'src/assets/scripts', 'dist'].flatMap(dir =>
     readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
       .map(entry => join(entry.parentPath, entry.name)));
@@ -49,6 +49,20 @@ describe('prompt text on Windows', () => {
       expect(text, file).not.toContain('skills/devflow:');
       if (text.includes('CLAUDE_CONFIG_DIR:-')) expect(text, file).not.toMatch(/case "\$d" in \/\*\) /);
     }
+  });
+
+  it('compares the current folder in the spelling of git', () => {
+    const tested = shipped.filter(file => /\$PWD"? = /.test(readFileSync(file, 'utf-8')));
+    expect(tested.length).toBeGreaterThan(10);
+    for (const file of tested) {
+      const text = windows(file, readFileSync(file, 'utf-8'));
+      expect(text, file).toMatch(/\$\(pwd -W\)"? = ["']/);
+      expect(text, file).not.toMatch(/\$PWD"? = /);
+    }
+  });
+
+  it('asks jq for plain line ends, and leaves the jq of gh alone', () => {
+    expect(windows('a.md', "x | jq -r '.a'; jq --arg a b; gh api x --jq '.b'")).toBe("x | jq -b -r '.a'; jq -b --arg a b; gh api x --jq '.b'");
   });
 
   it('needs no change in the generated references, which an install copies as they are', () => {
@@ -86,7 +100,7 @@ describe('prompt text on Windows', () => {
 });
 
 describe('limits on Windows (D-WINDOWS-LIMITS)', () => {
-  it.each(['routing', 'memory'] as const)('%s says so in one line on Windows, and has no limit on macOS and Linux', part => {
+  it.each(['routing', 'memory', 'knowledge'] as const)('%s says so in one line on Windows, and has no limit on macOS and Linux', part => {
     expect(limitHere(part, 'win32')).toMatch(/^[^\n]+ does not work on Windows\. [^\n]+ stays off\.$/);
     expect(limitHere(part, 'darwin')).toBeNull();
     expect(limitHere(part, 'linux')).toBeNull();
@@ -106,11 +120,16 @@ describe('script commands on Windows', () => {
     expect(scriptCommand('/home/ada/.devflow/scripts/hud.sh', '', 'linux')).toBe('/home/ada/.devflow/scripts/hud.sh');
   });
 
-  it('recognises its own hook and no other hook', () => {
+  it.runIf(process.platform === 'win32')('recognises its own hook and no other hook', () => {
     const owns = devflowHookOwner(['preamble']);
     expect(owns({ type: 'command', command })).toBe(true);
     expect(owns({ type: 'command', command: 'echo "C:/x/.devflow/scripts/hooks/run-hook" preamble' })).toBe(false);
-    expect(normalizeScriptCommand('bash "C:/x/.devflow/scripts/hud.sh"')).toBe('C:/x/.devflow/scripts/hud.sh');
+  });
+
+  it('removes its wrapper only on Windows', () => {
+    expect(normalizeScriptCommand('bash "C:/x/.devflow/scripts/hud.sh"', 'win32')).toBe('C:/x/.devflow/scripts/hud.sh');
+    // On macOS and Linux, only a user writes this form.
+    expect(normalizeScriptCommand('bash "/x y/.devflow/scripts/hud.sh"', 'darwin')).toBe('bash "/x y/.devflow/scripts/hud.sh"');
   });
 
   it('makes settings that parse, each command in the Windows form', () => {

@@ -15,6 +15,7 @@ import { getGitRoot } from '../../../core/git.js';
 import { getDevFlowDirectory } from '../../../targets/claude-code/claude-paths.js';
 import { readMachineFeature, writeMachineFeature } from '../../../core/feature-switch.js';
 import { loadSettingsModule, narrowedSwitchLabel, personalConfigTrackedWarning } from '../../../core/evidence-policy.js';
+import { limitHere } from '../../../core/windows-limits.js';
 import { getFeaturesDir } from '../../../core/project-paths.js';
 
 async function getWorktreePath(): Promise<string> {
@@ -45,8 +46,11 @@ export async function handleToggle(options: { enable?: boolean; disable?: boolea
 
   const devflowDir = getDevFlowDirectory();
 
+  const limit = limitHere('knowledge');
+
   if (options.status) {
     p.intro(color.cyan('Feature Knowledge Status'));
+    if (limit !== null) p.log.info(limit);
     const enabled = await readMachineFeature(devflowDir, 'knowledge');
     const kbCount = await countKnowledgeBases(await getWorktreePath());
     p.log.info(`Status: ${enabled ? color.green('enabled') : color.yellow('disabled')}`);
@@ -61,6 +65,11 @@ export async function handleToggle(options: { enable?: boolean; disable?: boolea
   }
 
   const enabled = options.enable === true;
+  if (enabled && limit !== null) {
+    p.log.error(limit);
+    process.exitCode = 1;
+    return;
+  }
   p.intro(color.cyan(`${enabled ? 'Enable' : 'Disable'} Feature Knowledge Bases`));
 
   const recorded = await writeMachineFeature(devflowDir, 'knowledge', enabled);

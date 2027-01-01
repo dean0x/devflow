@@ -7,11 +7,14 @@
  *     no such proof on Windows. A relay started there could not be stopped again.
  *   - memory: the background update may write one file, which a permission rule names, and that rule
  *     takes only a path that starts with `/` (`staged_path_safe` in the hook `memory-permission`).
+ *   - knowledge: `knowledge-okf.cjs` proves the owner, the mode and the link state of each file that it
+ *     reads or writes, and Node gives it none of them on Windows. An agent can still read a knowledge base.
  * The session archive has its own check (`checkArchivePlatform`), and `devflow safe-delete` its own line.
  */
 const WINDOWS_LIMITS = {
   routing: 'External model routing does not work on Windows. Routing stays off.',
   memory: 'Working memory does not work on Windows. Working memory stays off.',
+  knowledge: 'The update of feature knowledge does not work on Windows. Feature knowledge stays off.',
 } as const;
 
 /** Why `part` can not run on this system, as one line for the user, or null when it can. */

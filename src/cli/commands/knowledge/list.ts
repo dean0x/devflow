@@ -2,6 +2,7 @@
 import { basename } from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
+import { limitHere } from '../../../core/windows-limits.js';
 import { loadKnowledgeOkf, type KnowledgeFile } from '../../../core/knowledge-okf.js';
 
 const INDEX = '.devflow/features/index.md';
@@ -30,6 +31,11 @@ function reportError(message: string): void {
 }
 
 export async function handleList(): Promise<void> {
+  const limit = limitHere('knowledge');
+  if (limit !== null) {
+    p.log.info(`${limit} To see the knowledge bases of this project, read ${INDEX}.`);
+    return;
+  }
   const loaded = loadKnowledgeOkf();
   if (!loaded.ok) {
     reportError(`Cannot load the feature knowledge reader (${basename(loaded.error.path)}: ${loaded.error.kind}).`);

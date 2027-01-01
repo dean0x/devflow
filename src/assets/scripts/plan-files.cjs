@@ -255,7 +255,7 @@ const STAMP_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(?:[0-9]{2})?$/;
 const DESIGN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(?:[0-9]{2})?\.md$/;
 
 /** The grammar of a successful answer: one line, an absolute path or a digest, no control character. */
-const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64}|COUNT=(0|[1-9][0-9]{0,3}) STAMPS=(0|[1-9][0-9]{0,3}) DIR=(none|\/[^\x00-\x1f\x7f]*))$/;
+const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=(?:[A-Za-z]:)?\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64}|COUNT=(0|[1-9][0-9]{0,3}) STAMPS=(0|[1-9][0-9]{0,3}) DIR=(none|(?:[A-Za-z]:)?\/[^\x00-\x1f\x7f]*))$/;
 
 /** The heading of the first design file section, with or without its list number. */
 const OVERVIEW_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Overview[ \t]*$/;
@@ -374,17 +374,39 @@ function parseArgs(argv) {
 }
 
 /**
- * The parts of an absolute path made of plain names, or null: the path must start with `/`,
- * hold no character PATH_BAD_RE names, and have no empty, `.` or `..` part.
+ * A path in the spelling of git. On Windows, git prints `C:/repo`, while Node gives `C:\repo`.
+ *
+ * @param {string} p
+ */
+function gitSpelling(p) {
+  return process.platform === 'win32' ? p.replaceAll('\\', '/') : p;
+}
+
+/**
+ * The drive in front of an absolute path on Windows, as `C:`, or the empty string.
+ *
+ * @param {string} p
+ */
+function driveOf(p) {
+  return process.platform === 'win32' && /^[A-Za-z]:\//.test(p) ? p.slice(0, 2) : '';
+}
+
+/**
+ * The parts of an absolute path made of plain names, or null: the path must start with `/`
+ * (after its drive, see driveOf), hold no character PATH_BAD_RE names, and have no empty, `.`
+ * or `..` part. On Windows, no part holds `:` or ends in a dot or a space.
  *
  * @param {string} p
  * @returns {string[] | null}
  */
 function plainParts(p) {
-  if (typeof p !== 'string' || p.length < 2 || p.length > MAX_PATH_CHARS || p[0] !== '/') return null;
-  if (PATH_BAD_RE.test(p)) return null;
-  const parts = p.slice(1).split('/');
+  if (typeof p !== 'string' || p.length > MAX_PATH_CHARS || PATH_BAD_RE.test(p)) return null;
+  const below = p.slice(driveOf(p).length);
+  if (below.length < 2 || below[0] !== '/') return null;
+  const parts = below.slice(1).split('/');
   if (parts.length > MAX_SEGMENTS) return null;
+  // Windows drops a dot or a space at the end of a name, and `:` opens a second stream of a file.
+  if (process.platform === 'win32' && parts.some(part => /[. ]$|:/.test(part))) return null;
   return parts.some(part => part === '' || part === '.' || part === '..') ? null : parts;
 }
 
@@ -758,7 +780,7 @@ function check(exec, target) {
   const last = parts.length - 1;
   if (last >= 4 && parts.slice(last - 3, last).join('/') === DESIGN_PARTS.join('/')) {
     if (!DESIGN_NAME_RE.test(parts[last])) return fail(EXIT_CODES.REFUSED, 'the design file name is not <name>.<stamp>.md');
-    return checkBelowRoot(exec, target, '/' + parts.slice(0, last - 3).join('/'), DESIGN_PARTS, false);
+    return checkBelowRoot(exec, target, driveOf(target) + '/' + parts.slice(0, last - 3).join('/'), DESIGN_PARTS, false);
   }
   if (last < 5) return fail(EXIT_CODES.REFUSED, 'the path is not below a checkout root');
   const stamp = parts[last - 1];
@@ -767,7 +789,7 @@ function check(exec, target) {
   if (parts.slice(last - 4, last - 1).join('/') !== PLAN_PATHSPEC) {
     return fail(EXIT_CODES.REFUSED, 'the run folder is not under .devflow/docs/plan');
   }
-  return checkBelowRoot(exec, target, '/' + parts.slice(0, last - 4).join('/'), [...PLAN_PARTS, stamp], true);
+  return checkBelowRoot(exec, target, driveOf(target) + '/' + parts.slice(0, last - 4).join('/'), [...PLAN_PARTS, stamp], true);
 }
 
 /**
@@ -851,7 +873,7 @@ function parseReportPath(target) {
   const familyParts = claimParts(family, slug);
   if (familyParts === null || !STAMP_RE.test(stamp)) return null;
 
-  const root = '/' + parts.slice(0, -5).join('/');
+  const root = driveOf(target) + '/' + parts.slice(0, -5).join('/');
   return { root, folders: [...familyParts, stamp], family };
 }
 
@@ -1694,14 +1716,14 @@ function main(argv, deps) {
     // timeout bounds the call. runGit's limit is removed here.
     const exec = (file, gitArgs, opts) => base(file, gitArgs, { ...opts, timeout: undefined });
     const now = deps && typeof deps.now === 'function' ? deps.now : () => new Date();
-    const cwd = deps && typeof deps.cwd === 'string' ? deps.cwd : process.cwd();
+    const cwd = gitSpelling(deps && typeof deps.cwd === 'string' ? deps.cwd : process.cwd());
     switch (args.kind) {
       case 'claim': return claim(exec, now, cwd, args.family, args.slug, Object.hasOwn(SLUG_FAMILIES, args.family) ? copies() : {});
-      case 'collect': return collectReports(exec, cwd, args, copies());
+      case 'collect': return collectReports(exec, cwd, { ...args, target: gitSpelling(args.target) }, copies());
       case 'locate': return locate(exec, cwd, args.head, args.locations);
-      case 'check': return check(exec, args.target);
-      case 'forecast': return forecast(args.target);
-      case 'hash': return hash(args.target);
+      case 'check': return check(exec, gitSpelling(args.target));
+      case 'forecast': return forecast(gitSpelling(args.target));
+      case 'hash': return hash(gitSpelling(args.target));
       case 'list': return listReviews(exec, now, cwd, args.mode, args.stamp);
       default: return fail(EXIT_CODES.USAGE, USAGE);
     }
@@ -1782,6 +1804,7 @@ module.exports = Object.freeze({
   REPORT_PREPARATORY_FILES,
   REPORT_FORMATS,
   maskFences,
+  gitSpelling,
   checkFolderChain,
   parseArgs,
   settleOutcome,

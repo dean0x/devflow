@@ -49,9 +49,13 @@ export function scriptCommand(script: string, args = '', platform: NodeJS.Platfo
   return `bash "${script.replaceAll('\\', '/').replace(/[\\"$`]/g, '\\$&')}"${tail}`;
 }
 
-/** A hook or status line command as `<path> <args>` with slashes, without the wrapper of {@link scriptCommand}. */
-export function normalizeScriptCommand(command: string): string {
-  return command.trim().replace(/^bash "([^"]*)"/, '$1').replace(/\\/g, '/');
+/**
+ * A hook or status line command as `<path> <args>` with slashes, without the wrapper of {@link scriptCommand}.
+ * Devflow writes the wrapper only on Windows, so a command with one is the user's own on other systems.
+ */
+export function normalizeScriptCommand(command: string, platform: NodeJS.Platform = process.platform): string {
+  const bare = platform === 'win32' ? command.trim().replace(/^bash "([^"]*)"/, '$1') : command.trim();
+  return bare.replace(/\\/g, '/');
 }
 
 /** The command devflow registers for the `run-hook <marker>` hook under `devflowDir`. */

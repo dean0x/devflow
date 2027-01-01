@@ -76,15 +76,18 @@ Devflow works on Windows with [Git for Windows](https://git-scm.com/downloads/wi
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
-These parts do not work on Windows, or only in part. `init` does not offer them there:
+These parts do not work on Windows, or only in part. `init` does not offer them there, and a flag such as `init --memory` prints the limit and leaves the part off:
 
 | Part | On Windows |
 |---|---|
-| [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` and `init --proxy` refuse. |
-| [Session archive](#session-archive) | Not available. `devflow archive --enable` refuses. |
-| [Safe-delete](#safe-delete) | Only in your own PowerShell terminal, not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
-| [Working memory](#working-memory) | Not available. `devflow memory --enable` and `init --memory` refuse. |
+| [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` prints this limit and changes nothing. |
+| [Session archive](#session-archive) | Not available. `devflow archive --enable` prints this limit and changes nothing. |
+| [Safe-delete](#safe-delete) | Only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
+| [Working memory](#working-memory) | Not available. `devflow memory --enable` prints this limit and changes nothing. |
+| [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. |
 | Codex usage in the [HUD](#hud-status-line) | Not shown. |
+
+If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
 
 In 3.39.0 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
 
@@ -595,7 +598,7 @@ Claude Code [runs its commands in zsh or bash](https://code.claude.com/docs/en/t
 
 In `~/.zshrc` and `~/.bashrc`, the function is at the start of the file. Some of these files stop at their first lines when the shell is not interactive, and Claude Code uses a shell that is not interactive. The function thus also applies to `rm` lines in the file itself, and to other shells that read the file. For example, bash reads `~/.bashrc` for `ssh <host> '<command>'`.
 
-On Windows, safe-delete works only in your own PowerShell terminal, not in Claude Code sessions. The PowerShell tool of Claude Code loads no profile on any system, so it does not get the function.
+On Windows, safe-delete works only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. The PowerShell tool of Claude Code loads no profile on any system, so it does not get the function.
 
 ## Skill Shadowing
 

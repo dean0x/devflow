@@ -56,6 +56,19 @@ function installedHooks(): Hook[] {
     groups.flatMap(group => group.hooks.map(hook => ({ event, command: hook.command }))));
 }
 
+/** Start each hook as Claude Code does. No hook may fail, print an error or say that the project is paused. */
+function runHooks(hooks: readonly Hook[]): void {
+  for (const { event, command } of hooks) {
+    const input = JSON.stringify({
+      session_id: 'round-trip', hook_event_name: event, cwd: repo, source: 'startup', prompt: 'hello', transcript_path: join(base, 'none.jsonl'),
+    });
+    const run = spawnSync('bash', ['-c', command], { cwd: repo, env: childEnv(), encoding: 'utf-8', input, timeout: RUN_TIMEOUT_MS });
+    expect(run.status, `${event}: ${command}\n${run.stderr}`).toBe(0);
+    expect(run.stderr, `${event}: ${command}`).toBe('');
+    expect(run.stdout, event).not.toContain('is paused for this project');
+  }
+}
+
 /** What devflow owns in the two home folders after an uninstall. Empty folders do not count. */
 const leftovers = (): string[] => [
   ...list('.claude', 'skills'), ...list('.claude', 'commands'), ...list('.claude', 'agents'), ...list('.claude', 'rules'),
@@ -91,15 +104,7 @@ describe('install, second install and uninstall', () => {
 
     const hooks = installedHooks();
     expect(hooks.length).toBeGreaterThan(0);
-    for (const { event, command } of hooks) {
-      const input = JSON.stringify({
-        session_id: 'round-trip', hook_event_name: event, cwd: repo, source: 'startup', prompt: 'hello', transcript_path: join(base, 'none.jsonl'),
-      });
-      const run = spawnSync('bash', ['-c', command], { cwd: repo, env: childEnv(), encoding: 'utf-8', input, timeout: RUN_TIMEOUT_MS });
-      expect(run.status, `${event}: ${command}\n${run.stderr}`).toBe(0);
-      expect(run.stderr, `${event}: ${command}`).toBe('');
-      expect(run.stdout, event).not.toContain('is paused for this project');
-    }
+    runHooks(hooks);
 
     const settings = readFileSync(join(home, '.claude', 'settings.json'), 'utf-8');
     devflowOk('init', '--recommended');
@@ -109,6 +114,27 @@ describe('install, second install and uninstall', () => {
     devflowOk('uninstall', '--yes');
     expect(leftovers()).toEqual([]);
     expect(installedHooks()).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('curation after an install', () => {
+  it('stores a prompt, and installs its agent with the folder names of this system', () => {
+    devflowOk('init', '--recommended');
+    const git = ['.claude', 'agents', 'devflow', 'git.md'];
+    const before = readFileSync(join(home, ...git), 'utf-8');
+    devflowOk('curation', '--enable');
+    for (const agent of list('.claude', 'agents', 'devflow')) {
+      const text = readFileSync(join(home, '.claude', 'agents', 'devflow', agent), 'utf-8');
+      if (process.platform === 'win32') expect(text, agent).not.toContain('skills/devflow:');
+    }
+
+    runHooks(installedHooks().filter(hook => hook.event !== 'SessionStart'));
+    const rows = readFileSync(join(repo, '.devflow', 'curation', '.pending-turns.jsonl'), 'utf-8').trimEnd().split('\n');
+    expect(rows.map(row => (JSON.parse(row) as { content: string }).content)).toContain('hello');
+    runHooks(installedHooks());
+
+    devflowOk('curation', '--disable');
+    expect(readFileSync(join(home, ...git), 'utf-8')).toBe(before);
   }, TEST_TIMEOUT_MS);
 });
 
@@ -149,25 +175,28 @@ describe('an install that stopped in the middle', () => {
 
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
   it('init leaves each part off that does not work there, also when a flag asks for it', () => {
-    const out = devflowOk('init', '--recommended', '--memory', '--proxy', '--archive');
+    const out = devflowOk('init', '--recommended', '--memory', '--knowledge', '--proxy', '--archive');
     expect(out).toContain('External model routing does not work on Windows.');
     expect(out).toContain('Working memory does not work on Windows.');
     expect(out).toContain('The archive needs macOS or Linux.');
     expect(out).not.toContain('Safe-delete installed');
     expect(existsSync(join(home, 'Documents'))).toBe(false);
     const { features } = JSON.parse(readFileSync(join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-    expect(features).toMatchObject({ memory: false, proxy: false });
+    expect(features).toMatchObject({ memory: false, knowledge: false, proxy: false });
     expect(existsSync(join(home, '.devflow', 'archive', 'consent.json'))).toBe(false);
 
     for (const [args, line] of [
       [['proxy', '--enable'], 'External model routing does not work on Windows.'],
       [['memory', '--enable'], 'Working memory does not work on Windows.'],
+      [['knowledge', '--enable'], 'The update of feature knowledge does not work on Windows.'],
       [['archive', '--enable'], 'The archive needs macOS or Linux.'],
     ] as const) {
       const run = devflow(...args);
       expect(run.code, run.out).toBe(1);
       expect(run.out).toContain(line);
     }
-    expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell terminal.');
+    expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell 7 terminal.');
+    expect(devflow('archive', '--status').out).toContain('The archive needs macOS or Linux.');
+    expect(devflow('knowledge', '--status').out).toContain('The update of feature knowledge does not work on Windows.');
   }, TEST_TIMEOUT_MS);
 });

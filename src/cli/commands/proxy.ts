@@ -1358,7 +1358,7 @@ async function runStatus(): Promise<void> {
       `${color.cyan('devflow proxy --status')}   Refresh status`,
       'Management',
     );
-  } else {
+  } else if (limit === null) {
     p.note(
       `${color.cyan('devflow proxy --enable')}   Enable external model routing\n` +
       `${color.cyan('devflow proxy --status')}   Refresh status`,

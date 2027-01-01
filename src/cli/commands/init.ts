@@ -1669,6 +1669,9 @@ export const initCommand = new Command('init')
     const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
     const memoryOption = memoryLimit === null ? options.memory : false;
+    const knowledgeLimit = limitHere('knowledge');
+    if (options.knowledge === true && knowledgeLimit !== null) p.log.warn(knowledgeLimit);
+    const knowledgeOption = knowledgeLimit === null ? options.knowledge : false;
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1854,7 +1857,7 @@ export const initCommand = new Command('init')
         ambient: options.ambient,
         memory: memoryOption,
         hud: options.hud,
-        knowledge: options.knowledge,
+        knowledge: knowledgeOption,
         curation: options.curation,
         rules: options.rules,
         proxy: proxyChoice,
@@ -1977,8 +1980,8 @@ export const initCommand = new Command('init')
         hudEnabled = hudChoice;
       }
 
-      if (options.knowledge !== undefined) {
-        knowledgeEnabled = options.knowledge;
+      if (knowledgeOption !== undefined) {
+        knowledgeEnabled = knowledgeOption;
       } else {
         p.note(
           'Per-feature knowledge bases capture cross-cutting patterns,\n' +

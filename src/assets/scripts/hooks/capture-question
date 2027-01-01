@@ -100,7 +100,7 @@ if [ "$_HAS_JQ" = "true" ]; then
 else
   QA_ROWS=$(printf '%s' "$INPUT" | node -e '
     let raw = "";
-    try { raw = require("fs").readFileSync("/dev/stdin", "utf8"); } catch { process.exit(0); }
+    try { raw = require("fs").readFileSync(0, "utf8"); } catch { process.exit(0); }
     let input;
     try { input = JSON.parse(raw); } catch { process.exit(0); }
     const tr = input.tool_response;
