@@ -123,7 +123,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(manifest.features).toMatchObject({ knowledge: true, security: 'none', gateLevel: 'lean' });
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
     expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);
-    expect(result.output).toContain('Unified long-term memory is off.');
+    expect(result.output).toContain(ARCHIVE_QUESTIONS.length > 0
+      ? 'Unified long-term memory: off. To turn it on: npx devflow-kit archive --enable'
+      : 'Unified long-term memory: off.');
+    expect(result.output).not.toContain('Recommended turns this on.');
     expect(result.output.indexOf('Recommended settings ─')).toBeGreaterThan(result.output.indexOf(LANGUAGES));
     const box = /◇ {2}Recommended settings ─[^╯]+╯/u.exec(result.output)?.[0];
     expect(box).toBeDefined();

@@ -4,8 +4,6 @@ import {
   askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride, type InitQuestionPrompts,
 } from '../src/cli/commands/init-questions.js';
 import type { SafeDeleteState } from '../src/core/safe-delete-install.js';
-import * as archiveBundle from '../src/core/archive-bundle.js';
-import type { ArchiveConsentRead } from '../src/core/archive-consent.js';
 import { shouldAsk, type PromptOutcome } from '../src/cli/commands/prompt-io.js';
 
 type Input = Parameters<typeof askInitQuestions>[0];
@@ -330,37 +328,24 @@ describe('init safe-delete choice', () => {
 
 describe('init archive question precedence', () => {
   const source = { version: '0.2.5', binPath: '/test/archive/dist/bin.js' };
-  const saved = (all: boolean): ArchiveConsentRead => ({
-    ok: true, value: { kind: 'valid', consent: { v: 1, all, bundle: source.version, projects: {} } },
-  });
-  const options = { ask: true, isTTY: true, reset: false, devflowDir: '/test/.devflow' } as const;
-  const archivePrompts = (value: boolean) => ({ note: vi.fn(), info: vi.fn(), warn: vi.fn(),
+  const options = { source, current: true, ask: true, isTTY: true, recommendation: null, hasConsent: true } as const;
+  const archivePrompts = (value: boolean) => ({ note: vi.fn(),
     select: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value })),
   });
 
   it('uses the archive flag instead of the answer or saved consent', async () => {
     const prompts = archivePrompts(true);
-    expect(await askArchiveQuestion({ ...options, override: false }, prompts, () => saved(true))).toEqual({ kind: 'disable' });
+    expect(await askArchiveQuestion({ ...options, source: undefined, override: false }, prompts)).toEqual({ kind: 'disable' });
     expect(prompts.select).not.toHaveBeenCalled();
   });
 
   it('uses the archive answer instead of saved consent', async () => {
-    const resolver = vi.spyOn(archiveBundle, 'resolveArchivePackage').mockResolvedValue({ ok: true, value: source });
-    try {
-      expect(await askArchiveQuestion(options, archivePrompts(true), () => saved(false))).toEqual({ kind: 'enable', source });
-    } finally {
-      resolver.mockRestore();
-    }
+    expect(await askArchiveQuestion({ ...options, current: false }, archivePrompts(true))).toEqual({ kind: 'enable', source });
   });
 
   it('keeps saved archive consent when init asks nothing', async () => {
-    const resolver = vi.spyOn(archiveBundle, 'resolveArchivePackage').mockResolvedValue({ ok: true, value: source });
-    try {
-      const prompts = archivePrompts(false);
-      expect(await askArchiveQuestion({ ...options, ask: false }, prompts, () => saved(true))).toEqual({ kind: 'keep' });
-      expect(prompts.select).not.toHaveBeenCalled();
-    } finally {
-      resolver.mockRestore();
-    }
+    const prompts = archivePrompts(false);
+    expect(await askArchiveQuestion({ ...options, ask: false }, prompts)).toEqual({ kind: 'keep' });
+    expect(prompts.select).not.toHaveBeenCalled();
   });
 });

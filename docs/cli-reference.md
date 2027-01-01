@@ -172,7 +172,7 @@ When git tracks a file in a curation data folder at the ledger root (the curatio
 
 ## Unified long-term memory
 
-Unified long-term memory keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Say Yes in `devflow init` or run `devflow archive --enable` to turn it on. Devflow sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
+Unified long-term memory keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Recommended leaves it off on a new install. Choose each setting in `devflow init` and say Yes, or run `npx devflow-kit archive --enable`. Devflow sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
 
 | Command | Result |
 |---|---|

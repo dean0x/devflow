@@ -3,9 +3,6 @@
  *
  * WizardPromptIO supplies the shared note and boolean select. Steps that
  * need another prompt extend this interface.
- *
- * The shared wizard gate predicate (shouldRunPromptedWizardStep) lives here too,
- * beside the seam every prompted step already imports.
  */
 
 import * as p from '@clack/prompts';
@@ -100,41 +97,6 @@ export interface WizardPromptIO {
     options: Array<{ value: boolean; label: string; hint?: string }>;
     initialValue: boolean;
   }) => Promise<PromptOutcome<boolean>>;
-}
-
-// ── Shared gate predicate ─────────────────────────────────────────────────────
-
-/**
- * Determines whether a wizard step that runs on both wizard paths should run for a
- * given init invocation.
- *
- * Gate table (key on modePromptShown, never on the mode name):
- *
- *   --recommended flag / !isTTY fallback             → no (promptless contract preserved)
- *   Interactive mode-prompt → Recommended            → yes (modePromptShown=true)
- *   --advanced flag / re-init (banner path)          → yes (mode='advanced', isTTY=true)
- *   Interactive mode-prompt → Advanced               → yes (modePromptShown=true)
- *   Any path with the step's CLI flag                → no (hasCliOverride wins)
- *
- * The archive question uses this predicate through its init adapter.
- *
- * Pure predicate — no side effects, fully testable without a TTY.
- */
-export function shouldRunPromptedWizardStep(input: {
-  mode: 'recommended' | 'advanced';
-  modePromptShown: boolean;
-  isTTY: boolean;
-  hasCliOverride: boolean;
-}): boolean {
-  if (input.hasCliOverride) return false;
-  if (!input.isTTY) return false;
-  // Advanced path: non-TTY has already exit-1'd, so isTTY=true here → always run.
-  // Covers: --advanced flag, re-init banner path, interactive-prompt → advanced.
-  if (input.mode === 'advanced') return true;
-  // Recommended path: only run when the Setup-mode p.select actually ran
-  // (user made an active choice). --recommended flag and !isTTY fallback never set
-  // modePromptShown=true, preserving their promptless contracts.
-  return input.modePromptShown;
 }
 
 // ── Shared clack adapters ─────────────────────────────────────────────────────

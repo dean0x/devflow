@@ -165,6 +165,53 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     });
   });
 
+  it('rechecks that consent is missing before a Recommended write', () => {
+    const api = consent();
+    expect(api.machineOff(root, true).ok).toBe(true);
+    const before = readFileSync(file, 'utf8');
+    expect(api.recommendedYes(root, version, { kind: 'missing' })).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('accepts Recommended with no file but not with invalid data', () => {
+    const api = consent();
+    put('{}');
+    expect(api.recommendedYes(root, version, { kind: 'missing' })).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+    expect(readFileSync(file, 'utf8')).toBe('{}');
+    expect(api.machineYes(root, version).ok).toBe(true);
+    expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
+  });
+
+  it('rejects Recommended over a project entry even when the file is unchanged', () => {
+    const api = consent();
+    expect(api.projectYes(root, a, version, deps).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    if (!prior.ok) throw new Error('Could not read project consent');
+    expect(api.recommendedYes(root, version, prior.value)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(api.readConsentSnapshot(root)).toEqual(prior);
+  });
+
+  it('rejects a repeat off after the reset preview even when the consent bytes are the same', () => {
+    const api = consent();
+    expect(api.machineOff(root, true).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    const before = readFileSync(file, 'utf8');
+    if (!prior.ok) throw new Error('Could not read saved consent');
+    expect(api.machineOff(root, true).ok).toBe(true);
+    expect(api.recommendedYes(root, version, prior.value)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('accepts a missing file or an unchanged reset choice without project entries', () => {
+    const api = consent();
+    expect(api.recommendedYes(root, version, { kind: 'missing' }).ok).toBe(true);
+    expect(api.machineOff(root).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    if (!prior.ok) throw new Error('Could not read saved consent');
+    expect(api.recommendedYes(root, version, prior.value).ok).toBe(true);
+    expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
+  });
+
   it('reports a reset only for explicit yes and does not change projects on a version update', () => {
     put('{');
     expect(consent().automaticYes(root, b, deps).ok).toBe(false);

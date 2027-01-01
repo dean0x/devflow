@@ -28,6 +28,7 @@ import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core
 import { PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
+import type { ArchiveConsentSnapshotRead, ArchiveConsentSnapshot } from '../../core/archive-consent.js';
 import { ARCHIVE_NAME } from './archive-copy.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -127,11 +128,63 @@ type SettingValues = Omit<FeatureSeed, 'gateLevel'> & {
   attribution: boolean;
 };
 
+/** Set this to the Devflow release with the better archive lessons. */
+export const ARCHIVE_LESSONS_VERSION: string = '';
+
+export function archiveInitSetting(lessonsVersion: string) {
+  return {
+    id: 'archive', since: lessonsVersion || '3.33.0', label: ARCHIVE_NAME, command: `${CLI} archive --enable`,
+    needsYes: true, question: true, start: false, recommended: lessonsVersion !== '',
+  } as const;
+}
+
+export type ArchiveRecommendation = {
+  readonly kind: 'question' | 'notice';
+  readonly expected: ArchiveConsentSnapshot;
+};
+
+/** Decide whether Recommended may ask for consent or show the opt-out box. */
+export function resolveArchiveRecommendation(input: {
+  readonly source: InitSource['kind'];
+  readonly isTTY: boolean;
+  readonly recommended?: boolean;
+  readonly customize: boolean;
+  readonly plugin: boolean;
+  readonly reset?: boolean;
+  readonly override?: boolean;
+  readonly consent: ArchiveConsentSnapshotRead | undefined;
+  readonly available: boolean;
+}, lessonsVersion: string): ArchiveRecommendation | null {
+  if (!archiveInitSetting(lessonsVersion).recommended || !input.available || !input.isTTY ||
+      input.source !== 'new' || input.plugin || input.customize || input.override !== undefined || !input.consent?.ok) return null;
+  const expected = input.consent.value;
+  if (input.reset && input.recommended) return null;
+  if (expected.kind !== 'missing' && !(input.reset && Object.keys(expected.consent.projects).length === 0)) return null;
+  return { kind: input.recommended ? 'notice' : 'question', expected };
+}
+
+export function resolveArchiveInitAction(input: {
+  readonly override?: boolean;
+  readonly ask: boolean;
+  readonly available: boolean;
+  readonly isTTY: boolean;
+  readonly reset?: boolean;
+  readonly recommended?: boolean;
+  readonly recommendedAnswer?: boolean;
+  readonly recommendation: ArchiveRecommendation | null;
+  readonly hasConsent: boolean;
+}): 'ask' | 'explicit-yes' | 'recommended-yes' | 'off' | 'keep' | 'unavailable' {
+  if (input.override === false) return 'off';
+  if (input.override === true) return input.available ? 'explicit-yes' : 'unavailable';
+  if (input.recommendation?.kind === 'notice' ||
+      (input.recommendation?.kind === 'question' && input.recommendedAnswer === true)) return 'recommended-yes';
+  if (input.reset && input.hasConsent && (input.recommended || (input.isTTY && input.recommendedAnswer === true))) return 'off';
+  if (!input.available) return 'unavailable';
+  return input.ask ? 'ask' : 'keep';
+}
+
 export const INIT_SETTINGS = {
-  archive: {
-    id: 'archive', since: '3.33.0', label: ARCHIVE_NAME, command: `${CLI} archive --enable`,
-    needsYes: true, question: true, start: false, recommended: false,
-  },
+  archive: archiveInitSetting(ARCHIVE_LESSONS_VERSION),
   hud: {
     id: 'hud', since: '1.8.0', label: 'Status line', command: `${CLI} hud --enable`,
     needsYes: false, question: true, start: true, recommended: true,

@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { archiveDisclosure } from '../../src/cli/commands/archive-copy.js';
+import { archiveInitSetting, resolveArchiveInitAction, resolveArchiveRecommendation } from '../../src/cli/commands/init-seed.js';
+import { resolveAsk, shouldAsk } from '../../src/cli/commands/prompt-io.js';
+import type { ArchiveConsentSnapshotRead } from '../../src/core/archive-consent.js';
 
 const TIMEOUT = 60_000;
 const QUESTION = 'Turn on Unified long-term memory?';
@@ -16,6 +19,51 @@ const TAGLINE = 'One memory for all your Claude Code sessions.';
 const FIRST_SESSION = 'In each project, the first session sets it up and the next one is stored.';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const PRELOAD = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
+
+describe.each(['', '4.1.0'])('archive value table with lessons version %j', lessonsVersion => {
+  const missing = { ok: true, value: { kind: 'missing' } } as const;
+  const saved: ArchiveConsentSnapshotRead = { ok: true, value: { kind: 'valid', revision: '1:2:3', consent: { v: 1, all: true, bundle: '0.2.5', projects: {} } } };
+  const recommended = lessonsVersion === '' ? 'keep' : 'recommended-yes';
+  type Options = Partial<Parameters<typeof resolveArchiveRecommendation>[0]> & { recommendedAnswer?: boolean };
+  const rows: [string, Options, string][] = [
+    ['new terminal Yes', { recommendedAnswer: true }, recommended],
+    ['new terminal No', { recommendedAnswer: false }, 'ask'],
+    ['new customize', { customize: true }, 'ask'],
+    ['new terminal flag', { recommended: true }, recommended],
+    ['new headless flag', { isTTY: false, recommended: true }, 'keep'],
+    ['new headless', { isTTY: false }, 'keep'],
+    ['saved terminal', { source: 'saved', consent: saved }, 'keep'],
+    ['saved Recommended', { source: 'saved', consent: saved, recommended: true }, 'keep'],
+    ['saved plugin', { source: 'saved', consent: saved, plugin: true }, 'keep'],
+    ['saved headless', { source: 'saved', consent: saved, isTTY: false }, 'keep'],
+    ['saved customize', { source: 'saved', consent: saved, customize: true }, 'ask'],
+    ['uninstall copy without consent', { source: 'uninstall-copy' }, lessonsVersion ? 'ask' : 'keep'],
+    ['uninstall copy with a flag', { source: 'uninstall-copy', recommended: true }, 'keep'],
+    ['rejected terminal', { source: 'rejected' }, 'ask'],
+    ['rejected Recommended', { source: 'rejected', recommended: true }, 'keep'],
+    ['rejected headless', { source: 'rejected', isTTY: false }, 'keep'],
+    ['reset terminal choice', { reset: true, recommendedAnswer: true, consent: saved }, lessonsVersion ? 'recommended-yes' : 'off'],
+    ['reset customize', { reset: true, customize: true, consent: saved }, 'ask'],
+    ['reset flag', { reset: true, recommended: true, consent: saved }, 'off'],
+    ['headless reset flag', { reset: true, recommended: true, isTTY: false, consent: saved }, 'off'],
+    ['headless reset alone', { reset: true, isTTY: false, consent: saved }, 'keep'],
+    ['invalid consent', { recommended: true, consent: { ok: false, error: 'INVALID_CONSENT' } }, 'keep'],
+    ['unsupported runtime', { recommendedAnswer: true, available: false }, 'unavailable'],
+    ['explicit off', { override: false, available: false }, 'off'],
+    ['explicit on', { override: true, recommended: true }, 'explicit-yes'],
+  ];
+
+  it.each(rows)('%s', (_name, options, expected) => {
+    const input = { source: 'new' as const, isTTY: true, plugin: false, customize: false, consent: missing, available: true, ...options };
+    const setting = archiveInitSetting(lessonsVersion);
+    expect(setting.since).toBe(lessonsVersion || '3.33.0');
+    const hasConsent = input.consent?.ok === true && input.consent.value.kind === 'valid' && input.consent.value.consent.all;
+    const scope = resolveAsk(input);
+    const ask = shouldAsk({ ask: scope, isNew: setting.recommended && !hasConsent, hasCliOverride: input.override !== undefined, canRunHere: input.available });
+    const recommendation = resolveArchiveRecommendation(input, lessonsVersion);
+    expect(resolveArchiveInitAction({ ...input, ask, recommendation, hasConsent })).toBe(expected);
+  });
+});
 
 describe('init session archive consent', { timeout: TIMEOUT }, () => {
   let home: string;
@@ -68,15 +116,32 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(out).toContain(QUESTION);
     expect(out).toContain('Yes\nNo');
     expect(out).not.toContain(FIRST_SESSION);
-    expect(existsSync(consent)).toBe(false);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
   });
 
   it('leaves the archive off without a question on a first recommended install', () => {
     const out = init({ mode: 'recommended' });
     expect(out).not.toContain(QUESTION);
     expect(out).not.toContain(TAGLINE);
+    expect(out).toContain(`${NAME}: off. To turn it on: npx devflow-kit archive --enable`);
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
+  });
+
+  it('leaves the archive off without a disclosure for the recommended flag in a terminal or pipe', () => {
+    for (const mode of ['recommended', '']) {
+      const out = init({ mode, flags: ['--recommended'] });
+      expect(out).not.toContain(TAGLINE);
+      expect(out).not.toContain(QUESTION);
+      expect(existsSync(consent)).toBe(false);
+    }
+  });
+
+  it('keeps off even if --archive comes after --no-archive', () => {
+    init({ flags: ['--archive'] });
+    const out = init({ flags: ['--no-archive', '--archive'] });
+    expect(out).not.toContain(TAGLINE);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
   });
 
   it('keeps stored consent on Enter during customization', () => {
@@ -131,7 +196,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(text).toContain('It removes known secrets. Other secrets can stay.');
     expect(text).toContain('at most one call in\n30 minutes and ten in 24 hours, about 150,000 tokens a day.');
     expect(out.indexOf(box)).toBeLessThan(out.indexOf(QUESTION));
-    expect(existsSync(consent)).toBe(false);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
     const enabled = run(['archive', '--enable']);
     expect(enabled).toContain(`${NAME}\n${text}\n`);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });
@@ -146,16 +211,26 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   });
 
   it.each([
-    ['windows', 'Unified long-term memory needs macOS or Linux.'],
-    ['old-node', 'Unified long-term memory needs Node 22.22 or later.'],
-    ['missing', 'The archive package is not available.'],
-  ])('skips the prompt and the flag on %s', (runtime, reason) => {
-    for (const invocation of [{ mode: 'recommended' }, { flags: ['--archive'] }]) {
-      const out = init({ runtime, ...invocation });
-      expect(out.split(reason)).toHaveLength(2);
-      expect(out).not.toContain(QUESTION);
-      expect(existsSync(consent)).toBe(false);
-    }
+    ['windows', 'It needs macOS or Linux.'],
+    ['old-node', 'It needs Node.js 22.22 or later.'],
+    ['missing', 'Its package is not installed.'],
+  ])('skips the question and reports the reason once on %s', (runtime, reason) => {
+    const line = `${NAME}: off. ${reason}`;
+    const first = init({ runtime, mode: 'recommended' });
+    expect(first.split(line)).toHaveLength(2);
+    expect(first.indexOf(line)).toBeLessThan(first.indexOf('Recommended settings applied'));
+    expect(first).not.toContain(QUESTION);
+    expect(init({ runtime })).not.toContain(NAME);
+    const explicit = init({ runtime, flags: ['--archive'] });
+    expect(explicit.split(line)).toHaveLength(2);
+    expect(existsSync(consent)).toBe(false);
+  });
+
+  it('reports a missing package on the first full init after HUD-only', () => {
+    const line = `${NAME}: off. Its package is not installed.`;
+    expect(run(['init', '--hud-only'], '', 'missing')).not.toContain(line);
+    expect(init({ runtime: 'missing' })).toContain(line);
+    expect(init({ runtime: 'missing' })).not.toContain(line);
   });
 
   function storedProject(): readonly string[] {
@@ -202,12 +277,12 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode, flags: [...flags], runtime: 'missing' });
     expect(readFileSync(consent, 'utf8')).toBe(before);
     expect(out).not.toContain(QUESTION);
-    expect(out.match(/archive package is not available[^\n]*Unified long-term memory stays on[^\n]*devflow init --no-archive/gi)).toHaveLength(1);
+    expect(out.split('Its package is not installed. Unified long-term memory stays on. To turn it off: npx devflow-kit init --no-archive')).toHaveLength(2);
   });
 
   it('does not report a change on a reset when the package is missing and the archive is off', () => {
     const out = init({ mode: 'recommended', runtime: 'missing', flags: ['--reset'] });
-    expect(out).toMatch(/archive package is not available/i);
+    expect(out).toContain(`${NAME}: off. Its package is not installed.`);
     expect(out).not.toMatch(/Unified long-term memory (is|was|went) off/i);
     expect(existsSync(consent)).toBe(false);
   });

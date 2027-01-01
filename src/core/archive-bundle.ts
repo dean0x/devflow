@@ -173,21 +173,37 @@ export function installArchiveBundle(
 export interface ArchiveBundleOptions {
   readonly packageDir?: string;
   readonly copyFile?: typeof copyFileSync;
+  readonly source?: ArchivePackage;
 }
 
-/** Re-init can select a new bundle, but only for an existing valid consent file. */
+// These pins have the same scope, lesson inputs and cost limits.
+const SAME_CONSENT_TERMS = new Set(['0.2.3', '0.2.5']);
+
+export function sameArchiveConsentTerms(selected: string, candidate: string): boolean {
+  return selected === candidate || (SAME_CONSENT_TERMS.has(selected) && SAME_CONSENT_TERMS.has(candidate));
+}
+
+/** Refresh only a bundle that the saved consent covers. */
 export async function updateArchiveBundle(
   devflowDir: string, options: ArchiveBundleOptions = {},
-): Promise<Result<{ readonly updated: boolean }, ArchiveBundleUpdateError>> {
+): Promise<Result<{ readonly updated: boolean; readonly requiresConsent?: true }, ArchiveBundleUpdateError>> {
   const consent = loadArchiveConsent();
   if (!consent.ok) return { ok: false, error: 'ARCHIVE_CONSENT_UNAVAILABLE' };
   const previous = consent.value.readConsent(devflowDir);
   if (!previous.ok || previous.value.kind !== 'valid') return { ok: true, value: { updated: false } };
-  const source = await resolveArchivePackage(options.packageDir);
-  if (!source.ok) return source;
-  const install = installArchiveBundle(devflowDir, source.value, options.copyFile);
+  const prior = previous.value.consent;
+  if (!prior.all && !Object.values(prior.projects).some(({ state }) => state === 'on')) {
+    return { ok: true, value: { updated: false } };
+  }
+  const source = options.source ?? (await resolveArchivePackage(options.packageDir));
+  if ('ok' in source && !source.ok) return source;
+  const candidate = 'ok' in source ? source.value : source;
+  if (!sameArchiveConsentTerms(prior.bundle, candidate.version)) {
+    return { ok: true, value: { updated: false, requiresConsent: true } };
+  }
+  const install = installArchiveBundle(devflowDir, candidate, options.copyFile);
   if (!install.ok) return install;
-  const saved = consent.value.setBundleVersion(devflowDir, install.value, previous.value.consent.bundle);
+  const saved = consent.value.setBundleVersion(devflowDir, install.value, prior.bundle);
   return saved.ok
     ? { ok: true, value: { updated: saved.value.changed } }
     : { ok: false, error: 'ARCHIVE_CONSENT_UPDATE_FAILED' };

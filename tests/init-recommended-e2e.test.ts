@@ -90,6 +90,9 @@ describe('init --recommended in a terminal', () => {
     const out = initInTerminal('--recommended');
 
     expect(out).not.toContain(QUESTION);
+    expect(out).not.toContain('Recommended turns this on.');
+    expect(out).toContain('Unified long-term memory: off.');
+    expect(existsSync(path.join(home, '.devflow', 'archive', 'consent.json'))).toBe(false);
     expect(installed()).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
     expect(installed()).not.toContain('devflow-python');
     expect(readManifest().features).toMatchObject({ knowledge: process.platform !== 'win32', security: 'none' });

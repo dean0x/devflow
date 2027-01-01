@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { loadArchiveConsent, type ArchiveConsentRead } from '../../core/archive-consent.js';
+import { ARCHIVE_NAME, archiveDisclosure } from './archive-copy.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import type { ClaudeCodeFlag } from '../../core/flags.js';
 import type { GateLevel } from '../../core/gate-level.js';
@@ -56,19 +56,16 @@ export function askManagedDenyChange(target: string, disk: DenyPlacement, write:
   });
 }
 
-function legacyQuestionPath(ask: boolean, isTTY: boolean) {
-  const mode = ask ? 'advanced' as const : 'recommended' as const;
-  return { mode, isTTY, modePromptShown: false };
-}
-
 export type AskInitSetting = (key: keyof typeof INIT_SETTINGS, hasCliOverride?: boolean, canRunHere?: boolean) => boolean;
 
 export function askRecommendedQuestion(settings: Readonly<DisplayAnswers & {
   rules: boolean;
   safeDelete: boolean;
   github: boolean;
+  archive: boolean;
 }>): Promise<PromptOutcome<boolean>> {
   const enabled = [
+    settings.archive && `${ARCHIVE_NAME}\n${archiveDisclosure('machine')}`,
     settings.hud && 'Status line        Git state, context use and cost',
     settings.knowledge && 'Feature knowledge  Notes on your code',
     settings.rules && 'Rules              Short engineering rules for Claude',
@@ -153,15 +150,6 @@ export interface InitQuestionPrompts {
   readonly gateLevel: GateLevelPromptIO;
   info(text: string): void;
   success(text: string): void;
-}
-
-interface ArchiveQuestionInput {
-  readonly ask: boolean;
-  readonly isTTY: boolean;
-  readonly devflowDir: string;
-  readonly nameOff?: boolean;
-  readonly reset: boolean;
-  readonly override?: boolean;
 }
 
 type QuestionOutcome<T> = { readonly kind: 'resolved'; readonly value: T } | { readonly kind: 'cancelled' };
@@ -322,29 +310,14 @@ export async function askPluginQuestion(
   return { kind: 'resolved', value: { selected, projectLanguages } };
 }
 
-function readArchiveConsent(devflowDir: string): ArchiveConsentRead | undefined {
-  const archiveConsent = loadArchiveConsent();
-  return archiveConsent.ok ? archiveConsent.value.readConsent(devflowDir) : undefined;
+export function askArchiveQuestion(input: Parameters<typeof runArchiveStep>[0], prompts: WizardPromptIO = {
+  note: clackNote, select: clackSelect,
+}): Promise<ArchiveInitChoice> {
+  return runArchiveStep(input, prompts);
 }
 
-/** The archive step comes before the rest of the feature questions on both paths. */
-export async function askArchiveQuestion(
-  { devflowDir, ask, isTTY, nameOff, ...input }: ArchiveQuestionInput,
-  prompts: Parameters<typeof runArchiveStep>[1] = { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn },
-  readConsent = readArchiveConsent,
-): Promise<ArchiveInitChoice> {
-  const savedArchive = readConsent(devflowDir);
-  const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
-  const current = priorArchive?.all === true;
-  const hasEnabledProject = Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on');
-  const choice = await runArchiveStep({
-    ...input, ...legacyQuestionPath(ask, isTTY), current: priorArchive?.all, hasEnabledProject, nameOff,
-  }, prompts);
-  if (choice.kind === 'keep' && nameOff && !ask && !current && !hasEnabledProject && savedArchive?.ok === true) {
-    const { label, command } = INIT_SETTINGS.archive;
-    prompts.info(`${label} is off. To turn it on: ${command}`);
-  }
-  return choice;
+export function showRecommendedArchiveNotice(): void {
+  clackNote(archiveDisclosure('recommended'), ARCHIVE_NAME);
 }
 
 /** D-WINDOWS-LIMITS: warn before the other platform limits and do not ask about routing. */

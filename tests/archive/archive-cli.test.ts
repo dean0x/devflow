@@ -670,6 +670,24 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
   });
 
+  it('saves machine off before the install checks the Claude Code directory', () => {
+    ok(archive('--enable'));
+    const result = run([...init, '--no-archive']);
+    expect(result.status).toBe(1);
+    expect(stored().all).toBe(false);
+  });
+
+  it.each(['full', 'HUD-only'])('keeps a project bundle when its replacement has no consent (%s)', mode => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const before = readFileSync(consentFile, 'utf8');
+    const newer = '2.0.0';
+    writePackage(newer);
+    ok(run(mode === 'full' ? init : ['init', '--hud-only']));
+    expect(readFileSync(consentFile, 'utf8')).toBe(before);
+    expect(existsSync(join(devflow, 'archive', newer))).toBe(false);
+  });
+
   it('completes init without a promise of storage after an off during setup', () => {
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'off-during-setup' });
@@ -774,8 +792,9 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
   it('names the linked version folder when init tries to update the archive', () => {
     mkdirSync(join(home, '.claude'));
+    writePackage('0.2.3');
     ok(archive(...yes));
-    const newer = '1.3.0';
+    const newer = '0.2.5';
     writePackage(newer);
     const target = join(root, 'elsewhere');
     mkdirSync(target);
@@ -787,13 +806,14 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(out(result)).not.toContain('[object Object]');
   });
 
-  it('selects the newer bundle at init without changing consent choices', () => {
+  it('selects a newer bundle with the same terms without changing consent choices', () => {
     mkdirSync(join(home, '.claude'));
+    writePackage('0.2.3');
     ok(archive('--enable'));
     const other = makeRepo('other');
     ok(archiveWith(no, { cwd: other }));
     const before: unknown = JSON.parse(readFileSync(consentFile, 'utf8'));
-    const newer = '1.3.0';
+    const newer = '0.2.5';
     writePackage(newer);
     ok(run(init));
     expect(JSON.parse(readFileSync(consentFile, 'utf8'))).toEqual(Object.assign({}, before, { bundle: newer }));

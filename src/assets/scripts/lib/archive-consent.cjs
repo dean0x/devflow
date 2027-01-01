@@ -72,7 +72,7 @@ function privateFile(stat) {
   return stat.isFile() && stat.uid === process.getuid?.() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600;
 }
 
-function readConsent(devflowDir) {
+function readConsent(devflowDir, includeRevision = false) {
   try {
     if (fs.lstatSync(devflowDir, { throwIfNoEntry: false })?.isSymbolicLink()) return invalid;
     const parent = fs.lstatSync(join(devflowDir, 'archive'), { throwIfNoEntry: false });
@@ -88,13 +88,19 @@ function readConsent(devflowDir) {
       if (!privateFile(stat) || stat.dev !== before.dev || stat.ino !== before.ino || stat.size > MAX_BYTES) return invalid;
       const bytes = Buffer.alloc(stat.size + 1);
       if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== stat.size) return invalid;
-      return parseBytes(bytes.subarray(0, stat.size));
+      const parsed = parseBytes(bytes.subarray(0, stat.size));
+      if (!includeRevision || !parsed.ok) return parsed;
+      return { ok: true, value: { ...parsed.value, revision: `${stat.dev}:${stat.ino}:${stat.ctimeMs}` } };
     } finally {
       fs.closeSync(fd);
     }
   } catch {
     return invalid;
   }
+}
+
+function readConsentSnapshot(devflowDir) {
+  return readConsent(devflowDir, true);
 }
 
 function projectHasConsent(consent, key, now = new Date()) {
@@ -145,7 +151,7 @@ function acquireConsentLock(devflowDir) {
   }
 }
 
-function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
+function publish(devflowDir, consent, stillHeld, previous, maxBytes, includeRevision) {
   if (!validConsent(consent)) return { ok: false, error: 'INVALID_CHANGE' };
   const text = `${JSON.stringify(consent)}\n`;
   if (Buffer.byteLength(text) > maxBytes) return { ok: false, error: 'INVALID_CHANGE' };
@@ -160,7 +166,7 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
       fs.closeSync(fd);
     }
     // A manual edit or removal does not take our lock.
-    const same = isDeepStrictEqual(readConsent(devflowDir), previous);
+    const same = isDeepStrictEqual(readConsent(devflowDir, includeRevision), previous);
     if (!same || !stillHeld()) {
       fs.unlinkSync(temp);
       return { ok: false, error: same ? 'LOCK_BUSY' : 'CONSENT_CHANGED' };
@@ -173,8 +179,8 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
   return null;
 }
 
-function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {
-  // Only explicit yes can create or replace a file. All mutations re-read under the lock.
+function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) {
+  // All mutations re-read under the lock. A guarded write cannot replace an invalid file.
   try {
     const dir = join(devflowDir, 'archive');
     if (createWith !== undefined) {
@@ -185,7 +191,12 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {
     const lock = acquireConsentLock(devflowDir);
     if (!lock.ok) return lock;
     try {
-      const read = readConsent(devflowDir);
+      const includeRevision = guard !== undefined;
+      const read = readConsent(devflowDir, includeRevision);
+      if (guard) {
+        if (!read.ok) return read;
+        if (!guard(read.value)) return { ok: false, error: 'CONSENT_CHANGED' };
+      }
       if (!read.ok && createWith === undefined) return read;
       const old = read.ok && read.value.kind === 'valid' ? read.value.consent : undefined;
       if (old === undefined && createWith === undefined) return unchanged;
@@ -193,7 +204,7 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {
       const result = transform(base);
       if (!result.ok) return result;
       if (result.value === old) return unchanged;
-      return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes) ??
+      return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes, includeRevision) ??
         { ok: true, value: { changed: true, resetInvalid: !read.ok } };
     } finally {
       lock.value.release();
@@ -213,13 +224,22 @@ function machineYes(devflowDir, version, deps = defaults) {
   }, MAX_GRANT_BYTES);
 }
 
-function machineOff(devflowDir) {
-  return change(devflowDir, undefined, base => {
+function recommendedYes(devflowDir, version, expected) {
+  if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
+  return change(devflowDir, version, base => ({ ok: true, value: { ...base, all: true, bundle: version } }),
+    MAX_GRANT_BYTES, current => isDeepStrictEqual(current, expected) &&
+      (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0));
+}
+
+function machineOff(devflowDir, explicit = false) {
+  // Keep an explicit off even if another init has not saved its consent yet.
+  const createWith = explicit ? '0.0.0' : undefined;
+  return change(devflowDir, createWith, base => {
     const on = Object.entries(base.projects).filter(([, entry]) => entry.state === 'on');
-    if (!base.all && on.length === 0) return { ok: true, value: base };
+    if (!explicit && !base.all && on.length === 0) return { ok: true, value: base };
     const stopped = Object.fromEntries(on.map(([key, entry]) => [key, { ...entry, state: 'off' }]));
     return { ok: true, value: { ...base, all: false, projects: { ...base.projects, ...stopped } } };
-  });
+  }, MAX_BYTES, explicit ? () => true : undefined);
 }
 
 function projectChange(devflowDir, key, state, version, deps, automatic = false) {
@@ -263,6 +283,7 @@ function setBundleVersion(devflowDir, version, expectedVersion) {
 }
 
 module.exports = {
-  consentPath, readConsent, acquireConsentLock, projectHasConsent, listProjects, machineYes, machineOff, projectYes,
+  consentPath, readConsent, readConsentSnapshot, acquireConsentLock, projectHasConsent, listProjects,
+  machineYes, recommendedYes, machineOff, projectYes,
   projectOff, projectForbidden, automaticYes, setBundleVersion,
 };

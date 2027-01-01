@@ -16,6 +16,9 @@ import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
+import type { ArchiveBundleError } from '../../core/archive-bundle.js';
+import { ARCHIVE_NAME } from './archive-copy.js';
+import { formatArchiveError } from './archive.js';
 import type { SafeDeleteInfo } from '../../core/safe-delete.js';
 import type { ProfileChange, ProfileRemoval, SafeDeleteState } from '../../core/safe-delete-install.js';
 import { INIT_SETTINGS, MOVED_DEFAULT_SWITCHES } from './init-seed.js';
@@ -25,6 +28,34 @@ import type { CaptureCleanupResult } from './capture.js';
 export interface SummaryLine {
   level: 'success' | 'info' | 'warn';
   message: string;
+}
+
+export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn: boolean): SummaryLine[] {
+  let reason: string;
+  if (error === 'UNSUPPORTED_PLATFORM') reason = 'It needs macOS or Linux.';
+  else if (error === 'UNSUPPORTED_NODE') reason = 'It needs Node.js 22.22 or later.';
+  else if (error === 'ARCHIVE_PACKAGE_UNAVAILABLE' || error === 'MISSING_BIN') reason = 'Its package is not installed.';
+  else reason = formatArchiveError(error);
+  return [{ level: 'warn', message: staysOn
+    ? `${reason} ${ARCHIVE_NAME} stays on. To turn it off: npx devflow-kit init --no-archive`
+    : `${ARCHIVE_NAME}: off. ${reason}` }];
+}
+
+export function formatInitArchiveOutcome(outcome: 'ready' | 'not-ready' | 'no-project' | 'on' | 'off'): SummaryLine[] {
+  if (outcome === 'off') {
+    return [{ level: 'info', message: `${ARCHIVE_NAME}: off. To turn it on: ${INIT_SETTINGS.archive.command}` }];
+  }
+  const readiness = {
+    ready: 'This project is set up now, and its next session is stored. In each other project, the first session sets it up and the next one is stored.',
+    'not-ready': 'This project is not ready. In each other project, the first session sets it up and the next one is stored.',
+    'no-project': 'In each project, the first session sets it up and the next one is stored.',
+    on: '',
+  }[outcome];
+  return [
+    { level: 'info', message: `${ARCHIVE_NAME}: on. Private copies stay on this computer. Parts go to Claude to write lessons.` },
+    ...(readiness ? [{ level: 'info' as const, message: readiness }] : []),
+    { level: 'info', message: 'To turn it off: npx devflow-kit archive --disable' },
+  ];
 }
 
 export function formatNewSettingLine(setting: { label: string; command: string }, off: boolean): string {

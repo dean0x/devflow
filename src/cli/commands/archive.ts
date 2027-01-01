@@ -1,9 +1,9 @@
-import { lstatSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
+import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule, type ArchiveConsentSnapshot } from '../../core/archive-consent.js';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
@@ -139,6 +139,7 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   readonly machineOnly?: boolean;
   readonly showDisclosure?: boolean;
   readonly source?: ArchivePackage;
+  readonly expectedConsent?: ArchiveConsentSnapshot;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
   const source = options.source === undefined
@@ -157,16 +158,23 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   if (options.showDisclosure && (!projectOnly || policy.value !== 'forbidden')) {
     ctx.out(`${ARCHIVE_NAME}\n${archiveDisclosure(projectOnly ? 'project' : 'machine')}\n`);
   }
+  const { expectedConsent } = options;
+  if (expectedConsent !== undefined) {
+    if (!showChange(ctx, ctx.consent.recommendedYes(ctx.dir, version.value, expectedConsent))) return notEnabled(1);
+  }
   if (project.ok && policy.value === 'forbidden') {
-    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
-    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
+    const forbiddenVersion = expectedConsent === undefined ? version.value : undefined;
+    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, forbiddenVersion))) return notEnabled(1);
+    if (!projectOnly && expectedConsent === undefined && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
     return notReady(0);
   }
-  const change = projectOnly && project.ok
-    ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
-    : ctx.consent.machineYes(ctx.dir, version.value);
-  if (!showChange(ctx, change)) return notEnabled(1);
+  if (expectedConsent === undefined) {
+    const change = projectOnly && project.ok
+      ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
+      : ctx.consent.machineYes(ctx.dir, version.value);
+    if (!showChange(ctx, change)) return notEnabled(1);
+  }
   if (!project.ok) { ctx.out(`${ARCHIVE_NAME} is on for this machine.\n`); return notReady(0); }
   if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
   const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
@@ -276,7 +284,6 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
 
 export interface ArchiveDisableOptions {
   readonly purgeProjects?: ReadonlySet<string>;
-  readonly offNotice?: { readonly reason?: string };
   /** Full uninstall sets this. It replaces the line for a store that stays. */
   readonly retainedStoreMessage?: (store: RetainedArchiveStore) => string;
   /** With this message, a project folder that does not exist is no failure. */
@@ -357,14 +364,21 @@ export function disableArchive(
 ): number {
   if (purge && project && selectedBundleProblem(ctx) !== undefined) return purgeByHand(ctx, project);
   if (!checkArchiveLocation(ctx)) return 1;
-  const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
-  if (!showChange(ctx, change)) return 1;
-  if (options.offNotice !== undefined) {
-    const { reason } = options.offNotice;
-    if (change.value.changed) ctx.out(`${reason === undefined ? '' : `${reason} `}${ARCHIVE_NAME} is off. The stores stay.\n`);
-    else if (reason !== undefined) ctx.error(`${reason}\n`);
-  }
+  if (project ? !showChange(ctx, ctx.consent.projectOff(ctx.dir, project.key)) : !recordMachineArchiveOff(ctx)) return 1;
   return cleanDisabledArchiveProjects(ctx, options, project, purge);
+}
+
+export function recordMachineArchiveOff(ctx: ArchiveContext): boolean {
+  if (!checkArchiveLocation(ctx)) return false;
+  try {
+    if (lstatSync(ctx.dir, IF_ABSENT) === undefined) mkdirSync(ctx.dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      problem(ctx, 'Could not save archive consent (WRITE_FAILED).');
+      return false;
+    }
+  }
+  return showChange(ctx, ctx.consent.machineOff(ctx.dir, true));
 }
 
 /** Clean project hooks and stores after the caller records off. */

@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
-const V1 = '1.0.0';
-const V2 = '2.0.0';
-const V3 = '3.0.0';
+const V1 = '0.2.3';
+const V2 = '0.2.5';
+const V3 = '0.3.0';
 let home: string;
 let devflow: string;
 let archive: string;
@@ -84,7 +84,7 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
   });
 
-  it('retains each older bundle and does not overwrite an installed version', async () => {
+  it('retains the older bundle, does not overwrite an installed version, and skips new terms', async () => {
     await seed(V1);
     const first = snapshot(V1);
     const v2 = fixture(V2);
@@ -92,11 +92,11 @@ describe.skipIf(!supported)('archive bundle', () => {
     const second = snapshot(V2);
     writeFileSync(join(v2, 'dist', 'chunk.js'), 'export const value = "replacement";');
     expect(await updateArchiveBundle(devflow, { packageDir: v2 })).toEqual({ ok: true, value: { updated: false } });
-    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V3) })).toEqual({ ok: true, value: { updated: true } });
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V3) })).toEqual({ ok: true, value: { updated: false, requiresConsent: true } });
     expect(snapshot(V1)).toEqual(first);
     expect(snapshot(V2)).toEqual(second);
-    expect(JSON.parse(snapshot(V3)['package.json'])).toMatchObject({ type: 'module' });
-    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { '/example/.git': { state: 'on' } } } } });
+    expect(existsSync(join(archive, V3))).toBe(false);
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V2, projects: { '/example/.git': { state: 'on' } } } } });
   });
 
   it('keeps a repair that another install publishes while this copy is in its stage', async () => {

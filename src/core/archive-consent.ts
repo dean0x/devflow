@@ -21,10 +21,11 @@ export interface ArchiveConsentDeps {
   readonly randomId?: () => string;
 }
 
-export type ArchiveConsentRead = Result<
-  { readonly kind: 'missing' } | { readonly kind: 'valid'; readonly consent: ArchiveConsent },
-  'INVALID_CONSENT'
->;
+export type ArchiveConsentState = { readonly kind: 'missing' } | { readonly kind: 'valid'; readonly consent: ArchiveConsent };
+export type ArchiveConsentRead = Result<ArchiveConsentState, 'INVALID_CONSENT'>;
+export type ArchiveConsentSnapshot = Extract<ArchiveConsentState, { kind: 'missing' }> |
+  (Extract<ArchiveConsentState, { kind: 'valid' }> & { readonly revision: string });
+export type ArchiveConsentSnapshotRead = Result<ArchiveConsentSnapshot, 'INVALID_CONSENT'>;
 
 export type ArchiveConsentChange = Result<
   { readonly changed: boolean; readonly resetInvalid: boolean },
@@ -35,13 +36,15 @@ export type ArchiveConsentChange = Result<
 export interface ArchiveConsentModule {
   consentPath(devflowDir: string): string;
   readConsent(devflowDir: string): ArchiveConsentRead;
+  readConsentSnapshot(devflowDir: string): ArchiveConsentSnapshotRead;
   acquireConsentLock(devflowDir: string): Result<
     { stillHeld(): boolean; release(): void }, 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED'
   >;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
-  machineOff(devflowDir: string): ArchiveConsentChange;
+  recommendedYes(devflowDir: string, version: string, expected: ArchiveConsentSnapshot): ArchiveConsentChange;
+  machineOff(devflowDir: string, explicit?: boolean): ArchiveConsentChange;
   projectYes(devflowDir: string, projectKey: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectOff(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectForbidden(devflowDir: string, projectKey: string, version?: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
@@ -50,9 +53,9 @@ export interface ArchiveConsentModule {
 }
 
 const SURFACE = {
-  consentPath: 'function', readConsent: 'function', acquireConsentLock: 'function',
+  consentPath: 'function', readConsent: 'function', readConsentSnapshot: 'function', acquireConsentLock: 'function',
   listProjects: 'function', projectHasConsent: 'function',
-  machineYes: 'function', machineOff: 'function', projectYes: 'function', projectOff: 'function',
+  machineYes: 'function', recommendedYes: 'function', machineOff: 'function', projectYes: 'function', projectOff: 'function',
   projectForbidden: 'function', automaticYes: 'function', setBundleVersion: 'function',
 } as const satisfies Record<keyof ArchiveConsentModule, SurfaceKind>;
 
