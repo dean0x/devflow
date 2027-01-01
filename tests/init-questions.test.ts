@@ -117,13 +117,26 @@ describe('init question precedence', () => {
     expect(warn.mock.calls).toEqual([['Routing cannot run here.']]);
   });
 
-  it('emits the tracker step outcome only on the Advanced path', async () => {
+  it('prints the compliance and tracker outcomes only on the Advanced path', async () => {
     const recommended = fakePrompts();
     const advanced = fakePrompts();
     await answerFor({ mode: 'recommended', modePromptShown: true }, recommended);
     await answerFor({}, advanced);
+    expect(recommended.info).not.toHaveBeenCalled();
     expect(recommended.success).not.toHaveBeenCalled();
+    expect(advanced.info).toHaveBeenCalledWith('Compliance: disabled — no step that posts is installed; enable later with devflow compliance --enable');
     expect(advanced.success).toHaveBeenCalledWith('Tracker: linear');
+  });
+
+  it('prints the tracker flag outcome only on the Advanced path', async () => {
+    const overrides = { tracker: { provider: 'github' } } as const;
+    const recommended = fakePrompts();
+    const advanced = fakePrompts();
+    await answerFor({ mode: 'recommended', modePromptShown: true, overrides }, recommended);
+    await answerFor({ overrides }, advanced);
+    expect(recommended.info).not.toHaveBeenCalled();
+    expect(recommended.success).not.toHaveBeenCalled();
+    expect(advanced.info).toHaveBeenCalledWith('Tracker: github (default)');
   });
 });
 

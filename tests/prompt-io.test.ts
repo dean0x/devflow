@@ -27,6 +27,11 @@ const rows: Row[] = [
 ];
 
 describe('wizard step gates', () => {
+  it('covers all 16 input combinations once', () => {
+    expect(rows).toHaveLength(16);
+    expect(new Set(rows.map(row => row.slice(0, 4).join(':'))).size).toBe(16);
+  });
+
   it.each(rows)('mode=%s, prompt shown=%s, terminal=%s, override=%s → %s', (mode, modePromptShown, isTTY, hasCliOverride, expected) => {
     const input = { mode, modePromptShown, isTTY, hasCliOverride };
     expect({

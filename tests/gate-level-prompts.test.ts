@@ -1275,6 +1275,9 @@ describe('init gate level wiring', () => {
   });
 
   it('starts the gate level from the one shared decision over the seed and stored reading', async () => {
+    const init = await fs.readFile(INIT_SOURCE, 'utf-8');
+    const input = /const questionInput = \{[\s\S]*?\n    \};/.exec(init);
+    expect(input?.[0]).toContain('seed: seed.features, manifest: existingManifest, reset: !!options.reset, storedGate,');
     const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     const call = /const carriedGate = carriedGateLevel\(\{[\s\S]*?\}\);/.exec(source);
     expect(call, 'Cannot find the carriedGateLevel call in init-questions.ts').not.toBeNull();
