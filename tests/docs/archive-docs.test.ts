@@ -92,6 +92,7 @@ const REFERENCE_FACTS: readonly Fact[] = [
   { name: 'the store path', pattern: /`\.git\/archive-store\/`/ },
   { name: 'secrets can stay', pattern: /Redaction cannot find each secret/ },
   { name: 'no time limit', pattern: /no time limit/ },
+  { name: 'reuse of saved copies', pattern: /If you turn it back on, it can learn from the saved copies/ },
   { name: 'one MCP process and hook time', pattern: /One MCP server process starts per session\. Archive hooks add time/ },
   { name: 'lesson context and recall guide', pattern: /up to 4,400 characters of lesson context and a short recall guide/ },
   { name: 'call limit', pattern: /at most one call in 30 minutes and ten calls in 24 hours/ },
