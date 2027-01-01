@@ -60,6 +60,23 @@ fs.readFile = async (file, ...args) => {
   return preload;
 }
 
+/** Fail the first metadata check for one path in the CLI process. */
+async function failInspection(target: string): Promise<string> {
+  const preload = path.join(home.home, 'fail-inspection.cjs');
+  await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const lstat = fs.lstat;
+let failed = false;
+fs.lstat = async (file, ...args) => {
+  if (!failed && file === ${JSON.stringify(target)}) {
+    failed = true;
+    throw Object.assign(new Error('inspection failed'), { code: 'EIO' });
+  }
+  return lstat(file, ...args);
+};`);
+  return preload;
+}
+
 describe('packaged hashes', () => {
   it('includes deep regular files and the Windows form of packaged prompts', async () => {
     const root = path.join(home.home, 'package');
@@ -108,6 +125,20 @@ describe('verified copies', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('init copies listed contents without a plugin record', () => {
+  it.each(['manifest', 'shared skills folder'] as const)('stops before any change when it cannot inspect the %s', CASE, async entry => {
+    const original = await put(home, `skills/${skillFolderName('git')}/SKILL.md`, BYTES);
+    const target = entry === 'manifest' ? manifest : at(home, 'skills');
+    const preload = await failInspection(target);
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1, preload);
+
+    expect(out).toContain('Installation failed');
+    expect(out).toContain(`${target} (EIO)`);
+    expect(await fs.readFile(original, 'utf8')).toBe(BYTES);
+    expect(await treeSnapshot(home.home)).toEqual(before);
+  });
+
   it('does not save an exact copy of a packaged file', CASE, async () => {
     const shipped = await fs.readFile(path.join(ROOT, 'dist', 'commands', 'debug.md'), 'utf8');
     expect(shipped.length).toBeGreaterThan(0);

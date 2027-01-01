@@ -60,8 +60,10 @@ describe.skipIf(process.platform === 'win32')('init skill shadow reads', () => {
   const OPTIONS = { timeout: 120_000 };
   const SHADOW_TEXT = '---\nname: mine\n---\nMy shadow.\n';
 
-  function runCli(args: readonly string[], exit: number): string {
-    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
+  function runCli(args: readonly string[], exit: number, preload?: string): string {
+    const result = spawnSync(process.execPath, managedCliArgs([
+      ...(preload === undefined ? [] : ['--require', preload]), requireBuiltCli(), ...args,
+    ]), {
       encoding: 'utf-8',
       timeout: 60_000,
       killSignal: 'SIGKILL',
@@ -131,6 +133,33 @@ describe.skipIf(process.platform === 'win32')('init skill shadow reads', () => {
     expectShadowError(output, file, 'EACCES');
   });
 
+  it('keeps the installed tree when the second read of a selected shadow file fails', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const file = path.join(await makeShadow('git'), 'references', 'read-error.md');
+    await fs.writeFile(file, Buffer.alloc(64 * 1024 + 1, 65));
+    const preload = path.join(home.home, 'fail-second-read.cjs');
+    await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const open = fs.open;
+fs.open = async (source, ...args) => {
+  const handle = await open(source, ...args);
+  if (source !== ${JSON.stringify(file)}) return handle;
+  const read = handle.read.bind(handle);
+  let reads = 0;
+  handle.read = (...args) => {
+    if (++reads === 2) throw Object.assign(new Error('read failed'), { code: 'EIO' });
+    return read(...args);
+  };
+  return handle;
+};`);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli(INIT_ARGS, 1, preload);
+
+    expectShadowError(output, file, 'EIO');
+    await expectUnchangedHome(before);
+  });
+
   it('refuses a pipe in a selected shadow before it changes the install', OPTIONS, async ctx => {
     runCli(INIT_ARGS, 0);
     const pipe = path.join(await makeShadow('git'), 'references', 'pipe');
@@ -184,6 +213,49 @@ describe.skipIf(process.platform === 'win32')('init skill shadow reads', () => {
 
     expect(output).toContain(`shadow of skill "rust": could not read ${folder} (EACCES)`);
     expect(await treeSnapshot(home.home)).toEqual(before);
+  });
+
+  it.each([
+    ['removes', []],
+    ['replaces', ['--plugin=devflow-core-skills']],
+  ] as const)('keeps the installed tree when init %s the file a shadow uses', OPTIONS, async (_, extra) => {
+    runCli(INIT_ARGS, 0);
+    const target = await put(home, 'skills/devflow:git/references/local.md', 'my installed file\n');
+    const alias = path.join(home.home, 'alias');
+    await fs.symlink(path.dirname(target), alias);
+    const file = path.join(await makeShadow('git'), 'references', path.basename(target));
+    await fs.symlink(path.join(alias, path.basename(target)), file);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli([...INIT_ARGS, ...extra], 1);
+
+    expect(output).toContain(`(${file})`);
+    await expectUnchangedHome(before);
+  });
+
+  it('keeps the installed tree when a partial install replaces a command a shadow uses', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const target = await put(home, 'commands/devflow/code-review.md', 'my installed command\n');
+    const file = path.join(await makeShadow('git'), 'references', 'linked.md');
+    await fs.symlink(target, file);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli([...INIT_ARGS, '--plugin=devflow-code-review'], 1);
+
+    expect(output).toContain(`(${file})`);
+    await expectUnchangedHome(before);
+  });
+
+  it('copies a shadow link when a partial install leaves the target skill alone', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const target = await put(home, 'skills/devflow:rust/SKILL.md', 'my Rust skill\n');
+    const file = path.join(await makeShadow('git'), 'references', 'linked.md');
+    await fs.symlink(target, file);
+
+    runCli([...INIT_ARGS, '--plugin=devflow-core-skills'], 0);
+
+    expect(await fs.readFile(target, 'utf8')).toBe('my Rust skill\n');
+    expect(await fs.readFile(at(home, 'skills/devflow:git/references/linked.md'), 'utf8')).toBe('my Rust skill\n');
   });
 
   it('copies a link to a regular file and does not read an excluded posting file', OPTIONS, async () => {

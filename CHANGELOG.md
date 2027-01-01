@@ -15,7 +15,8 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
 - **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
 - **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.**
-- **`init` names an unreadable shadow file for a selected skill and stops before it changes the install.**
+- **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
+- **`init` checks each selected skill shadow before it changes the install.** It names a file it cannot read or a file that uses an install target that will change.
 - **`skills unshadow` removes only the shadow you name.** If the name matches neither a shadow nor a known skill, the command exits with code 1.
 
 ### Changed

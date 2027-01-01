@@ -1965,21 +1965,45 @@ export const initCommand = new Command('init')
       tdd: tddEnabled,
       design: seed.features.design,
     });
+    const installedVersion = existingManifest?.version ?? null;
+    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
+      installedVersionMatches(installedVersion, runningVersion);
+    const versionCheck = { installedVersion, runningVersion, matches: versionsMatch };
     const shadowRead = await checkSkillShadowReads({
-      claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin,
+      claudeDir, devflowDir, skillsMap, agentsMap, rulesMap, plugins: pluginsToInstall, effectivePlugins,
+      switches, versionCheck, isPartialInstall: !!options.plugin, backups,
     });
     if (!shadowRead.ok) {
       s.stop('Installation failed');
-      p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${escapeName(shadowRead.path)} (${shadowRead.code}).`);
-      p.log.info(`Repair the shadow or run: npx devflow-kit skills unshadow ${shadowRead.skill}`);
+      const file = escapeName(shadowRead.path);
+      if (shadowRead.kind === 'inspection') {
+        p.log.error(`Could not inspect ${file} (${escapeName(shadowRead.code)}).`);
+      } else {
+        if (shadowRead.kind === 'install-target') {
+          p.log.error(`The shadow of skill "${shadowRead.skill}" uses a file this install changes (${file}).`);
+        } else {
+          p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${file} (${escapeName(shadowRead.code)}).`);
+        }
+        p.log.info(`Repair the shadow or run: npx devflow-kit skills unshadow ${shadowRead.skill}`);
+      }
       process.exit(1);
     }
 
-    const noInstallRecord = existingManifest !== null
-      ? existingManifest.plugins.length === 0
-      : await fs.lstat(path.join(devflowDir, 'manifest.json')).then(
-        () => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
-      );
+    let noInstallRecord = existingManifest?.plugins.length === 0;
+    if (existingManifest === null) {
+      const manifestPath = path.join(devflowDir, 'manifest.json');
+      try {
+        await fs.lstat(manifestPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+        if (code !== 'ENOENT') {
+          s.stop('Installation failed');
+          p.log.error(`Could not inspect ${escapeName(manifestPath)} (${escapeName(code)}).`);
+          process.exit(1);
+        }
+        noInstallRecord = true;
+      }
+    }
     if (noInstallRecord) {
       const packaged = await loadPackagedHashes(rootDir);
       if (!packaged.ok) {
@@ -2039,10 +2063,6 @@ export const initCommand = new Command('init')
       hadComplianceRule = true;
     } catch { /* absent — no legacy artifact */ }
 
-    const installedVersion = existingManifest?.version ?? null;
-    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
-      installedVersionMatches(installedVersion, runningVersion);
-
     // Install via file copy
     let installReport: InstallReport;
     const installWarnings: string[] = [];
@@ -2056,7 +2076,7 @@ export const initCommand = new Command('init')
         agentsMap,
         rulesMap,
         isPartialInstall: !!options.plugin,
-        versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
+        versionCheck,
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.

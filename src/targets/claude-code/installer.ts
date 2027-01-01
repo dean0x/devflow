@@ -22,7 +22,7 @@ import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { clearLinkForWrite, directoryState, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -2112,7 +2112,9 @@ async function readShadowFile(source: string): Promise<void> {
 
 export type SkillShadowReadResult =
   | { readonly ok: true; readonly skillsRefused: boolean }
-  | { readonly ok: false; readonly skill: string; readonly path: string; readonly code: string };
+  | { readonly ok: false; readonly kind: 'inspection'; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'read'; readonly skill: string; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'install-target'; readonly skill: string; readonly path: string };
 
 /** Full installs replace a skill link. A partial install only replaces it for a gated skill at converge. */
 async function willCopyShadow(root: string, skill: string, partial: boolean): Promise<boolean> {
@@ -2123,34 +2125,118 @@ async function willCopyShadow(root: string, skill: string, partial: boolean): Pr
   return !(await isUnrealFolder(target));
 }
 
+type ShadowCheckOptions = Pick<FileCopyOptions,
+  'claudeDir' | 'devflowDir' | 'skillsMap' | 'agentsMap' | 'rulesMap' | 'plugins' | 'effectivePlugins' |
+  'versionCheck' | 'switches' | 'isPartialInstall' | 'backups'>;
+
+/** The command names that the copy step installs for this plugin selection. */
+function commandCopyNames(plugins: readonly PluginDefinition[], folderWorkflows = WORKFLOW_FOLDER_NAMES): ReadonlySet<string> {
+  return new Set(plugins.flatMap(plugin => plugin.commands.map(cmd => cmd.replace(/^\//, '')))
+    .filter(name => !folderWorkflows.has(name)));
+}
+
+async function replacesFlatFile(relative: string, options: ShadowCheckOptions): Promise<boolean> {
+  const [area, folder, file, ...rest] = relative.split('/');
+  if (folder !== 'devflow' || rest.length > 0 || file === undefined) return false;
+  const name = mdEntryName(file);
+  if (name === null) return false;
+  const { claudeDir, switches } = options;
+  const widerPlugins = options.isPartialInstall && options.versionCheck?.matches === false
+    ? options.effectivePlugins : undefined;
+  if (area === 'commands') return commandCopyNames(widerPlugins ?? options.plugins).has(name);
+  if (area === 'rules') return options.rulesMap?.has(name) ?? false;
+  if (area !== 'agents' || name === SETUP_AGENT_NAME) return false;
+  if (!switches.curation && CURATION_GATED_AGENTS.some(agent => agent === name)) return false;
+  const agents = widerPlugins === undefined ? options.agentsMap : buildAssetMaps([...widerPlugins]).agentsMap;
+  return agents.has(name) && !(await skipsForUserOwnedType(name, claudeDir, path.join(claudeDir, area, folder), () => undefined));
+}
+
+/** The listed files that the install's full pre-clean or its registry sweeps remove. */
+function isListedCleanupTarget(relative: string, { agentsMap, skillsMap, switches, isPartialInstall }: ShadowCheckOptions): boolean {
+  const [area, folder, ...rest] = relative.split('/');
+  if (area === 'skills') {
+    const skill = skillNameOfFolder(folder ?? '');
+    if (skill === null || FEATURE_OWNED_SKILLS.some(name => name === skill)) return false;
+    if (isPartialInstall) return !getAllSkillNames().includes(skill);
+    return skill !== SKILL_REFS_SKILL_NAME || !skillsMap.has(skill) ||
+      !isUnderOverlayOwnedPath(rest.join('/'), overlayOwnedSkillPaths(installedReferenceManifest(switches)));
+  }
+  if (folder !== 'devflow') return false;
+  const name = mdEntryName(rest.join('/'));
+  if (area === 'rules') return !isPartialInstall;
+  if (area === 'commands') return !isPartialInstall || (name !== null && !getAllCommandNames().includes(name));
+  if (area !== 'agents') return false;
+  if (isPartialInstall) return name !== null && !getAllAgentNames().includes(name);
+  return name !== SETUP_AGENT_NAME && !(name === TRACK_AGENT_NAME && agentsMap.has(TRACK_AGENT_NAME));
+}
+
 /** Check the shadows init will use, after the backup session has listed them and before any write. */
-export async function checkSkillShadowReads(
-  options: Pick<FileCopyOptions, 'claudeDir' | 'devflowDir' | 'skillsMap' | 'switches' | 'isPartialInstall'>,
-): Promise<SkillShadowReadResult> {
-  const { claudeDir, devflowDir, skillsMap, switches, isPartialInstall } = options;
+export async function checkSkillShadowReads(options: ShadowCheckOptions): Promise<SkillShadowReadResult> {
+  const { claudeDir, devflowDir, skillsMap, switches, isPartialInstall, backups } = options;
   const root = path.join(claudeDir, 'skills');
   // Neither the install nor the converge writes through a link at the shared skills folder.
-  if (await isUnrealFolder(root)) return { ok: true, skillsRefused: true };
-  for (const skill of omitGatedSkills(skillsMap, switches).keys()) {
+  const inspected = await inspectDirectory(root);
+  if (!inspected.ok) return { ok: false, kind: 'inspection', path: root, code: inspected.code };
+  if (inspected.state === 'link' || inspected.state === 'unusable') return { ok: true, skillsRefused: true };
+
+  const selected = omitGatedSkills(skillsMap, switches);
+  const shadowed = new Set<string>();
+  const copied = new Set<string>();
+  const sources: Array<{ skill: string; file: string; relative: string }> = [];
+  let realClaudeDir: string | undefined;
+  for (const skill of selected.keys()) {
     const shadowDir = path.join(devflowDir, 'skills', skill);
     if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
     if (!(await willCopyShadow(root, skill, isPartialInstall))) continue;
 
-    let current = shadowDir;
+    let current = claudeDir;
+    try {
+      realClaudeDir ??= await fs.realpath(claudeDir);
+    } catch (error) {
+      return { ok: false, kind: 'inspection', path: claudeDir, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+    }
+    const realRoot = realClaudeDir;
+    shadowed.add(skill);
     try {
       await walkCopySource(shadowDir, skillCopyExclusions(skill, shadowDir, switches), {
         async enterDirectory(source) {
           current = source;
           return true;
         },
-        async file(source) {
+        async file(source, relative) {
           current = source;
           await readShadowFile(source);
+          copied.add(['skills', skillFolderName(skill), ...relative.split(path.sep)].join('/'));
+          const target = await fs.realpath(source);
+          if (isContainedIn(realRoot, target)) {
+            sources.push({ skill, file: source, relative: path.relative(realRoot, target).split(path.sep).join('/') });
+          }
         },
       });
     } catch (error) {
-      return { ok: false, skill, path: current, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+      return { ok: false, kind: 'read', skill, path: current, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
     }
+  }
+
+  const listed = new Set(backups.listedFiles());
+  for (const { skill, file, relative } of sources) {
+    const conflict = { ok: false, kind: 'install-target', skill, path: file } as const;
+    if (copied.has(relative)) return conflict;
+    if (!listed.has(relative)) continue;
+    if (isListedCleanupTarget(relative, options) || await replacesFlatFile(relative, options)) return conflict;
+
+    // A partial install leaves the listed files of unselected skills in place. Check the
+    // selected package sources, not the package-wide list of possible destinations.
+    const [area, folder, ...parts] = relative.split('/');
+    if (area !== 'skills') continue;
+    const targetSkill = skillNameOfFolder(folder ?? '');
+    if (targetSkill === null || !selected.has(targetSkill) || shadowed.has(targetSkill)) continue;
+    if (!(await willCopyShadow(root, targetSkill, isPartialInstall))) continue;
+    const dir = path.join(skillsDir(), targetSkill);
+    const source = path.join(dir, ...parts);
+    if (skillCopyExclusions(targetSkill, dir, switches)?.has(source)) continue;
+    const kind = await entryKindAt(source);
+    if (kind === 'file' || kind === 'link') return conflict;
   }
   return { ok: true, skillsRefused: false };
 }
@@ -2555,14 +2641,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
   });
   const commandsTarget = path.join(claudeDir, 'commands', 'devflow');
   const folderWorkflows = opts.folderWorkflows ?? WORKFLOW_FOLDER_NAMES;
-  const commandsSourceNames = new Set<string>();
-  for (const plugin of plugins) {
-    for (const cmd of plugin.commands) {
-      const name = cmd.startsWith('/') ? cmd.slice(1) : cmd;
-      // D-WORKFLOW-FOLDER-INSTALL: a workflow that ships as a skill folder has no command file.
-      if (!folderWorkflows.has(name)) commandsSourceNames.add(name);
-    }
-  }
+  const commandsSourceNames = commandCopyNames(plugins, folderWorkflows);
   if (commandsSourceNames.size > 0 && skip.commands !== true) {
     await fs.mkdir(commandsTarget, { recursive: true });
     for (const name of commandsSourceNames) {
