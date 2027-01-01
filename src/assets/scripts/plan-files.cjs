@@ -965,8 +965,12 @@ function collectReports(exec, cwd, args, context) {
   let folder = null;
   try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
   const uid = process.getuid?.();
+  const pairs = collectPairs(args.pairs, REPORT_NAMES[family]);
+  if (uid === undefined && pairs.some(({ defect, id }) => defect === null && id !== null)) {
+    process.stderr.write('plan-files: Saved report copies do not work on this system.\n');
+  }
   const lines = [];
-  for (const { label: name, value, defect, id } of collectPairs(args.pairs, REPORT_NAMES[family])) {
+  for (const { label: name, value, defect, id } of pairs) {
     if (defect !== null) {
       lines.push(name + ': ' + collectRefusal(name, 'check failed', defect));
       continue;
