@@ -118,6 +118,12 @@ describe('removeManagedDenyList', () => {
     const outcome = await removeManagedDenyList(ROOT, false, managedPath, canAsk);
 
     expect(confirm).toHaveBeenCalledTimes(prompts);
+    if (prompts === 1) {
+      expect(confirm).toHaveBeenCalledWith({
+        message: `Managed settings cleanup requires admin access (${dir}). Use sudo?`,
+        initialValue: true,
+      });
+    }
     expect(outcome).toEqual({ kind: 'failed', path: managedPath });
     expect(describeManagedDenyRemoval(outcome).level).toBe('warn');
     expect(await fs.readFile(managedPath, 'utf-8')).toBe(body);

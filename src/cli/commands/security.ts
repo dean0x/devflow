@@ -17,6 +17,7 @@ import {
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { promises as fs } from 'fs';
 import { getPackageRoot } from '../../core/paths.js';
+import { limitHere } from '../../core/windows-limits.js';
 
 interface SecurityOptions {
   status?: boolean;
@@ -144,6 +145,13 @@ export const securityCommand = new Command('security')
   .option('--disable', 'Remove the deny list from all locations')
   .addHelpText('after', '\nExamples:\n  $ devflow security --status\n  $ devflow security --enable\n  $ devflow security --enable --managed\n  $ devflow security --disable')
   .action(async (options: SecurityOptions) => {
+    const managedLimit = limitHere('managed');
+    if (managedLimit && !options.status && options.enable && options.managed) {
+      p.log.error(managedLimit);
+      process.exitCode = 1;
+      return;
+    }
+
     const claudeDir = getClaudeDirectory();
     const devflowDir = getDevFlowDirectory();
     const userSettingsPath = path.join(claudeDir, 'settings.json');
@@ -178,6 +186,7 @@ export const securityCommand = new Command('security')
 
     // ── --status ────────────────────────────────────────────────────────────
     if (options.status) {
+      if (managedLimit) p.log.info(managedLimit);
       const both = detected.user && detected.managed;
 
       if (!detected.user && !detected.managed) {
