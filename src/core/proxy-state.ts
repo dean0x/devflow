@@ -29,6 +29,7 @@ import { getPackageRoot } from './paths.js';
 import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
+import { limitHere } from './windows-limits.js';
 import { readOwned, releaseOwned, restoreAfterFailure, type LiveFallbacks, type OwnedWriteError } from './routing-owned.js';
 import { FALLBACK_RANK, HINT_NOT_ENABLED, OLD_NOT_ENABLED_HINTS, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
   type OptInProviderId, type RoutingProviderId } from './routing-providers.js';
@@ -1109,12 +1110,14 @@ export async function proxyJsonExists(devflowDir: string): Promise<boolean> {
 
 /**
  * Check whether the Devflow proxy is currently enabled.
- * Returns false when the proxy state file is missing, unreadable, or malformed.
+ * Returns false when the proxy state file is missing, unreadable, or malformed, and where routing can not
+ * run (D-WINDOWS-LIMITS): a file copied from another machine can still say "enabled" there.
  * This is the SOLE export that agent-models and cli commands use to check proxy state.
  *
  * @param devflowDir - Path to the ~/.devflow directory (injected for testability).
  */
-export async function isProxyEnabled(devflowDir: string): Promise<boolean> {
+export async function isProxyEnabled(devflowDir: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  if (limitHere('routing', platform) !== null) return false;
   const result = await readProxyState(devflowDir);
   if (!result.ok) return false;
   return result.value.enabled;

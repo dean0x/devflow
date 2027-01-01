@@ -16,7 +16,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const EARLIER_VERSION = '0.18.0';
 const INIT_MS = 60_000;
 const ROUTING_WORKS = limitHere('routing') === null;
-/** A test that turns routing on. Where routing does not work, only the test that turns it off runs. */
+/** A test that turns routing on. It does not run where routing does not work. */
 const withRouting = it.skipIf(!ROUTING_WORKS);
 /** The short PATH hides the provider programs of this machine. With routing off, no step asks for them. */
 const childPath = (home: string) => ROUTING_WORKS ? { PATH: `${home}:/usr/bin:/bin` } : {};
@@ -166,6 +166,18 @@ describe('init with saved external models', () => {
     await cacheList(VERSION, 2 * DAY_MS);
     init('--no-proxy');
     expect(await code()).toBe(shipped);
+  }, INIT_MS);
+
+  it.skipIf(ROUTING_WORKS)('puts no saved model into an agent, and names none as in use, where routing does not work', async () => {
+    await cacheList(VERSION, 0);
+    await fs.writeFile(codeFile(), shipped);
+    const list = run('agents', '--list');
+    expect(list).toContain('code');
+    expect(list).not.toContain('These agents');
+    run('tdd', '--disable');
+    expect(await code()).not.toMatch(/^(?:model: sol|provider: codex)$/m);
+    await fs.writeFile(codeFile(), routed());
+    expect(run('agents', '--list')).not.toMatch(/code \S+ Codex sol .{0,40}? active/);
   }, INIT_MS);
 
   // Keep this test last: its init starts a background refresh.
