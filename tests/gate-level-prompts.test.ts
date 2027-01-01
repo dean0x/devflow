@@ -1287,10 +1287,9 @@ describe('init gate level wiring', () => {
     expect(lines).toContain('seedLevel: seed.gateLevel,');
   });
 
-  it('forwards the caller\'s mode and modePromptShown, never a literal', async () => {
-    const lines = gateCall(await fs.readFile(QUESTIONS_SOURCE, 'utf-8')).split('\n').map(line => line.trim());
-    expect(lines).toContain('mode,');
-    expect(lines).toContain('modePromptShown,');
+  it('forwards the setting gate and the terminal to the legacy adapter', async () => {
+    const call = gateCall(await fs.readFile(QUESTIONS_SOURCE, 'utf-8'));
+    expect(call).toContain("...legacyQuestionPath(askSetting('gateLevel', overrides.gateLevel !== undefined), isTTY)");
   });
 
   it('forwards the carried level and where init found it', async () => {

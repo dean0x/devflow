@@ -71,7 +71,7 @@ import * as trackerInstall from '../src/targets/claude-code/tracker-install.js';
 
 vi.mock('@clack/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof p>();
-  return { ...prompts, select: vi.fn(prompts.select), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
+  return { ...prompts, select: vi.fn(prompts.select), multiselect: vi.fn(prompts.multiselect), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
 });
 
 // Measured on 2026-12-24: 457 ms max for one init at load 24. Allow for the 7 s macOS node exec stall and more load.
@@ -230,6 +230,11 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       if (message === 'Suppress AI attribution in commits and PRs?') return false;
       throw new Error(`Unexpected init prompt: ${message}`);
     });
+    const multiselect = vi.mocked(p.multiselect).mockImplementation(async ({ message }) => {
+      if (message === 'Which commands?') return ['devflow-implement'];
+      if (message === 'Which languages?') return [];
+      throw new Error(`Unexpected init prompt: ${message}`);
+    });
     const confirm = vi.mocked(p.confirm).mockResolvedValue(false);
     const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn() });
     const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`init exited with ${code}`); });
@@ -238,7 +243,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       process.chdir(home);
       Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
       await initCommand.parseAsync([
-        '--advanced', ...PARTIAL_INSTALL, ...SANDBOX_INIT_FLAGS, '--no-compliance', '--gate-level', 'standard',
+        '--customize', ...SANDBOX_INIT_FLAGS, '--no-compliance', '--gate-level', 'standard',
       ], { from: 'user' });
     } finally {
       if (isTTY) Object.defineProperty(process.stdin, 'isTTY', isTTY);
@@ -253,6 +258,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       exit.mockRestore();
       spinner.mockReset();
       confirm.mockReset();
+      multiselect.mockReset();
       select.mockReset();
       archivePackage.mockRestore();
     }

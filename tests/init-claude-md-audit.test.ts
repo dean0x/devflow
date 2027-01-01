@@ -268,7 +268,7 @@ describe('devflow init: the audit note (end to end)', () => {
     });
     const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;
     expect(result.status).toBe(1);
-    expect(out).toContain('--advanced requires an interactive terminal');
+    expect(out).toContain('--customize requires an interactive terminal');
     expect(out).not.toContain('import audit');
     expect(fs.existsSync(stamp())).toBe(false);
   }, INIT_TIMEOUT_MS);

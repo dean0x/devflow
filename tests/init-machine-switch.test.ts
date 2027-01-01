@@ -421,7 +421,8 @@ describe('init --security none clears the managed deny list too', () => {
 
     expect(branch).toContain('await stripUserSecurityDenyList(userSettingsPath)');
     const guardAt = branch.indexOf('if (managedDenyDetected) {');
-    const removeAt = branch.indexOf('describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk))');
+    expect(src).toContain('const canAskForPassword = isTTY && !options.recommended && securityOverride !== undefined;');
+    const removeAt = branch.indexOf('describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAskForPassword))');
     expect(guardAt).toBeGreaterThan(-1);
     expect(removeAt, 'the removal respects the prompt policy and reports the result').toBeGreaterThan(guardAt);
   });

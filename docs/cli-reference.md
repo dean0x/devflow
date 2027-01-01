@@ -6,9 +6,7 @@
 npx devflow-kit init
 ```
 
-The interactive wizard offers two modes:
-- **Recommended** (default) — Sensible defaults, quick setup
-- **Advanced** — Full interactive flow with all options, including one attribution question (Recommended never asks); the non-interactive path is `devflow flags --enable/--disable suppress-attribution` — there is no `--attribution` init flag
+On a first install in a terminal, init asks for commands, languages, and whether to use the recommended settings. Yes skips the individual settings. No opens each applicable setting. On a later run, init asks only about new settings.
 
 For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--customize` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
@@ -352,9 +350,11 @@ The machine default is stored in `~/.devflow/manifest.json` under `features.trac
 
 | Invocation | Asks? |
 |---|---|
-| `--customize`, or a re-init with no mode flag (TTY) | Yes |
-| Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
-| Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
+| `--customize` in a terminal | Yes |
+| First install in a terminal, with No to the recommended settings | Yes |
+| First install in a terminal, with Yes to the recommended settings | No |
+| Plain re-init in a terminal | Only if the setting is new |
+| `--plugin` | No |
 | `--recommended` flag | No — applies the seeded value silently |
 | Non-TTY / piped | No |
 | Any run passing `--tracker <id>` | No — the flag is honoured on both paths |
@@ -443,9 +443,11 @@ The other commands ignore the level. At depth `small`, `/devflow:plan` does the 
 
 | Invocation | Asks? |
 |---|---|
-| `--customize`, or a re-init with no mode flag (TTY) | Yes |
-| Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
-| Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
+| `--customize` in a terminal | Yes |
+| First install in a terminal, with No to the recommended settings | Yes |
+| First install in a terminal, with Yes to the recommended settings | No |
+| Plain re-init in a terminal | Only if the setting is new |
+| `--plugin` | No |
 | `--recommended` flag | No — keeps the stored value, or records none on a first install |
 | Non-TTY / piped | No — same |
 | Any run passing `--gate-level <full\|standard\|lean>` | No — the flag sets the level on every path |
