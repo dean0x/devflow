@@ -23,6 +23,22 @@ it('stops before it loads the entry point when scratch HOME is missing', () => {
   }
 }, SUBPROCESS_TIMEOUT_MS);
 
+it.each([
+  ['fs', 'routes every exported filesystem path to the scratch folder'],
+  ['child', 'refuses sudo and managed paths before a child can start'],
+])('%s: %s', (probe) => {
+  const home = mkdtempSync(join(tmpdir(), 'devflow-preload-'));
+  try {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, 'fixtures', 'managed-settings-probe.cjs'), probe], {
+      cwd: home, env: sandboxEnv(home, { DEVFLOW_TEST_MANAGED_PROBE: '1' }), encoding: 'utf8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stderr).toBe(0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, SUBPROCESS_TIMEOUT_MS);
+
 it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('updates the scratch managed file and keeps its marker', () => {
   const home = mkdtempSync(join(tmpdir(), 'devflow-preload-'));
   try {
