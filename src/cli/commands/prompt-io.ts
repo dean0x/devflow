@@ -16,7 +16,47 @@
 
 import * as p from '@clack/prompts';
 import type { SelectOptions } from '@clack/prompts';
+import { stripAnsi } from '../../core/ansi.js';
 import type { InitSource } from './init-seed.js';
+
+// Leave room for Clack's borders and padding in an 80-column terminal.
+const BOX_TEXT_COLUMNS = 74;
+
+function wrapBoxLine(line: string): string[] {
+  const parts: string[] = [];
+  let text = '';
+  let columns = 0;
+  for (const word of line.match(/ *[^ ]+| +$/gu) ?? []) {
+    const wordColumns = [...word].reduce((sum, char) => sum + (char.charCodeAt(0) > 127 ? 2 : 1), 0);
+    if (columns > 0 && columns + wordColumns > BOX_TEXT_COLUMNS) {
+      parts.push(text.trimEnd());
+      text = '';
+      columns = 0;
+    }
+    for (const char of parts.length > 0 && columns === 0 ? word.trimStart() : word) {
+      // Use two columns as an upper bound for a non-ASCII code point.
+      const width = char.charCodeAt(0) > 127 ? 2 : 1;
+      if (columns + width > BOX_TEXT_COLUMNS) {
+        parts.push(text.trimEnd());
+        text = '';
+        columns = 0;
+      }
+      text += char;
+      columns += width;
+    }
+  }
+  return [...parts, text.trimEnd()];
+}
+
+export function formatQuestionBox({ text, cost, current }: {
+  text: string;
+  cost?: string;
+  current: string;
+}): string {
+  return [text, cost, `Current setting: ${current}`]
+    .filter(Boolean).join('\n\n').split(/\r?\n/)
+    .flatMap(line => wrapBoxLine(stripAnsi(line).replaceAll('\t', ' '))).join('\n');
+}
 
 export type InitAsk = 'all' | 'new' | 'none';
 

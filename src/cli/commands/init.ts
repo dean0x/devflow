@@ -1419,9 +1419,17 @@ export const initCommand = new Command('init')
     const askInput = {
       isTTY, source: installSource.kind, recommended: options.recommended, customize, plugin: options.plugin !== undefined,
     };
+    const safeDeleteSetup = await readSafeDeleteSetup();
+    const knowledgeLimit = limitHere('knowledge');
     let recommendedAnswer: boolean | undefined;
     if (askPlugins && installSource.kind === 'new' && !customize) {
-      const choice = await askRecommendedQuestion();
+      const choice = await askRecommendedQuestion({
+        hud: options.hud ?? seed.features.hud,
+        knowledge: knowledgeLimit === null && (options.knowledge ?? seed.features.knowledge),
+        rules: options.rules ?? seed.features.rules,
+        safeDelete: safeDeleteSetup.state !== null,
+        github: (cliTrackerOverride ?? seed.features.tracker).provider === DEFAULT_TRACKER_PROVIDER,
+      });
       if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');
         process.exit(0);
@@ -1454,7 +1462,6 @@ export const initCommand = new Command('init')
     const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
     const memoryOption = memoryLimit === null ? options.memory : false;
-    const knowledgeLimit = limitHere('knowledge');
     const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn, knowledgeLimit);
     const displayOverrides = { hud: options.hud, knowledge };
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
@@ -1488,8 +1495,6 @@ export const initCommand = new Command('init')
       hud: askSetting('hud', options.hud !== undefined),
       knowledge: askSetting('knowledge', options.knowledge !== undefined, knowledgeLimit === null),
     };
-
-    const safeDeleteSetup = await readSafeDeleteSetup();
 
     const effectiveFeatures = applyCliToggles(seed.features, {
       ambient: options.ambient, memory: memoryOption, curation: options.curation, behavior: options.behavior,

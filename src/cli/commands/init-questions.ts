@@ -13,7 +13,7 @@ import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
 import { resolveUnaskedPlugins, type INIT_SETTINGS, type FeatureSeed, type InitSeed } from './init-seed.js';
-import { clackNote, clackSelect, type PromptOutcome } from './prompt-io.js';
+import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
 // Gate level and archive still use the old step interface.
@@ -24,7 +24,23 @@ function legacyQuestionPath(ask: boolean, isTTY: boolean) {
 
 export type AskInitSetting = (key: keyof typeof INIT_SETTINGS, hasCliOverride?: boolean, canRunHere?: boolean) => boolean;
 
-export async function askRecommendedQuestion(): Promise<PromptOutcome<boolean>> {
+export function askRecommendedQuestion(settings: Readonly<DisplayAnswers & {
+  rules: boolean;
+  safeDelete: boolean;
+  github: boolean;
+}>): Promise<PromptOutcome<boolean>> {
+  const enabled = [
+    settings.hud && 'Status line        Git state, context use and cost',
+    settings.knowledge && 'Feature knowledge  Notes on your code',
+    settings.rules && 'Rules              Short engineering rules for Claude',
+    settings.safeDelete && 'Safe-delete        rm moves files to the trash (changes shell profiles)',
+  ].filter(Boolean);
+  const text = [
+    ...(enabled.length > 0 ? ['Recommended turns on:', enabled.join('\n')] : []),
+    ...(settings.github ? ['It uses GitHub as the issue tracker.'] : []),
+    'No: you choose each setting.',
+  ].join('\n\n');
+  clackNote(formatQuestionBox({ text, current: 'not set' }), 'Recommended settings');
   return clackSelect({
     message: 'Use the recommended settings?',
     options: [

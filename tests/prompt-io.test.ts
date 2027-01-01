@@ -27,6 +27,20 @@ const rows: Row[] = [
 ];
 
 describe('init questions', () => {
+  it('wraps the box text, cost and current setting without loss', () => {
+    const value = 'Framework with wide characters ' + '界'.repeat(48);
+    const box = promptIO.formatQuestionBox({
+      text: 'Private copies stay on this computer.',
+      cost: 'Cost: one process per session.',
+      current: value,
+    });
+    const lines = box.split('\n');
+    expect(box).toContain('Cost: one process per session.');
+    expect(box).toContain('Current setting: Framework with wide characters');
+    expect(box.replaceAll('\n', '')).toContain('界'.repeat(48));
+    expect(lines.every(line => line.replaceAll('界', 'xx').length + 6 <= 80)).toBe(true);
+  });
+
   it.each([
     ['new', {}, 'all'],
     ['new', { recommended: true }, 'none'],

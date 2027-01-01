@@ -98,6 +98,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(manifest.plugins).toContain('devflow-typescript');
+    expect(result.output.indexOf('Recommended settings ─')).toBeGreaterThan(result.output.indexOf(LANGUAGES));
+    const box = /◇ {2}Recommended settings ─[^╯]+╯/u.exec(result.output)?.[0];
+    expect(box).toBeDefined();
+    expect(box).toContain('Safe-delete');
+    expect(box).not.toMatch(/Deny list|Gate level|Session archive|Unified long-term memory/i);
+    expect(box?.split('\n').every(line => line.length <= 80)).toBe(true);
   }, TIMEOUT);
 
   it('asks only the missing setting after a partial install', async () => {
