@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ROOT, sandboxEnv } from './helpers.js';
 
 const SUBPROCESS_TIMEOUT_MS = 10_000;
+const WINDOWS = process.platform === 'win32';
 const HOST = 'devflow-path-probe.invalid';
 const SCRIPT_DIR = join(ROOT, 'src/assets/scripts');
 const NETWORK_PATHS = [
@@ -101,16 +102,23 @@ const fs = require('node:fs');
 const path = require('node:path');
 const child = require('node:child_process');
 const { PROBE_PLATFORM, PROBE_ROOT, PROBE_HOST } = process.env;
-Object.defineProperty(process, 'platform', { value: PROBE_PLATFORM });
+const windows = process.platform === 'win32';
+const simulatedWindows = !windows && PROBE_PLATFORM === 'win32';
+if (!windows) Object.defineProperty(process, 'platform', { value: PROBE_PLATFORM });
 const native = fs.realpathSync.native;
 const resolve = path.resolve;
 const home = path.join(PROBE_ROOT, 'home');
-const drive = 'C:' + PROBE_ROOT;
-// Give resolve-root a drive for its Windows output, but keep the real local fixture.
-if (PROBE_PLATFORM === 'win32' && path.basename(process.argv[1]) === 'resolve-root.cjs') {
+const drive = simulatedWindows ? 'C:' + PROBE_ROOT : '';
+// Give resolve-root a drive only when the host has none.
+if (simulatedWindows && path.basename(process.argv[1]) === 'resolve-root.cjs') {
   path.resolve = (...args) => args.length === 1 && args[0] === home ? 'C:' + home : resolve(...args);
 }
 const diskPath = p => typeof p === 'string' && p.startsWith(drive) ? p.slice(2) : p;
+const localPath = p => {
+  if (typeof p !== 'string') return false;
+  const absolute = resolve(p);
+  return windows ? absolute.toLowerCase().startsWith(PROBE_ROOT.toLowerCase()) : absolute.startsWith(PROBE_ROOT);
+};
 const blocked = value => typeof value === 'string' && value.includes(PROBE_HOST);
 let network = 0;
 let local = 0;
@@ -121,8 +129,8 @@ function wrap(fn, arity) {
         network += 1;
         throw Object.assign(new Error('probe refused file call'), { code: 'ENOENT' });
       }
-      args[i] = diskPath(args[i]);
-      if (typeof args[i] === 'string' && resolve(args[i]).startsWith(PROBE_ROOT)) local += 1;
+      if (simulatedWindows) args[i] = diskPath(args[i]);
+      if (localPath(args[i])) local += 1;
     }
     return fn(...args);
   };
@@ -140,7 +148,7 @@ child.spawnSync = (cmd, args, options) => {
     return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
   }
   if (cmd !== 'git') return { status: null, error: { code: 'ENOENT' } };
-  return spawn(cmd, args, { ...options, cwd: diskPath(options?.cwd) });
+  return spawn(cmd, args, simulatedWindows ? { ...options, cwd: diskPath(options?.cwd) } : options);
 };
 process.on('exit', () => fs.writeSync(2, '\nprobe:' + network + ':' + local + '\n'));
 `;
@@ -151,7 +159,7 @@ let home: string;
 let files: Readonly<Record<string, string>>;
 
 beforeAll(() => {
-  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-typed-paths-')));
+  scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-typed-paths-')));
   home = join(scratch, 'home');
   const repo = join(scratch, 'repo');
   files = {
@@ -194,7 +202,7 @@ function run(script: string, platform: Platform, args: readonly string[], typed:
 
 const controls = [
   [settings, HOME, [TYPED], /^TRACKER=github /, EMPTY],
-  [root, HOME, [TYPED], /^WORKTREE=(?:C:)?\/[^\n]+\nLEDGER=(?:C:)?\/[^\n]+\n$/, EMPTY],
+  [root, HOME, [TYPED], /^WORKTREE=(?:[A-Z]:)?\/[^\n]+\nLEDGER=(?:[A-Z]:)?\/[^\n]+\n$/, EMPTY],
   [policy, HOME, [TYPED], /^EVIDENCE_POLICY=standard SOURCE=default /, EMPTY],
   [plan, FILE, ['hash', TYPED], /^SHA256=[0-9a-f]{64}\n$/, EMPTY],
   [evidence, FILE, ['check', 'tp', TYPED], EMPTY, EMPTY],
@@ -205,9 +213,10 @@ const controls = [
   [archive, MACHINE, [TYPED, REPO, KEY], EMPTY, EMPTY],
 ] as const;
 
-const controlRows = controls.flatMap(row => (['win32', 'darwin', 'linux'] as const).map(platform => [platform, ...row] as const));
+const platforms: readonly Platform[] = WINDOWS ? ['win32'] : ['win32', 'darwin', 'linux'];
+const controlRows = controls.flatMap(row => platforms.map(platform => [platform, ...row] as const));
 
-describe.skipIf(process.platform === 'win32')('on Windows, a network path is refused before any file call', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+describe('on Windows, a network path is refused before any file call', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it('counts a file call in the probe', () => {
     const result = run(join(scratch, 'known-bad.cjs'), 'win32', [TYPED], NETWORK_PATHS[0]);
     expect(result.calls.network).toBe(1);
