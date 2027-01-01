@@ -46,7 +46,7 @@ export function runHookSuffix(marker: string): string {
 export function scriptCommand(script: string, args = '', platform: NodeJS.Platform = process.platform): string {
   const tail = args === '' ? '' : ` ${args}`;
   if (platform !== 'win32') return `${script}${tail}`;
-  return `bash "${script.replaceAll('\\', '/').replace(/[$`]/g, '\\$&')}"${tail}`;
+  return `bash "${script.replaceAll('\\', '/').replace(/[\\"$`]/g, '\\$&')}"${tail}`;
 }
 
 /** A hook or status line command as `<path> <args>` with slashes, without the wrapper of {@link scriptCommand}. */

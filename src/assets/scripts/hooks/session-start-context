@@ -189,8 +189,8 @@ TRACKER_DEVFLOW_DIR="$HOME/.devflow"
 # linked worktrees users open most, and it is inert inside a double-quoted prompt
 # string — it closes nothing, escapes nothing and expands nothing.
 #
-# On Windows, git prints a root as `C:/…`. Only that start, one letter and `:/`, is
-# taken off before the test, so `:` stays refused at every other place. It is inert in
+# On Windows, git prints a root as `C:/…`. Only that start, one letter and `:`, is
+# taken off a root before the test, so `:` stays refused at every other place. It is inert in
 # a double-quoted prompt string, as `+` is.
 #
 # What the range does NOT promise is "ASCII only". A `case` bracket range
@@ -217,23 +217,15 @@ TRACKER_DEVFLOW_DIR="$HOME/.devflow"
 # whose home directory carries a space. A gate must refuse a sink its value
 # actually reaches and no other, or the fail-closed direction stops being the
 # safe one.
-# _sc_without_drive <path>: sets _SC_NO_DRIVE to the path without a leading `X:` drive.
-_sc_without_drive() {
-  _SC_NO_DRIVE="$1"
-  case "$1" in [A-Za-z]:/*) _SC_NO_DRIVE="${1#??}" ;; esac
-}
-
 DIRECTIVE_LEDGER_SAFE="yes"
-_sc_without_drive "$LEDGER_ROOT"
-case "$_SC_NO_DRIVE" in
+case "${LEDGER_ROOT#[A-Za-z]:}" in
   ''|*[!A-Za-z0-9/._+-]*)
     DIRECTIVE_LEDGER_SAFE=""
     ;;
 esac
 
 DIRECTIVE_ROOT_SAFE="yes"
-_sc_without_drive "$PROJECT_ROOT"
-case "$_SC_NO_DRIVE" in
+case "${PROJECT_ROOT#[A-Za-z]:}" in
   ''|*[!A-Za-z0-9/._+-]*)
     DIRECTIVE_ROOT_SAFE=""
     ;;
