@@ -55,19 +55,6 @@ function Err<E>(error: E): Result<never, E> {
 
 /** Default port for the Devflow proxy. */
 export const DEFAULT_PROXY_PORT = 4141;
-
-/**
- * Whether devflow can start and stop the relay on this system.
- *
- * D-ROUTING-NOT-ON-WINDOWS: devflow stops a relay only when it can prove that the process is its own,
- * and it has no such proof on Windows. A relay started there could not be stopped again, so
- * `devflow proxy --enable` and `devflow init --proxy` refuse to start one.
- */
-export function routingRunsHere(platform: NodeJS.Platform = process.platform): boolean {
-  return platform !== 'win32';
-}
-
-export const ROUTING_NOT_ON_WINDOWS = 'External model routing does not work on Windows. Routing stays off.';
 const MAX_PROXY_FILE_BYTES = 1024 * 1024;
 const ROUTING_FILE_POLICY = { maxBytes: MAX_PROXY_FILE_BYTES, mode: 'any' } as const;
 

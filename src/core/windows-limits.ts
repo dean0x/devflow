@@ -1,0 +1,20 @@
+/**
+ * The parts of devflow that do not work on Windows, and the one line that says so.
+ *
+ * D-WINDOWS-LIMITS: `init` offers none of these parts on Windows, and a command that turns one on
+ * prints its line and changes nothing.
+ *   - routing: devflow stops a relay only when it can prove that the process is its own, and it has
+ *     no such proof on Windows. A relay started there could not be stopped again.
+ *   - memory: the background update may write one file, which a permission rule names, and that rule
+ *     takes only a path that starts with `/` (`staged_path_safe` in the hook `memory-permission`).
+ * The session archive has its own check (`checkArchivePlatform`), and `devflow safe-delete` its own line.
+ */
+const WINDOWS_LIMITS = {
+  routing: 'External model routing does not work on Windows. Routing stays off.',
+  memory: 'Working memory does not work on Windows. Working memory stays off.',
+} as const;
+
+/** Why `part` can not run on this system, as one line for the user, or null when it can. */
+export function limitHere(part: keyof typeof WINDOWS_LIMITS, platform: NodeJS.Platform = process.platform): string | null {
+  return platform === 'win32' ? WINDOWS_LIMITS[part] : null;
+}

@@ -41,8 +41,6 @@ import {
   readProxyEnvState,
   proxyJsonExists,
   resolveProxyBin,
-  routingRunsHere,
-  ROUTING_NOT_ON_WINDOWS,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
@@ -101,6 +99,7 @@ import {
   getHomeDirectory,
 } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
+import { limitHere } from '../../core/windows-limits.js';
 import {
   devflowHookOwner,
   ensureHook,
@@ -1232,6 +1231,8 @@ async function runStatus(): Promise<void> {
   const pidPath = path.join(devflowDir, 'proxy.pid');
 
   p.intro(color.bgBlue(color.white(' Devflow Proxy Status ')));
+  const limit = limitHere('routing');
+  if (limit !== null) p.log.info(limit);
 
   // Feature state: manifest + proxy.json
   const manifest = await readGateManifest(devflowDir);
@@ -1783,8 +1784,9 @@ async function checkEnableCodeMode(claudeDir: string, devflowDir: string): Promi
 }
 
 async function runEnable(portOption: string | undefined): Promise<void> {
-  if (!routingRunsHere()) {
-    p.log.error(ROUTING_NOT_ON_WINDOWS);
+  const limit = limitHere('routing');
+  if (limit !== null) {
+    p.log.error(limit);
     process.exitCode = 1;
     return;
   }

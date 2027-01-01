@@ -6,6 +6,7 @@ import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
   devflowHookOwner, normalizeScriptCommand, scriptCommand,
 } from '../src/targets/claude-code/hooks.js';
+import { limitHere } from '../src/core/windows-limits.js';
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
 
@@ -81,6 +82,14 @@ describe('prompt text on Windows', () => {
       expect(windows(file, once)).toBe(once);
       expect(installedPromptText(file, source, 'darwin')).toBe(source);
     }
+  });
+});
+
+describe('limits on Windows (D-WINDOWS-LIMITS)', () => {
+  it.each(['routing', 'memory'] as const)('%s says so in one line on Windows, and has no limit on macOS and Linux', part => {
+    expect(limitHere(part, 'win32')).toMatch(/^[^\n]+ does not work on Windows\. [^\n]+ stays off\.$/);
+    expect(limitHere(part, 'darwin')).toBeNull();
+    expect(limitHere(part, 'linux')).toBeNull();
   });
 });
 

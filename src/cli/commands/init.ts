@@ -55,12 +55,13 @@ import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHoo
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, routingRunsHere, ROUTING_NOT_ON_WINDOWS, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, applySavedOffKeys, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists, type ExplicitBlockError, type SavedOffError } from '../../core/proxy-state.js';
 import { ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 import { readOverride, unreadableOverrideMessage } from '../../core/proxy-providers-override.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
+import { limitHere } from '../../core/windows-limits.js';
 import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -1660,10 +1661,14 @@ export const initCommand = new Command('init')
     // proxy: Advanced-only; Recommended path carries seed value unchanged.
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
     // --reset → false (resolveResetGatedInputs null-seeds the manifest).
-    // Where routing can not run (D-ROUTING-NOT-ON-WINDOWS), the choice is always "off".
+    // Where a part can not run (D-WINDOWS-LIMITS), its choice is always "off", and no step asks.
+    const routingLimit = limitHere('routing');
+    if (options.proxy === true && routingLimit !== null) p.log.warn(routingLimit);
     let proxyEnabled = seed.features.proxy;
-    let proxyChoice = routingRunsHere() ? options.proxy : false;
-    if (options.proxy === true && proxyChoice === false) p.log.warn(ROUTING_NOT_ON_WINDOWS);
+    let proxyChoice = routingLimit === null ? options.proxy : false;
+    const memoryLimit = limitHere('memory');
+    if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
+    const memoryOption = memoryLimit === null ? options.memory : false;
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1785,7 +1790,8 @@ export const initCommand = new Command('init')
     // Safe-delete detection (both paths need this)
     const platform = detectPlatform();
     const safeDeleteInfo = getSafeDeleteInfo(platform);
-    const safeDeleteAvailable = hasSafeDelete(platform);
+    // On Windows the function can not reach a Claude Code session, so init does not offer it there.
+    const safeDeleteAvailable = platform !== 'windows' && hasSafeDelete(platform);
     const safeDeleteFiles = safeDeleteTargets();
     const safeDeletePaths = safeDeleteFiles.map(target => target.profilePath);
     // The blocks before this run; null when no profile was checked.
@@ -1846,7 +1852,7 @@ export const initCommand = new Command('init')
       // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
       const effectiveFeatures = applyCliToggles(seed.features, {
         ambient: options.ambient,
-        memory: options.memory,
+        memory: memoryOption,
         hud: options.hud,
         knowledge: options.knowledge,
         curation: options.curation,
@@ -1882,10 +1888,11 @@ export const initCommand = new Command('init')
 
       // Print summary
       const defaultFlagCount = countActiveFlags(enabledFlags);
+      const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
         `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : 'disabled (turn on: devflow memory --enable)'}`,
+        `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
@@ -1936,8 +1943,8 @@ export const initCommand = new Command('init')
         ambientEnabled = ambientChoice as boolean;
       }
 
-      if (options.memory !== undefined) {
-        memoryEnabled = options.memory;
+      if (memoryOption !== undefined) {
+        memoryEnabled = memoryOption;
       } else {
         p.note(workingMemoryNote(), 'Working Memory');
         const memoryChoice = await p.confirm({

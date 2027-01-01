@@ -148,9 +148,26 @@ describe('an install that stopped in the middle', () => {
 });
 
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
-  it('refuses external model routing, because devflow could not stop the relay', () => {
-    const run = devflow('proxy', '--enable');
-    expect(run.code, run.out).toBe(1);
-    expect(run.out).toContain('does not work on Windows');
+  it('init leaves each part off that does not work there, also when a flag asks for it', () => {
+    const out = devflowOk('init', '--recommended', '--memory', '--proxy', '--archive');
+    expect(out).toContain('External model routing does not work on Windows.');
+    expect(out).toContain('Working memory does not work on Windows.');
+    expect(out).toContain('The archive needs macOS or Linux.');
+    expect(out).not.toContain('Safe-delete installed');
+    expect(existsSync(join(home, 'Documents'))).toBe(false);
+    const { features } = JSON.parse(readFileSync(join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
+    expect(features).toMatchObject({ memory: false, proxy: false });
+    expect(existsSync(join(home, '.devflow', 'archive', 'consent.json'))).toBe(false);
+
+    for (const [args, line] of [
+      [['proxy', '--enable'], 'External model routing does not work on Windows.'],
+      [['memory', '--enable'], 'Working memory does not work on Windows.'],
+      [['archive', '--enable'], 'The archive needs macOS or Linux.'],
+    ] as const) {
+      const run = devflow(...args);
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain(line);
+    }
+    expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell terminal.');
   }, TEST_TIMEOUT_MS);
 });

@@ -76,14 +76,14 @@ Devflow works on Windows with [Git for Windows](https://git-scm.com/downloads/wi
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
-These parts do not work on Windows, or only in part:
+These parts do not work on Windows, or only in part. `init` does not offer them there:
 
 | Part | On Windows |
 |---|---|
 | [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` and `init --proxy` refuse. |
-| [Session archive](#session-archive) | Not available. |
-| [Safe-delete](#safe-delete) | Only in your own PowerShell terminal, not in Claude Code sessions. |
-| [Working memory](#working-memory) | The background update does not run. Keep it off. |
+| [Session archive](#session-archive) | Not available. `devflow archive --enable` refuses. |
+| [Safe-delete](#safe-delete) | Only in your own PowerShell terminal, not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
+| [Working memory](#working-memory) | Not available. `devflow memory --enable` and `init --memory` refuse. |
 | Codex usage in the [HUD](#hud-status-line) | Not shown. |
 
 In 3.39.0 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
