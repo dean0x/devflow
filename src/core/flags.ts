@@ -1613,8 +1613,12 @@ function foldFlagsForWrite(parsed: Record<string, unknown>, record: FlagsRecord,
       folded[id] = neutralValueOf(flag);
       skip.add(id);
       if ((claimed ? saved : desired) !== undefined) reportedKeys.push(key);
+    } else if (editorView && !explicit && raw === neutralValueOf(flag)) {
+      skip.add(id);
+      if (claimed) folded[id] = neutralValueOf(flag);
     } else if (!Object.hasOwn(folded, id) || (!explicit && !claimed && differs)) {
       skip.add(id);
+      if (editorView && raw === undefined) folded[id] = neutralValueOf(flag);
     }
   }
   return { record: folded, skip, reportedKeys };

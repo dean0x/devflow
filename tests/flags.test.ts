@@ -1767,6 +1767,15 @@ describe('convergeFlagsIntoSettings — REG-H1: hand-set managed keys survive', 
     expect(out.record).toEqual({ tui: true });
   });
 
+  it('keeps an on-disk default view mode on later unrelated writes', () => {
+    const first = convergeFlagsIntoSettings('{}', { tui: true }, { viewModeExplicit: false });
+    expect(first.record['view-mode']).toBe('default');
+    const afterHandEdit = JSON.stringify({ ...JSON.parse(first.settings), viewMode: 'default' });
+    const again = convergeFlagsIntoSettings(afterHandEdit, { ...first.record, tui: false }, { viewModeExplicit: false });
+    expect(JSON.parse(again.settings)).toEqual({ viewMode: 'default' });
+    expect(again.record['view-mode']).toBe('default');
+  });
+
   it('lets an explicit editor enable replace an unclaimed guarded env value', () => {
     const settings = JSON.stringify({ env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '0' } });
     const out = convergeFlagsIntoSettings(settings, { 'code-mode': true }, {
