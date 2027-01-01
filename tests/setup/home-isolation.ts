@@ -86,8 +86,8 @@ export function assertTempHome(home: string, env: NodeJS.ProcessEnv = process.en
  * for parity with Windows-style lookups) pinned to `home`. The input is not touched.
  */
 export function isolatedEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  const redirects = new Set<string>(REDIRECT_ENV_VARS);
-  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !redirects.has(key)));
+  const redirects = new Set<string>([...REDIRECT_ENV_VARS, 'HOME', 'USERPROFILE']);
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !redirects.has(key.toUpperCase())));
   return { ...kept, HOME: home, USERPROFILE: home };
 }
 

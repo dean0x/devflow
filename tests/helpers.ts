@@ -264,7 +264,21 @@ export function collectStaleOutputs(root: string = ROOT): string[] {
  */
 export const SANDBOX_ENV_ALLOWLIST = [
   'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'SHELL', 'USER', 'LOGNAME',
+  'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'WINDIR',
 ] as const
+
+/** Use one spelling per name. Prefer the canonical spelling when the parent has both. */
+export function sandboxInheritedEnv(parent: Readonly<NodeJS.ProcessEnv>): Record<string, string> {
+  const allowed = new Set<string>(SANDBOX_ENV_ALLOWLIST)
+  const inherited = new Map<string, string>()
+  for (const [name, value] of Object.entries(parent)) {
+    const key = name.toUpperCase()
+    if (value !== undefined && allowed.has(key) && (name === key || !inherited.has(key))) {
+      inherited.set(key, value)
+    }
+  }
+  return Object.fromEntries(inherited)
+}
 
 /**
  * Build a child-process env for a spawned devflow CLI or hook with HOME pinned to
@@ -278,15 +292,16 @@ export const SANDBOX_ENV_ALLOWLIST = [
  */
 export function sandboxEnv(home: string, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
   assertTempHome(home)
-  const inherited: Record<string, string> = {}
-  for (const key of SANDBOX_ENV_ALLOWLIST) {
-    const value = process.env[key]
-    if (value !== undefined) inherited[key] = value
+  const base = {
+    ...sandboxInheritedEnv(process.env), HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1',
+    GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV,
   }
-  return {
-    ...inherited, HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', GIT_CONFIG_NOSYSTEM: '1',
-    ...GIT_NO_BACKGROUND_ENV, ...extra,
+  const env = new Map(Object.entries(base).map(([name, value]) => [name.toUpperCase(), { name, value }]))
+  for (const [name, value] of Object.entries(extra)) {
+    const key = name.toUpperCase()
+    env.set(key, { name: env.get(key)?.name ?? name, value })
   }
+  return Object.fromEntries([...env.values()].map(({ name, value }) => [name, value]))
 }
 
 /** What {@link testBackups} lets a test change. Every field defaults to the layout of a temp home. */

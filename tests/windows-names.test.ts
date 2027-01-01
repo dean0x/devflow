@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { homedir } from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
+import { sandboxEnv, sandboxInheritedEnv } from './helpers.js';
+import { isolatedEnv } from './setup/home-isolation.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
@@ -13,6 +16,37 @@ import { substituteSettingsTemplate } from '../src/targets/claude-code/post-inst
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
 const REFUSED_ON_WINDOWS = /[<>:"|?*]/;
+
+describe('test environment names on Windows', () => {
+  it('passes mixed-case system variables to the child and drops parent redirects', () => {
+    const systemRoot = Object.keys(process.env).find(key => key.toUpperCase() === 'SYSTEMROOT') ?? 'sYsTeMrOoT';
+    vi.stubEnv(systemRoot, 'C:\\Windows');
+    vi.stubEnv('Claude_Config_Dir', 'parent-claude');
+    try {
+      const env = sandboxEnv(homedir());
+      expect(env).toMatchObject({ SYSTEMROOT: 'C:\\Windows' });
+      expect(Object.keys(env).map(key => key.toUpperCase())).not.toContain('CLAUDE_CONFIG_DIR');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps one spelling of every allowed parent variable', () => {
+    const parent = {
+      Path: 'bin', sYsTeMrOoT: 'windows', ComSpec: 'cmd', PaThExT: '.EXE', Windir: 'windows',
+      pAtH: 'duplicate', Claude_Config_Dir: 'parent-claude', claude_config_dir: 'other-claude', NODE_OPTIONS: 'parent-node',
+    };
+    expect(sandboxInheritedEnv(parent)).toEqual({
+      PATH: 'bin', SYSTEMROOT: 'windows', COMSPEC: 'cmd', PATHEXT: '.EXE', WINDIR: 'windows',
+    });
+    expect(sandboxInheritedEnv({ ...parent, PATH: 'canonical' }).PATH).toBe('canonical');
+  });
+
+  it('removes mixed-case redirects and old home values from the worker env', () => {
+    const parent = { Claude_Config_Dir: 'parent-claude', claude_config_dir: 'other-claude', Home: 'old', UserProfile: 'old', Path: 'bin' };
+    expect(isolatedEnv(parent, 'scratch')).toEqual({ HOME: 'scratch', USERPROFILE: 'scratch', Path: 'bin' });
+  });
+});
 
 describe('skill folder names', () => {
   it('keeps the colon on macOS and Linux', () => {
