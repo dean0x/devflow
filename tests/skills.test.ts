@@ -48,10 +48,10 @@ describe('devflow skills CLI, end to end under a scratch HOME', () => {
   let tmpHome: string;
 
   const runSkills = (...args: string[]) =>
-    spawnSync('node', [cli, 'skills', ...args], {
+    spawnSync(process.execPath, managedCliArgs([cli, 'skills', ...args]), {
       encoding: 'utf-8',
       timeout: 60000,
-      // A seeded mkdtemp HOME bound INTO the command, never the real one.
+      cwd: tmpHome,
       env: sandboxEnv(tmpHome),
     });
 
@@ -101,6 +101,103 @@ describe('devflow skills CLI, end to end under a scratch HOME', () => {
     const { status, stdout, stderr } = runSkills('shadow', 'no-such-skill');
     expect(status).toBe(1);
     expect(stdout + stderr).toContain('Unknown skill');
+  });
+
+  describe('unshadow', () => {
+    const root = () => path.join(tmpHome, '.devflow', 'skills');
+    const skillFile = (name: string) => path.join(root(), name, 'SKILL.md');
+
+    async function seedShadow(name: string): Promise<void> {
+      await fs.mkdir(path.join(root(), name), { recursive: true });
+      await fs.writeFile(skillFile(name), name);
+    }
+
+    it.each(['', 'devflow:', '.', '..', 'rust/.', 'devflow:devflow:rust', 'no-such-skill'])(
+      'refuses %j and keeps every shadow', async name => {
+        await seedShadow('rust');
+        await seedShadow('testing');
+
+        const { status, stdout, stderr } = runSkills('unshadow', name);
+
+        expect(status, stdout + stderr).toBe(1);
+        expect(stdout + stderr).toContain('npx devflow-kit skills list');
+        expect(await fs.readFile(skillFile('rust'), 'utf-8')).toBe('rust');
+        expect(await fs.readFile(skillFile('testing'), 'utf-8')).toBe('testing');
+      },
+    );
+
+    it('escapes control characters in the printed name', () => {
+      const name = 'bad\nname\u001b[31m\u009b';
+      const { status, stdout, stderr } = runSkills('unshadow', name);
+      const output = stdout + stderr;
+      expect(status, output).toBe(1);
+      expect(output).toContain('bad\\x0aname\\x1b[31m\\x9b');
+      expect(output).not.toContain(name);
+    });
+
+    it.each([['devflow:rust', 'rust'], ['retired-demo-skill', 'retired-demo-skill']])(
+      'removes only the shadow requested as %j', async (name, shadow) => {
+        await seedShadow(shadow);
+        await seedShadow('testing');
+
+        const { status, stdout, stderr } = runSkills('unshadow', name);
+
+        expect(status, stdout + stderr).toBe(0);
+        expect(await fs.readdir(root())).toEqual(['testing']);
+        expect(await fs.readFile(skillFile('testing'), 'utf-8')).toBe('testing');
+      },
+    );
+
+    it.skipIf(process.platform === 'win32')('unlinks a shadow and keeps its target files', async () => {
+      await seedShadow('testing');
+      await fs.symlink(path.join(root(), 'testing'), path.join(root(), 'rust'), 'dir');
+
+      const { status, stdout, stderr } = runSkills('unshadow', 'rust');
+
+      expect(status, stdout + stderr).toBe(0);
+      expect(await fs.readdir(root())).toEqual(['testing']);
+      expect(await fs.readFile(skillFile('testing'), 'utf-8')).toBe('testing');
+    });
+
+    it.skipIf(process.platform === 'win32')('unlinks a shadow whose target does not exist', async () => {
+      await seedShadow('testing');
+      await fs.symlink(path.join(root(), 'missing'), path.join(root(), 'retired-link'), 'dir');
+
+      const { status, stdout, stderr } = runSkills('unshadow', 'retired-link');
+
+      expect(status, stdout + stderr).toBe(0);
+      expect(await fs.readdir(root())).toEqual(['testing']);
+    });
+
+    it('keeps the current text and exit code for a known skill without a shadow', () => {
+      const { status, stdout, stderr } = runSkills('unshadow', 'devflow:rust');
+      expect(status, stdout + stderr).toBe(0);
+      expect(stdout + stderr).toContain('rust is not shadowed');
+      expect(existsSync(root())).toBe(false);
+    });
+
+    it('leaves plain files in place and does not treat them as shadows', async () => {
+      await fs.mkdir(root(), { recursive: true });
+      await fs.writeFile(path.join(root(), 'retired-file'), 'keep this file');
+
+      const { status, stdout, stderr } = runSkills('unshadow', 'retired-file');
+
+      expect(status, stdout + stderr).toBe(1);
+      expect(await fs.readFile(path.join(root(), 'retired-file'), 'utf-8')).toBe('keep this file');
+    });
+
+    it('reports the path and code if the shadow root is not a directory', async () => {
+      await fs.mkdir(path.dirname(root()), { recursive: true });
+      await fs.writeFile(root(), 'keep this file');
+
+      const { status, stdout, stderr } = runSkills('unshadow', 'rust');
+      const output = stdout + stderr;
+
+      expect(status, output).toBe(1);
+      expect(output).toContain(root());
+      expect(output).toContain('ENOTDIR');
+      expect(await fs.readFile(root(), 'utf-8')).toBe('keep this file');
+    });
   });
 });
 

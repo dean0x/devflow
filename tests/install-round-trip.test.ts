@@ -135,6 +135,22 @@ describe('install, second install and uninstall', () => {
   }, TEST_TIMEOUT_MS);
 });
 
+describe('skill shadows', () => {
+  it.each(['Rust', 'rust.'])('unshadow refuses %j and leaves both shadows in place', name => {
+    const shadows = join(home, '.devflow', 'skills');
+    for (const skill of ['rust', 'testing']) {
+      mkdirSync(join(shadows, skill), { recursive: true });
+      writeFileSync(join(shadows, skill, 'SKILL.md'), skill);
+    }
+
+    const run = devflow('skills', 'unshadow', name);
+
+    expect(run.code, run.out).toBe(1);
+    expect(readFileSync(join(shadows, 'rust', 'SKILL.md'), 'utf-8')).toBe('rust');
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
+  }, TEST_TIMEOUT_MS);
+});
+
 describe('curation after an install', () => {
   it('stores a prompt, and installs its agent with the folder names of this system', () => {
     devflowOk('init', '--recommended');
