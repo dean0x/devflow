@@ -106,6 +106,17 @@ describe('init --recommended in a terminal', () => {
     expect(out).toContain('devflow init --plugin=python');
   }, TEST_MS);
 
+  it('keeps the known settings record without opening a question or printing its ids', () => {
+    initInTerminal('--recommended');
+    const knownSettings = { hud: '1.8.0', 'later-setting': '9.0.0' };
+    writeFileSync(manifestPath(), JSON.stringify({ ...readManifest(), knownSettings }));
+
+    const out = initInTerminal('--recommended');
+    expect(readManifest().knownSettings).toEqual(knownSettings);
+    expect(out).not.toContain(QUESTION);
+    expect(out).not.toContain('later-setting');
+  }, TEST_MS);
+
   it('keeps the deny list as it is on disk when the saved mode does not agree', () => {
     initInTerminal('--recommended', '--security', 'user');
     saveDenyListMode('none');

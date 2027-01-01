@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { assert, describe, it, expect } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -14,6 +14,8 @@ import {
   applyCliToggles,
   resolveResetGatedInputs,
   FEATURE_DEFAULTS,
+  INIT_SETTINGS,
+  resolveNewInitItems,
   type FeatureSeed,
 } from '../src/cli/commands/init-seed.js';
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
@@ -74,6 +76,72 @@ const expectedFeatureDefaults = {
   tracker: { provider: 'github' },
   gateLevel: undefined,
 } satisfies FeatureSeed;
+
+describe('init settings registry', () => {
+  it('defines each feature start and each opt-in confirmation', () => {
+    expect(Object.keys(INIT_SETTINGS)).toEqual(expect.arrayContaining(Object.keys(expectedFeatureDefaults)));
+    expect(Object.values(INIT_SETTINGS).filter(row => row.needsYes).map(row => row.id).sort())
+      .toEqual(['archive', 'compliance', 'proxy', 'safe-delete', 'security']);
+    expect(INIT_SETTINGS).toMatchObject({
+      archive: { since: '3.33.0', start: false, recommended: false, question: true },
+      knowledge: { start: false, recommended: true, question: true },
+      gateLevel: { since: '3.7.0', start: 'standard', recommended: 'lean' },
+      security: { start: 'user', recommended: 'none', question: true },
+      ambient: { start: false, recommended: false, question: false },
+      tdd: { since: '3.13.0', start: true, recommended: true, question: false },
+    });
+  });
+});
+
+describe('resolveNewInitItems', () => {
+  it.each([
+    { version: '3.32.1', knownSettings: undefined, expected: ['archive'] },
+    { version: '3.33.0', knownSettings: undefined, expected: [] },
+    { version: '3.33.0-beta.1', knownSettings: undefined, expected: ['archive', 'hud'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0' }, expected: ['archive'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0', archive: '3.32.0' }, expected: ['archive'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0', archive: '3.33.0\n' }, expected: ['archive'] },
+    { version: '1.0.0', knownSettings: { hud: '1.8.0', archive: '3.33.1' }, expected: [] },
+  ])('selects new rows for $version and $knownSettings', ({ version, knownSettings, expected }) => {
+    const result = resolveNewInitItems(makeManifest({ version, knownSettings }), [], {
+      flags: [], settings: [INIT_SETTINGS.archive, INIT_SETTINGS.hud],
+    });
+    expect(result.settings.map(row => row.id)).toEqual(expected);
+  });
+
+  it('names only new default-on flags and new default workflow commands', () => {
+    const installed = 'devflow-implement';
+    const prior = makeManifest({
+      version: '3.33.0',
+      plugins: [installed],
+      knownPlugins: ['devflow-plan'],
+      features: { ...makeManifest().features, flags: { 'flag-a': false, 'flag-b': null } },
+    });
+    const plugins = DEVFLOW_PLUGINS.filter(p => [installed, 'devflow-plan', 'devflow-code-review', 'devflow-ambient'].includes(p.name));
+    const result = resolveNewInitItems(prior, plugins, { flags: MOCK_FLAGS });
+
+    expect(result.settings).toEqual([]);
+    expect(result.flags.map(flag => flag.id)).toEqual(['flag-d']);
+    expect(result.commands.map(plugin => plugin.name)).toEqual(['devflow-code-review']);
+    expect(resolveNewInitItems({ ...prior, knownPlugins: undefined }, plugins).commands).toEqual([]);
+  });
+
+  it('keeps a new default-on switch off when the manifest reader supplied its value', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-unanswered-seed-'));
+    try {
+      const { features: { rules, knowledge, ...features }, ...manifest } = makeManifest({ knownSettings: {} });
+      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, features: { ...features, kb: true } }));
+      let storedFeatures: Readonly<Record<string, unknown>> | undefined;
+      const saved = await readManifest(dir, { heal: false, onStoredFeatures: raw => { storedFeatures = raw; } });
+      assert(saved !== null);
+      expect(saved.features.rules).toBe(true);
+      const result = resolveNewInitItems(saved, [], { settings: [INIT_SETTINGS.rules, INIT_SETTINGS.knowledge], storedFeatures });
+      expect(result.offIfUnanswered).toEqual(['rules']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('resolveSeedFeatures', () => {
   it('seeds design off for a fresh install and for --reset', () => {

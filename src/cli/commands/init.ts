@@ -2551,6 +2551,7 @@ export const initCommand = new Command('init')
         // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
         // to detect new non-optional plugins and auto-adopt them.
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
+        knownSettings: currentManifest?.knownSettings,
         features: {
           ...coreFeatures,
           // FlagsRecord written directly — key-presence encodes "known".

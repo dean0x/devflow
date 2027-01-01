@@ -19,6 +19,7 @@ import {
   respectUserOwnedSettings,
   FLAG_REGISTRY,
   defaultValueOf,
+  isNeutral,
   readViewMode,
   type ClaudeCodeFlag,
   type FlagsRecord,
@@ -26,7 +27,8 @@ import {
 } from '../../core/flags.js';
 import { type FeatureConfig } from '../../core/feature-config.js';
 import { isOptInFeatureOn } from '../../core/feature-switch.js';
-import { type ManifestData } from '../../core/manifest.js';
+import { DEFAULT_GATE_LEVEL, type GateLevel } from '../../core/gate-level.js';
+import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
 import { partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
@@ -79,24 +81,115 @@ export interface FeatureSeed {
   gateLevel: unknown;
 }
 
-/**
- * D-AMBIENT-CURATION-OPT-IN: New installs and `--reset` start with ambient mode and curation off.
- * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
- * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
- */
+interface InitSetting<Value = unknown> {
+  readonly id: string;
+  readonly since: string;
+  readonly label: string;
+  readonly command: string;
+  readonly needsYes: boolean;
+  readonly question: boolean;
+  readonly start: Value;
+  readonly recommended: Value;
+}
+
+const CLI = 'npx devflow-kit';
+const COMPLIANCE_OFF: ComplianceFeatureState = { enabled: false, frameworks: [] };
+const GITHUB_TRACKER: TrackerFeatureState = { provider: DEFAULT_TRACKER_PROVIDER };
+
+type SettingValues = Omit<FeatureSeed, 'gateLevel'> & {
+  gateLevel: GateLevel;
+  archive: boolean;
+  safeDelete: boolean;
+  security: SecurityMode;
+  attribution: boolean;
+};
+
+export const INIT_SETTINGS = {
+  archive: {
+    id: 'archive', since: '3.33.0', label: 'Unified long-term memory', command: `${CLI} archive --enable`,
+    needsYes: true, question: true, start: false, recommended: false,
+  },
+  hud: {
+    id: 'hud', since: '1.8.0', label: 'Status line', command: `${CLI} hud --enable`,
+    needsYes: false, question: true, start: true, recommended: true,
+  },
+  knowledge: {
+    id: 'knowledge', since: '2.0.0', label: 'Feature knowledge', command: `${CLI} knowledge --enable`,
+    needsYes: false, question: true, start: false, recommended: true,
+  },
+  rules: {
+    id: 'rules', since: '2.0.0', label: 'Rules', command: `${CLI} rules --enable`,
+    needsYes: false, question: true, start: true, recommended: true,
+  },
+  proxy: {
+    id: 'proxy', since: '2.0.0', label: 'External models', command: `${CLI} proxy --enable`,
+    needsYes: true, question: true, start: false, recommended: false,
+  },
+  compliance: {
+    id: 'compliance', since: '2.0.0', label: 'Compliance', command: `${CLI} compliance --enable`,
+    needsYes: true, question: true, start: COMPLIANCE_OFF, recommended: COMPLIANCE_OFF,
+  },
+  tracker: {
+    id: 'tracker', since: '2.5.0', label: 'Issue tracker', command: `${CLI} tracker --set github`,
+    needsYes: false, question: true, start: GITHUB_TRACKER, recommended: GITHUB_TRACKER,
+  },
+  gateLevel: {
+    id: 'gate-level', since: '3.7.0', label: 'Gate level', command: `${CLI} gates --set lean`,
+    needsYes: false, question: true, start: DEFAULT_GATE_LEVEL, recommended: 'lean',
+  },
+  safeDelete: {
+    id: 'safe-delete', since: '1.0.0', label: 'Safe-delete', command: `${CLI} safe-delete --enable`,
+    needsYes: true, question: true, start: true, recommended: true,
+  },
+  security: {
+    id: 'security', since: '1.0.0', label: 'Deny list', command: `${CLI} security --enable`,
+    // Only the managed location needs confirmation.
+    needsYes: true, question: true, start: 'user', recommended: 'none',
+  },
+  ambient: {
+    id: 'ambient', since: '1.1.0', label: 'Ambient mode', command: `${CLI} ambient --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  memory: {
+    id: 'memory', since: '1.0.0', label: 'Working memory', command: `${CLI} memory --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  curation: {
+    id: 'curation', since: '2.0.0', label: 'Curation', command: `${CLI} curation --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  behavior: {
+    id: 'behavior', since: '3.5.0', label: 'Behavior rule', command: `${CLI} behavior --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  attribution: {
+    id: 'suppress-attribution', since: '2.4.0', label: 'AI label suppression', command: `${CLI} flags`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  tdd: {
+    id: 'tdd', since: '3.13.0', label: 'Test-driven development', command: `${CLI} tdd --enable`,
+    needsYes: false, question: false, start: true, recommended: true,
+  },
+  design: {
+    id: 'design', since: '3.22.0', label: 'Design check', command: `${CLI} design --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+} as const satisfies { [K in keyof SettingValues]: InitSetting<SettingValues[K]> };
+
 export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: false,
-  memory: false,
-  hud: true,
-  knowledge: true,
-  curation: false,
-  rules: true,
-  proxy: false,
-  behavior: false,
-  tdd: true,
-  design: false,
-  compliance: { enabled: false, frameworks: [] },
-  tracker: { provider: DEFAULT_TRACKER_PROVIDER },
+  ambient: INIT_SETTINGS.ambient.start,
+  memory: INIT_SETTINGS.memory.start,
+  hud: INIT_SETTINGS.hud.start,
+  // Until init selects a profile, keep the current default for knowledge.
+  knowledge: INIT_SETTINGS.knowledge.recommended,
+  curation: INIT_SETTINGS.curation.start,
+  rules: INIT_SETTINGS.rules.start,
+  proxy: INIT_SETTINGS.proxy.start,
+  behavior: INIT_SETTINGS.behavior.start,
+  tdd: INIT_SETTINGS.tdd.start,
+  design: INIT_SETTINGS.design.start,
+  compliance: INIT_SETTINGS.compliance.start,
+  tracker: INIT_SETTINGS.tracker.start,
   gateLevel: undefined,
 };
 
@@ -115,6 +208,44 @@ export interface InitSeed {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** A normalized feature value does not prove that the manifest stored it. */
+function hasStoredSwitch(features: Readonly<Record<string, unknown>>, id: string): boolean {
+  const hasBoolean = (key: string) => Object.hasOwn(features, key) && typeof features[key] === 'boolean';
+  if (id === 'knowledge') return hasBoolean(id) || hasBoolean('kb');
+  if (id === 'curation') return hasBoolean(id) || hasBoolean('learning') || hasBoolean('decisions');
+  return hasBoolean(id);
+}
+
+/** Find new settings, default-on flags and default workflow commands from trusted registries. */
+export function resolveNewInitItems(
+  manifest: ManifestData,
+  plugins: PluginDefinition[],
+  options: {
+    readonly flags?: readonly ClaudeCodeFlag[];
+    readonly settings?: readonly InitSetting[];
+    readonly storedFeatures?: Readonly<Record<string, unknown>>;
+  } = {},
+) {
+  const known = manifest.knownSettings;
+  const settings = (options.settings ?? Object.values(INIT_SETTINGS)).filter(({ id, since }) => {
+    if (known === undefined) return !isKnownSetting(since, manifest.version);
+    return !Object.hasOwn(known, id) || !isKnownSetting(since, known[id]);
+  });
+  const flags = (options.flags ?? FLAG_REGISTRY).filter(flag =>
+    !Object.hasOwn(manifest.features.flags, flag.id) && !isNeutral(flag, defaultValueOf(flag)),
+  );
+  const knownPlugins = new Set(manifest.knownPlugins);
+  const installedPlugins = new Set(manifest.plugins);
+  const commands = manifest.knownPlugins === undefined ? [] : partitionSelectablePlugins(plugins).workflow.filter(plugin =>
+    !plugin.optional && plugin.commands.length > 0 && !knownPlugins.has(plugin.name) && !installedPlugins.has(plugin.name),
+  );
+  const offIfUnanswered = settings.filter(({ id, start, recommended }) =>
+    (start === true || recommended === true) &&
+    options.storedFeatures !== undefined && !hasStoredSwitch(options.storedFeatures, id),
+  ).map(({ id }) => id);
+  return { settings, flags, commands, offIfUnanswered };
+}
 
 /**
  * Resolve feature booleans for the init seed: every feature comes from

@@ -19,6 +19,36 @@ describe('readManifest', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  it.each([
+    ['an array', '["3.33.0"]'],
+    ['null', 'null'],
+    ['an oversized object', JSON.stringify(Object.fromEntries(Array.from({ length: 129 }, (_, i) => [`setting-${i}`, '1.0.0'])))],
+  ])('treats %s as a present record with no known settings', async (_label, knownSettings) => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const body = JSON.stringify(makeManifest());
+    await fs.writeFile(file, `${body.slice(0, -1)},"knownSettings":${knownSettings}}`);
+
+    expect(await readManifest(tmpDir)).toMatchObject({ knownSettings: {} });
+  });
+
+  it('keeps valid versions through a heal and a feature update', async () => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const body = JSON.stringify(makeManifest());
+    await fs.writeFile(file, `${body.slice(0, -1)},"knownSettings":{"hud":"1.8.0","later-setting":"9.0.0",` +
+      `"__proto__":"1.0.0","constructor":"1.0.0","prototype":"1.0.0","${'x'.repeat(51)}":"1.0.0",` +
+      '"proxy":"2.0.0-rc.1","behavior":"3.5.0\\n","rules":"99999999999999999999.0.0","archive":null}}');
+
+    expect((await readManifest(tmpDir))?.knownSettings).toEqual({ hud: '1.8.0', 'later-setting': '9.0.0' });
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).knownSettings).toEqual({ hud: '1.8.0', 'later-setting': '9.0.0' });
+    await syncManifestFeature(tmpDir, 'hud', false);
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).knownSettings).toEqual({ hud: '1.8.0', 'later-setting': '9.0.0' });
+  });
+
+  it('leaves the known settings key absent in a legacy manifest', async () => {
+    await writeManifest(tmpDir, makeManifest());
+    expect(await readManifest(tmpDir)).not.toHaveProperty('knownSettings');
+  });
+
   it('returns null for missing file', async () => {
     const result = await readManifest(tmpDir);
     expect(result).toBeNull();

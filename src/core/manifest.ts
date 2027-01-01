@@ -24,6 +24,39 @@ import { withManifestLock } from './manifest-lock.js';
  */
 export type SecurityMode = 'managed' | 'user' | 'none';
 
+export type KnownSettings = Readonly<Record<string, string>>;
+
+const SETTINGS_ID = /^[a-z0-9-]{1,50}$/;
+const SETTINGS_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+const MAX_KNOWN_SETTINGS = 128;
+
+function isSettingsVersion(value: unknown): value is string {
+  return typeof value === 'string' && SETTINGS_VERSION.test(value);
+}
+
+/** A malformed record is present but knows nothing. Invalid rows do not hide valid rows. */
+function parseKnownSettings(value: unknown): KnownSettings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return {};
+  const raw = value as Readonly<Record<string, unknown>>;
+  const known: Record<string, string> = {};
+  let count = 0;
+  for (const id in raw) {
+    if (!Object.hasOwn(raw, id)) continue;
+    if (++count > MAX_KNOWN_SETTINGS) return {};
+    if (!SETTINGS_ID.test(id) || id === 'constructor' || id === 'prototype') continue;
+    const version = raw[id];
+    if (isSettingsVersion(version)) known[id] = version;
+  }
+  return known;
+}
+
+/** Compare only exact versions in the settings record, never a release suffix. */
+export function isKnownSetting(since: string, version: unknown): boolean {
+  return isSettingsVersion(since) && isSettingsVersion(version) && (compareSemver(version, since) ?? -1) >= 0;
+}
+
 /**
  * Manifest data tracked for each Devflow installation.
  */
@@ -45,6 +78,8 @@ export interface ManifestData {
    * Absent in pre-7b manifests — readManifest self-heals to undefined.
    */
   knownPlugins?: string[];
+  /** Last version seen for each init setting. An empty record is not an absent record. */
+  knownSettings?: KnownSettings;
   features: {
     ambient: boolean;
     memory: boolean;
@@ -262,6 +297,8 @@ export async function readManifest(
   opts?: {
     readonly onWarning?: (message: string) => void;
     readonly heal?: boolean;
+    /** Inspect stored values before the reader fills in defaults. */
+    readonly onStoredFeatures?: (features: Readonly<Record<string, unknown>>) => void;
     /** Partial init must keep the plugin list when it cannot verify the installed version. */
     readonly allowUnknownVersion?: boolean;
   },
@@ -346,6 +383,7 @@ export async function readManifest(
       // D-MANIFEST-SCOPE-PINNED: the on-disk value is not consulted.
       scope: 'user',
       knownPlugins,
+      ...(Object.hasOwn(data, 'knownSettings') ? { knownSettings: parseKnownSettings(data.knownSettings) } : {}),
       features: {
         ambient: features.ambient as boolean,
         memory: features.memory as boolean,
@@ -408,6 +446,7 @@ export async function readManifest(
       }
     }
 
+    opts?.onStoredFeatures?.(rawFeatures as Readonly<Record<string, unknown>>);
     return manifest;
   } catch {
     return null;
