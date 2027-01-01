@@ -6,10 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { skillFolderName } from '../../src/core/plugins.js';
 import { hashBytes, loadPackagedHashes } from '../../src/targets/claude-code/packaged-hashes.js';
 import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from '../helpers.js';
-import { at, exists, makeHome, put, removeHome, treeSnapshot, type TestHome } from './install-backup-harness.js';
+import { at, exists, makeHome, openSession, put, removeHome, treeSnapshot, type TestHome } from './install-backup-harness.js';
 
 const INIT = ['init', '--recommended', '--plugin=devflow-core-skills', '--no-memory', '--no-knowledge'] as const;
-const CASE = { timeout: 120_000 };
+const SUBPROCESS_TIMEOUT_MS = 60_000;
+const CASE = { timeout: SUBPROCESS_TIMEOUT_MS };
 const COMMAND = 'commands/devflow/debug.md';
 const SETUP = 'agents/devflow/setup.md';
 const BYTES = 'My own contents.\n';
@@ -30,7 +31,7 @@ function cli(args: readonly string[], status = 0, preload?: string): string {
     ...(preload === undefined ? [] : ['--require', preload]), requireBuiltCli(), ...args,
   ]), {
     cwd: home.home, env: sandboxEnv(home.home, { CLAUDE_CONFIG_DIR: home.claudeDir }), encoding: 'utf8',
-    timeout: 60_000, killSignal: 'SIGKILL',
+    timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
   if (result.error) throw result.error;
   const out = result.stdout + result.stderr;
@@ -90,7 +91,53 @@ describe('packaged hashes', () => {
   });
 });
 
+describe('verified copies', () => {
+  it('keeps the first copy independent of later edits and refuses a second write at the same path', async () => {
+    const original = await put(home, SETUP, BYTES);
+    const session = await openSession(home);
+    expect(await session.copyChanged(original, Buffer.from(BYTES))).toEqual({ ok: true });
+    const { copied } = session.snapshot();
+    expect(copied).toHaveLength(1);
+    const { backup } = copied[0];
+    await fs.writeFile(original, 'later edit');
+    expect(await session.copyChanged(original, Buffer.from('later edit'))).toEqual({ ok: false, path: backup, code: 'EEXIST' });
+    expect(await fs.readFile(backup, 'utf8')).toBe(BYTES);
+    expect(await fs.readFile(original, 'utf8')).toBe('later edit');
+    expect(session.snapshot().copied).toEqual([{ original, backup }]);
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('init copies listed contents without a plugin record', () => {
+  it('does not save an exact copy of a packaged file', CASE, async () => {
+    const shipped = await fs.readFile(path.join(ROOT, 'dist', 'commands', 'debug.md'), 'utf8');
+    expect(shipped.length).toBeGreaterThan(0);
+    await put(home, COMMAND, shipped);
+
+    const out = cli(INIT);
+
+    expect(await exists(backupRoot)).toBe(false);
+    expect(out).not.toContain('Copy of ');
+  });
+
+  it('stops before a change if the copy reads back with different bytes', CASE, async () => {
+    const original = await put(home, SETUP, BYTES);
+    const preload = path.join(home.home, 'mismatch.cjs');
+    await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const readFile = fs.readFile;
+fs.readFile = async (file, ...args) => {
+  if (typeof file === 'string' && file.includes('/copies/')) return Buffer.from('wrong bytes');
+  return readFile(file, ...args);
+};`);
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1, preload);
+
+    expect(out).toContain(original);
+    expect(out).toContain('(copy-verification-failed)');
+    expect(await treeSnapshot(home.home)).toEqual(before);
+  });
+
   it('copies skill, rule, Setup and reference files and leaves a non-selected command in place', CASE, async () => {
     const git = `skills/${skillFolderName('git')}`;
     const retired = 'commands/devflow/pre-pr.md';

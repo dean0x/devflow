@@ -1,7 +1,7 @@
 import { constants, existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -22,7 +22,7 @@ import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { clearLinkForWrite, directoryState, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -2111,18 +2111,30 @@ async function readShadowFile(source: string): Promise<void> {
 }
 
 export type SkillShadowReadResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly skillsRefused: boolean }
   | { readonly ok: false; readonly skill: string; readonly path: string; readonly code: string };
+
+/** Full installs replace a skill link. A partial install only replaces it for a gated skill at converge. */
+async function willCopyShadow(root: string, skill: string, partial: boolean): Promise<boolean> {
+  if (VARIANT_AXES.some(axis => AXIS_GATED_SKILLS[axis].includes(skill))) return true;
+  const target = path.join(root, skillFolderName(skill));
+  if (!partial) return (await directoryState(target)) !== 'unusable';
+  if (skill === SKILL_REFS_SKILL_NAME) return (await referencesHostState(target)).kind !== 'refused';
+  return !(await isUnrealFolder(target));
+}
 
 /** Check the shadows init will use, after the backup session has listed them and before any write. */
 export async function checkSkillShadowReads(
-  devflowDir: string,
-  skillsMap: ReadonlyMap<string, string>,
-  switches: VariantSwitches,
+  options: Pick<FileCopyOptions, 'claudeDir' | 'devflowDir' | 'skillsMap' | 'switches' | 'isPartialInstall'>,
 ): Promise<SkillShadowReadResult> {
+  const { claudeDir, devflowDir, skillsMap, switches, isPartialInstall } = options;
+  const root = path.join(claudeDir, 'skills');
+  // Neither the install nor the converge writes through a link at the shared skills folder.
+  if (await isUnrealFolder(root)) return { ok: true, skillsRefused: true };
   for (const skill of omitGatedSkills(skillsMap, switches).keys()) {
     const shadowDir = path.join(devflowDir, 'skills', skill);
     if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
+    if (!(await willCopyShadow(root, skill, isPartialInstall))) continue;
 
     let current = shadowDir;
     try {
@@ -2140,7 +2152,7 @@ export async function checkSkillShadowReads(
       return { ok: false, skill, path: current, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
     }
   }
-  return { ok: true };
+  return { ok: true, skillsRefused: false };
 }
 
 /**

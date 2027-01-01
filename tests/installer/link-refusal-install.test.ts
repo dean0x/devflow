@@ -418,7 +418,62 @@ async function linkFolderWithLegacyFile(folder: string, file: string): Promise<s
 }
 
 describe.skipIf(process.platform === 'win32')('init without an install record', () => {
-  it.each(['commands', 'devflow', 'code-review.md'])('copies through the command parent only: %s', { timeout: 120_000 }, async linked => {
+  const SUBPROCESS_TIMEOUT_MS = 60_000;
+  const backupRoot = () => path.join(tmp, '.devflow', 'install-backups');
+
+  function runInit(status: number, ...args: string[]): string {
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended', ...args]), {
+      cwd: tmp, env: sandboxEnv(tmp, { CLAUDE_CONFIG_DIR: claudeDir }), encoding: 'utf-8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    if (result.error) throw result.error;
+    const out = result.stdout + result.stderr;
+    expect(result.status, out).toBe(status);
+    return out;
+  }
+
+  async function brokenGitShadow(): Promise<string> {
+    const shadow = path.join(tmp, '.devflow', 'skills', 'git');
+    await fs.mkdir(shadow, { recursive: true });
+    await fs.writeFile(path.join(shadow, 'SKILL.md'), USER_BYTES);
+    const broken = path.join(shadow, 'broken.md');
+    await fs.symlink('missing.md', broken);
+    return broken;
+  }
+
+  it.each([false, true])('skips a linked skills root, broken shadow: %s', { timeout: SUBPROCESS_TIMEOUT_MS }, async broken => {
+    const outside = path.join(tmp, 'outside');
+    const target = path.join(outside, 'devflow:git', 'SKILL.md');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, USER_BYTES);
+    await fs.symlink(outside, skillsRoot(), 'dir');
+    if (broken) await brokenGitShadow();
+
+    const out = runInit(0);
+
+    expect(out).toContain(skillsRoot());
+    expect(await fs.readlink(skillsRoot())).toBe(outside);
+    expect(await fs.readFile(target, 'utf8')).toBe(USER_BYTES);
+    expect(await exists(backupRoot())).toBe(false);
+  });
+
+  it.each(['skill', 'references'])('checks a shadow only when init replaces a %s link', { timeout: SUBPROCESS_TIMEOUT_MS }, async kind => {
+    const link = kind === 'skill' ? path.dirname(installedRefs()) : installedRefs();
+    const outside = path.join(tmp, 'outside');
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.mkdir(outside);
+    await fs.symlink(outside, link, 'dir');
+    const broken = await brokenGitShadow();
+
+    const partial = runInit(0, '--plugin=devflow-core-skills');
+
+    expect(partial).toContain(link);
+    expect(await fs.readlink(link)).toBe(outside);
+    expect(runInit(1)).toContain(broken);
+    expect(await fs.readlink(link)).toBe(outside);
+  });
+
+  it.each(['commands', 'devflow', 'code-review.md'])('copies through the command parent only: %s', { timeout: SUBPROCESS_TIMEOUT_MS }, async linked => {
     const parts = ['commands', 'devflow', 'code-review.md'];
     const original = path.join(claudeDir, ...parts);
     const at = parts.indexOf(linked);
@@ -430,22 +485,15 @@ describe.skipIf(process.platform === 'win32')('init without an install record', 
     await fs.writeFile(target, USER_BYTES);
     await fs.symlink(outside, entry, at === 2 ? 'file' : 'dir');
 
-    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended']), {
-      cwd: tmp, env: sandboxEnv(tmp, { CLAUDE_CONFIG_DIR: claudeDir }), encoding: 'utf-8',
-      timeout: 60_000, killSignal: 'SIGKILL',
-    });
-
-    const out = result.stdout + result.stderr;
-    expect(result.status, out).toBe(0);
+    const out = runInit(0);
     expect(await fs.readFile(original, 'utf8')).not.toBe(USER_BYTES);
-    const backupRoot = path.join(tmp, '.devflow', 'install-backups');
     if (linked === 'commands') {
-      const runs = await fs.readdir(backupRoot).catch(() => []);
+      const runs = await fs.readdir(backupRoot());
       expect(runs).toHaveLength(1);
-      expect(await fs.readFile(path.join(backupRoot, runs[0], 'copies', ...parts), 'utf8')).toBe(USER_BYTES);
+      expect(await fs.readFile(path.join(backupRoot(), runs[0], 'copies', ...parts), 'utf8')).toBe(USER_BYTES);
       expect(out).toContain(original);
     } else {
-      expect(await exists(backupRoot)).toBe(false);
+      expect(await exists(backupRoot())).toBe(false);
       expect(await fs.readFile(target, 'utf8')).toBe(USER_BYTES);
     }
   });

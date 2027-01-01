@@ -64,7 +64,9 @@ Devflow does not encrypt the copies. You can delete them.
 
 If a copy fails or `init` cannot read the package, it stops before it changes the install.
 It keeps any copies it already made.
-If `init` cannot read a shadow file for a selected skill, it names the file and stops before it changes the install.
+If the shared `skills` folder is a link, `init` skips the files below it.
+`init` checks the files of a valid skill shadow only if it plans to copy that shadow.
+If a file fails this check, `init` names the file and stops before it changes the install.
 
 **Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 

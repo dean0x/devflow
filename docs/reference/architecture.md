@@ -30,7 +30,9 @@ Registry-driven CLI tool with 20 plugins (12 core + 8 optional). Plugins are ent
 
 **Skill folders on Windows**: Windows allows no `:` in a folder name, so a skill folder there is `~/.claude/skills/devflow.{name}/` (D-SKILL-FOLDER-NAME). The install also changes the text of each prompt file that it writes there: the skill folder paths, the config-directory line and the `name:` of each `SKILL.md` (D-WINDOWS-PROMPT-TEXT, `src/targets/claude-code/prompt-text.ts`). On macOS and Linux each file keeps the bytes of its source.
 
-**Links in the install folders**: devflow never writes through a link at or below its own install folders: `~/.claude/commands/devflow/`, `~/.claude/agents/devflow/`, `~/.claude/rules/devflow/` and each `~/.claude/skills/devflow:{name}/`, with every folder and file below them. Install, uninstall and every converge apply this rule. A step that rebuilds a whole folder (a full install, `devflow rules --enable` and a skill swap in a converge) removes a link that it finds there and puts a real folder in its place. A partial install, the other converge steps and `uninstall --plugin` refuse a linked folder. A link at a single file is replaced by a real file. No step writes into the link target, and the report names each link. When `uninstall --plugin` refuses a folder, it prints "removed in part" with the count and still exits 0. Two steps remove a link entry and print no link line: a full uninstall, and the removal of a linked decisions skill when curation turns off. The legacy local uninstall skips a link, prints only its own "not fully removed" warning, and does not add the link to the "removed in part" count. The parent folders (`~/.claude/skills/` and the other `~/.claude` folders, and `~/.devflow` itself), user content (the shadows in `~/.devflow/skills/` and `~/.devflow/rules/`) and `~/.claude/settings.json` stay the user's choice: devflow follows a link there.
+**Links in the install folders**: devflow never writes through a link at or below its own install folders: `~/.claude/commands/devflow/`, `~/.claude/agents/devflow/`, `~/.claude/rules/devflow/` and each `~/.claude/skills/devflow:{name}/`, with every folder and file below them. Install, uninstall and every converge apply this rule. A step that rebuilds a whole folder (a full install, `devflow rules --enable` and a skill swap in a converge) removes a link that it finds there and puts a real folder in its place. A partial install, the other converge steps and `uninstall --plugin` refuse a linked folder. A link at a single file is replaced by a real file. No step writes into the link target, and the report names each link. When `uninstall --plugin` refuses a folder, it prints "removed in part" with the count and still exits 0. Two steps remove a link entry and print no link line: a full uninstall, and the removal of a linked decisions skill when curation turns off. The legacy local uninstall skips a link, prints only its own "not fully removed" warning, and does not add the link to the "removed in part" count. Devflow follows links at `~/.devflow`, the skill and rule shadow folders, and `~/.claude/settings.json`.
+`init` follows links at the shared `commands`, `agents` and `rules` folders for copies and writes.
+If the shared `skills` folder is a link, `init` skips the files below it.
 
 **Install backups.**
 Do not keep your own files in Devflow install folders.
@@ -48,7 +50,8 @@ A copy can be an unedited file from an earlier release.
 
 If a copy fails or `init` cannot read the package, it stops before it changes the install.
 It keeps any copies it already made.
-If `init` cannot read a shadow file for a selected skill, it names the file and stops before it changes the install.
+`init` checks the files of a valid skill shadow only if it plans to copy that shadow.
+If a file fails this check, `init` names the file and stops before it changes the install.
 
 Before `init` and the curation, compliance and rules toggles remove files, they move files that Devflow did not ship and name them.
 They retain the relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`.

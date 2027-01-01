@@ -1965,7 +1965,9 @@ export const initCommand = new Command('init')
       tdd: tddEnabled,
       design: seed.features.design,
     });
-    const shadowRead = await checkSkillShadowReads(devflowDir, skillsMap, switches);
+    const shadowRead = await checkSkillShadowReads({
+      claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin,
+    });
     if (!shadowRead.ok) {
       s.stop('Installation failed');
       p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${escapeName(shadowRead.path)} (${shadowRead.code}).`);
@@ -1985,9 +1987,8 @@ export const initCommand = new Command('init')
         p.log.error(`Could not read the devflow package: ${escapeName(packaged.path)} (${escapeName(packaged.code)}).`);
         process.exit(1);
       }
-      const saved = await saveChangedFiles({
-        claudeDir, files: backups.listedFiles(), hashes: packaged.hashes, save: backups.copyChanged,
-      });
+      const files = backups.listedFiles().filter(file => !shadowRead.skillsRefused || !file.startsWith('skills/'));
+      const saved = await saveChangedFiles({ claudeDir, files, hashes: packaged.hashes, save: backups.copyChanged });
       if (!saved.ok) {
         s.stop('Installation failed');
         const where = saved.source === undefined ? escapeName(saved.path)
