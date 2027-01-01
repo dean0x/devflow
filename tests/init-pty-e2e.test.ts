@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { resolveArchivePackage } from '../src/core/archive-bundle.js';
 import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal, trash } from './init-pty-helpers.js';
 
 const WORKFLOWS = 'Step 1 — Workflow plugins';
@@ -23,10 +24,11 @@ const ADVANCED = [
   'Enable the behavior rule?', PROXY, ...COMMON, 'Suppress AI attribution in commits and PRs?',
   'Create .claudeignore? (Recommended)',
 ];
+const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
 const BASELINE = {
-  Recommended: [WORKFLOWS, LANGUAGES, SETUP, ARCHIVE, ...COMMON],
-  Advanced: [WORKFLOWS, LANGUAGES, SETUP, ARCHIVE, ...ADVANCED, SAFE_DELETE, DENY, MANAGED],
-  Second: [WORKFLOWS, LANGUAGES, ARCHIVE, ...ADVANCED, DENY, MANAGED],
+  Recommended: [WORKFLOWS, LANGUAGES, SETUP, ...ARCHIVE_QUESTIONS, ...COMMON],
+  Advanced: [WORKFLOWS, LANGUAGES, SETUP, ...ARCHIVE_QUESTIONS, ...ADVANCED, SAFE_DELETE, DENY, MANAGED],
+  Second: [WORKFLOWS, LANGUAGES, ...ARCHIVE_QUESTIONS, ...ADVANCED, DENY, MANAGED],
 };
 type Mode = keyof typeof BASELINE;
 type Sandbox = ReturnType<typeof createInitSandbox>;
@@ -85,7 +87,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
-  it.each([COMPLIANCE, TRACKER, GATE, ARCHIVE, PROXY, WORKFLOWS, LANGUAGES, HUD, KNOWLEDGE, RULES])(
+  it.each([COMPLIANCE, TRACKER, GATE, ...ARCHIVE_QUESTIONS, PROXY, WORKFLOWS, LANGUAGES, HUD, KNOWLEDGE, RULES])(
     'cancels at "%s" without a change to HOME', async question => {
       const sandbox = sandboxForTest();
       const before = snapshotHome(sandbox.home);
