@@ -652,7 +652,8 @@ d sub/
     },
     "tracker": {
       "provider": "github"
-    }
+    },
+    "gateLevel": "lean"
   },
   "installedAt": "<TIMESTAMP>",
   "updatedAt": "<TIMESTAMP>",
