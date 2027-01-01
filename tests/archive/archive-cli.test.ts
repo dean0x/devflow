@@ -230,6 +230,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it.each(['archive --disable', 'init --no-archive'])('leaves no selected bundle after %s without consent', command => {
+    mkdirSync(join(home, '.claude'));
+    const args = command === 'archive --disable' ? ['archive', '--disable'] : ['init', '--recommended', '--no-archive'];
+    ok(run(args));
+    const status = archive('--status');
+    ok(status);
+    expect(status.stdout).toContain('No archive bundle is selected.');
+    expect(existsSync(consentFile)).toBe(false);
+  });
+
   it('enables the machine and project, reports doctor as printed, and passes exact arguments and status', () => {
     ok(archive('--enable'));
     expect(stored().all).toBe(true);

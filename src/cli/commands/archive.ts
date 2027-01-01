@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
+import { lstatSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
@@ -369,16 +369,7 @@ export function disableArchive(
 }
 
 export function recordMachineArchiveOff(ctx: ArchiveContext): boolean {
-  if (!checkArchiveLocation(ctx)) return false;
-  try {
-    if (lstatSync(ctx.dir, IF_ABSENT) === undefined) mkdirSync(ctx.dir, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-      problem(ctx, 'Could not save archive consent (WRITE_FAILED).');
-      return false;
-    }
-  }
-  return showChange(ctx, ctx.consent.machineOff(ctx.dir, true));
+  return checkArchiveLocation(ctx) && showChange(ctx, ctx.consent.machineOff(ctx.dir, true));
 }
 
 /** Clean project hooks and stores after the caller records off. */

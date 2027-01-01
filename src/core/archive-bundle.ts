@@ -176,11 +176,20 @@ export interface ArchiveBundleOptions {
   readonly source?: ArchivePackage;
 }
 
-// These pins have the same scope, lesson inputs and cost limits.
-const SAME_CONSENT_TERMS = new Set(['0.2.3', '0.2.5']);
+type PinConsentDecision = 'same' | 'new-yes';
+
+// Devflow already moved users between these released pins without a new Yes.
+// Add a pin as 'same' only if what the archive keeps, sends and costs stays the same.
+const RELEASED_PIN_CONSENT: ReadonlyMap<string, PinConsentDecision> = new Map([
+  ['0.2.0', 'same'], ['0.2.2', 'same'], ['0.2.3', 'same'], ['0.2.5', 'same'],
+]);
+
+export function archivePinConsentDecision(pin: string): PinConsentDecision | undefined {
+  return RELEASED_PIN_CONSENT.get(pin);
+}
 
 export function sameArchiveConsentTerms(selected: string, candidate: string): boolean {
-  return selected === candidate || (SAME_CONSENT_TERMS.has(selected) && SAME_CONSENT_TERMS.has(candidate));
+  return selected === candidate || (archivePinConsentDecision(selected) === 'same' && archivePinConsentDecision(candidate) === 'same');
 }
 
 /** Refresh only a bundle that the saved consent covers. */
@@ -192,9 +201,6 @@ export async function updateArchiveBundle(
   const previous = consent.value.readConsent(devflowDir);
   if (!previous.ok || previous.value.kind !== 'valid') return { ok: true, value: { updated: false } };
   const prior = previous.value.consent;
-  if (!prior.all && !Object.values(prior.projects).some(({ state }) => state === 'on')) {
-    return { ok: true, value: { updated: false } };
-  }
   const source = options.source ?? (await resolveArchivePackage(options.packageDir));
   if ('ok' in source && !source.ok) return source;
   const candidate = 'ok' in source ? source.value : source;

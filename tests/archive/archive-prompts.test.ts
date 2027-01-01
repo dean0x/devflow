@@ -116,7 +116,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(out).toContain(QUESTION);
     expect(out).toContain('Yes\nNo');
     expect(out).not.toContain(FIRST_SESSION);
-    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
+    expect(existsSync(consent)).toBe(false);
   });
 
   it('leaves the archive off without a question on a first recommended install', () => {
@@ -142,6 +142,16 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ flags: ['--no-archive', '--archive'] });
     expect(out).not.toContain(TAGLINE);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
+  });
+
+  it('keeps project consent byte for byte when Enter accepts machine No', () => {
+    init();
+    storedProject();
+    const before = readFileSync(consent, 'utf8');
+    const out = init({ mode: 'advanced', flags: ['--customize'] });
+    expect(out).toContain(QUESTION);
+    expect(out).toContain('Current setting: off');
+    expect(readFileSync(consent, 'utf8')).toBe(before);
   });
 
   it('keeps stored consent on Enter during customization', () => {
@@ -196,7 +206,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(text).toContain('It removes known secrets. Other secrets can stay.');
     expect(text).toContain('at most one call in\n30 minutes and ten in 24 hours, about 150,000 tokens a day.');
     expect(out.indexOf(box)).toBeLessThan(out.indexOf(QUESTION));
-    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
+    expect(existsSync(consent)).toBe(false);
     const enabled = run(['archive', '--enable']);
     expect(enabled).toContain(`${NAME}\n${text}\n`);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });

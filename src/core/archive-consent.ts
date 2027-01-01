@@ -44,7 +44,7 @@ export interface ArchiveConsentModule {
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   recommendedYes(devflowDir: string, version: string, expected: ArchiveConsentSnapshot): ArchiveConsentChange;
-  machineOff(devflowDir: string, explicit?: boolean): ArchiveConsentChange;
+  machineOff(devflowDir: string, refreshRevision?: boolean): ArchiveConsentChange;
   projectYes(devflowDir: string, projectKey: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectOff(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectForbidden(devflowDir: string, projectKey: string, version?: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;

@@ -167,6 +167,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
 
   it('rechecks that consent is missing before a Recommended write', () => {
     const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
     expect(api.machineOff(root, true).ok).toBe(true);
     const before = readFileSync(file, 'utf8');
     expect(api.recommendedYes(root, version, { kind: 'missing' })).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
@@ -193,6 +194,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
 
   it('rejects a repeat off after the reset preview even when the consent bytes are the same', () => {
     const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
     expect(api.machineOff(root, true).ok).toBe(true);
     const prior = api.readConsentSnapshot(root);
     const before = readFileSync(file, 'utf8');

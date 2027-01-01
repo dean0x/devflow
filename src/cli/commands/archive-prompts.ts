@@ -29,5 +29,6 @@ export async function runArchiveStep(input: Omit<Parameters<typeof resolveArchiv
     initialValue: input.current === true && !input.reset,
   });
   if (answer.kind === 'cancel') return { kind: 'cancel' };
-  return answer.value ? { kind: 'enable', source: input.source } : { kind: 'disable' };
+  if (answer.value) return { kind: 'enable', source: input.source };
+  return { kind: input.current === true || input.reset ? 'disable' : 'keep' };
 }

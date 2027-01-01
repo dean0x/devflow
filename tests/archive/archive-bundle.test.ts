@@ -3,7 +3,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
+import { archivePinConsentDecision, installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
 const V1 = '0.2.3';
@@ -51,6 +51,14 @@ function snapshot(version: string) {
   return Object.fromEntries(readdirSync(dir).map(name => [name, readFileSync(join(dir, name), 'utf8')]));
 }
 
+it('requires a consent decision for the pinned archive package', () => {
+  const manifest: { optionalDependencies: Record<string, string> } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const pin = manifest.optionalDependencies['@dean0x/archive'] ?? '';
+  expect(['same', 'new-yes'],
+    `For @dean0x/archive ${pin}, check what it keeps, sends and costs. Record whether it needs a new Yes.`,
+  ).toContain(archivePinConsentDecision(pin));
+});
+
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive bundle', () => {
   it('checks the platform, minimum Node version, and regular bin with one function', () => {
@@ -82,6 +90,21 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(snapshot(V1)).toEqual(before);
     expect(readFileSync(file, 'utf8')).toBe(bytes);
     expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
+  });
+
+  it.each(['0.2.0', '0.2.2'])('updates released pin %s without a new project yes', async version => {
+    await seed(version);
+    const before = consent().readConsent(devflow);
+    if (!before.ok || before.value.kind !== 'valid') throw new Error('Could not read the consent fixture');
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2) })).toEqual({ ok: true, value: { updated: true } });
+    expect(consent().readConsent(devflow)).toEqual({ ok: true, value: { kind: 'valid', consent: { ...before.value.consent, bundle: V2 } } });
+  });
+
+  it('updates a released bundle after the machine and all projects are off', async () => {
+    await seed(V1);
+    expect(consent().machineOff(devflow).ok).toBe(true);
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2) })).toEqual({ ok: true, value: { updated: true } });
+    expect(consent().readConsent(devflow)).toMatchObject({ value: { consent: { all: false, bundle: V2, projects: { '/example/.git': { state: 'off' } } } } });
   });
 
   it('retains the older bundle, does not overwrite an installed version, and skips new terms', async () => {

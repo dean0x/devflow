@@ -231,15 +231,13 @@ function recommendedYes(devflowDir, version, expected) {
       (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0));
 }
 
-function machineOff(devflowDir, explicit = false) {
-  // Keep an explicit off even if another init has not saved its consent yet.
-  const createWith = explicit ? '0.0.0' : undefined;
-  return change(devflowDir, createWith, base => {
+function machineOff(devflowDir, refreshRevision = false) {
+  return change(devflowDir, undefined, base => {
     const on = Object.entries(base.projects).filter(([, entry]) => entry.state === 'on');
-    if (!explicit && !base.all && on.length === 0) return { ok: true, value: base };
+    if (!refreshRevision && !base.all && on.length === 0) return { ok: true, value: base };
     const stopped = Object.fromEntries(on.map(([key, entry]) => [key, { ...entry, state: 'off' }]));
     return { ok: true, value: { ...base, all: false, projects: { ...base.projects, ...stopped } } };
-  }, MAX_BYTES, explicit ? () => true : undefined);
+  });
 }
 
 function projectChange(devflowDir, key, state, version, deps, automatic = false) {
