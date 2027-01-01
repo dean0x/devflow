@@ -21,3 +21,10 @@ const WINDOWS_LIMITS = {
 export function limitHere(part: keyof typeof WINDOWS_LIMITS, platform: NodeJS.Platform = process.platform): string | null {
   return platform === 'win32' ? WINDOWS_LIMITS[part] : null;
 }
+
+export function useSystemProgramPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): void {
+  if (platform !== 'win32') return;
+  const name = 'NoDefaultCurrentDirectoryInExePath';
+  const key = Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
+  env[key] = '1';
+}
