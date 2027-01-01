@@ -30,8 +30,8 @@ import * as path from 'path';
 import { skillRefsSourceDir } from '../../core/assets.js';
 import { installedReferenceManifest, SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { getPackageRoot } from '../../core/paths.js';
-import { prefixSkillName } from '../../core/plugins.js';
-import { removeComplianceOffFiles, restoreComplianceOffFiles } from './compliance-off-files.js';
+import { prefixSkillName, skillFolderName } from '../../core/plugins.js';
+import { complianceOffFilePath, removeComplianceOffFiles, restoreComplianceOffFiles } from './compliance-off-files.js';
 import type { BackupSession } from './install-backup.js';
 import { overlayGeneratedReferences, overlayUnitLabel, referencesHostState, resolveSkillSource } from './installer.js';
 import { isUnrealFolder } from './linked-folder.js';
@@ -95,7 +95,7 @@ export async function convergeReferences(opts: ConvergeReferencesOptions): Promi
 
   const root = opts.packageRoot ?? getPackageRoot();
   const skillsDir = path.join(claudeDir, 'skills');
-  const gitSkillDir = path.join(skillsDir, prefixSkillName(SKILL_REFS_SKILL_NAME));
+  const gitSkillDir = path.join(skillsDir, skillFolderName(SKILL_REFS_SKILL_NAME));
 
   // Every step below moves, removes or writes inside the skills folder. One that is a link or not a
   // folder sends all of them into another place, and `referencesHostState` only looks at the entries
@@ -153,7 +153,7 @@ export async function convergeReferences(opts: ConvergeReferencesOptions): Promi
     removed.push(...removal.removed);
     for (const refusal of removal.refused) {
       fail(`${refusal.entry} was not removed — ${refusal.reason}`);
-      stillPosting.push(path.join(skillsDir, ...refusal.entry.split('/')));
+      stillPosting.push(complianceOffFilePath(skillsDir, refusal.entry));
     }
   } else {
     // The overlay owns every generated reference (publication-gate.md among them), so the restore

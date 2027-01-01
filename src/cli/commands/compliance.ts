@@ -41,6 +41,7 @@ import {
 } from '../../core/evidence-policy.js';
 import { postingStatus, readInstalledVariants, type PostingStatus } from '../../core/installed-variants.js';
 import { withManifestLock } from '../../core/manifest-lock.js';
+import { skillFolderName } from '../../core/plugins.js';
 import { readManifest, writeManifest, type ManifestData } from '../../core/manifest.js';
 import {
   applyVariantToggle,
@@ -170,7 +171,7 @@ export function unknownFrameworkIds(
 /** Returns true if the compliance skill dir exists at the install target. */
 async function skillInstalled(claudeDir: string): Promise<boolean> {
   try {
-    await fs.access(path.join(claudeDir, 'skills', 'devflow:compliance'));
+    await fs.access(path.join(claudeDir, 'skills', skillFolderName('compliance')));
     return true;
   } catch {
     return false;

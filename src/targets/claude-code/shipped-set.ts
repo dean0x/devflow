@@ -39,7 +39,7 @@ import {
   getAllCommandNames,
   getAllRuleNames,
   getAllSkillNames,
-  prefixSkillName,
+  skillFolderName,
 } from '../../core/plugins.js';
 import { validateSkillShadow } from './installer.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -67,7 +67,7 @@ export interface ShippedSetInputs {
 const commandPath = (name: string): string => `commands/devflow/${name}.md`;
 const agentPath = (name: string): string => `agents/devflow/${name}.md`;
 const rulePath = (name: string): string => `rules/devflow/${name}.md`;
-const skillPath = (skill: string, file: string): string => `skills/${prefixSkillName(skill)}/${file}`;
+const skillPath = (skill: string, file: string): string => `skills/${skillFolderName(skill)}/${file}`;
 
 /**
  * The file paths of the shipped set. Pure: the registries are constants, and the package and
@@ -90,7 +90,7 @@ export function shippedPaths(inputs: ShippedSetInputs): Set<string> {
   for (const rel of installedReferenceManifest({ compliance: true })) {
     paths.add(skillPath(SKILL_REFS_SKILL_NAME, `references/${rel}`));
   }
-  for (const entry of COMPLIANCE_OFF_REMOVED_SKILL_FILES) paths.add(`skills/${entry}`);
+  for (const entry of COMPLIANCE_OFF_REMOVED_SKILL_FILES) paths.add(skillPath(entry.slice(0, entry.indexOf('/')), entry.slice(entry.indexOf('/') + 1)));
   for (const file of complianceSkillFiles()) paths.add(skillPath('compliance', file));
 
   for (const folder of inputs.workflowFolders) {

@@ -15,7 +15,8 @@
  *     names.
  *   - `implement-evidence-asks.md`: read only by the compliance-on arms of `/implement`.
  *
- * Each entry is a path below `~/.claude/skills/`, spelled as it is installed. The removal
+ * Each entry is a skill name and the path of a file in that skill. `complianceOffFilePath` gives
+ * the path on disk, because the folder name of a skill differs on Windows. The removal
  * is keyed on the machine compliance switch alone (never on curation, a repository key or
  * the provider), and enabling compliance puts each file back byte for byte.
  */

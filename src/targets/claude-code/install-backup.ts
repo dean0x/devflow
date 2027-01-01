@@ -3,6 +3,7 @@ import type { BigIntStats } from 'fs';
 import * as path from 'path';
 
 import { isContainedIn } from '../../core/paths.js';
+import { skillFolderName } from '../../core/plugins.js';
 import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '../../core/path-set.js';
 
 /**
@@ -45,7 +46,7 @@ const RUN_FOLDER_BYTES = 4;
 const MAX_ANCESTOR_STEPS = 256;
 const SHOWN_NAMES = 5;
 const JUNK_FILE_NAME = '.DS_Store';
-const COMPLIANCE_SKILL_SIDECAR = 'skills/devflow:compliance.tmp';
+const COMPLIANCE_SKILL_SIDECAR = `skills/${skillFolderName('compliance')}.tmp`;
 
 /**
  * What an interrupted write leaves after a file name: `.tmp.<pid>`, the temp file of the atomic

@@ -132,6 +132,7 @@ import {
   CURATION_GATED_AGENTS,
   installedLanguageFocuses,
   prefixSkillName,
+  skillFolderName,
   selectedWorkflowFolders,
   skillsOf,
   workflowFolderNames,
@@ -145,6 +146,7 @@ import { LANGUAGE_STAMPED_COMMANDS, stampForConverge } from './language-stamp.js
 import { sweepLegacyDevflowFiles, type LegacySweepResult } from './legacy-sweep.js';
 import { directoryState, newLinkReport, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { convergeReferences, type ConvergeReferencesResult } from './reference-converge.js';
+import { installedPromptBytes } from './prompt-text.js';
 import { installWorkflowFolder, readWorkflowFolder } from './workflow-folder-install.js';
 
 // ── Bounds ─────────────────────────────────────────────────────────────────
@@ -461,7 +463,7 @@ async function convergeFile(
   }
 
   const carry = kind === 'agents' ? { ...await opts.carry(), agent: fileName, onWarning: warn } : {};
-  const wanted = withInstalledState(kind, fileName, source.bytes, installed, focuses, carry);
+  const wanted = withInstalledState(kind, fileName, installedPromptBytes(fileName, source.bytes), installed, focuses, carry);
 
   // Byte-compared: an installed file already holding the target bytes is not
   // rewritten, so a run that changes nothing writes nothing.
@@ -500,7 +502,7 @@ async function listTree(dir: string, depth = 0): Promise<string[] | null> {
   return out.sort();
 }
 
-/** True only when both trees hold the same files with the same bytes. Any error answers false. */
+/** True only when both trees hold the same files with the same bytes after an install. Any error answers false. */
 async function treesIdentical(a: string, b: string): Promise<boolean> {
   const [left, right] = await Promise.all([listTree(a), listTree(b)]);
   if (left === null || right === null || left.length !== right.length) return false;
@@ -508,7 +510,7 @@ async function treesIdentical(a: string, b: string): Promise<boolean> {
     if (left[i] !== right[i]) return false;
     try {
       const [x, y] = await Promise.all([fs.readFile(path.join(a, left[i])), fs.readFile(path.join(b, right[i]))]);
-      if (!x.equals(y)) return false;
+      if (!installedPromptBytes(left[i], x).equals(installedPromptBytes(right[i], y))) return false;
     } catch { return false; }
   }
   return true;
@@ -619,7 +621,7 @@ async function convergeSkills(
   // Every gated skill of every axis is converged: a failure on one must not skip the next.
   for (const axis of VARIANT_AXES) {
     for (const skill of AXIS_GATED_SKILLS[axis]) {
-      const target = path.join(claudeDir, 'skills', prefixSkillName(skill));
+      const target = path.join(claudeDir, 'skills', skillFolderName(skill));
       try {
         if (!switches[axis]) {
           const removal = await removeSkillFolder(target, opts.backups);
@@ -957,7 +959,7 @@ async function convergeWorkflowFolders(opts: {
 
   for (const folder of folders) {
     if (!owned.has(folder.name)) continue;
-    const target = path.join(claudeDir, 'skills', prefixSkillName(folder.name));
+    const target = path.join(claudeDir, 'skills', skillFolderName(folder.name));
     const fail = (message: string): void => {
       warn(`workflow folders: ${message}`);
       failures.push(message);

@@ -1,0 +1,115 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
+import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
+import {
+  devflowHookOwner, normalizeScriptCommand, scriptCommand,
+} from '../src/targets/claude-code/hooks.js';
+import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
+import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
+
+const ROOT = join(import.meta.dirname, '..');
+/** The characters that Windows refuses in a file name, without the path separators. */
+const REFUSED_ON_WINDOWS = /[<>:"|?*]/;
+
+describe('skill folder names', () => {
+  it('keeps the colon on macOS and Linux', () => {
+    expect(skillFolderName('security', 'darwin')).toBe('devflow:security');
+    expect(skillFolderName('devflow:security', 'linux')).toBe('devflow:security');
+  });
+
+  it('gives each skill a folder name that Windows allows', () => {
+    for (const name of [...getAllSkillNames(), ...LEGACY_SKILL_NAMES.filter(n => n.startsWith('devflow:'))]) {
+      expect(skillFolderName(name, 'win32')).not.toMatch(REFUSED_ON_WINDOWS);
+    }
+    expect(skillFolderName('devflow:security', 'win32')).toBe('devflow.security');
+  });
+
+  it.each(['win32', 'darwin'] as const)('reads the skill name back from its folder on %s', (platform) => {
+    for (const name of getAllSkillNames()) expect(skillNameOfFolder(skillFolderName(name, platform), platform)).toBe(name);
+    expect(skillNameOfFolder('my-skill', platform)).toBeNull();
+    expect(skillNameOfFolder('devflow-notes', platform)).toBeNull();
+  });
+});
+
+describe('prompt text on Windows', () => {
+  /** Each Markdown file an install can copy: the sources, and the built files of every variant. */
+  const shipped = ['src/assets/skills', 'src/assets/agents', 'dist'].flatMap(dir =>
+    readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
+      .map(entry => join(entry.parentPath, entry.name)));
+  const windows = (file: string, text: string): string => installedPromptText(file, text, 'win32');
+
+  it('leaves no folder path with a colon, and no line that refuses a drive letter', () => {
+    expect(shipped.filter(file => readFileSync(file, 'utf-8').includes('skills/devflow:')).length).toBeGreaterThan(10);
+    for (const file of shipped) {
+      const text = windows(file, readFileSync(file, 'utf-8'));
+      expect(text, file).not.toContain('skills/devflow:');
+      if (text.includes('CLAUDE_CONFIG_DIR:-')) expect(text, file).not.toMatch(/case "\$d" in \/\*\) /);
+    }
+  });
+
+  it('needs no change in the generated references, which an install copies as they are', () => {
+    for (const file of shipped.filter(f => /dist[\\/](?:.*[\\/])?skills[\\/]/.test(f))) {
+      const source = readFileSync(file, 'utf-8');
+      expect(windows(file, source), file).toBe(source);
+    }
+  });
+
+  it('gives each SKILL.md its full name, and changes no agent name', () => {
+    const skills = join(ROOT, 'src', 'assets', 'skills');
+    for (const folder of readdirSync(skills)) {
+      const text = windows('SKILL.md', readFileSync(join(skills, folder, 'SKILL.md'), 'utf-8'));
+      expect(text).toMatch(new RegExp(`^---\\r?\\nname: devflow:${folder}\\r?\\n`));
+    }
+    expect(windows('code.md', '---\nname: Code\n---\n')).toBe('---\nname: Code\n---\n');
+  });
+
+  it.each([
+    ['---\ndescription: x\nname: "go"\n---\n', '---\ndescription: x\nname: "devflow:go"\n---\n'],
+    ['---\r\nname: go\r\n---\r\n', '---\r\nname: devflow:go\r\n---\r\n'],
+    ['---\ndescription: x\n---\nname: go\n', '---\ndescription: x\n---\nname: go\n'],
+  ])('finds the name only in the frontmatter of %j', (source, wanted) => {
+    expect(windows('SKILL.md', source)).toBe(wanted);
+  });
+
+  it('changes nothing the second time, and nothing on macOS or Linux', () => {
+    for (const file of shipped) {
+      const source = readFileSync(file, 'utf-8');
+      const once = windows(file, source);
+      expect(windows(file, once)).toBe(once);
+      expect(installedPromptText(file, source, 'darwin')).toBe(source);
+    }
+  });
+});
+
+describe('script commands on Windows', () => {
+  const devflowDir = 'C:\\Users\\Ada Lovelace\\.devflow';
+  const command = scriptCommand(`${devflowDir}\\scripts\\hooks\\run-hook`, 'preamble', 'win32');
+
+  it('runs the script with bash, with slashes and in quotes', () => {
+    expect(command).toBe('bash "C:/Users/Ada Lovelace/.devflow/scripts/hooks/run-hook" preamble');
+    expect(scriptCommand('C:\\a$b\\hud.sh', '', 'win32')).toBe('bash "C:/a\\$b/hud.sh"');
+  });
+
+  it('does not change the command on macOS and Linux', () => {
+    expect(scriptCommand('/home/ada/.devflow/scripts/hud.sh', '', 'linux')).toBe('/home/ada/.devflow/scripts/hud.sh');
+  });
+
+  it('recognises its own hook and no other hook', () => {
+    const owns = devflowHookOwner(['preamble']);
+    expect(owns({ type: 'command', command })).toBe(true);
+    expect(owns({ type: 'command', command: 'echo "C:/x/.devflow/scripts/hooks/run-hook" preamble' })).toBe(false);
+    expect(normalizeScriptCommand('bash "C:/x/.devflow/scripts/hud.sh"')).toBe('C:/x/.devflow/scripts/hud.sh');
+  });
+
+  it('makes settings that parse, each command in the Windows form', () => {
+    const template = readFileSync(join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'settings.json'), 'utf-8');
+    const text = substituteSettingsTemplate(template, devflowDir, 'win32');
+    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    const commands = [settings.statusLine, ...Object.values(settings.hooks).flat().flatMap(g => g.hooks)].map(h => h.command);
+    expect(commands.length).toBeGreaterThan(3);
+    for (const c of commands) expect(c).toMatch(/^bash "C:\/Users\/Ada Lovelace\/\.devflow\/scripts\/(?:hud\.sh"|hooks\/run-hook" [a-z-]+)$/);
+  });
+});

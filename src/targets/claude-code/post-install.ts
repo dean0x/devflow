@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
+import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
@@ -32,8 +33,14 @@ function isNodeSystemError(error: unknown): error is NodeSystemError {
  * the machine root (always ~/.devflow) — not an environment variable, and no
  * runtime reader resolves it (tests/guards/one-home.test.ts pins both sites).
  */
-export function substituteSettingsTemplate(template: string, devflowDir: string): string {
-  return template.replace(/\$\{DEVFLOW_DIR\}/g, devflowDir);
+export function substituteSettingsTemplate(
+  template: string,
+  devflowDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform !== 'win32') return template.replace(/\$\{DEVFLOW_DIR\}/g, devflowDir);
+  return template.replace(/"\$\{DEVFLOW_DIR\}(\/[^\s"]+) ?([^"]*)"/g, (_match, script: string, args: string) =>
+    JSON.stringify(scriptCommand(`${devflowDir}${script}`, args, platform)));
 }
 
 /**

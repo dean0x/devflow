@@ -932,6 +932,11 @@ export async function drainDisabledFeatureQueues(
   return refused;
 }
 
+/** What init prints when the install stops in the middle: the files it wrote stay on disk. */
+export const INCOMPLETE_INSTALL_HELP =
+  'The install is not complete. Correct the cause, then run `npx devflow-kit init` again: it repairs this install. ' +
+  'To remove the files instead, run `npx devflow-kit uninstall`.';
+
 export type ManifestLockResult<T> = Awaited<ReturnType<typeof withProxyUpdateLock<T | null>>>;
 
 interface ManifestSettlementIO {
@@ -2490,6 +2495,7 @@ export const initCommand = new Command('init')
     } catch (error) {
       s.stop('Installation failed');
       p.log.error(`${error}`);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
       backupReport.print();
       process.exit(1);

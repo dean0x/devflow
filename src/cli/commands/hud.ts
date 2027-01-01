@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { normalizeScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import {
@@ -41,7 +42,7 @@ export function addHudStatusLine(
   devflowDir: string,
 ): string {
   const settings: Settings = JSON.parse(settingsJson);
-  const hudCommand = path.join(devflowDir, 'scripts', 'hud.sh');
+  const hudCommand = scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
 
   // Already pointing to this exact HUD — nothing to do
   if (settings.statusLine?.command === hudCommand) {
@@ -109,7 +110,7 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * are still recognised. A bare `statusline.sh` (the Claude Code docs' own example,
  * `~/.claude/statusline.sh`) or a path that merely contains a `devflow` segment is
  * the user's (remove or replace only what devflow provably wrote).
- * Backslashes are read as slashes so a Windows install is matched the same way. A
+ * The Windows form of the command is matched the same way (`normalizeScriptCommand`). A
  * hand-edited command that is not a string is the user's, as in `endsWithAny`.
  *
  * Every caller converges through this one predicate: `addHudStatusLine` (init's
@@ -122,7 +123,7 @@ function isDevFlowStatusLine(statusLine: StatusLine): boolean {
   // Parsed from a hand-editable settings.json, so the declared type is not a guarantee.
   const raw: unknown = statusLine.command;
   if (typeof raw !== 'string') return false;
-  const cmd = raw.trim().replace(/\\/g, '/');
+  const cmd = normalizeScriptCommand(raw);
   return DEVFLOW_STATUSLINE_SUFFIXES.some((suffix) => cmd.endsWith(suffix));
 }
 
