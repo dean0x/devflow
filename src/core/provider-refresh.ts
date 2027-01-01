@@ -3,14 +3,14 @@ import { rmSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources, readInstalledFallbackUses,
+import { agentOnlyMapping, isGoneFromRelay, loadShippedAgentDefaults, needsModelList, readAgentMapping, readUserRoutes, readInstalledFallbackSources, readInstalledFallbackUses,
   reapplyAgentMappingLocked, resetCursorRouteFilesLocked, type AgentMapping, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
 import { authorizedNamedSources, deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
   retireOwnedRedirects } from './fallback-rules.js';
-import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached,
+import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached, isCatalogOfRelay,
   providerOfEntry, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode,
   type FrontmatterGate, type NoticeItem } from './provider-fallback.js';
@@ -311,8 +311,9 @@ function nextNotice(prior: ProviderNotice | null | undefined, items: readonly No
 }
 
 function unprovedOffAgents(choices: Readonly<Record<string, AgentMapping>>, provider: RoutingProviderId,
-  catalog: ExternalModelCatalog, version: string | null | undefined): readonly string[] {
+  catalog: ExternalModelCatalog, version: string | null | undefined, userRoutes: ReadonlySet<string> | undefined): readonly string[] {
   return Object.entries(choices).filter(([, entry]) => {
+    if (isGoneFromRelay(entry, catalog, version, userRoutes)) return false;
     const pair = providerOfEntry(catalog, entry, version);
     return (pair.kind === 'unproven' && entry.provider === provider) || (pair.kind === 'legacy' && pair.provider === null);
   }).map(([name]) => name);
@@ -426,13 +427,16 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     if (applicable.known) catalog = applicable;
   }
   const off = opts.explicitOff;
-  const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion());
-  if (initialListener.ok && exact != null && unproved().length > 0) {
+  const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion(), readUserRoutes(devflowDir));
+  // D-SAVED-CHOICE-PROOF: The list of another relay must not hold back a saved choice. Ask once.
+  let asked: ExternalModelCatalog | undefined;
+  if ((initialListener.ok || relay === 'absent') && exact != null &&
+      (unproved().length > 0 || (warmed === undefined && needsModelList(choicesByName, catalog, exact)))) {
     if (!handle.stillHeld()) return 'failed';
-    const discovered = await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, {
+    const discovered = asked = await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, {
       requiredVersion: exact, resolveProxyBin: resolveBin,
     });
-    if (discovered.known && discovered.source !== 'stale-cache' && discovered.subswitchVersion === exact) {
+    if (isCatalogOfRelay(discovered, exact)) {
       currentListener = await identify();
       if (pairVersion() === exact) catalog = discovered;
     }
@@ -556,8 +560,10 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     const discover = version !== undefined && hasFallback && (redirects === undefined || object(redirects));
     const claude = discover ? readClaude(cacheDir, version) : { known: false as const };
     const external = discover ? readCatalog(cacheDir, version) : { known: false as const };
+    const askExternal = () => asked !== undefined && version === exact ? asked
+      : (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, { requiredVersion: version });
     const [fallbackCatalog, claudeCatalog] = discover ? await Promise.all([
-      external.known ? external : (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, { requiredVersion: version }),
+      external.known ? external : askExternal(),
       claude.known ? claude : (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version }),
     ]) : [external, claude];
     if (fallbackCatalog.known) catalog = fallbackCatalog;
@@ -672,7 +678,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   }
   const effects = offEffects ?? await applyEffects(id => {
     const { gate } = view.providers[id];
-    return gate === 'external' && (skipPromotion || finalRelay !== 'capable') ? 'keep' : gate;
+    return gate === 'external' && (skipPromotion || (finalRelay !== 'capable' && finalRelay !== 'absent')) ? 'keep' : gate;
   }, added, named, retained);
   const items = buildNoticeItems({ ...effects, committedAdds: new Set(added), authorized: view.authorized,
     turnedOff: new Set(providerIds.filter(id => view.providers[id].mode === 'off' && (offEffects === null || id === opts.explicitOff))) });

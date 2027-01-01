@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An update keeps the models you chose for your agents.** If an earlier update put your agents back on their default models, this update restores your choices. `devflow init` and `devflow agents --list` name each agent that does not use its saved model yet.
+
 ---
 
 ## [3.39.0] - 2026-12-31

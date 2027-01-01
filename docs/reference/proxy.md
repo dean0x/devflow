@@ -216,7 +216,7 @@ For a new external choice, the mapping and agent file hold `model: <modelLine>` 
 
 A shared bare name goes to its native provider. The relay gives each other provider a qualified line for that name. The same qualified form lets a provider use a Claude family without a change to the bare Claude name.
 
-A qualified model line must agree with its provider value. A bare external pair needs a fresh catalog for the current relay version. If a pair disagrees, Devflow uses the shipped default. If the catalog cannot prove it, Devflow leaves the agent file unchanged while the proxy is on. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
+A qualified model line must agree with its provider value. A bare external pair needs the catalog of the current relay version. Its age does not matter. If that catalog is missing, Devflow asks the installed relay for it. If a pair disagrees, Devflow uses the shipped default. If neither the catalog nor your routing config has the name, Devflow also uses the shipped default. If there is no catalog, Devflow leaves the agent file unchanged while the proxy is on. An update also keeps the saved model in that file. `devflow init` and `devflow agents --list` name each agent that does not use its saved model yet, and the command that applies it. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
 
 ### Agent model fallback
 
