@@ -14,16 +14,12 @@
  */
 
 import {
-  resolveExistingViewMode,
-  settingHoldsManagedShape,
-  respectUserOwnedSettings,
+  seedInitFlags,
   FLAG_REGISTRY,
   defaultValueOf,
   isNeutral,
-  readViewMode,
   type ClaudeCodeFlag,
   type FlagsRecord,
-  type ViewMode,
 } from '../../core/flags.js';
 import { type FeatureConfig } from '../../core/feature-config.js';
 import { isOptInFeatureOn } from '../../core/feature-switch.js';
@@ -227,7 +223,9 @@ export const MOVED_DEFAULT_SWITCHES = [
 /** The complete initial state passed from the hoisted-reads block to init prompts. */
 export interface InitSeed {
   features: FeatureSeed;
-  /** FlagsRecord with all registry flags at their resolved values. view-mode is encoded here. */
+  /** Flag choices before the settings file can affect them. */
+  requestedFlags: FlagsRecord;
+  /** Flags to show in prompts after checking the current settings. */
   flags: FlagsRecord;
   workflowPlugins: string[];
   languagePlugins: string[];
@@ -334,7 +332,6 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
  *   - Unknown IDs from old manifest      → pass through unchanged (forward-compat)
  *
  * Absent key = unknown to this install → adopt default.
- * view-mode is not set here; resolveInitSeed sets flags['view-mode'] after composing.
  */
 export function resolveSeedFlags(
   manifestFlags: FlagsRecord | null,
@@ -476,96 +473,19 @@ export function resolvePluginsToInstall(
   return pluginsToInstall;
 }
 
-/**
- * Extract the attribution suppression state from a settings JSON string.
- *
- * Returns `true` when the exact devflow-managed attribution shape is present —
- * delegating to `settingHoldsManagedShape('suppress-attribution')`, which is the
- * single place that decides "on-disk value equals the managed shape" (consistency-01).
- * Returns `undefined` when the block is absent, holds a custom value, or JSON is
- * malformed — callers fall through to the manifest FlagsRecord entry or the registry
- * default.
- *
- * Return type is `true | undefined` (typescript-06): settings.json can signal ON or
- * nothing — never explicitly OFF. That asymmetry is load-bearing for seeding priority:
- * `undefined` lets the manifest entry or the registry default win, while `true` is an
- * unambiguous "this key was devflow-managed and active".
- *
- * Mirrors resolveExistingViewMode: returns undefined on malformed JSON, absent key,
- * or any non-devflow attribution value.
- *
- * Pure function — no I/O, no side effects.
- */
-export function resolveExistingAttributionSuppression(settingsJson: string): true | undefined {
-  return settingHoldsManagedShape(settingsJson, 'suppress-attribution') ? true : undefined;
-}
-
-/**
- * Compose the full init seed from manifest, settings, and registry.
- *
- * view-mode priority: existing settings.json (non-default) → manifest → 'default'.
- * suppress-attribution priority: settings.json exact devflow shape → manifest → false.
- * All flag overrides are encoded into flags so all flag state lives in one FlagsRecord
- * (fold before strip — the fold happens here).
- *
- * This is the single composition point; callers (init.ts hoist block) call this
- * once and pass `seed` down to prompt wiring.
- */
+/** Compose the prompt seed without changing any files. */
 export function resolveInitSeed(
   seedManifest: ManifestData | null,
   settingsSnapshot: string,
   plugins: PluginDefinition[],
+  ownedFlags: FlagsRecord | null = seedManifest?.features.flags ?? null,
 ): InitSeed {
-  const features = resolveSeedFeatures(seedManifest);
-
-  // features.flags is FlagsRecord; null for fresh install (no manifest).
-  // seedManifest?.features.flags may be absent at runtime on very old manifests not yet
-  // healed — ?? null collapses to fresh-install behavior (all flags at registry defaults).
-  const manifestFlags: FlagsRecord | null = seedManifest?.features.flags ?? null;
-  const flags = respectUserOwnedSettings(
-    resolveSeedFlags(manifestFlags), manifestFlags, settingsSnapshot,
-  );
-
-  const manifestPlugins: string[] | null = seedManifest !== null ? seedManifest.plugins : null;
+  const requestedFlags = resolveSeedFlags(seedManifest?.features.flags ?? null);
+  const flags = seedInitFlags(settingsSnapshot, requestedFlags, ownedFlags);
   const { workflowPlugins, languagePlugins } = resolveSeedPlugins(
-    manifestPlugins, seedManifest?.knownPlugins, plugins,
+    seedManifest?.plugins ?? null, seedManifest?.knownPlugins, plugins,
   );
-
-  // Encode the resolved view mode into flags['view-mode'] (all flag state in FlagsRecord).
-  // Priority: existing settings.json (non-default) → flags['view-mode'] from manifest → 'default'.
-  // resolveExistingViewMode returns undefined when absent or 'default' — treated as no-opinion.
-  const existingViewMode = resolveExistingViewMode(settingsSnapshot);
-  const manifestViewMode = readViewMode(flags); // already in flags via resolveSeedFlags spread
-  let resolvedViewMode: ViewMode;
-  if (existingViewMode !== undefined) {
-    resolvedViewMode = existingViewMode;        // settings.json non-default wins
-  } else if (manifestViewMode !== 'default') {
-    resolvedViewMode = manifestViewMode;        // manifest non-default wins
-  } else {
-    resolvedViewMode = 'default';              // fall back to neutral
-  }
-
-  // Encode resolved attribution suppression (D27) into flags['suppress-attribution'].
-  // Priority: settings.json exact devflow shape → manifest FlagsRecord entry → false.
-  // resolveExistingAttributionSuppression returns true only for the exact managed shape
-  // {"commit":"","pr":""}; custom values return undefined so the manifest entry wins.
-  const existingAttr = resolveExistingAttributionSuppression(settingsSnapshot);
-  const resolvedSuppressAttr: boolean = existingAttr !== undefined
-    ? existingAttr                                        // settings.json exact shape wins
-    : flags['suppress-attribution'] === true;             // manifest or registry default
-
-  // Return a fresh spread rather than mutating flags in place — keeps this function pure
-  // per the module docblock and avoids aliasing if the caller inspects seed.flags.
-  return {
-    features,
-    flags: {
-      ...flags,
-      'view-mode': resolvedViewMode,
-      'suppress-attribution': resolvedSuppressAttr,
-    },
-    workflowPlugins,
-    languagePlugins,
-  };
+  return { features: resolveSeedFeatures(seedManifest), requestedFlags, flags, workflowPlugins, languagePlugins };
 }
 
 /**

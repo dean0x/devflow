@@ -411,7 +411,7 @@ describe('init e2e — flags Phase 6 integration', () => {
     // Whole-post-state: all seven hand-set managed keys must survive
     // concurrency: hand-set '8' must NOT become '40' (core REG-H1 probe)
     expect(env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, 'concurrency hand-set "8" survived').toBe('8');
-    expect(flagsRecord['max-concurrent-subagents'], 'manifest concurrency is 8').toBe(8);
+    expect(flagsRecord['max-concurrent-subagents'], 'init records concurrency off').toBeNull();
 
     // default-model preserved
     expect(env.ANTHROPIC_DEFAULT_MODEL, 'default-model "claude-opus-4" survived').toBe('claude-opus-4');
@@ -699,13 +699,10 @@ describe('init e2e — subagent-cache-5m (D-SUBAGENT-CACHE-5M, D-ADOPT-RESPECTS-
     expect(out.flags['subagent-cache-5m']).toBe(true);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('a recorded off flag deletes a devflow "5m" and keeps a user "1h"', async () => {
-    const dropsManaged = await initOver({ [KEY]: '5m' }, { 'subagent-cache-5m': false });
-    expect(dropsManaged.settings).not.toHaveProperty(KEY);
-    expect(dropsManaged.flags['subagent-cache-5m']).toBe(false);
-
-    const keepsUser = await initOver({ [KEY]: '1h' }, { 'subagent-cache-5m': false });
-    expect(keepsUser.settings[KEY]).toBe('1h');
+  it.each(['5m', '1h'])('keeps %s on disk when the recorded flag is off', async value => {
+    const out = await initOver({ [KEY]: value }, { 'subagent-cache-5m': false });
+    expect(out.settings[KEY]).toBe(value);
+    expect(out.flags['subagent-cache-5m']).toBe(false);
   }, SUBPROCESS_TIMEOUT_MS);
 });
 

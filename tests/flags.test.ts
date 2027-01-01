@@ -1226,12 +1226,11 @@ describe('auto-compact-window flag', () => {
     expect(JSON.parse(out).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
   });
 
-  it('a hand-set out-of-range value is coerced to null by the fold (OQ8) and removed', () => {
+  it('keeps an out-of-range value without adding it to the record', () => {
     const settings = JSON.stringify({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '50000' } }, null, 2);
     const { settings: out, record } = convergeFlagsIntoSettings(settings, {}, { viewModeExplicit: false, ownedRecord: null });
-    // Not adopted: the record holds no entry (or null) and the key is removed.
-    expect(record['auto-compact-window'] ?? null).toBeNull();
-    expect(JSON.parse(out)).toEqual({});
+    expect(record).not.toHaveProperty('auto-compact-window');
+    expect(JSON.parse(out)).toEqual(JSON.parse(settings));
   });
 });
 
@@ -1755,6 +1754,25 @@ describe('convergeFlagsIntoSettings — REG-H1: hand-set managed keys survive', 
     // devflow's owned value (40) wins — settings '8' is ignored
     expect(parsed.env?.['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS'], 'owned 40 wins').toBe('40');
     expect(out['max-concurrent-subagents'], 'record stays 40').toBe(40);
+  });
+
+  it('keeps unclaimed values an unrelated flag write cannot round-trip', () => {
+    const before = {
+      viewMode: 'default',
+      spellcheck: { command: 'hunspell', language: 'en' },
+      env: { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '08' },
+    };
+    const out = convergeFlagsIntoSettings(JSON.stringify(before), { tui: true }, { viewModeExplicit: false });
+    expect(JSON.parse(out.settings)).toMatchObject(before);
+    expect(out.record).toEqual({ tui: true });
+  });
+
+  it('lets an explicit editor enable replace an unclaimed guarded env value', () => {
+    const settings = JSON.stringify({ env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '0' } });
+    const out = convergeFlagsIntoSettings(settings, { 'code-mode': true }, {
+      ownedRecord: null, explicitOn: ['code-mode'],
+    });
+    expect(JSON.parse(out.settings).env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBe('1');
   });
 
   it('uninstall full-sweep: stripFlags removes all managed keys regardless of record', () => {

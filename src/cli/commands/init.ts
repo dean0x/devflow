@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -73,7 +73,7 @@ import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
-import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
+import { convergeFlagsIntoSettings, countActiveFlags, readViewMode } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
@@ -1337,15 +1337,15 @@ export const initCommand = new Command('init')
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
       !!options.reset, installSource.choices, earlyProjectConfig, earlySettingsJson ?? '',
     );
-    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
+    // The uninstall copy keeps choices, not ownership of settings keys.
+    const ownedFlags = existingManifest?.features.flags ?? null;
+    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS, ownedFlags);
     const hudOnly = installSource.hudOnly;
     const seed = {
       ...priorSeed,
       features: hudOnly === null ? priorSeed.features : {
         ...priorSeed.features, hud: hudOnly.features.hud, gateLevel: storedGate.value,
       },
-      // The uninstall removed Devflow's values. Saved flags give way to user values.
-      flags: savedChoices === null ? priorSeed.flags : respectUserOwnedSettings(priorSeed.flags, null, seedSettings),
     };
 
     // Early validation: parse --compliance <list> at the boundary before any prompts (PF-parse-at-boundary).
@@ -1489,12 +1489,9 @@ export const initCommand = new Command('init')
     // alone, so init carries the prior value through untouched: it stamps the installed agents
     // with it and writes it back to the manifest. Absent stays absent (the default list).
     const trackerServers = seed.features.tracker.servers;
-    let enabledFlags: FlagsRecord = { ...seed.flags };
-    // viewModeExplicit: true when --reset is passed; signals resolveFinalViewMode to let the
-    // seed-time view-mode win over an externally-set value in settings.json.
-    // --reset empties the settings snapshot via resolveResetGatedInputs so seed.flags['view-mode']
-    // collapses to 'default', and explicit=true makes it take effect at settings write time.
-    let viewModeExplicit = !!options.reset;
+    let enabledFlags = seed.flags;
+    // Resolve ownership again from the latest file, not the values from the prompt seed.
+    let requestedFlags = seed.requestedFlags;
     let claudeignoreEnabled = !!gitRoot;
     let discoveredProjects: string[] = [];
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
@@ -1697,7 +1694,7 @@ export const initCommand = new Command('init')
       // documented gate table in attribution-prompts.ts remains the single authority.
       // isTTY is guaranteed true here (the non-TTY guard above exit-1'd); passing it keeps
       // the promptless contract enforced at the predicate rather than by position.
-      if (shouldRunAttributionStep({
+      if (!options.reset && shouldRunAttributionStep({
         // D27-GATE: bind to the resolved mode so all four documented gate-table rows
         // are reachable and the predicate — not lexical placement — enforces Advanced-only.
         // Using useRecommended ? 'recommended' : 'advanced' makes the gate testable from
@@ -1718,6 +1715,7 @@ export const initCommand = new Command('init')
         }
         // D27: applyAttributionAnswer is the single merge site for the wizard answer.
         enabledFlags = applyAttributionAnswer(enabledFlags, attributionStep);
+        requestedFlags = applyAttributionAnswer(requestedFlags, attributionStep);
         // Advanced path emits an outcome line (mirrors compliance step pattern).
         for (const msg of attributionStep.messages) {
           if (msg.level === 'success') p.log.success(msg.text);
@@ -2436,6 +2434,7 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
+      let reportedFlagKeys: readonly string[] = [];
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await fs.readFile(settingsPath, 'utf-8');
@@ -2478,25 +2477,12 @@ export const initCommand = new Command('init')
         // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
         content = stripDevflowTeammateModeFromJson(content);
 
-        // Claude Code flags — convergeFlagsIntoSettings is the single pipeline entry point
-        // (ARCH-H1): fold valued flags and view-mode from
-        // existing settings before strip, then strip all managed keys and apply the folded
-        // record. ownedRecord=existingManifest?.features.flags??null distinguishes keys
-        // devflow previously wrote (must not be overridden by fold) from keys newly adopted
-        // by resolveSeedFlags from registry defaults (may be overridden by fold to preserve
-        // user-set hand values — e.g., a hand-set concurrency of '8' survives upgrade).
-        {
-          const { settings: flaggedContent, record: foldedFlags } = convergeFlagsIntoSettings(
-            content,
-            enabledFlags,
-            {
-              viewModeExplicit,
-              ownedRecord: existingManifest?.features.flags ?? null,
-            },
-          );
-          content = flaggedContent;
-          enabledFlags = foldedFlags;
-        }
+        // Check ownership on the latest settings, in the same pass that writes them.
+        const flagWrite = convergeFlagsIntoSettings(content, requestedFlags, {
+          mode: options.reset ? 'reset' : 'init', ownedRecord: ownedFlags,
+        });
+        content = flagWrite.settings;
+        enabledFlags = flagWrite.record;
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         // Parse Settings once for the hook mutation; env mutation stays in string space.
@@ -2527,6 +2513,7 @@ export const initCommand = new Command('init')
             p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
+        reportedFlagKeys = flagWrite.reportedKeys;
       } catch (err) {
         // settings.json write failed — warn but do not abort. The manifest records the
         // intended state; the user can re-run devflow init to retry the settings write.
@@ -2593,6 +2580,10 @@ export const initCommand = new Command('init')
         captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
+      if (options.reset || trackerLifecycle.manifestWritten) {
+        const line = formatFlagSettingsLine(reportedFlagKeys, !!options.reset);
+        if (line !== null) p.log.info(line);
+      }
       const installDir = path.join(claudeDir, 'agents', 'devflow');
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.

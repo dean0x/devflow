@@ -119,6 +119,21 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toMatchObject({ features: { gateLevel: 'lean' } });
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
+  it.each([true, false])('uses the flag value on disk after a question (new hand value: %s)', async addHandValue => {
+    const sandbox = sandboxForTest();
+    const path = join(sandbox.home, '.claude', 'settings.json');
+    if (!addHandValue) writeFileSync(path, '{"showTurnDuration":false}');
+    const answer = answers(sandbox, 'Recommended');
+    const result = await runInitTerminal(sandbox, question => {
+      if (question === SETUP) writeFileSync(path, addHandValue ? '{"showTurnDuration":false}' : '{}');
+      return answer(question);
+    });
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(JSON.parse(readFileSync(path, 'utf8')).showTurnDuration).toBe(!addHandValue);
+    const saved = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(saved.features.flags['show-turn-duration']).toBe(!addHandValue);
+  }, TIMEOUT);
+
   it('warns about a rejected manifest before it asks a question', async () => {
     const sandbox = sandboxForTest();
     const devflow = join(sandbox.home, '.devflow');

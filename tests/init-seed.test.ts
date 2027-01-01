@@ -10,7 +10,6 @@ import {
   resolveUnaskedPlugins,
   resolvePluginsToInstall,
   resolveInitSeed,
-  resolveExistingAttributionSuppression,
   applyCliToggles,
   resolveResetGatedInputs,
   FEATURE_DEFAULTS,
@@ -20,7 +19,7 @@ import {
 } from '../src/cli/commands/init-seed.js';
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
-import { FLAG_REGISTRY, readViewMode, type ClaudeCodeFlag, type FlagsRecord } from '../src/core/flags.js';
+import { FLAG_REGISTRY, readViewMode, settingHoldsManagedShape, type ClaudeCodeFlag, type FlagsRecord } from '../src/core/flags.js';
 import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { TRACKER_PROVIDER_IDS, parseTrackerId, type TrackerProvider } from '../src/core/tracker.js';
 
@@ -456,20 +455,10 @@ describe('resolveInitSeed', () => {
     expect(seed.workflowPlugins.length).toBeGreaterThan(0);
   });
 
-  it('view-mode: settings.json non-default wins over manifest', () => {
-    // view-mode lives in flags['view-mode'] (Phase 6 — no deprecated viewMode field)
-    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { ...makeManifest().features.flags, 'view-mode': 'verbose' } } });
-    const settings = JSON.stringify({ viewMode: 'focus' });
-    const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(readViewMode(seed.flags)).toBe('focus'); // settings beats manifest
-  });
-
-  it('view-mode: manifest used when settings.json has no viewMode or "default"', () => {
-    // view-mode lives in flags['view-mode'] (Phase 6)
-    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { ...makeManifest().features.flags, 'view-mode': 'verbose' } } });
-    const settings = JSON.stringify({ viewMode: 'default' });
-    const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(readViewMode(seed.flags)).toBe('verbose'); // settings 'default' → fall through to manifest
+  it.each(['focus', 'default'])('seeds view mode off when the saved payload differs from %s', viewMode => {
+    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { 'view-mode': 'verbose' } } });
+    const seed = resolveInitSeed(manifest, JSON.stringify({ viewMode }), DEVFLOW_PLUGINS);
+    expect(readViewMode(seed.flags)).toBe('default');
   });
 
   it('view-mode: falls back to "default" when neither settings nor manifest has one', () => {
@@ -1360,45 +1349,45 @@ describe('init tracker question wiring', () => {
   });
 });
 
-// ── resolveExistingAttributionSuppression ─────────────────────────────────────
+// ── settingHoldsManagedShape ─────────────────────────────────────
 
-describe('resolveExistingAttributionSuppression (D27)', () => {
+describe('settingHoldsManagedShape (D27)', () => {
   it('returns true when exact devflow attribution shape present', () => {
     const settings = JSON.stringify({ attribution: { commit: '', pr: '' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBe(true);
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(true);
   });
 
-  it('returns undefined when attribution key is absent', () => {
+  it('returns false when attribution key is absent', () => {
     const settings = JSON.stringify({ other: 'value' });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined for custom attribution object (shape guard)', () => {
+  it('returns false for custom attribution object (shape guard)', () => {
     const settings = JSON.stringify({ attribution: { commit: 'My Org', pr: 'My Org' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined for string attribution (legacy/custom)', () => {
+  it('returns false for string attribution (legacy/custom)', () => {
     const settings = JSON.stringify({ attribution: 'Devflow' });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined for attribution with extra keys (not exact shape)', () => {
+  it('returns false for attribution with extra keys (not exact shape)', () => {
     const settings = JSON.stringify({ attribution: { commit: '', pr: '', extra: 'value' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined for attribution with non-empty strings', () => {
+  it('returns false for attribution with non-empty strings', () => {
     const settings = JSON.stringify({ attribution: { commit: 'x', pr: '' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
+    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined on malformed JSON', () => {
-    expect(resolveExistingAttributionSuppression('not json')).toBeUndefined();
+  it('returns false on malformed JSON', () => {
+    expect(settingHoldsManagedShape('not json', 'suppress-attribution')).toBe(false);
   });
 
-  it('returns undefined for empty settings string', () => {
-    expect(resolveExistingAttributionSuppression('')).toBeUndefined();
+  it('returns false for empty settings string', () => {
+    expect(settingHoldsManagedShape('', 'suppress-attribution')).toBe(false);
   });
 });
 
@@ -1410,11 +1399,11 @@ describe('resolveInitSeed — suppress-attribution seeding (D27)', () => {
     expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
-  it('settings.json with exact devflow attribution → seeds true (overrides manifest false)', () => {
+  it('keeps a saved off choice even when the on payload is present', () => {
     const settings = JSON.stringify({ attribution: { commit: '', pr: '' } });
     const manifest = makeManifest({ features: { ...makeManifest().features, flags: { 'suppress-attribution': false } } });
     const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(seed.flags['suppress-attribution']).toBe(true);
+    expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
   it('manifest has suppress-attribution:true, no exact settings shape → seeds true', () => {
@@ -1443,14 +1432,12 @@ describe('resolveInitSeed — suppress-attribution seeding (D27)', () => {
     expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
-  it('manifest has suppress-attribution: null (deliberate unset) → resolves to false', () => {
-    // null = known + deliberately unset. For this boolean flag, null and false
-    // both delete the target settings key; the resolved seed must be exactly false.
+  it('keeps a saved null if the disk has no attribution', () => {
     const manifest = makeManifest({
       features: { ...makeManifest().features, flags: { 'suppress-attribution': null, tui: true } },
     });
     const seed = resolveInitSeed(manifest, JSON.stringify({}), DEVFLOW_PLUGINS);
-    expect(seed.flags['suppress-attribution']).toBe(false);
+    expect(seed.flags['suppress-attribution']).toBeNull();
     // Non-vacuity: neighbouring flag from prior manifest survives unchanged.
     expect(seed.flags['tui']).toBe(true);
   });
@@ -1501,10 +1488,10 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     expect(resolveInitSeed(null, '', DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 
-  it('a flag the manifest already records keeps its recorded value over a user "1h"', () => {
-    expect(resolveInitSeed(withFlags({ [FLAG]: true }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
+  it('seeds off for any saved value beside a user "1h"', () => {
+    expect(resolveInitSeed(withFlags({ [FLAG]: true }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
     expect(resolveInitSeed(withFlags({ [FLAG]: false }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
-    expect(resolveInitSeed(withFlags({ [FLAG]: null }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBeNull();
+    expect(resolveInitSeed(withFlags({ [FLAG]: null }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
   });
 
   it('--reset overwrites: the emptied settings snapshot seeds the flag ON (a reset restores factory defaults)', () => {

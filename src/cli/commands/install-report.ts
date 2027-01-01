@@ -27,6 +27,13 @@ export interface SummaryLine {
 
 export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available.';
 
+/** Name only registry keys, not the contents of the user's settings. */
+export function formatFlagSettingsLine(keys: readonly string[], reset: boolean): string | null {
+  if (keys.length === 0) return null;
+  const label = reset ? 'Reset Claude Code settings' : 'Kept Claude Code settings set by hand';
+  return `${label}: ${keys.join(', ')}.`;
+}
+
 /** Report moved defaults from the feature snapshot the run saved. */
 export function formatDefaultSwitchLines(input: {
   readonly priorReadable: boolean;
