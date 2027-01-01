@@ -107,10 +107,10 @@ describe('init defaults and saved choices', () => {
     expect(existsSync(agentFile('curate'))).toBe(false);
     expect(existsSync(path.join(claudeDir(), 'skills', 'devflow:apply-decisions'))).toBe(false);
     await expectAmbientHooks(false);
-    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'debug.md'));
-    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'debug.md'));
-    expect(installed.equals(await built('curation-off'))).toBe(true);
-    expect(installed.equals(await built(''))).toBe(false);
+    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'plan.md'));
+    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'plan.md'));
+    expect(installed.equals(await built('curation-compliance-off'))).toBe(true);
+    expect(installed.equals(await built('compliance-off'))).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
   it.each([

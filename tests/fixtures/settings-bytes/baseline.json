@@ -5,7 +5,8 @@
     "--security",
     "user",
     "--ambient",
-    "--curation"
+    "--curation",
+    "--plugin=devflow-plan,devflow-implement,devflow-code-review,devflow-resolve,devflow-debug,devflow-explore,devflow-research,devflow-release,devflow-self-review,devflow-bug-analysis"
   ],
   "settings": [
     "{",

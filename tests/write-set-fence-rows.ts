@@ -2,9 +2,12 @@ import { ok } from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { loadArchiveConsent } from '../src/core/archive-consent.js'
+import { PREVIOUS_COMMAND_PLUGINS } from '../src/core/plugins.js'
 import type { Sandbox } from './install-snapshot-helpers.js'
 
-export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--ambient', '--curation'] as const
+export const FENCE_INIT_ARGS = [
+  'init', '--recommended', '--security', 'user', '--ambient', '--curation', `--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`,
+] as const
 
 /** One allowlist entry for the built prompt-variant roster. */
 export const PROMPT_VARIANT_SURFACE = '<PROMPT-VARIANT-SURFACE>'

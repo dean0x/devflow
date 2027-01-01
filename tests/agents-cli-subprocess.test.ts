@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames, PREVIOUS_COMMAND_PLUGINS } from '../src/core/plugins.js';
 import { managedCliArgs, requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -57,7 +57,8 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
   };
 
   const init = (home: string): Run =>
-    cli(home, 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules');
+    cli(home, 'init', '--recommended', `--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`,
+      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules');
 
   const mappingFile = (home: string): string => path.join(home, '.devflow', 'agent-models.json');
   const installedAgentsDir = (home: string): string => path.join(home, '.claude', 'agents', 'devflow');

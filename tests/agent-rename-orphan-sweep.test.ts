@@ -24,8 +24,8 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
-import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
-import { DEVFLOW_PLUGINS, type PluginDefinition } from '../src/core/plugins.js';
+import { makeManifest, managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { DEVFLOW_PLUGINS, PREVIOUS_COMMAND_PLUGINS, type PluginDefinition } from '../src/core/plugins.js';
 
 const CLI = requireBuiltCli();
 const SPAWN_TIMEOUT_MS = 120_000;
@@ -98,6 +98,9 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
   });
 
   it('a full init removes all six and installs the selected replacements', async () => {
+    const manifest = makeManifest({ plugins: [...PREVIOUS_COMMAND_PLUGINS] });
+    await fs.mkdir(path.join(home, '.devflow'), { recursive: true });
+    await fs.writeFile(path.join(home, '.devflow', 'manifest.json'), JSON.stringify(manifest));
     await seedOldAgents();
 
     const run = cli('init', '--recommended', ...OFF);

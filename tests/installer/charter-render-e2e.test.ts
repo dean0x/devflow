@@ -22,6 +22,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import * as os from 'os';
 import * as path from 'path';
 
+import { PREVIOUS_COMMAND_PLUGINS } from '../../src/core/plugins.js';
 import { ROOT, requireBuiltCli } from '../helpers.js';
 import {
   CHARTER_RELPATH,
@@ -47,6 +48,7 @@ const SOURCE = readFileSync(path.join(PACKAGED_SCRIPTS, CHARTER_RELPATH), 'utf-8
 const GROUP_TIMEOUT_MS = 5 * SUBPROCESS_TIMEOUT_MS;
 
 const FULL_INIT = ['init', '--recommended', '--security', 'user'] as const;
+const ALL_COMMANDS = `--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`;
 const FOUNDER_INIT = ['init', '--plugin=code-review,implement,plan,release,resolve', '--security', 'user'] as const;
 /** The only workflow-less selection the CLI takes: core-skills alone, with the ambient plugin switched off. */
 const NO_WORKFLOW_INIT = ['init', '--plugin=core-skills', '--no-ambient', '--security', 'user'] as const;
@@ -174,23 +176,23 @@ describe('the packaged charter the e2e renders', () => {
   });
 });
 
-// ── 1 and 7: the full recommended set, a second init, then uninstall --plugin=implement ──
+// ── 1 and 7: the full command set, a second init, then uninstall --plugin=implement ──
 
-describe('a full recommended install', () => {
+describe('an install with all workflow commands', () => {
   let sb: Sandbox;
   let plugins: string[];
   let first: CharterState;
 
   beforeAll(() => {
     sb = makeSandbox();
-    runCliOk(sb, FULL_INIT);
+    runCliOk(sb, [...FULL_INIT, ALL_COMMANDS]);
     plugins = manifestPlugins(sb);
     first = installedState(sb);
   }, GROUP_TIMEOUT_MS);
 
   it('installs the charter the source renders for the manifest plugins', () => {
     for (const name of ['devflow-implement', 'devflow-plan', 'devflow-resolve', 'devflow-debug', 'devflow-bug-analysis']) {
-      expect(plugins, `${name} is in the recommended set`).toContain(name);
+      expect(plugins, `${name} is in the full command set`).toContain(name);
     }
     expect(charterOf(first)).toBe(renderFor(plugins));
   });

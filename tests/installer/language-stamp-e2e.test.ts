@@ -149,7 +149,7 @@ describe('init stamps the installed /code-review from the selection (AC-309)', (
 
 describe('a partial install re-stamps without a full re-init (AC-310)', () => {
   it('init --plugin=devflow-typescript leaves the already-installed code-review stamping typescript', async () => {
-    init('--curation');
+    init('--curation', '--plugin=code-review,release');
     expect(await stampOf('code-review')).toBe('(none)');
     const before = await fs.stat(installedCommand('release'));
 
