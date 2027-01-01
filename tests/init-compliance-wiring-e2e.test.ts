@@ -9,7 +9,7 @@ import { spawnSync } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { stagePackage, type StagedPackage } from './helpers/staged-package.js';
 import { VARIANT_MANIFEST_REL_PATH } from '../src/core/curation-variants.js';
 import { writeManifest } from '../src/core/manifest.js';
@@ -56,7 +56,7 @@ async function seedDesignOn(): Promise<void> {
 }
 
 function runStagedInit(...flags: string[]): { status: number | null; out: string } {
-  const result = spawnSync(process.execPath, [path.join(staged.root, 'dist', 'cli.js'), ...INIT_ARGS, ...flags], {
+  const result = spawnSync(process.execPath, managedCliArgs([path.join(staged.root, 'dist', 'cli.js'), ...INIT_ARGS, ...flags]), {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',

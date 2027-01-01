@@ -35,7 +35,7 @@ import { promisify } from 'node:util';
 import { CODE_MODE_PROXY_BLOCKER, CODE_MODE_TRAFFIC_BLOCKER } from '../src/core/code-mode.js';
 import { type ManifestData } from '../src/core/manifest.js';
 import { resolveRetiredScopeOption } from '../src/cli/commands/init.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -49,7 +49,7 @@ const MINIMAL_INIT = ['init', '--recommended', '--no-ambient', '--no-memory', '-
 function runInit(tmpHome: string, extraArgs: string[] = []): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(
     process.execPath,
-    [CLI_PATH, ...MINIMAL_INIT, ...extraArgs],
+    managedCliArgs([CLI_PATH, ...MINIMAL_INIT, ...extraArgs]),
     {
       cwd: os.tmpdir(), // non-git dir → earlyGitRoot=null → no project discovery
       encoding: 'utf-8',
@@ -787,7 +787,7 @@ describe('init e2e — Code Mode convergence and warnings', () => {
       const proxyPath = path.join(tmpHome, '.devflow', 'proxy.json');
       await fs.writeFile(proxyPath, JSON.stringify({ enabled: !enabled, port: address.port }));
 
-      const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI_PATH, ...MINIMAL_INIT, '--proxy'], {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs([CLI_PATH, ...MINIMAL_INIT, '--proxy']), {
         cwd: tmpHome, env: sandboxEnv(tmpHome), timeout: SUBPROCESS_TIMEOUT_MS,
       });
       const output = stdout + stderr;
@@ -844,7 +844,7 @@ function runCli(
   home: string,
   opts: { cwd: string; extraEnv?: Record<string, string> },
 ): { status: number | null; out: string } {
-  const r = spawnSync(process.execPath, [CLI_PATH, ...args], {
+  const r = spawnSync(process.execPath, managedCliArgs([CLI_PATH, ...args]), {
     cwd: opts.cwd,
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,

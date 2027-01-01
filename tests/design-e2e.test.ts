@@ -4,7 +4,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { snapshotTree } from './decisions/curation-fixtures.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'];
@@ -15,7 +15,7 @@ let home: string;
 const claudeDir = (): string => path.join(home, '.claude');
 
 function run(...args: string[]): { status: number | null; output: string } {
-  const result = spawnSync(process.execPath, [CLI, ...args], {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...args]), {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',

@@ -25,7 +25,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { withoutHomeRoots } from '../src/core/same-location.js';
 import { formatDowngradeWarning } from '../src/cli/commands/init.js';
 import { detectUpgrade } from '../src/core/manifest.js';
@@ -54,7 +54,7 @@ function runInit(
   extra: readonly string[] = [],
   env: NodeJS.ProcessEnv = sandboxEnv(home),
 ): { status: number | null; stdout: string; out: string } {
-  const r = spawnSync(process.execPath, [CLI, ...MINIMAL_INIT, ...extra], {
+  const r = spawnSync(process.execPath, managedCliArgs([CLI, ...MINIMAL_INIT, ...extra]), {
     cwd, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
   });
   if (r.error) throw r.error;

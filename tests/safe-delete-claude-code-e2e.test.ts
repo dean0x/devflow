@@ -11,7 +11,7 @@ import { spawnSync } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -55,7 +55,7 @@ function devflow(...args: readonly string[]): string {
 }
 
 function runDevflow(...args: readonly string[]): { status: number | null; out: string } {
-  const run = spawnSync(process.execPath, [CLI, ...args], { cwd: root, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS });
+  const run = spawnSync(process.execPath, managedCliArgs([CLI, ...args]), { cwd: root, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS });
   if (run.error) throw run.error;
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }

@@ -27,7 +27,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -43,7 +43,7 @@ const devflowDir = (): string => path.join(tmpHome, '.devflow');
 const manifestPath = (): string => path.join(devflowDir(), 'manifest.json');
 
 function runCli(...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd: repo,

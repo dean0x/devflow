@@ -26,8 +26,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import { promises as fs, existsSync, readFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
-import { systemManagedSettingsAtRisk } from './helpers/managed-settings.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { countMemoryHooks, hasMemoryHooks } from '../src/cli/commands/memory.js';
 import { hasAmbientHook } from '../src/cli/commands/ambient.js';
@@ -58,7 +57,7 @@ const fakeBin = (): string => path.join(tmpHome, 'bin');
 const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(tmpHome, { PATH: `${fakeBin()}${path.delimiter}${process.env.PATH ?? ''}` });
 
 function runCli(cwd: string, ...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd,
@@ -626,16 +625,8 @@ describe('init on→off re-init transitions', () => {
     expect(JSON.parse(await fs.readFile(path.join(devflowDir(), 'hud.json'), 'utf-8')).enabled).toBe(false);
   }, MULTI_RUN_TIMEOUT_MS);
 
-  // No env seam exists for the managed-settings path (deliberately — sudo writes
-  // run against it), so a `none` re-init here reaches the REAL system file when it
-  // holds Devflow entries: the direct attempt rewrites that file or, when nothing
-  // else is left in it, unlinks it. That attempt fails EACCES only while neither
-  // the file nor its directory is writable by this process, and with no TTY no
-  // sudo is tried — so the test runs only then, and never as root
-  // (D-TESTS-NO-SYSTEM-MANAGED, tests/helpers/managed-settings.ts). The managed
-  // arm is pinned structurally in init-machine-switch.test.ts and by the
-  // injected-path unit tests.
-  it.skipIf(systemManagedSettingsAtRisk())('security: a `--security none` re-init over a user-mode install strips every Devflow deny entry', async () => {
+  // The shared preload redirects the managed settings file to scratch HOME.
+  it('security: a `--security none` re-init over a user-mode install strips every Devflow deny entry', async () => {
     runInit(repoA, '--recommended', '--security', 'user');
     const devflowDeny = (json: string): string[] =>
       ((JSON.parse(json) as { permissions?: { deny?: string[] } }).permissions?.deny ?? [])

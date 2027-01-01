@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { scriptsDir } from '../../src/core/assets.js';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -186,7 +186,7 @@ function writePackage(version: string): void {
 function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, ['--import', preload, ...terminal, requireBuiltCli(), ...args], {
+  const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),

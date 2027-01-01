@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertScratchTarget, BIN, freeLoopbackPort, spawnPinnedRelay, stopRelay, VERSION, waitForPinnedRelay } from './fixtures/pinned-relay.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { limitHere } from '../src/core/windows-limits.js';
@@ -34,7 +34,7 @@ describe('init with saved external models', () => {
   const code = () => fs.readFile(codeFile(), 'utf8');
 
   function run(...args: string[]): string {
-    const { status, stdout, stderr, error } = spawnSync(process.execPath, [requireBuiltCli(), ...args],
+    const { status, stdout, stderr, error } = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]),
       { cwd: home, env: sandboxEnv(home, childPath(home)), encoding: 'utf8', timeout: INIT_MS, killSignal: 'SIGKILL' });
     if (error) throw error;
     const output = (stdout + stderr).replace(/\s+/g, ' ');

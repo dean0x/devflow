@@ -9,31 +9,16 @@
  * a root run, or a machine whose managed file or directory is writable, a test
  * spawning either would silently rewrite or delete that machine's real file.
  *
- * What it asserts
- * ---------------
- * Every file under `tests/` whose code passes either as CLI arguments — the
- * quoted-token pairs `'--security', 'none'` and `'security', '--disable'` (any
- * quote, any whitespace or newline between them) or the single token
- * `'--security=none'` — both imports `systemManagedSettingsAtRisk` from
- * `helpers/managed-settings.js` and declares a test or suite with
- * `.skipIf(systemManagedSettingsAtRisk())`. A test that does not need the
- * `none` mode installs with `--security user` instead.
- *
- * What a green run does NOT prove
- * -------------------------------
- * The matcher reads the arguments as they are spelled. An argument assembled at
- * runtime (`['--security', mode]`), a shell-string spawn (`execSync('devflow
- * security --disable')`, none of which the suite uses) and prose naming the
- * command — a comment, a test title, an object key — are not matches. The check
- * is per file: it proves the file uses the guard, not that each spawning test
- * sits under it. The corpus is `tests/` code files minus this guard, whose
- * seeded probes spell the arguments on purpose.
+ * Check each subprocess argument vector that names the built CLI. Init, uninstall
+ * and security must use the preload, even when the vector goes through a helper.
+ * The separate in-process check still looks for the removal flags and the skip guard.
  */
 
 import { describe, it, expect } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import ts from 'typescript';
 
 import { ROOT, walkFiles, type CorpusEntry } from '../helpers.js';
 import { managedSettingsWritable, systemManagedSettingsAtRisk } from '../helpers/managed-settings.js';
@@ -53,12 +38,133 @@ const MANAGED_REMOVAL_ARGS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
 const GUARD_IMPORT = /import\s*\{[^}]*\bsystemManagedSettingsAtRisk\b[^}]*\}\s*from\s*(['"])[^'"]*\/helpers\/managed-settings\.js\1/;
 /** A test or suite declared under the guard. */
 const GUARD_SKIP = /\.skipIf\(\s*systemManagedSettingsAtRisk\(\)\s*\)/;
+const PRELOAD_IMPORT = /import\s*\{[^}]*\bmanagedCliArgs\b[^}]*\}\s*from\s*(['"])(?:\.\.?\/)+helpers\.js\1/;
+
+const MANAGED_COMMANDS: ReadonlySet<string> = new Set(['init', 'uninstall', 'security']);
+
+interface CliStart {
+  line: number;
+  command: string | undefined;
+  preloaded: boolean;
+  call: string;
+}
+
+/** Match argument vectors at their use site, not the presence of a preload elsewhere. */
+function collectCliStarts(entry: CorpusEntry): CliStart[] {
+  if (!/\brequireBuiltCli\b|\bcli\.js\b/.test(entry.content)) return [];
+  const source = ts.createSourceFile(entry.path, entry.content, ts.ScriptTarget.Latest, true);
+  const values = new Map<string, ts.Expression>();
+  const calls: ts.CallExpression[] = [];
+  const found: CliStart[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      values.set(node.name.text, node.initializer);
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+      values.set(node.left.text, node.right);
+    }
+    if (ts.isCallExpression(node)) calls.push(node);
+    if (ts.isNoSubstitutionTemplateLiteral(node)) {
+      // Some tests write a subprocess entry point as a script literal.
+      const entry = /^\s*(?:await )?(?:import|require)\(['"][^'"\n]*dist[/\\]cli\.js['"]\);?/m.exec(node.text);
+      if (entry) found.push({
+        line: source.getLineAndCharacterOfPosition(node.getStart(source) + 1 + entry.index).line + 1,
+        command: undefined, preloaded: false, call: entry[0].trim(),
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  const text = (node: ts.Expression | undefined): string | undefined =>
+    node && ts.isStringLiteralLike(node) ? node.text : undefined;
+  const resolve = (node: ts.Expression | undefined): ts.Expression | undefined => {
+    for (let hop = 0; node && hop < 8; hop++) {
+      if (ts.isIdentifier(node) && values.has(node.text)) node = values.get(node.text);
+      else if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+      else break;
+    }
+    return node;
+  };
+  const isCli = (value: ts.Expression): boolean => {
+    const node = resolve(value);
+    if (!node) return false;
+    if (/(?:^|[/\\])dist[/\\]cli\.js$/.test(text(node) ?? '')) return true;
+    if (!ts.isCallExpression(node)) return false;
+    const builder = node.expression.getText(source);
+    return builder === 'requireBuiltCli' ||
+      (/^(?:path\.)?(?:join|resolve)$/.test(builder) &&
+        (node.arguments.some(arg => /(?:^|[/\\])dist[/\\]cli\.js$/.test(text(arg) ?? '')) ||
+          (text(node.arguments.at(-1)) === 'cli.js' && node.arguments.some(arg => text(arg) === 'dist'))));
+  };
+  const hasPreload = PRELOAD_IMPORT.test(entry.content);
+  const preloadArg = (node: ts.Expression | undefined): ts.Expression | undefined =>
+    hasPreload && node && ts.isCallExpression(node) && node.expression.getText(source) === 'managedCliArgs'
+      ? node.arguments[0] : undefined;
+  const childApi = /(?:^|\.)(?:spawn|spawnSync|fork|exec|execSync|execFile|execFileSync)$/;
+  const forwarding = new Map<string, boolean>();
+  for (const call of calls) {
+    if (!childApi.test(call.expression.getText(source))) continue;
+    const inner = preloadArg(resolve(call.arguments[1]));
+    const parameter = resolve(inner ?? call.arguments[1]);
+    if (!parameter || !ts.isIdentifier(parameter)) continue;
+    for (let owner: ts.Node | undefined = call.parent; owner && owner !== source; owner = owner.parent) {
+      if (!ts.isFunctionLike(owner)) continue;
+      if (ts.isFunctionDeclaration(owner) && owner.name && owner.parameters[0]?.name.getText(source) === parameter.text) {
+        forwarding.set(owner.name.text, inner !== undefined && forwarding.get(owner.name.text) !== false);
+      }
+      break;
+    }
+  }
+
+  for (const call of calls) {
+    const callee = call.expression.getText(source);
+    if (hasPreload && callee === 'managedCliArgs') continue;
+    const add = (command: string | undefined, preloaded: boolean) => found.push({
+      line: source.getLineAndCharacterOfPosition(call.getStart(source)).line + 1,
+      command, preloaded, call: call.getText(source).split('\n')[0],
+    });
+    for (const arg of call.arguments) {
+      const resolved = resolve(arg);
+      const inner = preloadArg(resolved);
+      const vector = inner ? resolve(inner) : resolved;
+      if (!vector || !ts.isArrayLiteralExpression(vector)) continue;
+      const index = vector.elements.findIndex(isCli);
+      if (index < 0) continue;
+      const next = vector.elements[index + 1];
+      const spread = next && ts.isSpreadElement(next) ? resolve(next.expression) : undefined;
+      const command = text(spread && ts.isArrayLiteralExpression(spread) ? spread.elements[0] : next);
+      add(command, inner !== undefined || (arg === call.arguments[0] && forwarding.get(callee) === true));
+    }
+    const first = call.arguments[0];
+    if (!first || !childApi.test(callee)) continue;
+    if (isCli(first)) {
+      const vector = resolve(call.arguments[1]);
+      add(vector && ts.isArrayLiteralExpression(vector) ? text(vector.elements[0]) : undefined, false);
+    } else if (/(?:^|[/\\\s'\"])dist[/\\]cli\.js(?=$|[\s'\"])/.test(text(resolve(first)) ?? '')) {
+      add(undefined, false);
+    }
+  }
+  return found;
+}
+
+// These starts get their command from a parameter or a product callback.
+// Match only the named start. A literal managed command never qualifies.
+const UNKNOWN_STARTS = [
+  { path: 'tests/evidence-policy/cli-seam.test.ts', call: 'spawnSync(process.execPath, [cli, ...o.args], {', reason: 'The cases test compliance, gates and help.' },
+  { path: 'tests/feature-status-narrow.test.ts', call: "spawnSync(process.execPath, [CLI, feature, '--status'], {", reason: 'Feature is a union of feature switches.' },
+  { path: 'tests/feature-toggle-config.test.ts', call: 'spawnSync(process.execPath, [CLI, feature, flag], {', reason: 'The cases pass feature switches only.' },
+  { path: 'tests/gates-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test gates and help.' },
+  { path: 'tests/provider-picker-pty-e2e.test.ts', call: "await import('./dist/cli.js');", reason: 'The terminal launcher passes agents to this script.' },
+  { path: 'tests/provider-session-start.test.ts', call: "spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) })", reason: 'The provider refresh callback supplies the proxy command.' },
+  { path: 'tests/tdd-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test tdd only.' },
+] as const;
 
 interface UnguardedSpawn {
   path: string;
   line: number;
   arg: string;
-  missing: 'import' | 'skipIf' | 'import and skipIf';
+  missing: 'preload' | 'import' | 'skipIf' | 'import and skipIf';
 }
 
 /** The first line of `content` at which `pattern` matches (patterns may span lines). */
@@ -76,7 +182,14 @@ function findUnguardedManagedSpawns(corpus: readonly CorpusEntry[]): UnguardedSp
   for (const entry of corpus) {
     const hasImport = GUARD_IMPORT.test(entry.content);
     const hasSkip = GUARD_SKIP.test(entry.content);
-    if (hasImport && hasSkip) continue;
+    const starts = collectCliStarts(entry);
+    for (const start of starts) {
+      if (start.preloaded || (start.command !== undefined && !MANAGED_COMMANDS.has(start.command))) continue;
+      if (start.command === undefined && UNKNOWN_STARTS.some(known => known.path === entry.path && known.call === start.call)) continue;
+      found.push({ path: entry.path, line: start.line, arg: start.command ?? `unknown command in ${start.call}`, missing: 'preload' });
+    }
+    // The legacy token check applies to in-process tests, not to preloaded argument vectors.
+    if (starts.some(start => start.preloaded) || (hasImport && hasSkip)) continue;
     const missing = !hasImport && !hasSkip ? 'import and skipIf' : !hasImport ? 'import' : 'skipIf';
     for (const { name, pattern } of MANAGED_REMOVAL_ARGS) {
       if (pattern.test(entry.content)) {
@@ -111,17 +224,29 @@ const corpus: CorpusEntry[] = walkFiles(path.join(ROOT, 'tests'), file => CODE_E
 // ---------------------------------------------------------------------------
 
 describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYSTEM-MANAGED)', () => {
-  it('reaches the one test that needs the `none` mode, and sees its arguments', () => {
-    // Non-vacuity: the corpus holds the tests, and the matcher recognises the
-    // guarded `--security none` re-init they carry.
+  it('finds the launches and the in-process removal test', () => {
     expect(corpus.length).toBeGreaterThan(100);
-    expect(findManagedSpawners(corpus)).toContain('tests/init-machine-switch-e2e.test.ts');
+    for (const [file, command] of [
+      ['tests/archive/archive-package-contract.test.ts', 'init'],
+      ['tests/uninstall-legacy-local.test.ts', 'uninstall'],
+    ]) {
+      const starts = corpus.filter(entry => entry.path === file).flatMap(collectCliStarts);
+      expect(starts.map(start => start.command)).toContain(command);
+    }
+    expect(findManagedSpawners(corpus)).toContain('tests/installer/charter-render-wiring.test.ts');
   });
 
-  it('every file passing --security none or security --disable uses the shared skip guard', () => {
+  it('names only unknown starts that still exist', () => {
+    for (const { path, call, reason } of UNKNOWN_STARTS) {
+      const starts = corpus.filter(entry => entry.path === path).flatMap(collectCliStarts);
+      expect(starts.filter(start => start.call === call && start.command === undefined), reason).toHaveLength(1);
+    }
+  });
+
+  it('requires the preload on each managed CLI start and the skip guard for in-process removal', () => {
     const offenders = findUnguardedManagedSpawns(corpus);
     expect(
-      offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` without the ${o.missing} — use --security user, or it.skipIf(systemManagedSettingsAtRisk())`),
+      offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` without the ${o.missing} — use managedCliArgs for a subprocess`),
     ).toEqual([]);
   });
 });
@@ -134,7 +259,44 @@ describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYST
 describe('no-system-managed-spawn guard: seeded probes', () => {
   const FILE = 'tests/example-e2e.test.ts';
   const IMPORT = "import { systemManagedSettingsAtRisk } from './helpers/managed-settings.js';\n";
+
+  it('reports the one unprotected start in a file with a protected start', () => {
+    const content = [
+      "import { managedCliArgs } from './helpers.js';",
+      'const CLI = requireBuiltCli();',
+      "spawnSync(process.execPath, managedCliArgs([CLI, 'init', '--recommended']));",
+      "spawnSync(process.execPath, [CLI, 'security', '--disable']);",
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.line)).toEqual([4]);
+  });
+
+  it('reports plain init through an argument-forwarding helper', () => {
+    const content = "run(process.execPath, [requireBuiltCli(), 'init', '--recommended']);";
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.line)).toEqual([1]);
+  });
   const SKIP = "it.skipIf(systemManagedSettingsAtRisk())('strips the deny list', () => {});\n";
+
+  it('does not use the in-process skip guard for a CLI start', () => {
+    const content = `${IMPORT}${SKIP}spawnSync('node', ['dist/cli.js', 'uninstall']);`;
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.missing)).toEqual(['preload']);
+  });
+
+  it('refuses a start with an unknown command', () => {
+    const content = "spawnSync(process.execPath, ['dist/cli.js', ...args]);";
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.missing)).toEqual(['preload']);
+  });
+
+  it('rejects a helper that also forwards the same vector without the preload', () => {
+    const content = [
+      "import { managedCliArgs } from './helpers.js';",
+      'function runNode(args: string[]) {',
+      '  spawnSync(process.execPath, managedCliArgs(args));',
+      '  spawnSync(process.execPath, args);',
+      '}',
+      "runNode(['dist/cli.js', 'init', '--recommended']);",
+    ].join('\n');
+    expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.line)).toEqual([6]);
+  });
 
   const KNOWN_BAD: ReadonlyArray<{ name: string; content: string; arg: string; missing: UnguardedSpawn['missing'] }> = [
     { name: 'an init argument array', content: "const MINIMAL = ['init', '--security', 'none'];", arg: '--security none', missing: 'import and skipIf' },

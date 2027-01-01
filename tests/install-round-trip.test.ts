@@ -13,7 +13,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
-import { ROOT, requireBuiltCli } from './helpers.js';
+import { managedCliArgs, ROOT, requireBuiltCli } from './helpers.js';
+import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 
 requireBuiltCli();
 
@@ -29,7 +30,7 @@ interface Run { readonly code: number | null; readonly out: string }
 const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' });
 
 function devflow(...args: string[]): Run {
-  const run = spawnSync(process.execPath, [join(ROOT, 'dist', 'cli.js'), ...args], {
+  const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {
     cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
@@ -90,6 +91,23 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+it('accepts a scratch home after Windows path expansion', () => {
+  const accountHome = String.raw`C:\Users\Runner Name`;
+  const temp = String.raw`C:\Users\RUNNER~1\AppData\Local\Temp`;
+  const expanded = String.raw`c:\users\runner name\appdata\local\temp`;
+  const home = `${accountHome}\\AppData\\Local\\Temp\\scratch`;
+  const shortHome = `${temp}\\scratch`;
+  const aliases = new Map([[temp, expanded], [shortHome, home]]);
+  const resolve = (value: string) => aliases.get(value) ?? value;
+  const options = { home, userProfile: shortHome, systemHome: shortHome, temp, accountHome, platform: 'win32' };
+
+  expect(resolveScratchHome(options, resolve)).toEqual({ home });
+  expect(resolveScratchHome({ ...options, systemHome: temp }, resolve)).toEqual({ error: 'requires HOME to match the system home' });
+  const outside = `${expanded}-other\\scratch`;
+  expect(resolveScratchHome({ ...options, home: outside, systemHome: outside, userProfile: outside }, resolve))
+    .toEqual({ error: 'requires HOME below the temp folder' });
 });
 
 describe('install, second install and uninstall', () => {

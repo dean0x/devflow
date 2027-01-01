@@ -24,7 +24,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { DEVFLOW_PLUGINS, type PluginDefinition } from '../src/core/plugins.js';
 
 const CLI = requireBuiltCli();
@@ -54,7 +54,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
   }
 
   function cli(...args: string[]): { status: number | null; out: string } {
-    const result = spawnSync(process.execPath, [CLI, ...args], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, ...args]), {
       cwd: os.tmpdir(),
       encoding: 'utf-8',
       timeout: SPAWN_TIMEOUT_MS,

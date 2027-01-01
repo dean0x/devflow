@@ -19,7 +19,7 @@ import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
 import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
-import { requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const SPAWN_TIMEOUT_MS = 120_000;
@@ -47,7 +47,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
   });
 
   const cli = (home: string, ...args: string[]): Run => {
-    const result = spawnSync(process.execPath, [CLI, ...args], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, ...args]), {
       cwd: os.tmpdir(),
       encoding: 'utf-8',
       timeout: SPAWN_TIMEOUT_MS,
