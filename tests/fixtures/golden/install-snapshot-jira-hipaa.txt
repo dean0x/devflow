@@ -353,6 +353,7 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/routing-providers.js
 - .devflow/scripts/core/tokenmeter-bin-state.js
 - .devflow/scripts/core/tracked-areas.js
+- .devflow/scripts/core/windows-limits.js
 d .devflow/scripts/hooks/
 d .devflow/scripts/hooks/assets/
 x .devflow/scripts/hooks/assets/orchestrator-charter.md
