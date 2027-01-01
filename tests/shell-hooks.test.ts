@@ -1769,22 +1769,24 @@ describe('preamble — orchestrator charter mode', () => {
 describe('git-marker helper: df_has_git_marker', () => {
   const GIT_MARKER_SRC = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'git-marker');
 
-  /**
-   * Source git-marker and run df_has_git_marker on the given directory.
-   * Returns true (exit 0) when a .git marker is found, false (exit 1) when not.
-   * The directory is passed via the DEVFLOW_GM_TEST_DIR env var to avoid
-   * shell-quoting issues with special characters in tmpdir paths.
-   */
+  function runGitMarker(dir: string, options?: { cwd: string; windows: 'true' | 'false'; trace?: boolean }) {
+    const run = spawnSync('bash', [
+      options?.trace ? '-xc' : '-c',
+      'source "$1" || exit 2; df_has_git_marker "$2"',
+      'git-marker-test', GIT_MARKER_SRC, dir,
+    ], {
+      cwd: options?.cwd,
+      env: { ...process.env, _DF_WINDOWS: options?.windows },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    expect(run.error).toBeUndefined();
+    expect([0, 1], run.stderr).toContain(run.status);
+    return run;
+  }
+
   function hasGitMarker(dir: string): boolean {
-    try {
-      execSync(
-        `bash -c 'source "${GIT_MARKER_SRC}"; df_has_git_marker "$DEVFLOW_GM_TEST_DIR"'`,
-        { stdio: 'pipe', env: { ...process.env, DEVFLOW_GM_TEST_DIR: dir } },
-      );
-      return true; // exit 0 → found
-    } catch {
-      return false; // exit 1 → not found
-    }
+    return runGitMarker(dir).status === 0;
   }
 
   let repoDir: string; // has a .git dir
@@ -1806,6 +1808,35 @@ describe('git-marker helper: df_has_git_marker', () => {
     const subDir = path.join(repoDir, 'src', 'auth');
     fs.mkdirSync(subDir, { recursive: true });
     expect(hasGitMarker(subDir)).toBe(true);
+  });
+
+  describe.skipIf(process.platform === 'win32')('with a simulated Windows drive', () => {
+    beforeEach(() => {
+      fs.mkdirSync(path.join(repoDir, 'C:', 'repo', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'C:', 'repo', 'sub', 'deep'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'C:', 'other', 'sub'), { recursive: true });
+    });
+
+    it.each([String.raw`C:\repo\sub\deep`, 'C:/repo/sub'])('finds the repository from %s', (dir) => {
+      expect(runGitMarker(dir, { cwd: repoDir, windows: 'true' }).status).toBe(0);
+    });
+
+    it.each([
+      [String.raw`C:\other\sub`, 3],
+      ['C:\\', 1],
+    ])('checks the drive root once from %s', (dir, probeCount) => {
+      const run = runGitMarker(dir, { cwd: repoDir, windows: 'true', trace: true });
+
+      expect(run.status).toBe(1);
+      const probes = run.stderr.split('\n').filter(line => line.includes(' -e ') && line.includes('/.git'));
+      expect(probes).toHaveLength(probeCount);
+      expect(probes.at(-1)).toContain('C:/.git');
+    });
+
+    it('does not treat backslashes as separators outside Windows', () => {
+      const dir = String.raw`C:\repo\sub\deep`;
+      expect(runGitMarker(dir, { cwd: repoDir, windows: 'false' }).status).toBe(1);
+    });
   });
 
   it('returns true when .git is a plain file (worktree / submodule style)', () => {
