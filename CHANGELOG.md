@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.40.0] - 2027-01-01
+
 Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
 
 ### Fixed
@@ -16,7 +20,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
 
 ### Changed
-- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part that does not work on Windows.
 
 ---
 
@@ -3235,7 +3239,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0...HEAD
+[3.40.0]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0
 [3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
