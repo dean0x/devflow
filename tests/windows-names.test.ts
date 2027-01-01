@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
-import { sandboxEnv, sandboxInheritedEnv } from './helpers.js';
-import { isolatedEnv } from './setup/home-isolation.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, sandboxInheritedEnv } from './helpers.js';
+import { isolatedEnv, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import { probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
@@ -29,6 +30,31 @@ describe('test environment names on Windows', () => {
       expect(Object.keys(env).map(key => key.toUpperCase())).not.toContain('CLAUDE_CONFIG_DIR');
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('reads debug settings in the sandbox, not the mixed-case parent Claude directory', () => {
+    const home = mkdtempSync(join(tmpdir(), TEMP_HOME_PREFIX));
+    const canary = join(home, 'claude-redirect-canary');
+    try {
+      mkdirSync(canary);
+      mkdirSync(join(home, '.claude'));
+      writeFileSync(join(home, '.claude', 'settings.json'), '{"env":{"DEVFLOW_HOOK_DEBUG":"1"}}');
+      vi.stubEnv('Claude_Config_Dir', canary);
+
+      const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'debug', '--status']), {
+        cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL',
+      });
+
+      const out = result.stdout + result.stderr;
+      expect(result.error).toBeUndefined();
+      expect(result.status, out).toBe(0);
+      expect(out).toContain('Debug tracing: enabled');
+      expect(out).not.toContain('claude-redirect-canary');
+      expect(readdirSync(canary)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 
@@ -66,6 +92,30 @@ describe.each(['x86_64-pc-msys', 'x86_64-pc-cygwin'])('Claude config directory o
   ])('resolves %j to %j', (config, expected) => {
     const env = sandboxEnv(homedir(), process.platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
     expect(probeSessionStartClaudeDir(system, config, env)).toBe(expected);
+  });
+});
+
+describe('Claude directory use in the session start hook', () => {
+  const source = readFileSync(join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'session-start-context'), 'utf-8');
+  const resolver = /^_sc_resolve_claude_dir\(\) \{\r?\n[\s\S]*?^\}/m;
+  const lines = source.replace(resolver, '').split(/\r?\n/).map(line => line.trim())
+    .filter(line => line !== '' && !line.startsWith('#') && !/^COMPACT_SECTION='[^']*'$/.test(line));
+  const resolveCall = '_sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"';
+
+  it('expands CLAUDE_CONFIG_DIR only in the resolver', () => {
+    const expansion = /\$(?:\{[!#]?)?CLAUDE_CONFIG_DIR\b/;
+    expect(resolver.exec(source)?.[0]).toMatch(expansion);
+    expect(lines.filter(line => expansion.test(line))).toEqual([]);
+  });
+
+  it.each([
+    ['Setup agent check', 'setup_agent="$_SC_CLAUDE_DIR/agents/devflow/setup.md"', 1],
+    ['legacy install check', '_SC_MACHINE_REAL=$(cd -P "$_SC_CLAUDE_DIR"', 2],
+    ['CLAUDE.md audit', '_SC_AUDIT_ROOTS=("$_SC_CLAUDE_DIR/CLAUDE.md")', 1],
+  ] as const)('resolves the Claude directory before the %s', (_use, prefix, distance) => {
+    const uses = lines.flatMap((line, index) => line.startsWith(prefix) ? [index] : []);
+    expect(uses).toHaveLength(1);
+    expect(lines[uses[0] - distance]).toBe(resolveCall);
   });
 });
 
