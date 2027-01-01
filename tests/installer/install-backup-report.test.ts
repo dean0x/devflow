@@ -143,6 +143,21 @@ describe('formatBackupSummary', () => {
     expect(lines.filter(l => l.message.startsWith('Backup folder:'))).toHaveLength(1);
   });
 
+  it('prints one copy count and names every original and copy on its own line', () => {
+    const copied = ['a', 'b', 'c', 'd', 'e', 'f\u001b'].map(name => ({
+      original: `/home/u/.claude/commands/devflow/${name}.md`,
+      backup: `${RUN}/copies/commands/devflow/${name}.md`,
+    }));
+    const lines = formatBackupSummary({ ...EMPTY, runFolder: RUN, copied });
+
+    expect(messages(lines)).toEqual([
+      'Devflow copied 6 files with content that differs from this version.',
+      ...['a', 'b', 'c', 'd', 'e', 'f\\x1b'].map(name =>
+        `Copy of /home/u/.claude/commands/devflow/${name}.md: ${RUN}/copies/commands/devflow/${name}.md`),
+      `Backup folder: ${RUN}`,
+    ]);
+  });
+
   it('names every unit and no "more" when there are five or fewer', () => {
     const lines = formatBackupSummary({ ...EMPTY, runFolder: RUN, moved: [unit('a.md'), unit('b.md')] });
     expect(lines[0].message).toContain('Moved 2 item(s)');

@@ -149,9 +149,11 @@ describe('files with a shipped name', () => {
     const runs = list('.devflow', 'install-backups');
     expect(runs).toHaveLength(1);
     const run = join(home, '.devflow', 'install-backups', runs[0]);
+    const copy = join(run, 'copies', ...parts);
+    expect(out).toContain('Devflow copied 1 file with content that differs from this version.');
+    expect(out).toContain(`Copy of ${original}: ${copy}`);
     expect(out).toContain(`Backup folder: ${run}`);
-    expect(out).toContain(original);
-    expect(readFileSync(join(run, 'copies', ...parts), 'utf-8')).toBe(own);
+    expect(readFileSync(copy, 'utf-8')).toBe(own);
     expect(readFileSync(original, 'utf-8')).not.toBe(own);
   }, TEST_TIMEOUT_MS);
 

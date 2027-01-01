@@ -480,10 +480,17 @@ export function formatBackupSummary(snapshot: BackupSnapshot): SummaryLine[] {
     });
   }
 
+  if (snapshot.copied.length > 0) {
+    const count = snapshot.copied.length;
+    lines.push({
+      level: 'info',
+      message: `Devflow copied ${count} file${count === 1 ? '' : 's'} with content that differs from this version.`,
+    });
+  }
   for (const copy of snapshot.copied) {
     lines.push({
       level: 'info',
-      message: `Devflow replaces files that differ from this version. Copy of ${escapeName(copy.original)}: ${escapeName(copy.backup)}`,
+      message: `Copy of ${escapeName(copy.original)}: ${escapeName(copy.backup)}`,
     });
   }
 
