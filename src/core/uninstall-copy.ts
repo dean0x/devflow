@@ -75,6 +75,9 @@ export async function saveUninstallCopy(devflowDir: string, settingsPath: string
 }
 
 /** The saved choices, or null when there are none that init can read. */
-export function readUninstallCopy(devflowDir: string): Promise<ManifestData | null> {
-  return readManifest(getUninstallCopyDir(devflowDir), { heal: false });
+export function readUninstallCopy(
+  devflowDir: string,
+  onStoredFeatures?: (features: Readonly<Record<string, unknown>>) => void,
+): Promise<ManifestData | null> {
+  return readManifest(getUninstallCopyDir(devflowDir), { heal: false, onStoredFeatures });
 }

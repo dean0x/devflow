@@ -1543,6 +1543,8 @@ type FlagWriteOptions = {
   viewModeExplicit?: boolean;
   ownedRecord?: FlagsRecord | null;
   explicitOn?: readonly string[];
+  /** New init flags without a Yes: do not claim or change their disk values. */
+  leaveUntouched?: ReadonlySet<string>;
   mode?: 'init' | 'reset';
 };
 
@@ -1583,6 +1585,10 @@ function foldFlagsForWrite(parsed: Record<string, unknown>, record: FlagsRecord,
   const reportedKeys: string[] = [];
   for (const flag of FLAG_REGISTRY) {
     const { id, target: { type, key } } = flag;
+    if (opts.leaveUntouched?.has(id)) {
+      skip.add(id);
+      continue;
+    }
     const raw = (type === 'env' ? env : parsed)?.[key];
     const desired = flagPayload(flag, record[id]);
     if (opts.mode === 'reset') {
@@ -1625,8 +1631,10 @@ function foldFlagsForWrite(parsed: Record<string, unknown>, record: FlagsRecord,
 }
 
 /** Use the init write rule for prompt defaults, without changing the settings. */
-export function seedInitFlags(settingsJson: string, record: FlagsRecord, ownedRecord: FlagsRecord | null): FlagsRecord {
-  return foldFlagsForWrite(parseFlagSettings(settingsJson), record, { ownedRecord, mode: 'init' }).record;
+export function seedInitFlags(
+  settingsJson: string, record: FlagsRecord, ownedRecord: FlagsRecord | null, leaveUntouched?: ReadonlySet<string>,
+): FlagsRecord {
+  return foldFlagsForWrite(parseFlagSettings(settingsJson), record, { ownedRecord, mode: 'init', leaveUntouched }).record;
 }
 
 /**

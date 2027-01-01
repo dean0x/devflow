@@ -10,7 +10,7 @@ import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage } from './archive-prompts.js';
 import {
-  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askPluginQuestion, askRulesQuestion,
+  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
   askRecommendedQuestion, askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
   type AskInitSetting, type InitAnswers, type SafeDeleteAction,
 } from './init-questions.js';
@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -73,7 +73,7 @@ import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
-import { convergeFlagsIntoSettings, countActiveFlags, readViewMode } from '../../core/flags.js';
+import { convergeFlagsIntoSettings, countActiveFlags, defaultValueOf, neutralValueOf, readViewMode, seedInitFlags } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
@@ -81,7 +81,7 @@ import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureCo
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
 import { resolveAsk, shouldAsk } from './prompt-io.js';
-import { INIT_SETTINGS, isHudOnlyManifest, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveSeedFeatures, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { INIT_SETTINGS, isHudOnlyManifest, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveInitCommandRecord, resolveSeedFeatures, resolveSeedFlags, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
@@ -1295,10 +1295,13 @@ export const initCommand = new Command('init')
 
     // Read and classify the prior choices before the first question. Keep the actual
     // manifest separate from the choices so a copy does not count as installed files.
+    let storedFeatures: Readonly<Record<string, unknown>> | undefined;
+    const onStoredFeatures = (features: Readonly<Record<string, unknown>>) => { storedFeatures = features; };
     const existingManifest = await readManifest(devflowDir, {
       heal: false,
       allowUnknownVersion: !!options.plugin,
       onWarning: (message) => p.log.warn(message),
+      onStoredFeatures,
     });
     const { stored: rawGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
     const manifestAbsent = rawKind === 'absent';
@@ -1306,7 +1309,7 @@ export const initCommand = new Command('init')
     const installSource = resolveInitSource({
       manifest: existingManifest,
       manifestAbsent,
-      uninstallCopy: canUseCopy && !options.reset ? await readUninstallCopy(devflowDir) : null,
+      uninstallCopy: canUseCopy && !options.reset ? await readUninstallCopy(devflowDir, onStoredFeatures) : null,
       reset: !!options.reset,
     });
     const savedChoices = installSource.kind === 'uninstall-copy' ? installSource.choices : null;
@@ -1413,6 +1416,14 @@ export const initCommand = new Command('init')
     };
     const safeDeleteSetup = await readSafeDeleteSetup();
     const knowledgeLimit = limitHere('knowledge');
+    const routingLimit = limitHere('routing');
+    const memoryLimit = limitHere('memory');
+    const unavailableSettings = new Set<string>([
+      ...(knowledgeLimit !== null ? [INIT_SETTINGS.knowledge.id] : []),
+      ...(routingLimit !== null ? [INIT_SETTINGS.proxy.id] : []),
+      ...(memoryLimit !== null ? [INIT_SETTINGS.memory.id] : []),
+      ...(!safeDeleteSetup.available ? [INIT_SETTINGS.safeDelete.id] : []),
+    ]);
     const recommendedFeatures = resolveSeedFeatures(null, 'recommended');
     const recommendation = hudOnly === null ? recommendedFeatures : {
       ...recommendedFeatures, hud: hudOnly.features.hud, gateLevel: storedGate.value,
@@ -1436,12 +1447,25 @@ export const initCommand = new Command('init')
     const mode = { ...askInput, recommendedAnswer };
     const ask = resolveAsk(mode);
     const profile = resolveInitProfile(mode);
-    const seed = profile === 'recommended' ? { ...startSeed, features: recommendation } : startSeed;
-    const newSettings = seedManifest === null ? [] : resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS).settings;
-    const newSettingIds = new Set(newSettings.map(({ id }) => id));
-    const askSetting: AskInitSetting = (key, hasCliOverride = false, canRunHere = true) => shouldAsk({
-      ask, isNew: newSettingIds.has(INIT_SETTINGS[key].id), hasCliOverride, canRunHere,
-    });
+    const newItems = resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS, { storedFeatures, unavailableSettings });
+    const newSettingIds = new Set(newItems.settings.map(({ id }) => id));
+    const answeredSettings = new Set<string>();
+    const askSetting: AskInitSetting = (key, hasCliOverride = false, canRunHere = true) => {
+      const { id } = INIT_SETTINGS[key];
+      const available = canRunHere && !unavailableSettings.has(id);
+      const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere: available });
+      if (asks || (available && hasCliOverride)) answeredSettings.add(id);
+      return asks;
+    };
+    const featureSeed = profile === 'recommended' ? recommendation : startSeed.features;
+    const offIfUnanswered = new Set(seedManifest === null ? [] : newItems.offIfUnanswered);
+    const keepNewSwitchOff = (key: 'hud' | 'rules' | 'knowledge' | 'tdd') =>
+      offIfUnanswered.has(INIT_SETTINGS[key].id) ? false : featureSeed[key];
+    const seed = {
+      ...featureSeed,
+      hud: keepNewSwitchOff('hud'), rules: keepNewSwitchOff('rules'),
+      knowledge: keepNewSwitchOff('knowledge'), tdd: keepNewSwitchOff('tdd'),
+    };
     const archive = await askArchiveQuestion({
       devflowDir, ask: askSetting('archive', options.archive !== undefined), isTTY,
       nameOff: installSource.kind === 'new', reset: options.reset === true,
@@ -1452,12 +1476,15 @@ export const initCommand = new Command('init')
       process.exit(0);
     }
 
-    const routingLimit = limitHere('routing');
     const routing = resolveRoutingOverride(options.proxy, p.log.warn, routingLimit);
-    const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
+    for (const key of ['ambient', 'memory', 'curation', 'behavior'] as const) {
+      if (options[key] !== undefined && !unavailableSettings.has(INIT_SETTINGS[key].id)) {
+        answeredSettings.add(INIT_SETTINGS[key].id);
+      }
+    }
     const { ambient: ambientEnabled, memory: memoryEnabled, curation: curationEnabled, behavior: behaviorEnabled } =
-      applyCliToggles(seed.features, {
+      applyCliToggles(seed, {
         ambient: options.ambient, memory: memoryLimit === null ? options.memory : false,
         curation: options.curation, behavior: options.behavior,
       });
@@ -1466,13 +1493,42 @@ export const initCommand = new Command('init')
     // tdd: a machine switch init only carries: the seed holds the prior manifest value (on when the
     // manifest has none, and under --reset), and no flag or wizard step changes it. `devflow tdd`
     // is the only command that changes the value; `init --reset` turns it back on.
-    const tddEnabled = seed.features.tdd;
+    const tddEnabled = seed.tdd;
     // The tracker tool servers (D-TRACKER-SERVER-ALLOWLIST) are set by `devflow tracker --servers`
     // alone, so init carries the prior value through untouched: it stamps the installed agents
     // with it and writes it back to the manifest. Absent stays absent (the default list).
-    const trackerServers = seed.features.tracker.servers;
-    let enabledFlags = seed.flags;
-    const { requestedFlags } = seed;
+    const trackerServers = seed.tracker.servers;
+    const requestedFlags = installSource.kind === 'rejected' ? resolveSeedFlags({}) : { ...startSeed.requestedFlags };
+    const newFlags = installSource.kind === 'new' ? [] : newItems.flags;
+    const leaveFlagsUntouched = new Set<string>();
+    let enableNewFlags: boolean | undefined;
+    if (ask !== 'none' && newFlags.length > 0) {
+      const answer = await askNewFlagsQuestion(newFlags);
+      if (answer.kind === 'cancel') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      enableNewFlags = answer.value;
+    }
+    for (const flag of newFlags) {
+      if (enableNewFlags !== true) leaveFlagsUntouched.add(flag.id);
+      if (enableNewFlags !== undefined) {
+        requestedFlags[flag.id] = enableNewFlags ? defaultValueOf(flag) : neutralValueOf(flag);
+      }
+    }
+    let enabledFlags = newFlags.length === 0 ? startSeed.flags
+      : seedInitFlags(seedSettings, requestedFlags, ownedFlags, leaveFlagsUntouched);
+
+    const newCommands = seedManifest === null ? [] : newItems.commands;
+    let pluginSelection = plugins.value;
+    if (ask === 'new' && newCommands.length > 0) {
+      const answer = await askNewCommandsQuestion(newCommands);
+      if (answer.kind === 'cancel') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      pluginSelection = { ...pluginSelection, selected: [...pluginSelection.selected, ...answer.value] };
+    }
     let claudeignoreEnabled = !!gitRoot;
     const discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
@@ -1483,7 +1539,7 @@ export const initCommand = new Command('init')
     const questionInput = {
       archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
       recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
-      seed: seed.features, manifest: seedManifest, reset: !!options.reset, storedGate,
+      seed, manifest: seedManifest, reset: !!options.reset, storedGate,
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };
     const askDisplay = {
@@ -1491,13 +1547,13 @@ export const initCommand = new Command('init')
       knowledge: askSetting('knowledge', options.knowledge !== undefined, knowledgeLimit === null),
     };
 
-    const display = await askDisplayQuestions(askDisplay, seed.features, displayOverrides);
+    const display = await askDisplayQuestions(askDisplay, seed, displayOverrides);
     if (display.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);
     }
 
-    const rules = await askRulesQuestion(askSetting('rules', options.rules !== undefined), seed.features.rules, options.rules);
+    const rules = await askRulesQuestion(askSetting('rules', options.rules !== undefined), seed.rules, options.rules);
     if (rules.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);
@@ -1555,7 +1611,7 @@ export const initCommand = new Command('init')
 
     const safeDelete = await askSafeDeleteQuestion({
       ...safeDeleteSetup,
-      ask: askSetting('safeDelete', false, safeDeleteSetup.available),
+      ask: askSetting('safeDelete', false, safeDeleteSetup.available && safeDeleteSetup.state === 'missing'),
       installByDefault: installSource.kind === 'new' && (isTTY || profile === 'recommended') && INIT_SETTINGS.safeDelete[profile],
     });
     if (safeDelete.kind === 'cancelled') {
@@ -1563,7 +1619,7 @@ export const initCommand = new Command('init')
       process.exit(0);
     }
     const answers: InitAnswers = {
-      ...questions.answers, ...display.value, rules: rules.value, safeDelete: safeDelete.value, plugins: plugins.value,
+      ...questions.answers, ...display.value, rules: rules.value, safeDelete: safeDelete.value, plugins: pluginSelection,
     };
 
     if (ask === 'none') {
@@ -1632,7 +1688,10 @@ export const initCommand = new Command('init')
       // list. Only a saved "none" counts, and only while no list is there.
       const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
         ? 'none' as const : undefined;
-      const manifestMode = existingManifest === null ? savedMode : existingManifest.features.security;
+      const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
+        !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
+      const detectedMode = detected.managed ? 'managed' : detected.user ? 'user' : 'none';
+      const manifestMode = deferNewDeny ? detectedMode : existingManifest?.features.security ?? savedMode;
       // Treat Recommended as a default, not a request to remove an existing list.
       const defaultMode = profile === 'recommended' ? INIT_SETTINGS.security.recommended : undefined;
       const resolution = resolveSecurityAction(securityOverride, defaultMode ?? manifestMode, detected, askDenyList);
@@ -1640,7 +1699,7 @@ export const initCommand = new Command('init')
 
       if (resolution.warn && defaultMode === undefined) p.log.warn(resolution.warn);
       // Keep an existing managed deny list on later promptless runs, too.
-      denyListKept = resolution.warn !== undefined ||
+      denyListKept = deferNewDeny || resolution.warn !== undefined ||
         (securityOverride === undefined && resolution.target === 'managed' && detected.managed);
 
       // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
@@ -1832,7 +1891,7 @@ export const initCommand = new Command('init')
       curation: curationEnabled,
       compliance: { enabled: answers.compliance.enabled },
       tdd: tddEnabled,
-      design: seed.features.design,
+      design: seed.design,
     });
 
     const installedVersion = existingManifest?.version ?? null;
@@ -2077,6 +2136,7 @@ export const initCommand = new Command('init')
       p.log.info(`Safe-delete is off. To turn it on, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}`);
     }
 
+    let securitySucceeded = true;
     // Leave the deny list unchanged when init keeps the detected state.
     if (skipDenyWrite) p.log.info(`To turn on the deny list: ${color.cyan(INIT_SETTINGS.security.command)}`);
     if (!denyListKept && !skipDenyWrite) {
@@ -2093,6 +2153,7 @@ export const initCommand = new Command('init')
         p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
 
+      if (securityMode !== 'none' && templateDeny.length === 0) securitySucceeded = false;
       if (securityMode === 'managed') {
         if (managedSettingsConfirmed) {
           // Managed path: attempt sudo write, fall back to user on failure
@@ -2106,6 +2167,7 @@ export const initCommand = new Command('init')
               securityMode = 'user'; // update so manifest reflects reality
               if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
             } catch (e) {
+              securitySucceeded = false;
               p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
             }
           } else {
@@ -2126,6 +2188,7 @@ export const initCommand = new Command('init')
               securityMode = 'user'; // manifest must reflect where the deny list actually landed
               if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
             } catch (e) {
+              securitySucceeded = false;
               p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
             }
           }
@@ -2137,6 +2200,7 @@ export const initCommand = new Command('init')
             await applyUserSecurityDenyList(userSettingsPath, templateDeny);
             if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
           } catch (e) {
+            securitySucceeded = false;
             if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
           }
         }
@@ -2152,8 +2216,10 @@ export const initCommand = new Command('init')
             ? 'Removing managed security settings (may prompt for sudo password)...'
             : 'Removing managed security settings...');
           const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAskForPassword));
-          if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
-          else if (verbose) p.log.info(managedMsg.text);
+          if (managedMsg.level === 'warn') {
+            securitySucceeded = false;
+            p.log.warn(managedMsg.text);
+          } else if (verbose) p.log.info(managedMsg.text);
           s.start('Finalizing installation...');
         }
       } else {
@@ -2161,6 +2227,22 @@ export const initCommand = new Command('init')
         // without a matching branch — guards against stale references after rename/refactor.
         const _exhaustive: never = securityMode;
         void _exhaustive;
+      }
+    }
+
+    // The managed config is in place. Record the archive choice only if its work succeeds.
+    let archiveSucceeded = answers.archive.kind === 'keep';
+    if (answers.archive.kind === 'enable' || answers.archive.kind === 'disable') {
+      const archive = loadArchiveContext(devflowDir, process.cwd());
+      if (archive === undefined) p.log.warn('Archive scripts are not available.');
+      else if (answers.archive.kind === 'enable') {
+        const result = await enableArchive(archive, { source: answers.archive.source, machineOnly: homeRootedRepo });
+        archiveSucceeded = result.status === 0;
+        if (result.kind === 'ready' || (result.kind === 'not-ready' && !result.turnedOff)) {
+          p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
+        }
+      } else {
+        archiveSucceeded = disableArchive(archive, undefined, false, { offNotice: answers.archive.offNotice }) === 0;
       }
     }
 
@@ -2273,6 +2355,7 @@ export const initCommand = new Command('init')
       }, handle);
 
       let reportedFlagKeys: readonly string[] = [];
+      let settingsSucceeded = false;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await fs.readFile(settingsPath, 'utf-8');
@@ -2317,10 +2400,9 @@ export const initCommand = new Command('init')
 
         // Check ownership on the latest settings, in the same pass that writes them.
         const flagWrite = convergeFlagsIntoSettings(content, requestedFlags, {
-          mode: options.reset ? 'reset' : 'init', ownedRecord: ownedFlags,
+          mode: options.reset ? 'reset' : 'init', ownedRecord: ownedFlags, leaveUntouched: leaveFlagsUntouched,
         });
         content = flagWrite.settings;
-        enabledFlags = flagWrite.record;
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         // Parse Settings once for the hook mutation; env mutation stays in string space.
@@ -2328,7 +2410,7 @@ export const initCommand = new Command('init')
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
           /** D-CODE-MODE-INIT-WARN: Use the converged flags and the proxy state after preflight. */
-          const warnings = initCodeModeWarnings({ proxyEnabled, record: enabledFlags, env });
+          const warnings = initCodeModeWarnings({ proxyEnabled, record: flagWrite.record, env });
           for (const warning of warnings) p.log.warn(warning);
 
           removeProxyHooks(parsedSettings);
@@ -2351,19 +2433,45 @@ export const initCommand = new Command('init')
             p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
+        enabledFlags = flagWrite.record;
         reportedFlagKeys = flagWrite.reportedKeys;
+        settingsSucceeded = true;
       } catch (err) {
-        // settings.json write failed — warn but do not abort. The manifest records the
-        // intended state; the user can re-run devflow init to retry the settings write.
+        enabledFlags = seedManifest?.features.flags ?? {};
+        // Keep the prior flag choices. A failed write does not acknowledge new flags.
         p.log.warn(
           `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
-          'Manifest records intended state; run devflow init again to retry.',
+          'New flag choices were not recorded. Run devflow init again to retry.',
         );
       }
       if (!handle.stillHeld()) return null;
       // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
       const now = new Date().toISOString();
       const installRecord = installRecordFor(variantConverge.converged, switches);
+      const priorSettings = options.reset ? undefined : currentManifest?.knownSettings;
+      const knownSettings = { ...newItems.knownSettings, ...priorSettings };
+      const describedSettings = new Set<string>([INIT_SETTINGS.tdd.id, INIT_SETTINGS.design.id]);
+      const completedSettings = newItems.settings.filter(({ id }) => {
+        if (options.plugin !== undefined) return false;
+        const covered = installSource.kind === 'new' || answeredSettings.has(id) ||
+          (seedManifest !== null && (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id));
+        if (!covered) return false;
+        if (id === INIT_SETTINGS.archive.id) return archiveSucceeded;
+        if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
+        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.security.id) return securitySucceeded;
+        if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');
+        if (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id || id === INIT_SETTINGS.compliance.id) {
+          return variantConverge.converged;
+        }
+        return true;
+      });
+      for (const { id, since } of completedSettings) knownSettings[id] = since;
+      const commandRecord = resolveInitCommandRecord({
+        registry: DEVFLOW_PLUGINS, installed: effectivePluginNames, pending: newCommands,
+        prior: options.reset ? [] : currentManifest?.knownPlugins ?? seedManifest?.plugins ?? [],
+        asked: ask !== 'none', partial: options.plugin !== undefined && seedManifest !== null,
+      });
       const manifestData = {
         version,
         // Resolved above, before the install, because the skills install set is
@@ -2371,10 +2479,8 @@ export const initCommand = new Command('init')
         // selection other than the one the assets were installed for.
         plugins: effectivePluginNames,
         scope: 'user' as const,
-        // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
-        // to detect new non-optional plugins and auto-adopt them.
-        knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
-        knownSettings: currentManifest?.knownSettings,
+        knownPlugins: commandRecord.known,
+        knownSettings: options.plugin !== undefined && seedManifest === null ? priorSettings : knownSettings,
         features: {
           ...coreFeatures,
           // FlagsRecord written directly — key-presence encodes "known".
@@ -2422,6 +2528,24 @@ export const initCommand = new Command('init')
         const line = formatFlagSettingsLine(reportedFlagKeys, !!options.reset);
         if (line !== null) p.log.info(line);
       }
+      if (seedManifest !== null) {
+        for (const setting of newItems.settings) {
+          if (setting.question && !answeredSettings.has(setting.id) &&
+              (setting.id !== INIT_SETTINGS.archive.id || answers.archive.kind !== 'unavailable')) {
+            p.log.info(formatNewSettingLine(setting, offIfUnanswered.has(setting.id)));
+          }
+        }
+        if (trackerLifecycle.manifestWritten) {
+          for (const setting of completedSettings.filter(({ id }) => describedSettings.has(id))) {
+            p.log.info(formatNewSettingLine(setting, offIfUnanswered.has(setting.id) ||
+              (setting.id === INIT_SETTINGS.design.id && !switches.design)));
+          }
+        }
+        for (const command of commandRecord.pending) p.log.info(formatNewCommandLine(command));
+      }
+      if (enableNewFlags === undefined) {
+        for (const flag of newFlags) p.log.info(formatNewFlagLine(flag));
+      }
       const installDir = path.join(claudeDir, 'agents', 'devflow');
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.
@@ -2466,21 +2590,6 @@ export const initCommand = new Command('init')
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
-
-    // The managed config is in place. The archive can record and later restore its own edit.
-    if (answers.archive.kind === 'enable' || answers.archive.kind === 'disable') {
-      const archive = loadArchiveContext(devflowDir, process.cwd());
-      if (archive === undefined) p.log.warn('Archive scripts are not available.');
-      else if (answers.archive.kind === 'enable') {
-        const result = await enableArchive(archive, { source: answers.archive.source, machineOnly: homeRootedRepo });
-        // Report future storage only if the user did not turn the archive off during setup.
-        if (result.kind === 'ready' || (result.kind === 'not-ready' && !result.turnedOff)) {
-          p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
-        }
-      } else {
-        disableArchive(archive, undefined, false, { offNotice: answers.archive.offNotice });
-      }
-    }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap,
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.

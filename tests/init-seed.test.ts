@@ -15,6 +15,7 @@ import {
   FEATURE_DEFAULTS,
   INIT_SETTINGS,
   resolveNewInitItems,
+  resolveInitCommandRecord,
   resolveInitProfile,
   type FeatureSeed,
   type InitSource,
@@ -152,6 +153,31 @@ describe('resolveNewInitItems', () => {
     expect(result.settings).toEqual([]);
     expect(result.flags.map(flag => flag.id)).toEqual(['flag-d']);
     expect(result.commands.map(plugin => plugin.name)).toEqual([workflow.name]);
+  });
+
+  it('leaves a future command pending until a terminal offers it, even if the user declines it', () => {
+    const future = { name: 'devflow-future-workflow', description: 'Fixture', commands: ['/future-workflow'], agents: [], skills: [], requires: [], rules: [] };
+    const registry = [...DEVFLOW_PLUGINS, future];
+    const prior = makeManifest();
+    const pending = resolveNewInitItems(prior, registry).commands;
+    const input = { installed: prior.plugins, registry, pending, prior: [], partial: false };
+    const headless = resolveInitCommandRecord({ ...input, asked: false });
+    expect(headless.pending).toEqual([future]);
+    expect(headless.known).not.toContain(future.name);
+    expect(resolveNewInitItems({ ...prior, knownPlugins: headless.known }, registry).commands).toEqual([future]);
+
+    const declined = resolveInitCommandRecord({ ...input, asked: true });
+    expect(declined.pending).toEqual([]);
+    expect(declined.known).toContain(future.name);
+    expect(resolveNewInitItems({ ...prior, knownPlugins: declined.known }, registry).commands).toEqual([]);
+  });
+
+  it('does not offer or backfill settings that cannot run on this machine', () => {
+    const unsupported = [INIT_SETTINGS.knowledge, INIT_SETTINGS.proxy, INIT_SETTINGS.memory];
+    const options = { settings: unsupported, unavailableSettings: new Set(unsupported.map(row => row.id)) };
+    for (const manifest of [null, makeManifest({ knownSettings: {} }), makeManifest()]) {
+      expect(resolveNewInitItems(manifest, [], options)).toMatchObject({ settings: [], knownSettings: {} });
+    }
   });
 
   it('keeps a new default-on switch off when the manifest reader supplied its value', async () => {
@@ -317,14 +343,9 @@ describe('resolveSeedFlags', () => {
     expect(result['flag-d']).toBe(false);
   });
 
-  it('partial record (absent flags = new) → existing kept + absent flags adopt defaults', () => {
-    // flag-c and flag-d absent → adopt defaults (false and true respectively)
+  it('keeps saved flags and records only absent flags that default off', () => {
     const record: FlagsRecord = { 'flag-a': true, 'flag-b': true };
-    const result = resolveSeedFlags(record, MOCK_FLAGS);
-    expect(result['flag-a']).toBe(true);
-    expect(result['flag-b']).toBe(true);
-    expect(result['flag-c']).toBe(false); // adopted default-OFF
-    expect(result['flag-d']).toBe(true);  // adopted default-ON
+    expect(resolveSeedFlags(record, MOCK_FLAGS)).toEqual({ ...record, 'flag-c': false });
   });
 
   it('disabled default-ON flag stays disabled when explicitly false in record', () => {
@@ -341,12 +362,8 @@ describe('resolveSeedFlags', () => {
     expect(result['flag-c']).toBe(false);
   });
 
-  it('empty record → adopt all registry flags at their defaults (all absent = all new)', () => {
-    const result = resolveSeedFlags({}, MOCK_FLAGS);
-    expect(result['flag-a']).toBe(true);
-    expect(result['flag-b']).toBe(true);
-    expect(result['flag-c']).toBe(false);
-    expect(result['flag-d']).toBe(true);
+  it('records only neutral defaults when the saved record is empty', () => {
+    expect(resolveSeedFlags({}, MOCK_FLAGS)).toEqual({ 'flag-c': false });
   });
 
   it('unknown IDs from old manifests pass through unchanged (forward-compat)', () => {
@@ -1440,12 +1457,13 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     makeManifest({ features: { ...makeManifest().features, flags } });
   const settingsWith = (value: unknown): string => JSON.stringify({ subagentPromptCacheTtl: value });
 
-  it('re-init over a user "1h" with the flag absent from the manifest → seeds OFF (AC-203)', () => {
+  it('leaves an unclaimed default-on flag out of the seed beside a different hand value', () => {
     const seed = resolveInitSeed(withFlags({ tui: true }), settingsWith('1h'), DEVFLOW_PLUGINS);
+    expect(seed.requestedFlags).not.toHaveProperty(FLAG);
     expect(seed.flags[FLAG]).toBe(false);
     // Non-vacuity: neighbours of the same manifest are untouched by the rule.
     expect(seed.flags['tui']).toBe(true);
-    expect(seed.flags['prompt-caching-1h']).toBe(true);
+    expect(seed.flags).not.toHaveProperty('prompt-caching-1h');
   });
 
   it('no manifest at all but a user "1h" on disk → seeds OFF', () => {
@@ -1458,12 +1476,13 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     expect(resolveInitSeed(null, settingsWith(null), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
   });
 
-  it('flag absent and no key on disk → adopted at the default (ON)', () => {
-    expect(resolveInitSeed(withFlags({ tui: true }), JSON.stringify({}), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
+  it('an active default with no disk value is seeded only for fresh installs', () => {
+    expect(resolveInitSeed(withFlags({ tui: true }), '{}', DEVFLOW_PLUGINS).flags).not.toHaveProperty(FLAG);
     expect(resolveInitSeed(null, JSON.stringify({}), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 
-  it('flag absent and the managed "5m" on disk → adopted ON', () => {
+  it('shows a matching hand value in the seed without requesting the flag', () => {
+    expect(resolveInitSeed(withFlags({ tui: true }), settingsWith('5m'), DEVFLOW_PLUGINS).requestedFlags).not.toHaveProperty(FLAG);
     expect(resolveInitSeed(withFlags({ tui: true }), settingsWith('5m'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 

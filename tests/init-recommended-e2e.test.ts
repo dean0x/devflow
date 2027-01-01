@@ -110,7 +110,7 @@ describe('init --recommended in a terminal', () => {
 
   it('keeps the known settings record without opening a question or printing its ids', () => {
     initInTerminal('--recommended');
-    const knownSettings = { hud: '1.8.0', 'later-setting': '9.0.0' };
+    const knownSettings = { ...readManifest().knownSettings, 'later-setting': '9.0.0' };
     writeFileSync(manifestPath(), JSON.stringify({ ...readManifest(), knownSettings }));
 
     const out = initInTerminal('--recommended');

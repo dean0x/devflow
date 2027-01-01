@@ -1,6 +1,7 @@
 import * as p from '@clack/prompts';
 import { loadArchiveConsent, type ArchiveConsentRead } from '../../core/archive-consent.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
+import type { ClaudeCodeFlag } from '../../core/flags.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, partitionSelectablePlugins, resolveFeatureRedirect, type PluginDefinition } from '../../core/plugins.js';
@@ -13,7 +14,7 @@ import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
 import { INIT_SETTINGS, resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
-import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome } from './prompt-io.js';
+import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
 function legacyQuestionPath(ask: boolean, isTTY: boolean) {
@@ -181,6 +182,28 @@ const pluginHints: Readonly<Record<string, string>> = {
 
 function pluginChoice(plugin: PluginDefinition) {
   return { value: plugin.name, label: plugin.name.replace('devflow-', ''), hint: pluginHints[plugin.name] ?? plugin.description };
+}
+
+export function askNewFlagsQuestion(
+  flags: readonly ClaudeCodeFlag[], prompts: WizardPromptIO = { note: clackNote, select: clackSelect },
+): Promise<PromptOutcome<boolean>> {
+  const text = ['Devflow can now set these:', ...flags.map(flag => `${flag.label}: ${flag.description}`)].join('\n');
+  prompts.note(formatQuestionBox({ text, current: 'not set' }), 'Claude Code settings');
+  return prompts.select({
+    message: 'Turn on the new settings?',
+    options: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }],
+    initialValue: true,
+  });
+}
+
+export function askNewCommandsQuestion(
+  commands: readonly PluginDefinition[],
+  prompts = { note: clackNote, multiselect: pluginPrompts.multiselect },
+): Promise<PromptOutcome<string[]>> {
+  const options = commands.map(pluginChoice);
+  const text = [...options.map(({ label, hint }) => `${label}: ${hint}`), '', 'Space selects. Enter continues.'].join('\n');
+  prompts.note(formatQuestionBox({ text, current: 'not installed' }), 'New commands');
+  return prompts.multiselect({ message: 'Which new commands?', options, initialValues: [], required: false });
 }
 
 /** Combine the two plugin groups. An empty selection is not valid. */

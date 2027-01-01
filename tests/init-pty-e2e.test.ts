@@ -158,20 +158,86 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(first.status).toBe(0);
     const path = join(sandbox.home, '.devflow', 'manifest.json');
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
-    manifest.knownSettings = Object.fromEntries(Object.values(INIT_SETTINGS)
-      .filter(setting => setting.id !== id).map(setting => [setting.id, setting.since]));
+    expect(manifest).toHaveProperty(['knownSettings', id]);
+    delete manifest.knownSettings[id];
     writeFileSync(path, JSON.stringify(manifest));
 
-    const partial = await runInitTerminal(sandbox, () => undefined, ['--plugin', 'plan']);
-    expect(partial.status).toBe(0);
-    expect(partial.questions).toEqual([]);
-    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toEqual(manifest.knownSettings);
-    const override = await runInitTerminal(sandbox, () => undefined, flags);
-    expect(override.status, override.output.slice(-3000)).toBe(0);
-    expect(override.questions).toEqual([]);
     const next = await runInitTerminal(sandbox, question => question === prompt ? ENTER : undefined);
     expect(next.status, next.output.slice(-3000)).toBe(0);
     expect(next.questions).toEqual([prompt]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
+    const third = await runInitTerminal(sandbox, () => undefined);
+    expect(third.status, third.output.slice(-3000)).toBe(0);
+    expect(third.questions).toEqual([]);
+
+    const updated = JSON.parse(readFileSync(path, 'utf8'));
+    delete updated.knownSettings[id];
+    writeFileSync(path, JSON.stringify(updated));
+    const partial = await runInitTerminal(sandbox, () => undefined, ['--plugin', 'plan']);
+    expect(partial.status).toBe(0);
+    expect(partial.questions).toEqual([]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toEqual(updated.knownSettings);
+
+    const beforeCancel = readFileSync(path, 'utf8');
+    const cancel = await runInitTerminal(sandbox, question => question === prompt ? CANCEL : undefined);
+    expect(cancel.status).toBe(0);
+    expect(cancel.questions).toEqual([prompt]);
+    expect(readFileSync(path, 'utf8')).toBe(beforeCancel);
+
+    const override = await runInitTerminal(sandbox, () => undefined, flags);
+    expect(override.status, override.output.slice(-3000)).toBe(0);
+    expect(override.questions).toEqual([]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
+  }, TIMEOUT + 5 * SUBPROCESS_TIMEOUT_MS);
+
+  it.each([true, false])('defers a new switch and records the new flag answer %s once', async enable => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    expect(first.status).toBe(0);
+    const manifestPath = join(sandbox.home, '.devflow', 'manifest.json');
+    const settingsPath = join(sandbox.home, '.claude', 'settings.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    expect(manifest.features.flags).toHaveProperty('tool-search', true);
+    delete manifest.features.flags['tool-search'];
+    delete manifest.features.flags.brief;
+    delete settings.env.ENABLE_TOOL_SEARCH;
+    expect(manifest).toHaveProperty(['knownSettings', 'rules']);
+    delete manifest.knownSettings.rules;
+    delete manifest.features.rules;
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(settingsPath, JSON.stringify(settings));
+
+    const headless = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), {
+      cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(headless.status, headless.stderr).toBe(0);
+    expect(headless.stdout).toMatch(/New and off: Rules\./);
+    expect(headless.stdout).toContain('New and unchanged: Deferred tool loading.');
+    const deferred = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    expect(deferred.features.rules).toBe(false);
+    expect(deferred.knownSettings).not.toHaveProperty('rules');
+    expect(deferred.features.flags).not.toHaveProperty('tool-search');
+    expect(deferred.features.flags).toHaveProperty('brief', false);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8')).env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
+
+    const newFlags = 'Turn on the new settings?';
+    const answer = await runInitTerminal(sandbox, question => {
+      if (question === newFlags) return enable ? ENTER : NEXT + ENTER;
+      return question === RULES ? ENTER : undefined;
+    });
+    expect(answer.status, answer.output.slice(-3000)).toBe(0);
+    expect(answer.questions).toHaveLength(2);
+    expect(answer.questions).toEqual(expect.arrayContaining([RULES, newFlags]));
+    const recorded = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    expect(recorded.knownSettings).toHaveProperty('rules', INIT_SETTINGS.rules.since);
+    expect(recorded.features.flags).toHaveProperty('tool-search', enable);
+    const env = JSON.parse(readFileSync(settingsPath, 'utf8')).env;
+    if (enable) expect(env).toHaveProperty('ENABLE_TOOL_SEARCH', 'true');
+    else expect(env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
+    const final = await runInitTerminal(sandbox, () => undefined);
+    expect(final.status, final.output.slice(-3000)).toBe(0);
+    expect(final.questions).toEqual([]);
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
   it.each([

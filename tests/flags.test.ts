@@ -2113,16 +2113,12 @@ describe('persistence round-trip: manifest write shape → resolveSeedFlags', ()
     expect(seeded['spellcheck']).toBe('aspell list');
   });
 
-  it('absent flags in manifest get registry defaults on resolveSeedFlags', () => {
-    // Only set one flag; all others should resolve to their registry defaults
+  it('records defaults for absent flags only when they are neutral', () => {
     const persistedRecord: FlagsRecord = { tui: false };
     const seeded = resolveSeedFlags(persistedRecord);
 
-    // lsp.defaultValue = true → seeded as true
-    expect(seeded['lsp']).toBe(true);
-    // subagent-spawn-depth.defaultValue = undefined → null via defaultValueOf
+    expect(seeded).not.toHaveProperty('lsp');
     expect(seeded['subagent-spawn-depth']).toBeNull();
-    // view-mode.defaultValue = 'default' → seeded as 'default'
     expect(seeded['view-mode']).toBe('default');
   });
 

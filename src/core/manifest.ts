@@ -71,12 +71,7 @@ export interface ManifestData {
    * `'user'`.
    */
   scope: 'user';
-  /**
-   * Snapshot of DEVFLOW_PLUGINS names written at the last install.
-   * Used by resolveSeedPlugins to detect new non-optional plugins added
-   * to the registry since the previous install and auto-adopt them.
-   * Absent in pre-7b manifests — readManifest self-heals to undefined.
-   */
+  /** Registry plugins the user has seen. Init offers new commands without installing them by default. */
   knownPlugins?: string[];
   /** Last version seen for each init setting. An empty record is not an absent record. */
   knownSettings?: KnownSettings;
@@ -508,10 +503,8 @@ export async function syncManifestFeature<K extends keyof ManifestData['features
  * value is not a manifest-shaped object, or none of `names` is listed.
  *
  * Only `plugins` and `updatedAt` change; every other key is carried verbatim,
- * `knownPlugins` included. That snapshot records which registry plugins the last
- * install knew, and init adopts a registry plugin that is in neither list as new
- * (`resolveSeedPlugins`), so dropping a removed plugin from it would make the next
- * re-init install it again. Going through readManifest()/writeManifest() instead
+ * `knownPlugins` included. Keep removed plugins in that record so init does not
+ * offer them as new. Going through readManifest()/writeManifest() instead
  * would drop every key ManifestData does not model (one a newer devflow wrote,
  * say) and persist that reader's unrelated heals as a side effect of a removal.
  * Entries that are not strings are neither matched nor dropped. A legacy name matches its current plugin

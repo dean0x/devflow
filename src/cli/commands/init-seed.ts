@@ -256,23 +256,29 @@ function hasStoredSwitch(features: Readonly<Record<string, unknown>>, id: string
 
 /** Find new settings, default-on flags and default workflow commands from trusted registries. */
 export function resolveNewInitItems(
-  manifest: ManifestData,
+  manifest: ManifestData | null,
   plugins: PluginDefinition[],
   options: {
     readonly flags?: readonly ClaudeCodeFlag[];
     readonly settings?: readonly InitSetting[];
     readonly storedFeatures?: Readonly<Record<string, unknown>>;
+    readonly unavailableSettings?: ReadonlySet<string>;
   } = {},
 ) {
-  const known = manifest.knownSettings;
-  const settings = (options.settings ?? Object.values(INIT_SETTINGS)).filter(({ id, since }) => {
-    if (known === undefined) return !isKnownSetting(since, manifest.version);
-    return !Object.hasOwn(known, id) || !isKnownSetting(since, known[id]);
+  const applicable = (options.settings ?? Object.values(INIT_SETTINGS)).filter(({ id }) =>
+    !options.unavailableSettings?.has(id),
+  );
+  const knownSettings = { ...manifest?.knownSettings };
+  const settings = applicable.filter(({ id, since }) => {
+    if (manifest?.knownSettings !== undefined) return !isKnownSetting(since, knownSettings[id]);
+    if (!isKnownSetting(since, manifest?.version)) return true;
+    knownSettings[id] = since;
+    return false;
   });
   const flags = (options.flags ?? FLAG_REGISTRY).filter(flag =>
-    !Object.hasOwn(manifest.features.flags, flag.id) && !isNeutral(flag, defaultValueOf(flag)),
+    !Object.hasOwn(manifest?.features.flags ?? {}, flag.id) && !isNeutral(flag, defaultValueOf(flag)),
   );
-  const knownPlugins = new Set([...PREVIOUS_COMMAND_PLUGINS, ...manifest.knownPlugins ?? [], ...manifest.plugins]);
+  const knownPlugins = new Set([...PREVIOUS_COMMAND_PLUGINS, ...manifest?.knownPlugins ?? [], ...manifest?.plugins ?? []]);
   const commands = partitionSelectablePlugins(plugins).workflow.filter(plugin =>
     !plugin.optional && !knownPlugins.has(plugin.name),
   );
@@ -280,7 +286,26 @@ export function resolveNewInitItems(
     (start === true || recommended === true) &&
     options.storedFeatures !== undefined && !hasStoredSwitch(options.storedFeatures, id),
   ).map(({ id }) => id);
-  return { settings, flags, commands, offIfUnanswered };
+  return { settings, flags, commands, offIfUnanswered, knownSettings };
+}
+
+/** Use the same new commands for the reminder and the manifest snapshot. */
+export function resolveInitCommandRecord(input: {
+  readonly registry: readonly PluginDefinition[];
+  readonly installed: readonly string[];
+  readonly pending: readonly PluginDefinition[];
+  readonly prior: readonly string[];
+  readonly asked: boolean;
+  readonly partial: boolean;
+}) {
+  const installed = new Set(input.installed);
+  const pending = input.asked ? [] : input.pending.filter(plugin => !installed.has(plugin.name));
+  const deferred = new Set(pending.map(plugin => plugin.name));
+  const known = input.partial ? [...input.prior] : [...new Set([
+    ...input.prior,
+    ...input.registry.filter(plugin => !deferred.has(plugin.name)).map(plugin => plugin.name),
+  ])];
+  return { known, pending };
 }
 
 /**
@@ -318,44 +343,16 @@ export function resolveSeedFeatures(manifest: ManifestData | null, profile: Init
   return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
-/**
- * Resolve the flag record for the init seed.
- *
- * Returns a FlagsRecord containing ALL registry flags at their resolved values.
- * FlagsRecord key-presence encodes the "known" concept: present key =
- * known at last install, absent key = new to this install → adopt default on seed.
- *
- * @param manifestFlags - FlagsRecord from the manifest, or null for fresh install.
- * @param registry      - Flag registry to consult; injectable for tests.
- *
- * Rules:
- *   - null manifestFlags (fresh install) → all flags at registry defaults
- *   - Entry present                      → keep (coerceFlagValue is applied at read
- *                                          time via sanitizeFlagsRecord)
- *   - Entry absent                       → adopt registry default
- *   - Unknown IDs from old manifest      → pass through unchanged (forward-compat)
- *
- * Absent key = unknown to this install → adopt default.
- */
+/** Keep saved flag choices. Only a fresh install takes every registry default. */
 export function resolveSeedFlags(
   manifestFlags: FlagsRecord | null,
   registry: readonly ClaudeCodeFlag[] = FLAG_REGISTRY,
 ): FlagsRecord {
-  // Fresh install → all flags at registry defaults
-  if (manifestFlags === null) {
-    const result: FlagsRecord = {};
-    for (const flag of registry) {
-      result[flag.id] = defaultValueOf(flag); // single default-rule source (CONS-M2)
-    }
-    return result;
-  }
-
-  // Existing install: copy present entries then adopt defaults for absent flags.
-  // Unknown IDs from the old manifest pass through unchanged (forward-compat).
   const result: FlagsRecord = { ...manifestFlags };
   for (const flag of registry) {
-    if (flag.id in result) continue; // known → keep
-    result[flag.id] = defaultValueOf(flag); // single default-rule source (CONS-M2)
+    if (Object.hasOwn(result, flag.id)) continue;
+    const value = defaultValueOf(flag);
+    if (manifestFlags === null || isNeutral(flag, value)) result[flag.id] = value;
   }
   return result;
 }

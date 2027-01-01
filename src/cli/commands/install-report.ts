@@ -25,6 +25,20 @@ export interface SummaryLine {
   message: string;
 }
 
+export function formatNewSettingLine(setting: { label: string; command: string }, off: boolean): string {
+  if (off) return `New and off: ${setting.label}. To turn it on: ${setting.command}`;
+  return `New setting: ${setting.label}. To change it: ${setting.command}`;
+}
+
+export function formatNewFlagLine(flag: { label: string }): string {
+  return `New and unchanged: ${flag.label}. To change it: npx devflow-kit flags`;
+}
+
+export function formatNewCommandLine(plugin: PluginDefinition): string {
+  const name = shortPluginName(plugin.name);
+  return `New and not installed: ${name}. To add it: npx devflow-kit init --plugin ${name}`;
+}
+
 export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
 
 /** Name only registry keys, not the contents of the user's settings. */
