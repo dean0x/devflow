@@ -64,6 +64,8 @@ Devflow does not encrypt the copies. You can delete them.
 
 If a copy fails or `init` cannot read the package, it stops before it changes the install.
 It keeps any copies it already made.
+`init` stops at a file above 8 MiB during this check or if the total for copies would exceed 64 MiB.
+It names the file that exceeds the limit.
 If the shared `skills` folder is a link, `init` skips the files below it.
 If `init` cannot inspect the manifest or the shared `skills` folder, it shows the path and error code.
 It stops before it changes the install.

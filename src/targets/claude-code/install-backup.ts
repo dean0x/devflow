@@ -5,6 +5,7 @@ import * as path from 'path';
 import { isContainedIn } from '../../core/paths.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '../../core/path-set.js';
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
 
 /**
  * @file install-backup.ts
@@ -31,6 +32,10 @@ import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '.
 
 /** Entry cap for one walked known folder. */
 export const DEFAULT_ENTRY_CAP = 10_000;
+
+// These limits leave ample room for prompt files and keep one run's copies at a modest size.
+export const MAX_INSTALL_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_INSTALL_COPY_BYTES = 64 * 1024 * 1024;
 
 /** The deepest known folder a scan descends into, counting the scanned root as 0. */
 export const MAX_WALK_DEPTH = 8;
@@ -634,7 +639,9 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
         } finally {
           await handle.close();
         }
-        if (!(await fs.readFile(destination)).equals(bytes)) code = 'copy-verification-failed';
+        const verified = await readRegularFileBytes(destination, MAX_INSTALL_FILE_BYTES);
+        if (!verified.ok) code = verified.code;
+        else if (!verified.bytes.equals(bytes)) code = 'copy-verification-failed';
       } catch (error) {
         code = errnoCode(error);
       }

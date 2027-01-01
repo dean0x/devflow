@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../../src/core/plugins.js';
 import { hashBytes, loadPackagedHashes } from '../../src/targets/claude-code/packaged-hashes.js';
+import { saveChangedFiles } from '../../src/targets/claude-code/save-changed.js';
 import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from '../helpers.js';
 import { at, exists, makeHome, openSession, put, removeHome, treeSnapshot, type TestHome } from './install-backup-harness.js';
 
@@ -46,16 +47,26 @@ async function runFolder(): Promise<string> {
 }
 
 const copyIn = (run: string, rel: string): string => path.join(run, 'copies', ...rel.split('/'));
+const EIGHT_MIB = 8 * 1024 * 1024;
+
+async function sizeFile(file: string, size: number): Promise<void> {
+  const handle = await fs.open(file, 'w');
+  try {
+    await handle.truncate(size);
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Deny one read in the CLI process without making the result depend on its user ID. */
 async function refuseRead(file: string): Promise<string> {
   const preload = path.join(home.home, 'refuse-read.cjs');
   await fs.writeFile(preload, `
 const fs = require('node:fs').promises;
-const readFile = fs.readFile;
-fs.readFile = async (file, ...args) => {
+const open = fs.open;
+fs.open = async (file, ...args) => {
   if (file === ${JSON.stringify(file)}) throw Object.assign(new Error('refused'), { code: 'EACCES' });
-  return readFile(file, ...args);
+  return open(file, ...args);
 };`);
   return preload;
 }
@@ -97,6 +108,17 @@ describe('packaged hashes', () => {
     expect(win).toEqual({ ok: true, hashes: new Set([...expected, hashBytes(Buffer.from(windows))]) });
   });
 
+  it('rejects a packaged file above 8 MiB', async () => {
+    const root = path.join(home.home, 'package');
+    const dist = path.join(root, 'dist');
+    await fs.mkdir(path.join(root, 'src', 'assets'), { recursive: true });
+    await fs.mkdir(dist);
+    const file = path.join(dist, 'large.md');
+    await sizeFile(file, EIGHT_MIB + 1);
+
+    expect(await loadPackagedHashes(root)).toEqual({ ok: false, path: file, code: 'EFBIG' });
+  });
+
   it('rejects the whole package set when a tree exceeds its depth bound', async () => {
     const root = path.join(home.home, 'package');
     await fs.mkdir(path.join(root, 'src', 'assets'), { recursive: true });
@@ -109,6 +131,20 @@ describe('packaged hashes', () => {
 });
 
 describe('verified copies', () => {
+  it('stops before the next copy would take the total above 64 MiB', async () => {
+    const files = Array.from({ length: 9 }, (_, i) => `commands/devflow/file-${i}.md`);
+    for (const rel of files) await sizeFile(await put(home, rel), EIGHT_MIB);
+    const copied: string[] = [];
+
+    const result = await saveChangedFiles({
+      claudeDir: home.claudeDir, files, hashes: new Set(),
+      save: async file => { copied.push(file); return { ok: true }; },
+    });
+
+    expect(result).toEqual({ ok: false, path: at(home, files[8]), code: 'copy-byte-limit' });
+    expect(copied).toEqual(files.slice(0, 8).map(rel => at(home, rel)));
+  });
+
   it('keeps the first copy independent of later edits and refuses a second write at the same path', async () => {
     const original = await put(home, SETUP, BYTES);
     const session = await openSession(home);
@@ -139,6 +175,23 @@ describe.skipIf(process.platform === 'win32')('init copies listed contents witho
     expect(await treeSnapshot(home.home)).toEqual(before);
   });
 
+  it('stops before install changes at an oversized file and keeps the complete copies', CASE, async () => {
+    const first = await put(home, SETUP, BYTES);
+    const oversized = await put(home, COMMAND);
+    await sizeFile(oversized, EIGHT_MIB + 1);
+
+    const out = cli(INIT, 1);
+
+    const run = await runFolder();
+    expect(out).toContain(`${oversized} (EFBIG)`);
+    expect(out).toContain(`Backup folder: ${run}`);
+    expect(await fs.readFile(copyIn(run, SETUP), 'utf8')).toBe(BYTES);
+    expect(await exists(copyIn(run, COMMAND))).toBe(false);
+    expect(await fs.readFile(first, 'utf8')).toBe(BYTES);
+    expect((await fs.stat(oversized)).size).toBe(EIGHT_MIB + 1);
+    expect(await exists(manifest)).toBe(false);
+  });
+
   it('does not save an exact copy of a packaged file', CASE, async () => {
     const shipped = await fs.readFile(path.join(ROOT, 'dist', 'commands', 'debug.md'), 'utf8');
     expect(shipped.length).toBeGreaterThan(0);
@@ -150,15 +203,49 @@ describe.skipIf(process.platform === 'win32')('init copies listed contents witho
     expect(out).not.toContain('Copy of ');
   });
 
+  it('stops before install changes if a copy grows past the byte limit after the size check', CASE, async () => {
+    const first = await put(home, SETUP, BYTES);
+    const second = await put(home, COMMAND, BYTES);
+    const preload = path.join(home.home, 'grow-copy.cjs');
+    await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const open = fs.open;
+fs.open = async (file, ...args) => {
+  if (args[0] === 'wx' || !String(file).endsWith('/copies/${COMMAND}')) return open(file, ...args);
+  const handle = await open(file, 'r+');
+  const stat = handle.stat.bind(handle);
+  handle.stat = async () => {
+    const before = await stat();
+    await handle.truncate(${EIGHT_MIB + 1});
+    return before;
+  };
+  return handle;
+};`);
+
+    const out = cli(INIT, 1, preload);
+
+    const run = await runFolder();
+    expect(out).toContain(`${copyIn(run, COMMAND)} (EFBIG)`);
+    expect(await fs.readFile(copyIn(run, SETUP), 'utf8')).toBe(BYTES);
+    expect(await exists(copyIn(run, COMMAND))).toBe(false);
+    expect(await fs.readFile(first, 'utf8')).toBe(BYTES);
+    expect(await fs.readFile(second, 'utf8')).toBe(BYTES);
+    expect(await exists(manifest)).toBe(false);
+  });
+
   it('stops before a change if the copy reads back with different bytes', CASE, async () => {
     const original = await put(home, SETUP, BYTES);
     const preload = path.join(home.home, 'mismatch.cjs');
     await fs.writeFile(preload, `
 const fs = require('node:fs').promises;
-const readFile = fs.readFile;
-fs.readFile = async (file, ...args) => {
-  if (typeof file === 'string' && file.includes('/copies/')) return Buffer.from('wrong bytes');
-  return readFile(file, ...args);
+const open = fs.open;
+fs.open = async (file, ...args) => {
+  const handle = await open(file, ...args);
+  if (args[0] === 'wx' && String(file).includes('/copies/')) {
+    const write = handle.writeFile.bind(handle);
+    handle.writeFile = () => write(Buffer.from('wrong bytes'));
+  }
+  return handle;
 };`);
     const before = await treeSnapshot(home.home);
 

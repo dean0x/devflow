@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { MAX_INSTALL_FILE_BYTES } from './install-backup.js';
 import { installedPromptBytes } from './prompt-text.js';
 
 // These bounds cover both source and compiled variant trees, including their deepest references.
@@ -51,7 +53,9 @@ export async function loadPackagedHashes(
           if (next.depth >= MAX_DEPTH) return { ok: false, path: at, code: 'package-depth-limit' };
           pending.push({ dir: at, depth: next.depth + 1 });
         } else if (entry.isFile()) {
-          const bytes = await fs.readFile(at);
+          const result = await readRegularFileBytes(at, MAX_INSTALL_FILE_BYTES);
+          if (!result.ok) return { ...result, path: at };
+          const { bytes } = result;
           hashes.add(hashBytes(bytes));
           if (platform === 'win32') {
             const installed = installedPromptBytes(at, bytes, platform);

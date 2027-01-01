@@ -50,6 +50,8 @@ A copy can be an unedited file from an earlier release.
 
 If a copy fails or `init` cannot read the package, it stops before it changes the install.
 It keeps any copies it already made.
+The copy check has a limit of 8 MiB per file and 64 MiB for all copies in one run.
+`init` names the file that exceeds a limit and stops before it changes the install.
 If `init` cannot inspect the manifest or the shared `skills` folder, it shows the path and error code.
 It stops before it changes the install.
 `init` checks the files of a valid skill shadow only if it plans to copy that shadow.

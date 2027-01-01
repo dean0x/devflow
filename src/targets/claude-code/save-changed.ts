@@ -2,6 +2,8 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
 import { isContainedIn } from '../../core/paths.js';
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES } from './install-backup.js';
 import { fileFailure, hashBytes, type FileFailure } from './packaged-hashes.js';
 
 const MAX_PATHS = 100_000;
@@ -23,7 +25,6 @@ interface SaveChangedOptions {
 /** Start at the folder devflow owns. Its shared parent may be a link. */
 async function readListedFile(root: string, parts: readonly string[]): Promise<ProbeResult> {
   let at = path.join(root, parts[0]);
-  let probing = true;
   try {
     for (const [index, part] of parts.entries()) {
       if (index === 0) continue;
@@ -35,19 +36,20 @@ async function readListedFile(root: string, parts: readonly string[]): Promise<P
         return { ok: true, bytes: null };
       }
     }
-    probing = false;
-    return { ok: true, bytes: await fs.readFile(at) };
   } catch (error) {
     const failure = fileFailure(at, error);
-    if (probing && (failure.code === 'ENOENT' || failure.code === 'ENOTDIR')) return { ok: true, bytes: null };
+    if (failure.code === 'ENOENT' || failure.code === 'ENOTDIR') return { ok: true, bytes: null };
     return failure;
   }
+  const result = await readRegularFileBytes(at, MAX_INSTALL_FILE_BYTES);
+  return result.ok ? result : { ...result, path: at };
 }
 
 /** Save different contents before a caller makes changes. The listed files stay in place. */
 export async function saveChangedFiles(options: SaveChangedOptions): Promise<SaveChangedResult> {
   if (!path.isAbsolute(options.claudeDir)) return { ok: false, path: options.claudeDir, code: 'invalid-claude-path' };
   let seen = 0;
+  let copiedBytes = 0;
   for (const relative of options.files) {
     if (++seen > MAX_PATHS) return { ok: false, path: options.claudeDir, code: 'listed-file-limit' };
     const parts = relative.split('/');
@@ -61,6 +63,8 @@ export async function saveChangedFiles(options: SaveChangedOptions): Promise<Sav
     const probe = await readListedFile(options.claudeDir, parts);
     if (!probe.ok) return probe;
     if (probe.bytes === null || options.hashes.has(hashBytes(probe.bytes))) continue;
+    copiedBytes += probe.bytes.length;
+    if (copiedBytes > MAX_INSTALL_COPY_BYTES) return { ok: false, path: file, code: 'copy-byte-limit' };
     const copied = await options.save(file, probe.bytes);
     if (!copied.ok) return { ...copied, source: file };
   }
