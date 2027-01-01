@@ -28,7 +28,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { machineVariantKey, variantOffRelPath, type VariantSwitches } from '../src/core/curation-variants.js';
-import { requireBuiltCli, sandboxEnv, walkFiles } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, walkFiles } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
@@ -53,7 +53,7 @@ const claudeDir = (): string => path.join(tmpHome, '.claude');
 const devflowDir = (): string => path.join(tmpHome, '.devflow');
 
 function runCli(...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd: os.tmpdir(),

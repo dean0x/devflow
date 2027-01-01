@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { scriptsDir } from '../../src/core/assets.js';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3-rc.1';
@@ -115,8 +115,8 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
   });
 
   it('ships the entry and retains the archive folder across full init', () => {
-    const init = () => spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient',
-      '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], {
+    const init = () => spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended', '--no-ambient',
+      '--no-memory', '--no-curation', '--no-knowledge', '--no-rules']), {
       cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     rmSync(join(devflow, 'scripts'), { recursive: true });
@@ -145,8 +145,8 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     writeFileSync(join(pkg, 'dist', 'bin.js'), 'throw new Error("Unexpected archive call");');
     const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
 
-    const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'init', '--archive',
-      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], {
+    const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, requireBuiltCli(), 'init', '--archive',
+      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules']), {
       cwd: home, env: sandboxEnv(home, { TEST_ARCHIVE_MANIFEST: manifest }), encoding: 'utf8',
       timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });

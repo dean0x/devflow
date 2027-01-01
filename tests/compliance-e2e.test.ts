@@ -23,7 +23,7 @@ import { spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS } from '../src/core/compliance.js';
 import { COMPLIANCE_VARIANT_HOSTS, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
 
@@ -79,7 +79,7 @@ interface RunResult {
 
 function makeRunner(tmpHome: string) {
   return function runCli(...args: string[]): RunResult {
-    const result = spawnSync('node', [CLI, ...args], {
+    const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
       // A temp HOME alone does not isolate `init`: a user-scope install resolves the
@@ -87,14 +87,7 @@ function makeRunner(tmpHome: string) {
       // every run rewrote that repo's .devflow/config.json, root .gitignore and
       // .claudeignore. tmpHome is a fresh mkdtemp, never inside a repo.
       cwd: tmpHome,
-      env: {
-        ...process.env,
-        HOME: tmpHome,
-        FORCE_COLOR: '0',
-        NO_COLOR: '1',
-        // Suppress interactive mode in non-TTY
-        CI: '1',
-      },
+      env: sandboxEnv(tmpHome),
     });
     return {
       status: result.status,
@@ -1323,11 +1316,11 @@ describe('S23 (TP-43, AC-37): a hipaa repository never changes the machine compl
 
   /** `init` run from inside the repository — the strongest place for a repo layer to leak. */
   function initFromRepo(...args: string[]): RunResult {
-    const result = spawnSync('node', [CLI, 'init', ...args], {
+    const result = spawnSync('node', managedCliArgs([CLI, 'init', ...args]), {
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
       cwd: repo,
-      env: { ...process.env, HOME: tmpHome, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1' },
+      env: sandboxEnv(tmpHome),
     });
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   }

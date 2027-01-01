@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { DEVFLOW_PLUGINS, buildAssetMaps } from '../../src/core/plugins.js';
 import { installViaFileCopy } from '../../src/targets/claude-code/installer.js';
-import { requireBuiltCli, sandboxEnv, testBackups } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, testBackups } from '../helpers.js';
 
 const plugins = DEVFLOW_PLUGINS.filter(plugin => plugin.name === 'devflow-plan');
 let home: string;
@@ -79,7 +79,7 @@ it.each(['absolute', 'relative'])('prints the installed tracker reference folder
   const config = kind === 'absolute' ? configured : claudeDir;
   await fs.mkdir(config);
   const env = sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured });
-  const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory'], {
+  const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended', '--no-ambient', '--no-memory']), {
     cwd: work, env, encoding: 'utf-8', timeout: 90_000,
   });
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);

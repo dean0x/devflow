@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
 const TIMEOUT = 60_000;
@@ -38,10 +38,10 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   function init({ mode = '', runtime = '', flags = [], answer = '' }: {
     mode?: string; runtime?: string; flags?: string[]; answer?: 'yes' | 'no' | '';
   } = {}) {
-    const result = spawnSync(process.execPath, [
+    const result = spawnSync(process.execPath, managedCliArgs([
       '--import', PRELOAD, requireBuiltCli(), 'init', '--no-ambient', '--no-memory',
       '--no-curation', '--no-knowledge', '--no-hud', '--no-proxy', '--no-rules', '--security', 'user', ...flags,
-    ], {
+    ]), {
       cwd: home,
       env: sandboxEnv(home, {
         PATH: '/usr/bin:/bin', TEST_ARCHIVE_SETUP_MODE: mode, TEST_ARCHIVE_RUNTIME: runtime,

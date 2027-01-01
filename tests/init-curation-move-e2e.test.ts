@@ -15,7 +15,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import { promises as fs, readdirSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { trackInGit } from './decisions/curation-fixtures.js';
 import { MOVE_SKIP_NOTICE } from '../src/core/curation-move-skip.js';
 
@@ -46,7 +46,7 @@ const oldDir = (root = repo): string => path.join(root, '.devflow', 'learning');
 const newDir = (root = repo): string => path.join(root, '.devflow', 'curation');
 
 function runCli(cwd: string, ...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd,

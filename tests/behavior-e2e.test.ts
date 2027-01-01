@@ -13,7 +13,7 @@ import { spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const SOURCE = path.join(import.meta.dirname, '..', 'src', 'assets', 'rules', 'behavior.md');
@@ -31,7 +31,7 @@ const rulesDir = (): string => path.join(tmpHome, '.claude', 'rules', 'devflow')
 const ruleFile = (): string => path.join(rulesDir(), 'behavior.md');
 
 function run(...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SPAWN_TIMEOUT_MS,
     cwd,

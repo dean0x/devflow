@@ -25,7 +25,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
@@ -49,7 +49,7 @@ const installedCommand = (name: string): string => path.join(claudeDir(), 'comma
 interface Run { status: number | null; out: string }
 
 function runCli(cwd: string, ...args: string[]): Run {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd,

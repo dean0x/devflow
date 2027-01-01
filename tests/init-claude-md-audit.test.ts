@@ -25,7 +25,7 @@ import {
   runClaudeMdAudit,
   type ClaudeMdAuditResult,
 } from '../src/core/claude-md-audit.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { HOOKS_DIR, runHook } from './shell-hooks-helpers.js';
 
 const CLI = requireBuiltCli();
@@ -134,7 +134,7 @@ describe('devflow init: the audit note (end to end)', () => {
   function runInit(cwd: string, extraArgs: string[] = []) {
     const result = spawnSync(
       process.execPath,
-      [CLI, 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', ...extraArgs],
+      managedCliArgs([CLI, 'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', ...extraArgs]),
       { cwd, encoding: 'utf-8', timeout: INIT_TIMEOUT_MS, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'] },
     );
     if (result.error) throw result.error;
@@ -263,7 +263,7 @@ describe('devflow init: the audit note (end to end)', () => {
 
   it('AC-429: a non-TTY --advanced run exits 1 at the TTY guard, before any audit', () => {
     seedFlaggedGlobal();
-    const result = spawnSync(process.execPath, [CLI, 'init', '--advanced'], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, 'init', '--advanced']), {
       cwd: plain, encoding: 'utf-8', timeout: INIT_TIMEOUT_MS, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'],
     });
     const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;
@@ -280,7 +280,7 @@ describe('devflow init: the audit note (end to end)', () => {
     fs.writeFileSync(path.join(home, '.devflow', `${CLAUDE_MD_AUDIT_STAMP_FILE}.tmp.4242`), 'V 1\n');
     expect(fs.existsSync(stamp())).toBe(true);
 
-    const uninstall = spawnSync(process.execPath, [CLI, 'uninstall', '--scope', 'user', '--yes'], {
+    const uninstall = spawnSync(process.execPath, managedCliArgs([CLI, 'uninstall', '--scope', 'user', '--yes']), {
       cwd: plain, encoding: 'utf-8', timeout: INIT_TIMEOUT_MS, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'],
     });
     expect(uninstall.status, `${uninstall.stdout}${uninstall.stderr}`).toBe(0);

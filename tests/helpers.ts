@@ -25,6 +25,11 @@ export const ROOT = path.resolve(import.meta.dirname, '..')
 
 const DIST_COMMANDS_DIR = path.join(ROOT, 'dist', 'commands')
 
+/** Put the managed-settings redirect before the CLI and any test-specific preloads. Use with sandboxEnv. */
+export function managedCliArgs(args: readonly string[]): string[] {
+  return ['--require', path.join(ROOT, 'tests', 'fixtures', 'managed-settings-preload.cjs'), ...args]
+}
+
 /** On commands and every emitted off command tree. Paths are relative to the repo. */
 export function compiledCommandTrees(root = ROOT): string[] {
   requireDistFiles(root)

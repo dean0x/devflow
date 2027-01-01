@@ -21,7 +21,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -124,10 +124,10 @@ describe('init routing configuration', () => {
       };
       process.on('exit', () => fs.writeFileSync(${JSON.stringify(elapsed)}, String(waited)));
     `);
-    const { status, stdout, stderr, error } = spawnSync(process.execPath, [
+    const { status, stdout, stderr, error } = spawnSync(process.execPath, managedCliArgs([
       '--require', hook, requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--no-proxy',
       '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    ]), { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
     if (error) throw error;
     return { status, output: stdout + stderr, waited: Number(await fs.readFile(elapsed, 'utf8')) };
   }
@@ -166,9 +166,9 @@ describe('init routing configuration', () => {
       const statePath = path.join(machineDir, 'proxy.json');
       await fs.writeFile(statePath, JSON.stringify({ enabled: true, port: address.port }));
       await fs.chmod(statePath, 0o644);
-      await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
+      await promisify(execFile)(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
         '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-      ], { cwd: home, env: sandboxEnv(home) });
+      ]), { cwd: home, env: sandboxEnv(home) });
       expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: address.port } });
       expect((await fs.stat(statePath)).mode & 0o777).toBe(0o600);
       await expect(fs.lstat(path.join(machineDir, '.proxy-doctor.json'))).rejects.toMatchObject({ code: 'ENOENT' });
@@ -213,9 +213,9 @@ describe('init routing configuration', () => {
         }
         syncBuiltinESMExports();
       `);
-      const result = await promisify(execFile)(process.execPath, ['--import', terminal, requireBuiltCli(), 'init',
+      const result = await promisify(execFile)(process.execPath, managedCliArgs(['--import', terminal, requireBuiltCli(), 'init',
         '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation',
-        '--no-knowledge', '--no-rules'], { cwd: home, env: sandboxEnv(home) });
+        '--no-knowledge', '--no-rules']), { cwd: home, env: sandboxEnv(home) });
       const saved = await fs.readFile(routing, 'utf8');
       expect(saved).toContain(fallbacks);
       expect(saved).toContain(hints);
@@ -244,9 +244,9 @@ describe('init routing configuration', () => {
       const devflowRule = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:k2' }], enabled: true };
       await fs.writeFile(routing, JSON.stringify({ modelRedirects: { ...userRules, 'devflow-old': devflowRule } }));
 
-      await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
+      await promisify(execFile)(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
         '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-      ], { cwd: home, env: sandboxEnv(home) });
+      ]), { cwd: home, env: sandboxEnv(home) });
 
       const { modelRedirects } = JSON.parse(await fs.readFile(routing, 'utf8'));
       expect(modelRedirects).toEqual({ ...userRules, 'devflow-old': { ...devflowRule, enabled: false } });
@@ -287,9 +287,9 @@ describe('init routing configuration', () => {
         return bytes;
       };
     `);
-    await promisify(execFile)(process.execPath, ['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
+    await promisify(execFile)(process.execPath, managedCliArgs(['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
       '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ], { cwd: home, env });
+    ]), { cwd: home, env });
 
     await expect(fs.readFile(initRename, 'utf8')).resolves.toBe('written');
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
@@ -344,11 +344,11 @@ describe('init routing configuration', () => {
         fs.appendFileSync(${JSON.stringify(events)}, event + '\\n');
       };
     `);
-    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--require', hook, requireBuiltCli(), 'init',
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs(['--require', hook, requireBuiltCli(), 'init',
       // Init refuses --reset with --plugin.
       '--recommended', ...(options.reset ? ['--reset'] : ['--plugin', 'implement']), '--proxy', '--no-hud', '--no-ambient',
       '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ], { cwd: home, env: sandboxEnv(home) });
+    ]), { cwd: home, env: sandboxEnv(home) });
     return { text: stdout + stderr, events: (await fs.readFile(events, 'utf8')).trim().split('\n'), routing };
   }
 
@@ -453,10 +453,10 @@ describe('init routing configuration', () => {
       await fs.writeFile(path.join(machineDir, 'logs'), 'not a folder');
     }
 
-    const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs([
       requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--proxy', '--no-hud',
       '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ], { cwd: home, env: sandboxEnv(home) });
+    ]), { cwd: home, env: sandboxEnv(home) });
 
     const text = stdout + stderr;
     /** A config that init cannot write is one line: the state, the cause and, one time, the next command. */

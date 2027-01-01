@@ -13,14 +13,14 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
 function runCli(...args: string[]) {
-  return spawnSync('node', [CLI, ...args], {
+  return spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
-    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: sandboxEnv(os.homedir()),
   });
 }
 
@@ -147,7 +147,7 @@ describe('CLI: the curation forms exit 0 (#529)', () => {
   });
 
   function runIn(...args: string[]) {
-    return spawnSync('node', [CLI, ...args], { encoding: 'utf-8', cwd, env: sandboxEnv(home), timeout: 60_000 });
+    return spawnSync('node', managedCliArgs([CLI, ...args]), { encoding: 'utf-8', cwd, env: sandboxEnv(home), timeout: 60_000 });
   }
 
   it('devflow curation --help exits 0', () => {
