@@ -1991,9 +1991,9 @@ export const initCommand = new Command('init')
       const saved = await saveChangedFiles({ claudeDir, files, hashes: packaged.hashes, save: backups.copyChanged });
       if (!saved.ok) {
         s.stop('Installation failed');
-        const where = saved.source === undefined ? escapeName(saved.path)
+        const backupLocation = saved.source === undefined ? escapeName(saved.path)
           : `${escapeName(saved.source)} to ${escapeName(saved.path)}`;
-        p.log.error(`Could not back up ${where} (${escapeName(saved.code)}).`);
+        p.log.error(`Could not back up ${backupLocation} (${escapeName(saved.code)}).`);
         backupReport.print();
         process.exit(1);
       }
