@@ -21,8 +21,7 @@
  * link: whatever the link leads to stays byte-identical, the link stays, and the
  * skip is reported.
  *
- * The CLI arms spawn the built CLI (two spawns, SUBPROCESS_TIMEOUT_MS each) under
- * `sandboxEnv`, which asserts the HOME is a temp dir before anything runs.
+ * The CLI arms use the managed settings preload and a scratch HOME from `sandboxEnv`.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
@@ -47,9 +46,10 @@ vi.mock('@clack/prompts', async (importOriginal) => {
 });
 
 import * as p from '@clack/prompts';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { runCleanupPhase, runFullPhaseForScope, runSelectivePhaseForScope } from '../src/cli/commands/uninstall.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
+import * as claudePaths from '../src/targets/claude-code/claude-paths.js';
 import { DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -222,7 +222,12 @@ describe('legacy local uninstall phases never touch HOME (AC-43, in-process)', (
   });
 
   it('the same cleanup phase over the user scope does reach the machine-wide prompts (non-vacuity)', async () => {
-    await runCleanupPhase({ scopesToUninstall: ['user'], keepDocs: false, verbose: false, cwd: repo, isTTY: true });
+    const pathLookup = vi.spyOn(claudePaths, 'getManagedSettingsPath').mockReturnValue(path.join(home, 'managed-settings.json'));
+    try {
+      await runCleanupPhase({ scopesToUninstall: ['user'], keepDocs: false, verbose: false, cwd: repo, isTTY: true });
+    } finally {
+      pathLookup.mockRestore();
+    }
     expect(confirmMessages.some(m => /deny list/i.test(m))).toBe(true);
     // The login shell is zsh here, and the block in the other startup file goes too.
     const files = [path.join(home, '.zshrc'), path.join(home, '.bashrc')];
@@ -273,12 +278,13 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await fs.rm(repo, { recursive: true, force: true });
   });
 
-  function runUninstall(args: string[]): { status: number | null; out: string } {
-    const r = spawnSync(process.execPath, [cli, 'uninstall', ...args], {
-      cwd: repo,
+  function runUninstall(args: string[], cwd = repo): { status: number | null; out: string } {
+    const r = spawnSync(process.execPath, managedCliArgs([cli, 'uninstall', ...args]), {
+      cwd,
       env: sandboxEnv(home, { SHELL: '/bin/zsh' }),
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
     });
     if (r.error) throw r.error;
     return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -302,13 +308,9 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     execFileSync('git', ['init', '-q'], { cwd: home });
     const before = treeState(home);
 
-    const r = spawnSync(process.execPath, [cli, 'uninstall', '--scope', 'local'], {
-      cwd: home, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-    });
-    if (r.error) throw r.error;
-    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    const { status, out } = runUninstall(['--scope', 'local'], home);
 
-    expect(r.status, out).toBe(1);
+    expect(status, out).toBe(1);
     expect(out).toContain('No legacy project-local install here');
     expect(treeState(home)).toEqual(before);
   }, SUBPROCESS_TIMEOUT_MS);
@@ -325,13 +327,9 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
       const before = treeState(home);
       const cwdBefore = treeState(nonGit);
 
-      const r = spawnSync(process.execPath, [cli, 'uninstall', '--scope', 'local'], {
-        cwd: nonGit, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-      });
-      if (r.error) throw r.error;
-      const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+      const { status, out } = runUninstall(['--scope', 'local'], nonGit);
 
-      expect(r.status, out).toBe(1);
+      expect(status, out).toBe(1);
       expect(out).toContain('No legacy project-local install here');
       expect(treeState(home)).toEqual(before);
       expect(treeState(nonGit)).toEqual(cwdBefore);
@@ -344,13 +342,9 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await seedHome(home, { withUserInstall: true });
     execFileSync('git', ['init', '-q'], { cwd: home });
 
-    const r = spawnSync(process.execPath, [cli, 'uninstall', '--dry-run'], {
-      cwd: home, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-    });
-    if (r.error) throw r.error;
-    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    const { status, out } = runUninstall(['--dry-run'], home);
 
-    expect(r.status, out).toBe(0);
+    expect(status, out).toBe(0);
     expect(out).toContain('Scope(s): user ');
     expect(out).not.toMatch(/Scope\(s\): [^\n]*local/);
   }, SUBPROCESS_TIMEOUT_MS);
@@ -389,13 +383,9 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'seed'], { cwd: linked });
       const before = treeState(outside);
 
-      const r = spawnSync(process.execPath, [cli, 'uninstall', '--yes'], {
-        cwd: linked, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
-      });
-      if (r.error) throw r.error;
-      const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+      const { status, out } = runUninstall(['--yes'], linked);
 
-      expect(r.status, out).toBe(0);
+      expect(status, out).toBe(0);
       expect(out, 'the legacy install was detected and acted on').toContain('legacy local scope');
       expect(await exists(path.join(linked, '.claude', 'commands', 'devflow')), 'the unlinked part is still removed').toBe(false);
       expect(treeState(outside), 'nothing is deleted where the link leads').toEqual(before);
