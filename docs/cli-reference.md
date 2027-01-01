@@ -73,6 +73,7 @@ It stops before it changes the install.
 If a file fails this check, `init` names the file and stops before it changes the install.
 Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
 A selected shadow that exceeds the copy depth or entry limit also stops `init` before it changes the install.
+If `init` cannot read the compliance skill's shadow, it names the file and continues the install.
 
 **Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 
