@@ -90,9 +90,8 @@ function scriptText(): Buffer {
 }
 
 /** A fixture repository: real `git init`, real commits, the script copied in on request. */
-function newRepo() {
+function newRepo(dir = tempDir('lint-pack-repo-')) {
   const home = tempDir('lint-pack-home-');
-  const dir = tempDir('lint-pack-repo-');
   const env = (extra: Record<string, string | undefined> = {}) => isolatedEnv(home, extra);
 
   const git = (...args: string[]): string => {
@@ -1400,6 +1399,65 @@ describe('lint-pack template: function-size check', () => {
   it('reads relative paths and the linter\'s stderr as well', () => {
     const { r, base } = sizeFixture(SIZE_CONF, [rule('src/a.ts:6:1'), rule('./src/a.ts:2:1')], 1, true);
     expectRun(r.run(base), 'function-size src/a.ts:2 function-size\nfunction-size src/a.ts:6 function-size\nLINT_PACK: matches 2\n', 1);
+  });
+
+  describe.skipIf(process.platform === 'win32')('with a simulated Windows drive', () => {
+    function runOnDrive(diagnostics: readonly string[]): Run {
+      const cwd = tempDir('lint-pack-drive-');
+      const repo = path.join(cwd, 'C:', 'repo');
+      fs.mkdirSync(repo, { recursive: true });
+      const r = newRepo(repo);
+      const bin = tempDir('lint-pack-gitbin-');
+      fs.writeFileSync(path.join(bin, 'git'), [
+        '#!/bin/sh',
+        'if [ "$#" = 2 ] && [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then',
+        "  printf '%s\\n' C:/repo; exit 0",
+        'fi',
+        'exec "$LINT_PACK_FIXTURE_GIT" "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+      const base = r.commit({ ...pack(SIZE_CONF), ...baseFiles(r, diagnostics.map(rule)) }, 'base');
+      r.commit(headFiles, 'head');
+      return r.run(base, { cwd, env: {
+        PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+        LINT_PACK_FIXTURE_GIT: realGitPath(),
+      } });
+    }
+
+    it.each([
+      String.raw`C:\repo\src\a.ts`,
+      String.raw`c:/repo/src\a.ts`,
+      '/c/repo/src/a.ts',
+      '/C/repo/src/a.ts',
+      String.raw`src\a.ts`,
+      String.raw`.\src\a.ts`,
+    ])('maps %s to the changed file', (file) => {
+      expectRun(runOnDrive([`${file}:2:1`]), 'function-size src/a.ts:2 function-size\nLINT_PACK: matches 1\n', 1);
+    });
+
+    const frames = [String.raw`    at run (C:\repo\src\a.ts:2:1)`, 'node:internal/modules/cjs/loader:1145:15'];
+
+    it('counts paths outside the exact root but not crash lines', () => {
+      const res = runOnDrive([String.raw`C:\elsewhere\src\a.ts:2:1`, 'C:/Repo/src/a.ts:2:1', ...frames]);
+      expectRun(res, 'unmatched-diagnostics 2\nLINT_PACK: clean\n', 0);
+    });
+
+    it('reports a linter exit when only crash lines are present', () => {
+      expectError(runOnDrive(frames), 'linter-exit 1');
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a literal backslash in a file name without a drive', () => {
+    const r = newRepo();
+    const file = String.raw`src/a\b.ts`;
+    const base = r.commit({ ...pack(SIZE_CONF), [file]: 'line1\nline2\n', [STUB]: stubLinter(r.dir, [rule(`${file}:2:1`)]) }, 'base');
+    r.commit({ [file]: 'line1\nchanged2\n' }, 'head');
+    expectRun(r.run(base), String.raw`function-size "src/a\\b.ts":2 function-size` + '\nLINT_PACK: matches 1\n', 1);
+  });
+
+  it('rejects a drive path when the root has no drive', () => {
+    const { r, base } = sizeFixture(SIZE_CONF, [rule('C:/repo/src/a.ts:2:1')]);
+    expectError(r.run(base), 'linter-exit 1');
   });
 
   it('misses when every diagnostic is on a line the branch did not add', () => {
