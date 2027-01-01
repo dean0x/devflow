@@ -1015,6 +1015,8 @@ export async function removeManagedSettings(
     result = { ok: false, error: 'write-failed' };
   }
   const success = keepFile ? 'Devflow deny entries removed from managed settings' : 'Managed settings file removed';
+  // Init reports the outcome when it cannot ask for admin access.
+  if (!result.ok && approval === false) return false;
   return reportManagedUpdate(result, file.path, verbose, success);
 }
 

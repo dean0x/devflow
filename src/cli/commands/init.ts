@@ -2061,17 +2061,21 @@ export const initCommand = new Command('init')
       }
     }
 
-    if (removeManaged && securitySucceeded) {
+    const removeWithoutPassword = !canAskForPassword && managedDenyDetected && denyAction.action === 'strip';
+    if ((removeManaged || removeWithoutPassword) && securitySucceeded) {
       s.stop('Change managed settings');
-      const outcome = await removeManagedDenyList(rootDir, verbose, managedFile?.path, 'approved');
+      const outcome = await removeManagedDenyList(rootDir, verbose, managedFile?.path, removeManaged ? 'approved' : false);
       managedStays = outcome.kind === 'failed' || outcome.kind === 'unreadable';
-      if (managedStays) p.log.warn(describeManagedDenyRemoval(outcome).text);
+      if (managedStays && !removeWithoutPassword) p.log.warn(describeManagedDenyRemoval(outcome).text);
       s.start('Finalizing installation...');
     }
     if (managedStays && !writeManaged && denyAction.action !== 'keep') {
       securityMode = 'managed';
       securitySucceeded = false;
-      p.log.warn('The deny list stays in managed settings.');
+      const remedy = removeWithoutPassword
+        ? ' If admin access is required, run `npx devflow-kit init --security none` in a terminal.'
+        : '';
+      p.log.warn(`The deny list stays in managed settings.${remedy}`);
     } else if (denyAction.action === 'strip') {
       try {
         await stripUserSecurityDenyList(target.settingsPath);

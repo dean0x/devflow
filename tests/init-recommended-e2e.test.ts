@@ -45,7 +45,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 interface Run { status: number | null; out: string }
 
-function runNode(args: string[], cwd = repo, fault?: 'read' | 'read-user'): Run {
+function runNode(args: string[], cwd = repo, fault?: 'read' | 'read-user' | 'rename-denied'): Run {
   const result = spawnSync(process.execPath, managedCliArgs(args), {
     cwd, env: sandboxEnv(home, fault === undefined ? {} : { DEVFLOW_TEST_MANAGED_FAULT: fault }),
     encoding: 'utf-8', timeout: SPAWN_MS, killSignal: 'SIGKILL',
@@ -334,6 +334,33 @@ describe('init --recommended in a terminal', () => {
       expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
       expect(readFileSync(managedSettings, 'utf-8')).toBe(managed);
       expect(readManifest().features.security).toBe('managed');
+    }, TEST_MS,
+  );
+
+  it.skipIf(!hasManagedSettings).each([undefined, 'rename-denied'] as const)(
+    'removes managed deny entries without a terminal if access permits (%s)', fault => {
+      initWithNoTerminal();
+      const deny = userDenyList() ?? [];
+      expect(deny.length).toBeGreaterThan(0);
+      const managed = JSON.stringify({ permissions: { deny: [...deny, customDeny] } });
+      writeFileSync(managedSettings, managed);
+      saveDenyListMode('managed');
+
+      const result = runNode(['-r', faultPreload, CLI, 'init', '--recommended', '--security', 'none'], repo, fault);
+
+      expect(result.status, result.out).toBe(0);
+      const remaining = readFileSync(managedSettings, 'utf-8');
+      if (fault === undefined) {
+        expect(JSON.parse(remaining)).toEqual({ permissions: { deny: [customDeny] } });
+        expect(readManifest().features.security).toBe('none');
+        expect(userDenyList()).toBeUndefined();
+      } else {
+        expect(remaining).toBe(managed);
+        expect(readManifest().features.security).toBe('managed');
+        const notices = result.out.split('\n').filter(line => /Could not .*managed settings|deny list stays in managed settings/.test(line));
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toContain('npx devflow-kit init --security none');
+      }
     }, TEST_MS,
   );
 

@@ -26,6 +26,9 @@ fs.writeFile = async (target, contents, ...args) => {
   return writeFile(target, contents, ...args);
 };
 fs.rename = (source, target) => {
-  if (fault === 'rename' && isManaged(target)) return Promise.reject(full());
+  if (isManaged(target)) {
+    if (fault === 'rename') return Promise.reject(full());
+    if (fault === 'rename-denied') return Promise.reject(denied());
+  }
   return rename(source, target);
 };

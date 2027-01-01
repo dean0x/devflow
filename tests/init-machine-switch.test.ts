@@ -414,7 +414,10 @@ describe('init checks before it changes managed settings', () => {
     const firstWrite = src.indexOf('All prompts collected');
     expect(question).toBeGreaterThan(-1);
     expect(question).toBeLessThan(firstWrite);
-    expect(src.slice(firstWrite)).toMatch(/if \(removeManaged && securitySucceeded\) {[^}]+removeManagedDenyList\(rootDir, verbose, managedFile\?\.path, 'approved'\)/);
+    const removal = /if \(\(removeManaged \|\| removeWithoutPassword\) && securitySucceeded\) {[^}]+removeManagedDenyList\(rootDir, verbose, managedFile\?\.path, removeManaged \? 'approved' : false\)/;
+    expect(src.slice(0, firstWrite)).not.toContain('await removeManagedDenyList(');
+    expect(src.slice(firstWrite)).toMatch(removal);
+    expect(src.slice(firstWrite)).not.toContain('askManagedDenyChange(');
   });
 
   it('checks the managed file before it selects an action', () => {
