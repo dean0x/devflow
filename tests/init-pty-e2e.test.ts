@@ -10,7 +10,7 @@ import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitT
 const WORKFLOWS = 'Which commands?';
 const LANGUAGES = 'Which languages?';
 const SETUP = 'Use the recommended settings?';
-const ARCHIVE = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
+const ARCHIVE = 'Turn on Unified long-term memory?';
 const PROXY = 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?';
 const COMPLIANCE = 'Turn on compliance?';
 const STANDARDS = 'Which standards?';
@@ -300,6 +300,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(manifest.features).toMatchObject({ compliance: { enabled: true, frameworks }, tracker: { provider: 'linear' } });
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
+  it.skipIf(ARCHIVE_QUESTIONS.length === 0)('shows the archive box and short choices in 80 columns', async () => {
+    const result = await runInitTerminal(sandboxForTest(), answers('Advanced'));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const screen = /◇ {2}Unified long-term memory ─[^╯]+╯[^◆]*◆ {2}Turn on Unified long-term memory\?\n(?:│[^\n]*\n)+└/u.exec(result.output)?.[0];
+    expect(screen).toContain('One memory for all your Claude Code sessions.');
+    expect(screen).toMatch(/│ {2}○ Yes\s*\n│ {2}● No\s*\n/u);
+    expect(screen?.split('\n').every(line => line.length <= 80)).toBe(true);
+  }, TIMEOUT);
 
   it.each(['--customize', '--advanced'])('asks the setting questions directly with %s', async flag => {
     const sandbox = sandboxForTest();

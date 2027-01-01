@@ -8,6 +8,7 @@ import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths
 import { getGitRoot } from '../../core/git.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
+import { ARCHIVE_NAME } from './archive-copy.js';
 import { archiveSessionMessage } from './archive-prompts.js';
 import {
   askArchiveQuestion, askDenyListQuestion, askManagedDenyChange, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
@@ -955,7 +956,7 @@ async function refreshArchiveBundle(devflowDir: string, warn: (message: string) 
   const updated = await updateArchiveBundle(devflowDir);
   if (!updated.ok) warn(typeof updated.error === 'object'
     ? formatArchiveError(updated.error)
-    : `Could not update the optional session archive (${updated.error}).`);
+    : `Could not update ${ARCHIVE_NAME} (${updated.error}).`);
 }
 
 /** What `init` does with the retired `--scope` value it was given. */
@@ -1068,8 +1069,8 @@ export const initCommand = new Command('init')
   .option('--no-behavior', 'Disable the behavior rule')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
-  .option('--archive', 'Turn on the optional session archive for this computer')
-  .option('--no-archive', 'Turn off the session archive and keep the stores')
+  .option('--archive', `Turn on ${ARCHIVE_NAME} for this computer`)
+  .option('--no-archive', `Turn off ${ARCHIVE_NAME} and keep the stores`)
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
   .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)

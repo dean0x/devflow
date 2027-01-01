@@ -28,6 +28,7 @@ import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core
 import { PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
+import { ARCHIVE_NAME } from './archive-copy.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -128,7 +129,7 @@ type SettingValues = Omit<FeatureSeed, 'gateLevel'> & {
 
 export const INIT_SETTINGS = {
   archive: {
-    id: 'archive', since: '3.33.0', label: 'Unified long-term memory', command: `${CLI} archive --enable`,
+    id: 'archive', since: '3.33.0', label: ARCHIVE_NAME, command: `${CLI} archive --enable`,
     needsYes: true, question: true, start: false, recommended: false,
   },
   hud: {

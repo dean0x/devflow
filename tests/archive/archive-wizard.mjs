@@ -2,8 +2,8 @@ export * from '@clack/prompts';
 
 export async function select({ message, initialValue, options }) {
   if (message === 'Setup mode') return process.env.TEST_ARCHIVE_SETUP_MODE;
-  if (message.startsWith('Keep a private copy')) {
-    console.log(message, options.map(option => option.hint).join('\n'));
+  if (message === 'Turn on Unified long-term memory?') {
+    console.log(message, options.map(option => option.label).join('\n'));
     const answer = process.env.TEST_ARCHIVE_ANSWER;
     if (answer === 'yes') return true;
     if (answer === 'no') return false;

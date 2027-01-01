@@ -8,6 +8,7 @@ import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type A
 import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
 import { loadProjectConfigLib } from '../../core/evidence-policy.js';
+import { ARCHIVE_NAME, archiveDisclosure } from './archive-copy.js';
 
 interface ArchiveOutput {
   out(text: string): void;
@@ -23,11 +24,11 @@ export interface ArchiveContext extends ArchiveOutput {
 }
 
 const MAX_PATH_TEXT = 4096;
-export const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+const OLD_ENTRIES_STAY = `${ARCHIVE_NAME} never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.`;
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
-const FORBIDDEN_BY_PROJECT = 'Committed project settings do not permit the archive.\n';
+const FORBIDDEN_BY_PROJECT = `Committed project settings do not permit ${ARCHIVE_NAME}.\n`;
 const echo = (raw: string) => describeEchoedValue(raw, MAX_PATH_TEXT);
 const PROCESS_OUTPUT: ArchiveOutput = { out: text => process.stdout.write(text), error: text => process.stderr.write(text) };
 
@@ -50,13 +51,13 @@ function showExecutableIssue(io: ArchiveOutput, issue: ArchiveExecutableIssue | 
   if (issue === undefined) return;
   let message: string;
   if (issue.kind === 'old') {
-    message = `The archive needs Claude Code ${echo(issue.minimum)} or later (CURATION_VERSION). Update Claude Code.`;
+    message = `${ARCHIVE_NAME} needs Claude Code ${echo(issue.minimum)} or later (CURATION_VERSION). Update Claude Code.`;
   } else if (issue.kind === 'version-check') {
-    message = `The archive could not check the Claude Code version (${echo(issue.code)}). Check that \`claude --version\` works.`;
+    message = `${ARCHIVE_NAME} could not check the Claude Code version (${echo(issue.code)}). Check that \`claude --version\` works.`;
   } else if (issue.code === 'NOT_FOUND') {
-    message = `The archive could not find Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH.`;
+    message = `${ARCHIVE_NAME} could not find Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH.`;
   } else {
-    message = `The archive could not use Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH and works.`;
+    message = `${ARCHIVE_NAME} could not use Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH and works.`;
   }
   io.error(`${message} Then run devflow archive --enable.\n`);
 }
@@ -71,11 +72,11 @@ function noProject(io: ArchiveOutput, error: 'NO_PROJECT' | 'GIT_FAILED'): 1 {
 }
 
 export function formatArchiveError(issue: ArchiveBundleError): string {
-  if (typeof issue === 'object') return `Replace the symbolic link at ${echo(issue.path)} with a regular directory to use the archive.`;
+  if (typeof issue === 'object') return `Replace the symbolic link at ${echo(issue.path)} with a regular directory to use ${ARCHIVE_NAME}.`;
   if (issue === 'ARCHIVE_PACKAGE_UNAVAILABLE') return 'The archive package is not available.';
-  if (issue === 'UNSUPPORTED_PLATFORM') return 'The archive needs macOS or Linux.';
-  if (issue === 'UNSUPPORTED_NODE') return 'The archive needs Node 22.22 or later.';
-  return `The archive is not available (${issue}). Run devflow init.`;
+  if (issue === 'UNSUPPORTED_PLATFORM') return `${ARCHIVE_NAME} needs macOS or Linux.`;
+  if (issue === 'UNSUPPORTED_NODE') return `${ARCHIVE_NAME} needs Node 22.22 or later.`;
+  return `${ARCHIVE_NAME} is not available (${issue}). Run devflow init.`;
 }
 
 function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
@@ -136,6 +137,7 @@ const notEnabled = (status: number): ArchiveEnableResult => ({ kind: 'not-enable
 export async function enableArchive(ctx: ArchiveContext, options: {
   readonly projectOnly?: boolean;
   readonly machineOnly?: boolean;
+  readonly showDisclosure?: boolean;
   readonly source?: ArchivePackage;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
@@ -152,6 +154,9 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   if (!policy.ok) return notEnabled(problem(ctx, `Could not read archive settings (${policy.error}).`));
   const version = installArchiveBundle(ctx.dir, source.value);
   if (!version.ok) return notEnabled(archiveError(ctx, version.error));
+  if (options.showDisclosure && (!projectOnly || policy.value !== 'forbidden')) {
+    ctx.out(`${ARCHIVE_NAME}\n${archiveDisclosure(projectOnly ? 'project' : 'machine')}\n`);
+  }
   if (project.ok && policy.value === 'forbidden') {
     if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
@@ -162,15 +167,15 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
     : ctx.consent.machineYes(ctx.dir, version.value);
   if (!showChange(ctx, change)) return notEnabled(1);
-  if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return notReady(0); }
+  if (!project.ok) { ctx.out(`${ARCHIVE_NAME} is on for this machine.\n`); return notReady(0); }
   if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
   const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
   switch (result.kind) {
-    case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
+    case 'busy': ctx.out(`Setup for ${ARCHIVE_NAME} is busy. The next session start tries again.\n`); return notReady(0);
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
-    case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return notReady(0);
+    case 'no-consent': ctx.out(`${ARCHIVE_NAME} has no consent for this project.\n`); return notReady(0);
     case 'turned-off':
-      ctx.out('The archive was turned off during the setup.\n');
+      ctx.out(`${ARCHIVE_NAME} went off during setup.\n`);
       return { ...notReady(1), turnedOff: true };
     case 'ready':
     case 'failed': {
@@ -266,7 +271,7 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
   const paths = retainedArchiveStorePaths(project);
   const destinations = paths.length === 0 ? [join(project.key, 'archive-store')] : paths;
   const store = destinations.length === 1 ? 'the store' : 'the stores';
-  return problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
+  return problem(ctx, `${ARCHIVE_NAME} is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
 }
 
 export interface ArchiveDisableOptions {
@@ -356,7 +361,7 @@ export function disableArchive(
   if (!showChange(ctx, change)) return 1;
   if (options.offNotice !== undefined) {
     const { reason } = options.offNotice;
-    if (change.value.changed) ctx.out(`${reason === undefined ? '' : `${reason} `}The archive is off. The stores stay.\n`);
+    if (change.value.changed) ctx.out(`${reason === undefined ? '' : `${reason} `}${ARCHIVE_NAME} is off. The stores stay.\n`);
     else if (reason !== undefined) ctx.error(`${reason}\n`);
   }
   return cleanDisabledArchiveProjects(ctx, options, project, purge);
@@ -372,7 +377,7 @@ export function cleanDisabledArchiveProjects(
   if (project && !purge && !projects.value.some(([key]) => key === project.key)) {
     const selected = ctx.consent.readConsent(ctx.dir);
     if (selected.ok && selected.value.kind === 'missing') {
-      ctx.out('Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n');
+      ctx.out(`Nothing changed: ${ARCHIVE_NAME} is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n`);
     }
     return 0;
   }
@@ -393,7 +398,7 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
   const selected = ctx.consent.readConsent(ctx.dir);
   if (!selected.ok) return problem(ctx, 'The archive consent file is invalid.');
   const project = ctx.setup.resolveArchiveProject(ctx.cwd);
-  if (!projectOnly) ctx.out(`Archive machine switch: ${selected.value.kind === 'valid' && selected.value.consent.all ? 'on' : 'off'}\n`);
+  if (!projectOnly) ctx.out(`${ARCHIVE_NAME} machine switch: ${selected.value.kind === 'valid' && selected.value.consent.all ? 'on' : 'off'}\n`);
   if (selected.value.kind === 'valid') {
     for (const [key, entry] of Object.entries(selected.value.consent.projects)) {
       if (!projectOnly || (project.ok && key === project.value.key)) ctx.out(`${echo(key)}: ${entry.state}\n`);
@@ -446,7 +451,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
   }
   if (action === '--status') return status(ctx, projectOnly);
-  if (action === '--enable') return (await enableArchive(ctx, { projectOnly })).status;
+  if (action === '--enable') return (await enableArchive(ctx, { projectOnly, showDisclosure: true })).status;
   if (action === '--disable' && projectOnly && !checkArchiveLocation(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);
@@ -457,10 +462,10 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
 }
 
 export const archiveCommand = new Command('archive')
-  .description('Set consent for the session archive or run an archive command')
+  .description(`Set consent for ${ARCHIVE_NAME} or run an archive command`)
   .argument('[command...]', 'Archive command and its arguments')
-  .option('--enable', 'Enable the archive')
-  .option('--disable', 'Disable the archive without deleting stores')
+  .option('--enable', `Turn on ${ARCHIVE_NAME}`)
+  .option('--disable', `Turn off ${ARCHIVE_NAME} and keep the stores`)
   .option('--status', 'Show consent and the current project status')
   .option('--project', 'Apply the operation to the current project only')
   .option('--purge', 'Delete the current project store after confirmation');

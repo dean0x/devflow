@@ -3,12 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+import { archiveDisclosure } from '../../src/cli/commands/archive-copy.js';
 
 const TIMEOUT = 60_000;
-const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
+const QUESTION = 'Turn on Unified long-term memory?';
+const NAME = 'Unified long-term memory';
+const TAGLINE = 'One memory for all your Claude Code sessions.';
 const FIRST_SESSION = 'In each project, the first session sets it up and the next one is stored.';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const PRELOAD = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
@@ -38,10 +42,14 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   function init({ mode = '', runtime = '', flags = [], answer = '' }: {
     mode?: string; runtime?: string; flags?: string[]; answer?: 'yes' | 'no' | '';
   } = {}) {
-    const result = spawnSync(process.execPath, managedCliArgs([
-      '--import', PRELOAD, requireBuiltCli(), 'init', '--no-ambient', '--no-memory',
-      '--no-curation', '--no-knowledge', '--no-hud', '--no-proxy', '--no-rules', '--security', 'user', ...flags,
-    ]), {
+    const output = run(['init', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge',
+      '--no-hud', '--no-proxy', '--no-rules', '--security', 'user', ...flags], mode, runtime, answer);
+    expect(existsSync(join(home, '.devflow', 'manifest.json'))).toBe(true);
+    return output;
+  }
+
+  function run(args: string[], mode = '', runtime = '', answer = '') {
+    const result = spawnSync(process.execPath, managedCliArgs(['--import', PRELOAD, requireBuiltCli(), ...args]), {
       cwd: home,
       env: sandboxEnv(home, {
         PATH: '/usr/bin:/bin', TEST_ARCHIVE_SETUP_MODE: mode, TEST_ARCHIVE_RUNTIME: runtime,
@@ -49,17 +57,16 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
       }),
       encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
     });
-    const output = (result.stdout ?? '') + (result.stderr ?? '');
+    const output = stripVTControlCharacters((result.stdout ?? '') + (result.stderr ?? ''));
     expect(result.status, result.error?.message ?? output).toBe(0);
-    expect(existsSync(join(home, '.devflow', 'manifest.json'))).toBe(true);
     return output;
   }
 
   it('defaults to no on a first customized install', () => {
     const out = init({ mode: 'advanced', flags: ['--customize'] });
-    expect(out).toContain('Current setting: off');
+    expect(out).toContain('Current setting: not set');
     expect(out).toContain(QUESTION);
-    expect(out).toContain('keep the archive off for new projects');
+    expect(out).toContain('Yes\nNo');
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
   });
@@ -67,6 +74,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   it('leaves the archive off without a question on a first recommended install', () => {
     const out = init({ mode: 'recommended' });
     expect(out).not.toContain(QUESTION);
+    expect(out).not.toContain(TAGLINE);
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
   });
@@ -96,36 +104,50 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });
     const no = init({ mode: 'advanced', flags: ['--customize'], answer: 'no' });
     expect(no).toContain('Current setting: on');
-    expect(no).toContain('turn off the archive for every project and keep the stores');
+    expect(no).toContain('Yes\nNo');
     expect(no).not.toContain(FIRST_SESSION);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
   });
 
   it('prints the consent disclosure for --archive and keeps consent with --recommended', () => {
     const yes = init({ flags: ['--archive'] });
-    expect(yes).toContain(QUESTION);
-    expect(yes).toContain('The archive is on for this machine.');
+    expect(yes).toContain(TAGLINE);
+    expect(yes).not.toContain(QUESTION);
+    expect(yes).toContain('Unified long-term memory is on for this machine.');
     expect(yes).toContain(FIRST_SESSION);
-    expect(yes.indexOf(FIRST_SESSION)).toBeGreaterThan(yes.indexOf('The archive is on for this machine.'));
+    expect(yes.indexOf(FIRST_SESSION)).toBeGreaterThan(yes.indexOf('Unified long-term memory is on for this machine.'));
     expect(yes).not.toContain(PROJECT_READY);
     const before = readFileSync(consent, 'utf8');
     expect(init({ mode: 'recommended', flags: ['--recommended'] })).not.toContain(QUESTION);
     expect(readFileSync(consent, 'utf8')).toBe(before);
   });
 
-  it('shows each cost before the consent question', () => {
+  it('shows the same disclosure in init and archive --enable', () => {
     const out = init({ mode: 'advanced', flags: ['--customize'] });
-    expect(out).toContain(QUESTION);
-    const before = out.slice(0, out.indexOf(QUESTION));
-    expect(before).toContain('one MCP server process');
-    expect(before).toContain('hooks add time');
-    expect(before).toContain('4,400 characters');
-    expect(before).toContain("Claude Code's own memory does not change.");
+    const box = /◇ {2}Unified long-term memory ─[^╯]+╯/u.exec(out)?.[0] ?? '';
+    const text = box.split('\n').slice(1, -1).map(line => line.slice(3, -1).trimEnd())
+      .join('\n').trimStart().split('\n\nCurrent setting:')[0] ?? '';
+    expect(text).toContain(TAGLINE);
+    expect(text).toContain('It removes known secrets. Other secrets can stay.');
+    expect(text).toContain('at most one call in\n30 minutes and ten in 24 hours, about 150,000 tokens a day.');
+    expect(out.indexOf(box)).toBeLessThan(out.indexOf(QUESTION));
+    expect(existsSync(consent)).toBe(false);
+    const enabled = run(['archive', '--enable']);
+    expect(enabled).toContain(`${NAME}\n${text}\n`);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });
+  });
+
+  it('fits the recommended disclosure with its opt-out command in 80 columns', () => {
+    const text = archiveDisclosure('recommended');
+    expect(text.startsWith(TAGLINE)).toBe(true);
+    expect(text).toContain('Recommended turns this on.');
+    expect(text).toContain('To install without it: npx devflow-kit init --recommended --no-archive');
+    expect(text.split('\n').every(line => line.length + 6 <= 80)).toBe(true);
   });
 
   it.each([
-    ['windows', 'The archive needs macOS or Linux.'],
-    ['old-node', 'The archive needs Node 22.22 or later.'],
+    ['windows', 'Unified long-term memory needs macOS or Linux.'],
+    ['old-node', 'Unified long-term memory needs Node 22.22 or later.'],
     ['missing', 'The archive package is not available.'],
   ])('skips the prompt and the flag on %s', (runtime, reason) => {
     for (const invocation of [{ mode: 'recommended' }, { flags: ['--archive'] }]) {
@@ -162,7 +184,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({
       all: false, projects: { [join(home, 'project', '.git')]: { state: 'off' } },
     });
-    const notices = out.split('\n').filter(line => /archive is off.*stores stay/i.test(line));
+    const notices = out.split('\n').filter(line => /Unified long-term memory is off.*stores stay/i.test(line));
     expect(notices.length, 'one off notice').toBe(1);
     for (const store of stores) {
       expect(out.split(store).length, 'one line per store').toBe(2);
@@ -180,13 +202,13 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode, flags: [...flags], runtime: 'missing' });
     expect(readFileSync(consent, 'utf8')).toBe(before);
     expect(out).not.toContain(QUESTION);
-    expect(out.match(/archive package is not available[^\n]*archive stays on[^\n]*devflow init --no-archive/gi)).toHaveLength(1);
+    expect(out.match(/archive package is not available[^\n]*Unified long-term memory stays on[^\n]*devflow init --no-archive/gi)).toHaveLength(1);
   });
 
   it('does not report a change on a reset when the package is missing and the archive is off', () => {
     const out = init({ mode: 'recommended', runtime: 'missing', flags: ['--reset'] });
     expect(out).toMatch(/archive package is not available/i);
-    expect(out).not.toMatch(/archive (is|was|turned) off/i);
+    expect(out).not.toMatch(/Unified long-term memory (is|was|went) off/i);
     expect(existsSync(consent)).toBe(false);
   });
 

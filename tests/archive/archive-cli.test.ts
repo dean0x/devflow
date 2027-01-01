@@ -19,17 +19,17 @@ const CLAUDE_CASES = [
   {
     mode: 'claude-missing', initStatus: 1,
     doctor: doctorWith('HOOK_MISSING', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' }),
-    message: 'The archive could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
+    message: 'Unified long-term memory could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-fails', initStatus: 0,
     doctor: doctorWith('IO_ERROR', { check: 'ok', version: null, versionCheck: 'IO_ERROR' }),
-    message: 'The archive could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
+    message: 'Unified long-term memory could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-old', initStatus: 0,
     doctor: doctorWith('CURATION_VERSION', { check: 'ok', version: '2.1.285', versionCheck: 'ok' }),
-    message: 'The archive needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
+    message: 'Unified long-term memory needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-good', initStatus: 0,
@@ -255,6 +255,15 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls().at(-1)?.args).toEqual(args);
   });
 
+  it('discloses project-only consent before setup', () => {
+    const enabled = archive(...yes);
+    ok(enabled);
+    expect(enabled.stdout).toMatch(/^Unified long-term memory\nOne memory for all your Claude Code sessions\.\n\nKeeps private copies of your sessions on this computer\nfor this Git project only\./u);
+    expect(enabled.stdout).toMatch(/150,000 tokens a day\.\ninitialized\n$/u);
+    expect(enabled.stdout).not.toContain('for eligible Git projects');
+    expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'on' } } });
+  });
+
   it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
     mkdirSync(join(devflow, 'archive'), { mode: 0o700 });
     writeFileSync(consentFile, '{}', { mode: 0o600 });
@@ -267,7 +276,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it('reports that a project off changes nothing before any consent', () => {
     expect(archive(...no)).toEqual({
       status: 0,
-      stdout: 'Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
+      stdout: 'Nothing changed: Unified long-term memory is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
       stderr: '',
     });
     expect(existsSync(consentFile)).toBe(false);
@@ -275,8 +284,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
 
   it.each([
-    ['windows', 'The archive needs macOS or Linux.'],
-    ['old-node', 'The archive needs Node 22.22 or later.'],
+    ['windows', 'Unified long-term memory needs macOS or Linux.'],
+    ['old-node', 'Unified long-term memory needs Node 22.22 or later.'],
     ['missing', 'The archive package is not available.'],
   ])('leaves the archive off on %s', (runtime, reason) => {
     for (const flags of [['--enable'], yes]) {
@@ -423,7 +432,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     symlinkSync(target, linked, 'dir');
     const off = archive(...args);
     expect(off.status).toBe(1);
-    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use the archive.\n`);
+    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use Unified long-term memory.\n`);
     expect(stored()).toMatchObject({ all, projects: { [join(repo, '.git')]: { state } } });
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
@@ -583,7 +592,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
     const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
+    expect(result.stderr).toBe(`Unified long-term memory is not installed; delete the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
@@ -601,7 +610,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     for (const { args, status } of invocations) {
       const result = run(args, { mode });
       expect(result.status, args.join(' ')).toBe(status);
-      expect(result.stderr.split('\n').filter(line => line.startsWith('The archive ') && line.includes('Claude Code')), args.join(' '))
+      expect(result.stderr.split('\n').filter(line => line.startsWith('Unified long-term memory ') && line.includes('Claude Code')), args.join(' '))
         .toEqual(message === undefined ? [] : [message]);
       if (args.includes('--status')) expect(result.stdout).toContain(doctor);
       if (args[0] === 'init') {
@@ -633,8 +642,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     const enabled = run([...init, '--archive']);
     ok(enabled);
-    expect(out(enabled)).toContain('The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.');
-    expect(out(enabled)).toContain('Deletion of the clone deletes it too.');
+    expect(out(enabled)).toContain('One memory for all your Claude Code sessions.');
+    expect(out(enabled)).toContain('for eligible Git projects. Parts go to Claude to write lessons.');
     expect(calls()).toEqual([
       { args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile },
       { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
@@ -655,7 +664,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it.each(['off-during-setup', 'off-during-failed-setup'])('undoes project enable for %s', mode => {
     const result = archiveWith(yes, { mode });
     expect(result.status).toBe(1);
-    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(out(result)).toContain('Unified long-term memory went off during setup.');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'uninstall']);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('off');
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
@@ -665,7 +674,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'off-during-setup' });
     ok(result);
-    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(out(result)).toContain('Unified long-term memory went off during setup.');
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(result.stdout).not.toContain(OTHER_PROJECTS);
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
@@ -675,7 +684,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'busy' });
     ok(result);
-    expect(result.stdout).toContain('The archive setup is busy.');
+    expect(result.stdout).toContain('Setup for Unified long-term memory is busy.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(calls().map(call => call.args[0])).toEqual(['init']);
@@ -687,7 +696,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive']);
     ok(result);
-    expect(result.stdout).toContain('The archive has no consent for this project.');
+    expect(result.stdout).toContain('Unified long-term memory has no consent for this project.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
@@ -726,7 +735,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
     const result = run([...init, '--archive']);
     ok(result);
-    expect(out(result)).toContain('Committed project settings do not permit the archive.');
+    expect(out(result)).toContain('Committed project settings do not permit Unified long-term memory.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
@@ -734,7 +743,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
 
   it('names the old folders and the loss with a deleted clone in the output of disable and uninstall', () => {
-    const oldEntries = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+    const oldEntries = 'Unified long-term memory never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
     const loss = 'Deletion of the clone deletes it too.';
     const other = makeRepo('other');
     mkdirSync(join(home, '.claude'));
@@ -850,7 +859,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     for (const args of [yes, ['--status'], ['doctor']]) {
       const result = archive(...args);
       expect(out(result).split('\n').filter(line => line.includes('symbolic link'))).toEqual([
-        `Replace the symbolic link at ${linked} with a regular directory to use the archive.`,
+        `Replace the symbolic link at ${linked} with a regular directory to use Unified long-term memory.`,
       ]);
     }
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);

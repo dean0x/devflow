@@ -1,14 +1,9 @@
 import { resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
-import { formatArchiveError, OLD_ENTRIES_STAY, type ArchiveDisableOptions } from './archive.js';
-import { shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
+import { ARCHIVE_NAME, archiveDisclosure } from './archive-copy.js';
+import { formatArchiveError, type ArchiveDisableOptions } from './archive.js';
+import { formatQuestionBox, shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
 
-const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
 const FIRST_SESSION = 'the first session sets it up and the next one is stored.';
-// The archive 0.2.5 lesson context allows 4,000 characters of index and 400 of frame.
-const COST = 'Cost: one MCP server process per session. Archive hooks add time when they run.\n' +
-  'At session start, the archive can load up to 4,400 characters of lesson context and a short recall guide.\n' +
-  "Claude Code's own memory does not change.";
-const RETENTION = `${OLD_ENTRIES_STAY}\nThe archive keeps its store in the clone. Deletion of the clone deletes it too.`;
 
 export type ArchiveInitChoice =
   | { readonly kind: 'keep' | 'cancel' | 'unavailable' }
@@ -25,7 +20,7 @@ export async function runArchiveStep(input: {
   readonly mode: 'recommended' | 'advanced';
   readonly modePromptShown: boolean;
   readonly isTTY: boolean;
-  readonly current: boolean;
+  readonly current: boolean | undefined;
   readonly hasEnabledProject: boolean;
   readonly nameOff?: boolean;
   readonly reset: boolean;
@@ -46,31 +41,28 @@ export async function runArchiveStep(input: {
   if (!source.ok) {
     const reason = formatArchiveError(source.error);
     if (terminalReset) return { kind: 'disable', offNotice: { reason } };
-    prompts.warn(staysOn ? `${reason} The archive stays on. To turn it off, run devflow init --no-archive.` : reason);
+    prompts.warn(staysOn ? `${reason} ${ARCHIVE_NAME} stays on. To turn it off, run devflow init --no-archive.` : reason);
     return { kind: 'unavailable' };
   }
   if (!ask && terminalReset) return { kind: 'disable', offNotice: {} };
   if (!ask && !enable) return { kind: 'keep' };
 
-  prompts.note(`Current setting: ${input.current ? 'on' : 'off'}\n\n${COST}\n\n${RETENTION}`, 'Session archive');
+  const savedValue = input.current ? 'on' : 'off';
+  prompts.note(formatQuestionBox({
+    text: archiveDisclosure('machine'), current: input.current === undefined ? 'not set' : savedValue,
+  }), ARCHIVE_NAME);
   if (ask) {
-    const turnsOff = input.current || input.reset;
     const answer = await prompts.select({
-      message: QUESTION,
-      options: [
-        { value: true, label: 'Yes', hint: 'turn on the archive for this computer' },
-        { value: false, label: 'No', hint: turnsOff ? 'turn off the archive for every project and keep the stores' : 'keep the archive off for new projects' },
-      ],
-      initialValue: input.current && !input.reset,
+      message: `Turn on ${ARCHIVE_NAME}?`,
+      options: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }],
+      initialValue: input.current === true && !input.reset,
     });
     if (answer.kind === 'cancel') return { kind: 'cancel' };
     if (!answer.value) {
-      if (turnsOff) return { kind: 'disable' };
-      prompts.info('The archive stays off for new projects.');
+      if (input.current || input.reset) return { kind: 'disable' };
+      prompts.info(`${ARCHIVE_NAME} stays off for new projects.`);
       return { kind: 'keep' };
     }
-  } else {
-    prompts.info(QUESTION);
   }
   return { kind: 'enable', source: source.value };
 }

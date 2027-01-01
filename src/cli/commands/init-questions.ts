@@ -337,7 +337,9 @@ export async function askArchiveQuestion(
   const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
   const current = priorArchive?.all === true;
   const hasEnabledProject = Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on');
-  const choice = await runArchiveStep({ ...input, ...legacyQuestionPath(ask, isTTY), current, hasEnabledProject, nameOff }, prompts);
+  const choice = await runArchiveStep({
+    ...input, ...legacyQuestionPath(ask, isTTY), current: priorArchive?.all, hasEnabledProject, nameOff,
+  }, prompts);
   if (choice.kind === 'keep' && nameOff && !ask && !current && !hasEnabledProject && savedArchive?.ok === true) {
     const { label, command } = INIT_SETTINGS.archive;
     prompts.info(`${label} is off. To turn it on: ${command}`);
