@@ -95,6 +95,16 @@ jobs:
       - run: npm run build
       - name: Install, repair and uninstall on Windows
         run: |
-          # The full suite does not run here: most suites use POSIX modes, links or paths with `/`.
-          suites="tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts"
+          # The first line holds the checks that are written for Windows. The other lines are suites that
+          # read and write files or start the CLI, and that pass there as they are. The rest stays out:
+          # its fixtures use paths with `/`, POSIX modes, links or fake programs that are shell scripts.
+          suites="tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts
+            tests/init-seed.test.ts tests/init-review-publication.test.ts tests/init-unsaved-manifest.test.ts tests/install-targets.test.ts
+            tests/installer/explore-no-clobber.test.ts tests/installer/setup-no-clobber.test.ts tests/installer/track-no-clobber.test.ts
+            tests/installer/variant-axes-install.test.ts tests/installer/workflow-folder-shadow.test.ts tests/compliance-rules-enable.test.ts
+            tests/agents-cli-subprocess.test.ts tests/agents-state.test.ts tests/flags-cli.test.ts tests/tracker-cli.test.ts
+            tests/behavior-cli.test.ts tests/design-e2e.test.ts tests/fs-atomic.test.ts tests/hud-render.test.ts tests/hud-git-unknown.test.ts
+            tests/evidence/resolve-base.test.ts tests/evidence/resolve-base-process.test.ts tests/evidence/test-plan-input.test.ts
+            tests/review/review-verdict.test.ts tests/decisions/curation-retire.test.ts tests/decisions/curation-backup-rows.test.ts
+            tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts"
           npx vitest run --no-file-parallelism $suites
