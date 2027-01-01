@@ -9,9 +9,8 @@ import { execFileSync, spawnSync } from 'child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, realpathSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import type { ManifestData } from '../src/core/manifest.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const SPAWN_MS = 60_000;
@@ -24,33 +23,6 @@ let home: string;
 let repo: string;
 let terminal: string;
 let managedSettings: string;
-let managedPreload: string;
-
-function isolateManagedSettings(): void {
-  managedSettings = path.join(home, 'managed-settings.json');
-  managedPreload = path.join(home, 'managed-settings.cjs');
-  const systemPath = hasManagedSettings ? getManagedSettingsPath() : null;
-  writeFileSync(managedPreload, [
-    'const fs = require("node:fs");',
-    'const child = require("node:child_process");',
-    'const path = require("node:path");',
-    `const systemPath = ${JSON.stringify(systemPath)};`,
-    `const scratchPath = ${JSON.stringify(managedSettings)};`,
-    'const redirect = (method, from = systemPath, to = scratchPath) =>',
-    '  (file, ...args) => method(file === from ? to : file, ...args);',
-    'fs.promises.readFile = redirect(fs.promises.readFile);',
-    'fs.promises.writeFile = redirect(fs.promises.writeFile);',
-    'if (systemPath) fs.promises.mkdir = redirect(fs.promises.mkdir, path.dirname(systemPath), path.dirname(scratchPath));',
-    'fs.writeFileSync = redirect(fs.writeFileSync);',
-    'fs.unlinkSync = redirect(fs.unlinkSync);',
-    'const execFileSync = child.execFileSync;',
-    'child.execFileSync = (file, ...args) => {',
-    '  if (file === "sudo") throw new Error("This test does not run sudo");',
-    '  return execFileSync(file, ...args);',
-    '};',
-    'require("node:module").syncBuiltinESMExports();',
-  ].join('\n'));
-}
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'devflow-recommended-')));
@@ -58,7 +30,7 @@ beforeEach(() => {
   mkdirSync(path.join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
   execFileSync('git', ['init', '-q', repo], { env: sandboxEnv(home), timeout: SPAWN_MS, killSignal: 'SIGKILL' });
-  isolateManagedSettings();
+  managedSettings = path.join(home, 'managed-settings.json');
   terminal = path.join(home, 'terminal.cjs');
   writeFileSync(terminal, [
     'process.stdin.isTTY = true;',
@@ -74,7 +46,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 interface Run { status: number | null; out: string }
 
 function runNode(args: string[]): Run {
-  const result = spawnSync(process.execPath, ['-r', managedPreload, ...args], {
+  const result = spawnSync(process.execPath, managedCliArgs(args), {
     cwd: repo, env: sandboxEnv(home), encoding: 'utf-8', timeout: SPAWN_MS, killSignal: 'SIGKILL',
   });
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };

@@ -14,10 +14,9 @@
  * Every file under `tests/` whose code passes either as CLI arguments — the
  * quoted-token pairs `'--security', 'none'` and `'security', '--disable'` (any
  * quote, any whitespace or newline between them) or the single token
- * `'--security=none'` — both imports `systemManagedSettingsAtRisk` from
- * `helpers/managed-settings.js` and declares a test or suite with
- * `.skipIf(systemManagedSettingsAtRisk())`. A test that does not need the
- * `none` mode installs with `--security user` instead.
+ * `'--security=none'` — uses `managedCliArgs` from `helpers.js` or both imports
+ * `systemManagedSettingsAtRisk` and uses `.skipIf(systemManagedSettingsAtRisk())`.
+ * The preload redirects the file. The skip guard still covers in-process tests.
  *
  * What a green run does NOT prove
  * -------------------------------
@@ -53,6 +52,8 @@ const MANAGED_REMOVAL_ARGS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
 const GUARD_IMPORT = /import\s*\{[^}]*\bsystemManagedSettingsAtRisk\b[^}]*\}\s*from\s*(['"])[^'"]*\/helpers\/managed-settings\.js\1/;
 /** A test or suite declared under the guard. */
 const GUARD_SKIP = /\.skipIf\(\s*systemManagedSettingsAtRisk\(\)\s*\)/;
+const PRELOAD_IMPORT = /import\s*\{[^}]*\bmanagedCliArgs\b[^}]*\}\s*from\s*(['"])(?:\.\.?\/)+helpers\.js\1/;
+const PRELOAD_CALL = /\bmanagedCliArgs\(\[/;
 
 interface UnguardedSpawn {
   path: string;
@@ -76,7 +77,8 @@ function findUnguardedManagedSpawns(corpus: readonly CorpusEntry[]): UnguardedSp
   for (const entry of corpus) {
     const hasImport = GUARD_IMPORT.test(entry.content);
     const hasSkip = GUARD_SKIP.test(entry.content);
-    if (hasImport && hasSkip) continue;
+    const hasRedirect = PRELOAD_IMPORT.test(entry.content) && PRELOAD_CALL.test(entry.content);
+    if (hasRedirect || (hasImport && hasSkip)) continue;
     const missing = !hasImport && !hasSkip ? 'import and skipIf' : !hasImport ? 'import' : 'skipIf';
     for (const { name, pattern } of MANAGED_REMOVAL_ARGS) {
       if (pattern.test(entry.content)) {
@@ -118,10 +120,10 @@ describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYST
     expect(findManagedSpawners(corpus)).toContain('tests/init-machine-switch-e2e.test.ts');
   });
 
-  it('every file passing --security none or security --disable uses the shared skip guard', () => {
+  it('every file that can remove managed settings uses the preload or the skip guard', () => {
     const offenders = findUnguardedManagedSpawns(corpus);
     expect(
-      offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` without the ${o.missing} — use --security user, or it.skipIf(systemManagedSettingsAtRisk())`),
+      offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` without the ${o.missing} — use managedCliArgs for a subprocess`),
     ).toEqual([]);
   });
 });

@@ -50,7 +50,7 @@ import {
 } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js'
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js'
 
 /** One CLI or hook spawn under full-suite load runs well past vitest's 5 s default. */
 export const SUBPROCESS_TIMEOUT_MS = 60_000
@@ -223,7 +223,7 @@ export interface CliRun {
 
 /** Run the built devflow CLI in the sandbox repo, non-interactively (stdin is a pipe). */
 export function runCli(sb: Sandbox, args: readonly string[]): CliRun {
-  const result = spawnSync('node', [requireBuiltCli(), ...args], {
+  const result = spawnSync('node', managedCliArgs([requireBuiltCli(), ...args]), {
     cwd: sb.repo,
     env: sandboxChildEnv(sb),
     encoding: 'utf-8',

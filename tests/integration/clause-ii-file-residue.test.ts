@@ -42,7 +42,7 @@ import { execSync, execFileSync, spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { readStampedTools, stampAgentTools } from '../../src/core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../src/core/tracker.js';
 import { tarballInstallCommand } from './npm-install.js';
@@ -117,7 +117,7 @@ function runDevflowInit(opts: {
 }): { exitCode: number; stdout: string; stderr: string } {
   const env = sandboxEnv(opts.home);
   console.log(`[sandbox] devflow init HOME=${env.HOME}`);
-  const result = spawnSync(process.execPath, [opts.cliPath, 'init', '--recommended'], {
+  const result = spawnSync(process.execPath, managedCliArgs([opts.cliPath, 'init', '--recommended']), {
     cwd: opts.cwd,
     encoding: 'utf-8',
     timeout: 90_000,

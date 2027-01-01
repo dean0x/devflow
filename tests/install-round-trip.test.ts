@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
-import { ROOT, requireBuiltCli } from './helpers.js';
+import { managedCliArgs, ROOT, requireBuiltCli } from './helpers.js';
 
 requireBuiltCli();
 
@@ -29,7 +29,7 @@ interface Run { readonly code: number | null; readonly out: string }
 const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' });
 
 function devflow(...args: string[]): Run {
-  const run = spawnSync(process.execPath, [join(ROOT, 'dist', 'cli.js'), ...args], {
+  const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {
     cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };

@@ -31,7 +31,7 @@ import * as path from 'path';
 import unitConfig from '../../vitest.config.js';
 import integrationConfig from '../../vitest.integration.config.js';
 import { DEFAULT_PROXY_PORT } from '../../src/core/proxy-state.js';
-import { requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import { chmodOwnDirs, gitSpawnEnv } from './global-setup.js';
 import {
   GIT_BIN_KEY,
@@ -214,7 +214,7 @@ describe('AC-1: an exported CLAUDE_CONFIG_DIR / DEVFLOW_DIR canary stays empty',
 
   function spawnInit(env: NodeJS.ProcessEnv, home: string): string {
     assertTempHome(home);
-    const result = spawnSync(process.execPath, [CLI, ...INIT_ARGS], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_ARGS]), {
       cwd: home,
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,

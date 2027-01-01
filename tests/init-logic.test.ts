@@ -37,7 +37,7 @@ import {
 } from '../src/core/tracker.js';
 import { parsePluginSelection } from '../src/core/plugins.js';
 import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
-import { ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { managedCliArgs, ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
 import { spawnSync } from 'node:child_process';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
@@ -100,9 +100,9 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
       fs.writeFile(owned, ownedBytes, { mode: 0o600 }),
       fs.mkdir(path.join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 }),
     ]);
-    const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--reset', '--recommended',
       '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
-    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
+    ]), { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     for (const target of [state, override, claims]) {
       await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -149,7 +149,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
 
   async function initSetup(model: string, effort: string, options: { cli?: string; args?: readonly string[] } = {}): Promise<string> {
     const { cli = requireBuiltCli(), args = PARTIAL_INSTALL } = options;
-    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', ...args, ...SANDBOX_INIT_FLAGS], {
+    const result = spawnSync(process.execPath, managedCliArgs([cli, 'init', '--recommended', ...args, ...SANDBOX_INIT_FLAGS]), {
       cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect(result.signal, `init did not exit normally (timeout: ${SUBPROCESS_TIMEOUT_MS} ms)`).toBeNull();

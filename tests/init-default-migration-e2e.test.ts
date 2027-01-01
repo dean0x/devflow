@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { countCaptureHooks } from '../src/cli/commands/capture.js';
-import { makeManifest, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, makeManifest, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 const CLI = requireBuiltCli();
@@ -35,7 +35,7 @@ const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home, {
 });
 
 function runCli(cwd: string, ...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     cwd, env: childEnv(), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
   });
   if (result.error) throw result.error;

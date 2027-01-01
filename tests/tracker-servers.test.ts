@@ -38,7 +38,7 @@ import { ALL_SWITCHES_ON } from '../src/core/curation-variants.js';
 import { convergePromptVariants } from '../src/targets/claude-code/curation-install.js';
 import { convergeTrackerArtifacts } from '../src/targets/claude-code/tracker-install.js';
 import { restampTrackerAgents } from '../src/targets/claude-code/tracker-servers.js';
-import { requireBuiltCli, resolveAgentSource, sandboxEnv, testBackups } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, resolveAgentSource, sandboxEnv, testBackups } from './helpers.js';
 
 const noopSpinner: Spinner = { start() {}, stop() {}, message() {} };
 /** A converge that met no link: both lists are empty. */
@@ -624,7 +624,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
 
   /** One CLI spawn with HOME pinned to the temp home and the working directory in a temp sandbox. */
   function cli(args: string[]): { status: number | null; out: string } {
-    const result = spawnSync(process.execPath, [CLI, ...args], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, ...args]), {
       cwd: work,
       encoding: 'utf-8',
       timeout: SPAWN_TIMEOUT_MS,

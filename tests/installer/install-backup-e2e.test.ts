@@ -17,7 +17,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../src/core/compliance-off-files.js';
-import { ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
@@ -70,7 +70,7 @@ afterEach(async () => {
 });
 
 function runInit(): string {
-  const result = spawnSync('node', [CLI, ...INIT_ARGS], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...INIT_ARGS]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd: repo,
@@ -140,7 +140,7 @@ const postingFiles = (): string[] =>
   COMPLIANCE_OFF_REMOVED_SKILL_FILES.map(entry => path.join(tmpHome, '.claude', 'skills', ...entry.split('/')));
 
 function runCli(args: readonly string[]): string {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd: repo,

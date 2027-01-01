@@ -6,7 +6,7 @@ import { spawnSync } from 'child_process';
 import { existsSync } from 'fs';
 import { hasShadow } from '../src/cli/commands/skills.js';
 import { skillOwners } from '../src/core/plugins.js';
-import { requireBuiltCli } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 describe('hasShadow', () => {
   let tmpDir: string;
@@ -52,7 +52,7 @@ describe('devflow skills CLI, end to end under a scratch HOME', () => {
       encoding: 'utf-8',
       timeout: 60000,
       // A seeded mkdtemp HOME bound INTO the command, never the real one.
-      env: { ...process.env, HOME: tmpHome, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1' },
+      env: sandboxEnv(tmpHome),
     });
 
   beforeEach(async () => {
@@ -114,13 +114,13 @@ describe('TP-44 (AC-38): a shadowed compliance skill follows a later compliance 
   let tmpHome: string;
 
   const run = (...args: string[]) =>
-    spawnSync('node', [cli, ...args], {
+    spawnSync('node', managedCliArgs([cli, ...args]), {
       encoding: 'utf-8',
       timeout: 60000,
       // A scratch HOME bound into the command, and a cwd outside any repository,
       // so `init` touches neither the developer's home nor a checkout.
       cwd: tmpHome,
-      env: { ...process.env, HOME: tmpHome, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1' },
+      env: sandboxEnv(tmpHome),
     });
 
   const installedSkill = () =>
