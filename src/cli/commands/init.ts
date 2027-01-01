@@ -6,11 +6,14 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
-import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage } from './archive-prompts.js';
-import { askArchiveQuestion, askInitQuestions, resolveRoutingOverride, type InitAnswers } from './init-questions.js';
+import {
+  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askPluginQuestion, askRulesQuestion,
+  askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
+  type InitAnswers, type SafeDeleteAction,
+} from './init-questions.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -44,10 +47,10 @@ import {
   type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
-import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
+import type { SafeDeleteInfo } from '../../core/safe-delete.js';
+import { setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
@@ -77,7 +80,7 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall, resolveUnaskedPlugins } from './init-seed.js';
+import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
@@ -278,9 +281,6 @@ function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkRe
   return links;
 }
 
-/** What this run does to the safe-delete block: decided before the install, carried out after it. */
-export type SafeDeleteAction = 'install' | 'upgrade' | 'skip';
-
 /**
  * The project roots init writes per-project files into and migrates (D37): every
  * project discovered from Claude's history, else the current repository, else
@@ -393,32 +393,6 @@ export function formatSafeDeleteStatus(input: {
 }
 
 export { addContextHook, removeContextHook, hasContextHook };
-
-/**
- * Combine workflow and language selections into a single plugin list.
- * Returns the merged array and whether a valid (non-empty) selection was made.
- *
- * Pure function — no I/O, no side effects; extracted for testability.
- */
-export function combineSelection(
-  workflowSelected: string[],
-  languageSelected: string[],
-): { plugins: string[]; accepted: boolean } {
-  const plugins = [...workflowSelected, ...languageSelected];
-  return { plugins, accepted: plugins.length > 0 };
-}
-
-/**
- * Returns true when the selection loop should retry: selection was empty and
- * the attempt ceiling has not been reached. Returns false when accepted or
- * when attempts are exhausted (caller should exit).
- *
- * Pure function — no I/O, no side effects; extracted for testability.
- */
-export function shouldRetry(attempt: number, maxAttempts: number, accepted: boolean): boolean {
-  if (accepted) return false;
-  return attempt < maxAttempts;
-}
 
 /**
  * Parse the --compliance / --no-compliance CLI option into a compliance override.
@@ -1417,126 +1391,24 @@ export const initCommand = new Command('init')
     // --recommended asks nothing, also in a terminal.
     const canAsk = process.stdin.isTTY === true && !options.recommended;
 
-    // Select plugins to install
-    let selectedPlugins: string[] = [];
-    let projectLanguages: string[] = [];
-    if (options.plugin) {
-      // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
-      // Strip retired names, emit the notice, and continue with the remaining plugins so that a
-      // mixed list like `devflow-implement,devflow-compliance` still installs devflow-implement.
-      // Exit 0 only when nothing non-retired remains (compliance-only invocation).
-      const rawNames = options.plugin.split(',').map((s: string) => s.trim());
-      const redirect = resolveFeatureRedirect(rawNames);
-      if (redirect.notice) {
-        p.log.info(redirect.notice);
-      }
-      if (redirect.remaining.length === 0) {
+    const plugins = await askPluginQuestion({
+      canAsk, seed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
+    });
+    switch (plugins.kind) {
+      case 'cancelled':
+        p.cancel('Installation cancelled.');
         process.exit(0);
-      }
-      const { selected, invalid } = parsePluginSelection(redirect.remaining.join(','), DEVFLOW_PLUGINS);
-      selectedPlugins = selected;
-
-      if (invalid.length > 0) {
-        p.log.error(`Unknown plugin(s): ${invalid.join(', ')}`);
+      case 'no-plugins':
+        p.cancel('Installation cancelled — no plugins selected.');
+        process.exit(0);
+      case 'redirected':
+        process.exit(0);
+      case 'invalid':
+        p.log.error(`Unknown plugin(s): ${plugins.invalid.join(', ')}`);
         p.log.info(`Valid plugins: ${DEVFLOW_PLUGINS.map(pl => pl.name).join(', ')}`);
         process.exit(1);
-      }
-    } else if (canAsk) {
-      // Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts
-      const pluginHints: Record<string, string> = {
-        'devflow-plan': 'gap analysis, design review',
-        'devflow-implement': 'code, validate, self-review, PR',
-        'devflow-code-review': 'parallel specialized Review agents',
-        'devflow-resolve': 'fix review issues by risk',
-        'devflow-debug': 'competing hypotheses',
-        'devflow-explore': 'codebase exploration + knowledge bases',
-        'devflow-research': 'multi-type research with synthesis',
-        'devflow-release': 'adaptive release with learned config',
-        'devflow-self-review': 'Polish agent + Harden agent',
-        'devflow-bug-analysis': 'proactive bug finding, post-pipeline',
-        'devflow-typescript': 'TypeScript patterns',
-        'devflow-react': 'React patterns',
-        'devflow-accessibility': 'WCAG compliance',
-        'devflow-ui-design': 'typography, color, spacing',
-        'devflow-go': 'Go patterns',
-        'devflow-java': 'Java patterns',
-        'devflow-python': 'Python patterns',
-        'devflow-rust': 'Rust patterns',
-      };
-
-      const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
-
-      const toChoice = (pl: PluginDefinition) => ({
-        value: pl.name,
-        label: pl.name.replace('devflow-', ''),
-        hint: pluginHints[pl.name] ?? pl.description,
-      });
-
-      const workflowChoices = workflow.map(toChoice);
-      const languageChoices = language.map(toChoice);
-
-      // Pre-seed from prior state: if this is a re-init, seed.workflowPlugins carries the prior selection;
-      // on fresh installs it defaults to the non-optional workflow plugins.
-      const workflowInitialValues = seed.workflowPlugins;
-
-      // Bounded selection loop — max 3 attempts (reliability rule: no unbounded loops)
-      const MAX_ATTEMPTS = 3;
-      let attempts = 0;
-
-      while (attempts < MAX_ATTEMPTS) {
-        attempts++;
-
-        // Step 1 — Workflow plugins (skip if empty bucket)
-        let workflowSelected: string[] = [];
-        if (workflowChoices.length > 0) {
-          const step1 = await p.multiselect({
-            message: 'Step 1 — Workflow plugins',
-            options: workflowChoices,
-            initialValues: workflowInitialValues,
-            required: false,
-          });
-          if (p.isCancel(step1)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          workflowSelected = step1;
-        }
-
-        // Step 2 — Language plugins (skip if empty bucket)
-        let languageSelected: string[] = [];
-        if (languageChoices.length > 0) {
-          const step2 = await p.multiselect({
-            message: 'Step 2 — Language & ecosystem plugins',
-            options: languageChoices,
-            // Pre-seed from prior state (empty array on fresh installs)
-            initialValues: seed.languagePlugins,
-            required: false,
-          });
-          if (p.isCancel(step2)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          languageSelected = step2;
-        }
-
-        const { plugins: combined, accepted } = combineSelection(workflowSelected, languageSelected);
-
-        if (accepted) {
-          selectedPlugins = combined;
-          break;
-        }
-
-        if (!shouldRetry(attempts, MAX_ATTEMPTS, accepted)) {
-          p.cancel('Installation cancelled — no plugins selected.');
-          process.exit(0);
-        }
-        p.log.warn('Select at least one plugin.');
-      }
-    } else {
-      projectLanguages = gitRoot === null
-        ? []
-        : await detectLanguagePlugins(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
-      selectedPlugins = resolveUnaskedPlugins(seedManifest === null ? null : seed, projectLanguages, DEVFLOW_PLUGINS);
+      case 'resolved':
+        break;
     }
 
     // ╭──────────────────────────────────────────────────────────╮
@@ -1603,17 +1475,13 @@ export const initCommand = new Command('init')
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
     let ambientEnabled = seed.features.ambient;
     let memoryEnabled = seed.features.memory;
-    let hudEnabled = seed.features.hud;
-    let knowledgeEnabled = seed.features.knowledge;
     let curationEnabled = seed.features.curation;
-    let rulesEnabled = seed.features.rules;
     const routing = resolveRoutingOverride(options.proxy, p.log.warn);
     const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
     const memoryOption = memoryLimit === null ? options.memory : false;
-    const knowledgeLimit = limitHere('knowledge');
-    if (options.knowledge === true && knowledgeLimit !== null) p.log.warn(knowledgeLimit);
-    const knowledgeOption = knowledgeLimit === null ? options.knowledge : false;
+    const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn);
+    const displayOverrides = { hud: options.hud, knowledge };
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1634,7 +1502,6 @@ export const initCommand = new Command('init')
     let viewModeExplicit = !!options.reset;
     let claudeignoreEnabled = !!gitRoot;
     let discoveredProjects: string[] = [];
-    let safeDeleteAction: SafeDeleteAction = 'skip';
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
     // The final value is written to the manifest and consumed by the dedicated security step.
     let securityMode: SecurityMode = 'user'; // placeholder; overwritten below by resolve
@@ -1647,19 +1514,7 @@ export const initCommand = new Command('init')
     };
     let answers: InitAnswers;
 
-    // Safe-delete detection (both paths need this)
-    const platform = detectPlatform();
-    const safeDeleteInfo = getSafeDeleteInfo(platform);
-    // On Windows the function can not reach a Claude Code session, so init does not offer it there.
-    const safeDeleteAvailable = platform !== 'windows' && hasSafeDelete(platform);
-    const safeDeleteFiles = safeDeleteTargets();
-    const safeDeletePaths = safeDeleteFiles.map(target => target.profilePath);
-    // The blocks before this run; null when no profile was checked.
-    const safeDeleteState: SafeDeleteState | null = safeDeleteAvailable && safeDeletePaths.length > 0
-      ? combineSafeDeleteStates(await Promise.all(safeDeletePaths.map(readSafeDeleteState)))
-      : null;
-    // A profile that has the block shows that the user accepted it, so init completes the rest.
-    if (safeDeleteState === 'outdated') safeDeleteAction = 'upgrade';
+    const safeDeleteSetup = await readSafeDeleteSetup();
 
     if (useRecommended) {
       // ── Recommended path ──
@@ -1669,7 +1524,6 @@ export const initCommand = new Command('init')
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-      answers = questions.answers;
 
       // No attribution step here: the suppress-attribution question is Advanced-only (D27).
       // Recommended silently carries the seeded value in enabledFlags — fresh installs get
@@ -1679,24 +1533,27 @@ export const initCommand = new Command('init')
       const effectiveFeatures = applyCliToggles(seed.features, {
         ambient: options.ambient,
         memory: memoryOption,
-        hud: options.hud,
-        knowledge: knowledgeOption,
         curation: options.curation,
-        rules: options.rules,
         behavior: options.behavior,
       });
       ambientEnabled = effectiveFeatures.ambient;
       memoryEnabled = effectiveFeatures.memory;
-      hudEnabled = effectiveFeatures.hud;
-      knowledgeEnabled = effectiveFeatures.knowledge;
       curationEnabled = effectiveFeatures.curation;
-      rulesEnabled = effectiveFeatures.rules;
       behaviorEnabled = effectiveFeatures.behavior;
       // enabledFlags is already initialised to seed.flags above.
 
       discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
 
-      if (safeDeleteState === 'missing') safeDeleteAction = 'install';
+      const display = await askDisplayQuestions(false, seed.features, displayOverrides);
+      const rules = await askRulesQuestion(false, seed.features.rules, options.rules);
+      if (display.kind === 'cancelled' || rules.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      const safeDelete = await askSafeDeleteQuestion({
+        ...safeDeleteSetup, mode: 'recommended', isTTY: questionInput.isTTY,
+      });
+      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
       // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
       // .claudeignore row comes from what each project the install targets holds.
@@ -1712,9 +1569,9 @@ export const initCommand = new Command('init')
         `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
         `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
-        `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
-        `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
-        `Knowledge bases: ${knowledgeEnabled ? 'enabled' : 'disabled'}`,
+        `Rules:           ${answers.rules ? 'enabled' : 'disabled'}`,
+        `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
+        `Knowledge bases: ${answers.knowledge ? 'enabled' : 'disabled'}`,
         `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
         `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
         `Compliance:      ${complianceSummary}`,
@@ -1728,7 +1585,7 @@ export const initCommand = new Command('init')
         `View mode:       ${readViewMode(enabledFlags)}`,
         `Claude Code flags: ${defaultFlagCount} configured`,
         `.claudeignore:   ${resolveClaudeignoreOutcome(claudeignorePresent)}`,
-        SAFE_DELETE_SUMMARY_ROW[safeDeleteAction],
+        SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
       ].filter(l => l.trim()).join('\n');
 
       p.note(summaryLines + `\n\nCustomize later: ${color.cyan('devflow init --advanced')}`, 'Recommended settings applied');
@@ -1776,44 +1633,10 @@ export const initCommand = new Command('init')
         memoryEnabled = memoryChoice;
       }
 
-      if (options.hud !== undefined) {
-        hudEnabled = options.hud;
-      } else {
-        p.note(
-          'The HUD displays git branch, context usage, and session stats\n' +
-          'in the Claude Code status bar. Configurable via devflow hud.',
-          'HUD',
-        );
-        const hudChoice = await p.confirm({
-          message: 'Enable HUD? (Recommended)',
-          initialValue: seed.features.hud,
-        });
-        if (p.isCancel(hudChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        hudEnabled = hudChoice;
-      }
-
-      if (knowledgeOption !== undefined) {
-        knowledgeEnabled = knowledgeOption;
-      } else {
-        p.note(
-          'Per-feature knowledge bases capture cross-cutting patterns,\n' +
-          'conventions, and gotchas. /devflow:implement can create the first base\n' +
-          'from durable knowledge. Workflows update bases in documented areas.\n' +
-          'Applies to every project.',
-          'Feature Knowledge Bases',
-        );
-        const knowledgeChoice = await p.confirm({
-          message: 'Enable feature knowledge bases? (Recommended)',
-          initialValue: seed.features.knowledge,
-        });
-        if (p.isCancel(knowledgeChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        knowledgeEnabled = knowledgeChoice;
+      const display = await askDisplayQuestions(true, seed.features, displayOverrides);
+      if (display.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
 
       if (options.curation !== undefined) {
@@ -1836,25 +1659,10 @@ export const initCommand = new Command('init')
         curationEnabled = curationChoice;
       }
 
-      if (options.rules !== undefined) {
-        rulesEnabled = options.rules;
-      } else {
-        p.note(
-          'Rules are ultra-condensed engineering principles (~10-15 lines each).\n' +
-          'Language rules only load for matching files (e.g., TypeScript rules\n' +
-          'activate for .ts files) — minimal token cost. The compliance rule is\n' +
-          'always available via `devflow compliance`.',
-          'Rules',
-        );
-        const rulesChoice = await p.confirm({
-          message: 'Enable rules? (Recommended)',
-          initialValue: seed.features.rules,
-        });
-        if (p.isCancel(rulesChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        rulesEnabled = rulesChoice;
+      const rules = await askRulesQuestion(true, seed.features.rules, options.rules);
+      if (rules.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
 
       // Behavior rule (Advanced-only; opt-in, default OFF; D-BEHAVIOR-OPT-IN). Runs after the
@@ -1863,7 +1671,7 @@ export const initCommand = new Command('init')
       if (shouldRunBehaviorStep({
         isTTY: process.stdin.isTTY,
         hasCliOverride: options.behavior !== undefined,
-        rulesEnabled,
+        rulesEnabled: rules.value,
       })) {
         const behaviorStep = await runBehaviorStep({
           seed: behaviorEnabled,
@@ -1887,7 +1695,6 @@ export const initCommand = new Command('init')
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-      answers = questions.answers;
 
       // Attribution feature (after compliance, before flags). This is the ONLY call site —
       // the attribution question is Advanced-only (D27); the Recommended path never asks and
@@ -1973,22 +1780,10 @@ export const initCommand = new Command('init')
         claudeignoreEnabled = false;
       }
 
-      // Safe-delete prompt (advanced only)
-      if (process.stdin.isTTY && safeDeleteState === 'missing') {
-        p.note(
-          'Overrides rm to use your system trash CLI instead of permanent\n' +
-          'deletion. Prevents accidental data loss from rm -rf.',
-          'Safe Delete',
-        );
-        const safeDeleteConfirm = await p.confirm({
-          message: `Install safe-delete to ${safeDeletePaths.join(' and ')}? (uses ${safeDeleteInfo.command ?? 'recycle bin'})`,
-          initialValue: true,
-        });
-
-        if (!p.isCancel(safeDeleteConfirm) && safeDeleteConfirm) {
-          safeDeleteAction = 'install';
-        }
-      }
+      const safeDelete = await askSafeDeleteQuestion({
+        ...safeDeleteSetup, mode: 'advanced', isTTY: questionInput.isTTY,
+      });
+      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
       // Security deny list placement (TTY only)
       if (process.stdin.isTTY) {
@@ -2129,7 +1924,7 @@ export const initCommand = new Command('init')
     s.message('Installing components');
     const rootDir = getPackageRoot();
 
-    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, ambientEnabled, DEVFLOW_PLUGINS);
+    const pluginsToInstall = resolvePluginsToInstall(answers.plugins.selected, ambientEnabled, DEVFLOW_PLUGINS);
 
     // The EFFECTIVE selection — what the manifest will record, resolved here
     // rather than at manifest-write time because the skills install set is
@@ -2146,7 +1941,7 @@ export const initCommand = new Command('init')
     // Agents: install only from selected plugins
     const { agentsMap } = buildAssetMaps(pluginsToInstall);
     // Rules: install only from selected plugins (plugin-scoped, not universal)
-    const rulesMap = rulesEnabled ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
+    const rulesMap = answers.rules ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
 
     // The one backup session of this run, made before any change. The install and the converge
     // after it share it, so the run makes at most one backup folder. When the shipped set cannot
@@ -2269,7 +2064,7 @@ export const initCommand = new Command('init')
       devflowDir,
       switches,
       frameworks: answers.compliance.frameworks,
-      rulesEnabled,
+      rulesEnabled: answers.rules,
       plugins: effectivePlugins,
       warn: (msg) => installWarnings.push(msg),
       backups,
@@ -2305,7 +2100,7 @@ export const initCommand = new Command('init')
       await convergeBehaviorFromManifest({
         claudeDir,
         devflowDir,
-        manifest: { features: { behavior: behaviorEnabled, rules: rulesEnabled } },
+        manifest: { features: { behavior: behaviorEnabled, rules: answers.rules } },
         warn: (msg) => p.log.warn(msg),
       });
     } catch (err) {
@@ -2314,7 +2109,7 @@ export const initCommand = new Command('init')
         `${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    if (behaviorEnabled && !rulesEnabled) {
+    if (behaviorEnabled && !answers.rules) {
       p.log.info('Behavior rule is on but rules are disabled, so it is not installed — run `devflow rules --enable`.');
     }
 
@@ -2326,7 +2121,7 @@ export const initCommand = new Command('init')
     logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
 
     // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
-    if (!rulesEnabled) {
+    if (!answers.rules) {
       const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
       if ((await removeRulesFolder(rulesFolder, backups)) === 'refused') {
         p.log.warn(rulesFolderRefusedMessage(rulesFolder));
@@ -2416,7 +2211,7 @@ export const initCommand = new Command('init')
 
     // Configure HUD
     const existingHud = loadHudConfig();
-    saveHudConfig({ ...existingHud, enabled: hudEnabled });
+    saveHudConfig({ ...existingHud, enabled: answers.hud });
 
     // File extras — into the projects the Recommended summary's .claudeignore row checked.
     if (claudeignoreEnabled) {
@@ -2437,16 +2232,16 @@ export const initCommand = new Command('init')
     }
 
     // Safe-delete execution (decision was captured during prompt phase)
-    const safeDeleteChanges = safeDeleteAction === 'skip'
+    const safeDeleteChanges = answers.safeDelete === 'skip'
       ? []
-      : await setUpSafeDelete(safeDeleteFiles, safeDeleteInfo.command);
+      : await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command);
     logSummaryLines(formatSafeDeleteStatus({
       interactive: process.stdin.isTTY === true,
       changes: safeDeleteChanges,
-      state: safeDeleteState,
-      available: safeDeleteAvailable,
-      profilePaths: safeDeletePaths,
-      info: safeDeleteInfo,
+      state: safeDeleteSetup.state,
+      available: safeDeleteSetup.available,
+      profilePaths: safeDeleteSetup.paths,
+      info: safeDeleteSetup.info,
     }));
 
     // Leave the deny list unchanged when init keeps the detected state.
@@ -2540,10 +2335,10 @@ export const initCommand = new Command('init')
     const coreFeatures = {
       ambient: ambientEnabled,
       memory: memoryEnabled,
-      hud: hudEnabled,
-      knowledge: knowledgeEnabled,
+      hud: answers.hud,
+      knowledge: answers.knowledge,
       curation: curationEnabled,
-      rules: rulesEnabled,
+      rules: answers.rules,
     };
     const additionalFeatures = {
       behavior: behaviorEnabled,
@@ -2669,7 +2464,7 @@ export const initCommand = new Command('init')
         content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
 
         // HUD statusLine
-        content = hudEnabled
+        content = answers.hud
           ? addHudStatusLine(content, devflowDir)
           : removeHudStatusLine(content);
 
@@ -2731,7 +2526,7 @@ export const initCommand = new Command('init')
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
-            p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
+            p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
       } catch (err) {
@@ -3038,7 +2833,7 @@ export const initCommand = new Command('init')
       p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
     }
 
-    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
+    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
     if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));

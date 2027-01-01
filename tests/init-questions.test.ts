@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { askArchiveQuestion, askInitQuestions, resolveRoutingOverride, type InitQuestionPrompts } from '../src/cli/commands/init-questions.js';
+import {
+  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askPluginQuestion, askRulesQuestion,
+  askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride, type InitQuestionPrompts,
+} from '../src/cli/commands/init-questions.js';
+import type { SafeDeleteState } from '../src/core/safe-delete-install.js';
 import * as archiveBundle from '../src/core/archive-bundle.js';
 import type { ArchiveConsentRead } from '../src/core/archive-consent.js';
 import type { PromptOutcome } from '../src/cli/commands/prompt-io.js';
@@ -120,6 +124,169 @@ describe('init question precedence', () => {
     await answerFor({}, advanced);
     expect(recommended.success).not.toHaveBeenCalled();
     expect(advanced.success).toHaveBeenCalledWith('Tracker: linear');
+  });
+});
+
+describe('init plugin choice', () => {
+  const seed = { workflowPlugins: ['devflow-implement'], languagePlugins: ['devflow-rust'] };
+  const input = { canAsk: true, seed, hasSavedSeed: true, gitRoot: '/repo' };
+  function prompts() {
+    return {
+      multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: ['devflow-explore'] })),
+      info: vi.fn(), warn: vi.fn(),
+    };
+  }
+  const detect = async () => ['devflow-typescript'];
+
+  it('uses the plugin flag instead of the answer or saved choice', async () => {
+    const io = prompts();
+    const outcome = await askPluginQuestion({ ...input, override: 'ambient' }, io, detect);
+    expect(outcome).toEqual({ kind: 'resolved', value: { selected: ['devflow-ambient'], projectLanguages: [] } });
+    expect(io.multiselect).not.toHaveBeenCalled();
+  });
+
+  it('uses both plugin answers instead of the saved choices', async () => {
+    const io = prompts();
+    io.multiselect.mockResolvedValueOnce({ kind: 'value', value: ['devflow-explore'] });
+    io.multiselect.mockResolvedValueOnce({ kind: 'value', value: ['devflow-react'] });
+    expect(await askPluginQuestion(input, io, detect)).toEqual({
+      kind: 'resolved', value: { selected: ['devflow-explore', 'devflow-react'], projectLanguages: [] },
+    });
+    expect(io.multiselect.mock.calls).toEqual([
+      [expect.objectContaining({ initialValues: seed.workflowPlugins })],
+      [expect.objectContaining({ initialValues: seed.languagePlugins })],
+    ]);
+  });
+
+  it('keeps the saved plugins when init asks nothing', async () => {
+    const io = prompts();
+    expect(await askPluginQuestion({ ...input, canAsk: false }, io, detect)).toEqual({
+      kind: 'resolved', value: { selected: ['devflow-implement', 'devflow-rust'], projectLanguages: ['devflow-typescript'] },
+    });
+    expect(io.multiselect).not.toHaveBeenCalled();
+  });
+
+  it('uses detected language plugins when init asks nothing and has no saved choice', async () => {
+    const outcome = await askPluginQuestion({ ...input, canAsk: false, hasSavedSeed: false }, prompts(), detect);
+    expect(outcome).toMatchObject({
+      kind: 'resolved', value: { selected: expect.arrayContaining(['devflow-implement', 'devflow-typescript']) },
+    });
+    expect(outcome).not.toMatchObject({ value: { selected: expect.arrayContaining(['devflow-ambient']) } });
+    expect(outcome).not.toMatchObject({ value: { selected: expect.arrayContaining(['devflow-rust']) } });
+  });
+
+  it.each([1, 2])('returns Cancel from plugin screen %i', async screen => {
+    const io = prompts();
+    if (screen === 2) io.multiselect.mockResolvedValueOnce({ kind: 'value', value: ['devflow-explore'] });
+    io.multiselect.mockResolvedValueOnce({ kind: 'cancel' });
+    expect(await askPluginQuestion(input, io, detect)).toEqual({ kind: 'cancelled' });
+    expect(io.multiselect).toHaveBeenCalledTimes(screen);
+  });
+
+  it('stops after three empty selections and warns before each retry', async () => {
+    const io = prompts();
+    io.multiselect.mockResolvedValue({ kind: 'value', value: [] });
+    expect(await askPluginQuestion(input, io, detect)).toEqual({ kind: 'no-plugins' });
+    expect(io.multiselect).toHaveBeenCalledTimes(6);
+    expect(io.warn.mock.calls).toEqual([['Select at least one plugin.'], ['Select at least one plugin.']]);
+  });
+});
+
+const confirmPrompts = (value = false) => ({
+  note: vi.fn(),
+  confirm: vi.fn<(options: { message: string; initialValue: boolean }) => Promise<PromptOutcome<boolean>>>()
+    .mockResolvedValue({ kind: 'value', value }),
+});
+
+const displaySeed = { hud: true, knowledge: true };
+const askToggle = {
+  hud: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
+    const step = await askDisplayQuestions(ask, displaySeed, { hud: override, knowledge: true }, prompts);
+    return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.hud } : step;
+  },
+  knowledge: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
+    const step = await askDisplayQuestions(ask, displaySeed, { hud: true, knowledge: override }, prompts);
+    return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.knowledge } : step;
+  },
+  rules: (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) =>
+    askRulesQuestion(ask, true, override, prompts),
+};
+
+describe.each(['hud', 'knowledge', 'rules'] as const)('init %s choice', setting => {
+  it('uses the flag instead of the answer or saved value', async () => {
+    const io = confirmPrompts(true);
+    expect(await askToggle[setting](true, false, io)).toEqual({ kind: 'resolved', value: false });
+    expect(io.confirm).not.toHaveBeenCalled();
+  });
+
+  it('uses the answer instead of the saved value', async () => {
+    const io = confirmPrompts(false);
+    expect(await askToggle[setting](true, undefined, io)).toEqual({ kind: 'resolved', value: false });
+    expect(io.confirm).toHaveBeenCalledWith(expect.objectContaining({ initialValue: true }));
+  });
+
+  it('keeps the saved value when init asks nothing', async () => {
+    const io = confirmPrompts();
+    expect(await askToggle[setting](false, undefined, io)).toEqual({ kind: 'resolved', value: true });
+    expect(io.confirm).not.toHaveBeenCalled();
+  });
+
+  it('returns Cancel', async () => {
+    const io = confirmPrompts();
+    io.confirm.mockResolvedValue({ kind: 'cancel' });
+    expect(await askToggle[setting](true, undefined, io)).toEqual({ kind: 'cancelled' });
+  });
+});
+
+it.each([true, false, undefined])('forces knowledge off at its platform limit with flag %s', async flag => {
+  const warn = vi.fn();
+  const io = confirmPrompts(true);
+  const knowledge = resolveKnowledgeOverride(flag, warn, 'Knowledge cannot run here.');
+  expect(await askDisplayQuestions(true, displaySeed, { hud: true, knowledge }, io))
+    .toEqual({ kind: 'resolved', value: { hud: true, knowledge: false } });
+  expect(io.confirm).not.toHaveBeenCalled();
+  expect(warn.mock.calls).toEqual(flag === true ? [['Knowledge cannot run here.']] : []);
+});
+
+describe('init safe-delete choice', () => {
+  const input = { isTTY: true, mode: 'advanced', paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
+
+  it.each([true, false])('uses the answer %s when the block is missing', async value => {
+    const io = confirmPrompts(value);
+    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toBe(value ? 'install' : 'skip');
+    expect(io.confirm).toHaveBeenCalledWith({ message: 'Install safe-delete to /home/u/.bashrc? (uses trash)', initialValue: true });
+  });
+
+  it.each([
+    ['missing', 'install'], ['current', 'skip'], ['outdated', 'upgrade'], [null, 'skip'],
+  ] as const)('does not ask on Recommended when the block is %s', async (state, action) => {
+    const io = confirmPrompts(false);
+    expect(await askSafeDeleteQuestion({ ...input, mode: 'recommended', state }, io)).toBe(action);
+    expect(io.confirm).not.toHaveBeenCalled();
+  });
+
+  it('keeps the prior acceptance when the block needs an upgrade', async () => {
+    const io = confirmPrompts(false);
+    expect(await askSafeDeleteQuestion({ ...input, state: 'outdated' }, io)).toBe('upgrade');
+    expect(io.confirm).not.toHaveBeenCalled();
+  });
+
+  it('treats Cancel as No and lets init continue', async () => {
+    const io = confirmPrompts();
+    io.confirm.mockResolvedValue({ kind: 'cancel' });
+    expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toBe('skip');
+  });
+
+  it('does not offer safe-delete on Windows even if its command is available', async () => {
+    const hasSafeDelete = vi.fn(() => true);
+    const readState = vi.fn(async (): Promise<SafeDeleteState> => 'missing');
+    const targets = () => [{ shell: 'bash', profilePath: '/home/u/.bashrc', terminal: true, claudeCode: true }] as const;
+    const setup = await readSafeDeleteSetup('windows', { hasSafeDelete, targets, readState });
+    const io = confirmPrompts(true);
+    expect(await askSafeDeleteQuestion({ ...input, ...setup }, io)).toBe('skip');
+    expect(hasSafeDelete).not.toHaveBeenCalled();
+    expect(readState).not.toHaveBeenCalled();
+    expect(io.confirm).not.toHaveBeenCalled();
   });
 });
 

@@ -3,12 +3,16 @@ import { loadArchiveConsent, type ArchiveConsentRead } from '../../core/archive-
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import type { ManifestData } from '../../core/manifest.js';
+import { DEVFLOW_PLUGINS, parsePluginSelection, partitionSelectablePlugins, resolveFeatureRedirect, type PluginDefinition } from '../../core/plugins.js';
+import { detectLanguagePlugins } from '../../core/project-languages.js';
+import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo, type SafeDeleteTarget } from '../../core/safe-delete.js';
+import { combineSafeDeleteStates, readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
 import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, shouldRunComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
-import type { FeatureSeed } from './init-seed.js';
+import { resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
 import { clackNote, clackSelect, type PromptOutcome } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, shouldRunTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
@@ -24,12 +28,31 @@ interface RoutingAnswer {
   readonly choice: boolean | undefined;
 }
 
-export interface InitAnswers {
+interface SetupAnswers {
   readonly archive: ArchiveInitChoice;
   readonly routing: RoutingAnswer;
   readonly compliance: Readonly<ComplianceFeatureState>;
   readonly tracker: TrackerProvider;
   readonly gateLevel: GateLevelDecision & Pick<StoredGateLevel, 'origin'>;
+}
+
+interface DisplayAnswers {
+  readonly hud: boolean;
+  readonly knowledge: boolean;
+}
+
+interface PluginSelection {
+  readonly selected: readonly string[];
+  readonly projectLanguages: readonly string[];
+}
+
+/** What this run does to the safe-delete block: decided before the install, carried out after it. */
+export type SafeDeleteAction = 'install' | 'upgrade' | 'skip';
+
+export interface InitAnswers extends SetupAnswers, DisplayAnswers {
+  readonly plugins: PluginSelection;
+  readonly rules: boolean;
+  readonly safeDelete: SafeDeleteAction;
 }
 
 interface InitQuestionInput extends WizardPath {
@@ -46,13 +69,13 @@ interface InitQuestionInput extends WizardPath {
   };
 }
 
-interface RoutingPromptIO {
+interface ConfirmPromptIO {
   note(message: string, title: string): void;
   confirm(options: { message: string; initialValue: boolean }): Promise<PromptOutcome<boolean>>;
 }
 
 export interface InitQuestionPrompts {
-  readonly routing: RoutingPromptIO;
+  readonly routing: ConfirmPromptIO;
   readonly compliance: CompliancePromptIO;
   readonly tracker: TrackerPromptIO;
   readonly gateLevel: GateLevelPromptIO;
@@ -67,7 +90,132 @@ interface ArchiveQuestionInput extends WizardPath {
 }
 
 type QuestionOutcome<T> = { readonly kind: 'resolved'; readonly value: T } | { readonly kind: 'cancelled' };
-type InitQuestionOutcome = { readonly kind: 'resolved'; readonly answers: InitAnswers } | { readonly kind: 'cancelled' };
+type InitQuestionOutcome = { readonly kind: 'resolved'; readonly answers: SetupAnswers } | { readonly kind: 'cancelled' };
+
+type PluginSeed = Readonly<Pick<InitSeed, 'workflowPlugins' | 'languagePlugins'>>;
+
+interface PluginQuestionInput {
+  readonly canAsk: boolean;
+  readonly seed: PluginSeed;
+  readonly hasSavedSeed: boolean;
+  readonly gitRoot: string | null;
+  readonly override?: string;
+}
+
+interface PluginPromptIO {
+  multiselect(options: p.MultiSelectOptions<string>): Promise<PromptOutcome<string[]>>;
+  info(text: string): void;
+  warn(text: string): void;
+}
+
+type PluginQuestionOutcome = QuestionOutcome<PluginSelection>
+  | { readonly kind: 'no-plugins' }
+  | { readonly kind: 'redirected' }
+  | { readonly kind: 'invalid'; readonly invalid: readonly string[] };
+
+const pluginPrompts: PluginPromptIO = {
+  multiselect: async options => {
+    const answer = await p.multiselect(options);
+    return p.isCancel(answer) ? { kind: 'cancel' } : { kind: 'value', value: answer };
+  },
+  info: p.log.info,
+  warn: p.log.warn,
+};
+
+// Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts.
+const pluginHints: Readonly<Record<string, string>> = {
+  'devflow-plan': 'gap analysis, design review',
+  'devflow-implement': 'code, validate, self-review, PR',
+  'devflow-code-review': 'parallel specialized Review agents',
+  'devflow-resolve': 'fix review issues by risk',
+  'devflow-debug': 'competing hypotheses',
+  'devflow-explore': 'codebase exploration + knowledge bases',
+  'devflow-research': 'multi-type research with synthesis',
+  'devflow-release': 'adaptive release with learned config',
+  'devflow-self-review': 'Polish agent + Harden agent',
+  'devflow-bug-analysis': 'proactive bug finding, post-pipeline',
+  'devflow-typescript': 'TypeScript patterns',
+  'devflow-react': 'React patterns',
+  'devflow-accessibility': 'WCAG compliance',
+  'devflow-ui-design': 'typography, color, spacing',
+  'devflow-go': 'Go patterns',
+  'devflow-java': 'Java patterns',
+  'devflow-python': 'Python patterns',
+  'devflow-rust': 'Rust patterns',
+};
+
+function pluginChoice(plugin: PluginDefinition) {
+  return { value: plugin.name, label: plugin.name.replace('devflow-', ''), hint: pluginHints[plugin.name] ?? plugin.description };
+}
+
+/** Combine the two plugin groups. An empty selection is not valid. */
+export function combineSelection(
+  workflowSelected: readonly string[],
+  languageSelected: readonly string[],
+): { plugins: string[]; accepted: boolean } {
+  const plugins = [...workflowSelected, ...languageSelected];
+  return { plugins, accepted: plugins.length > 0 };
+}
+
+export function shouldRetry(attempt: number, maxAttempts: number, accepted: boolean): boolean {
+  if (accepted) return false;
+  return attempt < maxAttempts;
+}
+
+async function selectPlugins(seed: PluginSeed, prompts: PluginPromptIO): Promise<PluginQuestionOutcome> {
+  const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
+  const workflowChoices = workflow.map(pluginChoice);
+  const languageChoices = language.map(pluginChoice);
+  const maxAttempts = 3;
+  const emptySelection: PromptOutcome<readonly string[]> = { kind: 'value', value: [] };
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const workflowStep = workflowChoices.length > 0 ? await prompts.multiselect({
+      message: 'Step 1 — Workflow plugins',
+      options: workflowChoices,
+      initialValues: [...seed.workflowPlugins],
+      required: false,
+    }) : emptySelection;
+    if (workflowStep.kind === 'cancel') return { kind: 'cancelled' };
+
+    const languageStep = languageChoices.length > 0 ? await prompts.multiselect({
+      message: 'Step 2 — Language & ecosystem plugins',
+      options: languageChoices,
+      initialValues: [...seed.languagePlugins],
+      required: false,
+    }) : emptySelection;
+    if (languageStep.kind === 'cancel') return { kind: 'cancelled' };
+
+    const { plugins: selected, accepted } = combineSelection(workflowStep.value, languageStep.value);
+    if (accepted) return { kind: 'resolved', value: { selected, projectLanguages: [] } };
+    if (shouldRetry(attempt, maxAttempts, accepted)) prompts.warn('Select at least one plugin.');
+  }
+  return { kind: 'no-plugins' };
+}
+
+/** Ask before Setup mode. An explicit plugin list takes precedence on either path. */
+export async function askPluginQuestion(
+  { canAsk, seed, hasSavedSeed, gitRoot, override }: PluginQuestionInput,
+  prompts = pluginPrompts,
+  detect = detectLanguagePlugins,
+): Promise<PluginQuestionOutcome> {
+  if (override) {
+    // A mixed list still installs the non-retired plugins.
+    const redirect = resolveFeatureRedirect(override.split(',').map(name => name.trim()));
+    if (redirect.notice) prompts.info(redirect.notice);
+    if (redirect.remaining.length === 0) return { kind: 'redirected' };
+    const { selected, invalid } = parsePluginSelection(redirect.remaining.join(','), DEVFLOW_PLUGINS);
+    if (invalid.length > 0) return { kind: 'invalid', invalid };
+    return { kind: 'resolved', value: { selected, projectLanguages: [] } };
+  }
+  if (canAsk) return selectPlugins(seed, prompts);
+
+  const projectLanguages = gitRoot === null
+    ? []
+    : await detect(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
+  const selected = resolveUnaskedPlugins(hasSavedSeed ? seed : null, projectLanguages, DEVFLOW_PLUGINS);
+  return { kind: 'resolved', value: { selected, projectLanguages } };
+}
 
 function readArchiveConsent(devflowDir: string): ArchiveConsentRead | undefined {
   const archiveConsent = loadArchiveConsent();
@@ -99,8 +247,125 @@ export function resolveRoutingOverride(
   return routingLimit === null ? override : false;
 }
 
+/** Warn at the platform checks, before any of the feature questions. */
+export function resolveKnowledgeOverride(
+  override: boolean | undefined,
+  warn: (text: string) => void,
+  knowledgeLimit = limitHere('knowledge'),
+): boolean | undefined {
+  if (override === true && knowledgeLimit !== null) warn(knowledgeLimit);
+  return knowledgeLimit === null ? override : false;
+}
+
+const confirmPrompts: ConfirmPromptIO = {
+  note: clackNote,
+  confirm: async options => {
+    const answer = await p.confirm(options);
+    return p.isCancel(answer) ? { kind: 'cancel' } : { kind: 'value', value: answer };
+  },
+};
+
+function resolved<T>(value: T): QuestionOutcome<T> {
+  return { kind: 'resolved', value };
+}
+
+async function confirmFeature(
+  ask: boolean, seed: boolean, override: boolean | undefined,
+  note: string, title: string, message: string, prompts: ConfirmPromptIO,
+): Promise<QuestionOutcome<boolean>> {
+  if (override !== undefined || !ask) return resolved(override ?? seed);
+  prompts.note(note, title);
+  const answer = await prompts.confirm({ message, initialValue: seed });
+  return answer.kind === 'cancel' ? { kind: 'cancelled' } : resolved(answer.value);
+}
+
+/** HUD and knowledge are adjacent. Curation follows them in the Advanced path. */
+export async function askDisplayQuestions(
+  ask: boolean,
+  seed: DisplayAnswers,
+  overrides: Readonly<Partial<DisplayAnswers>>,
+  prompts = confirmPrompts,
+): Promise<QuestionOutcome<DisplayAnswers>> {
+  const hud = await confirmFeature(ask, seed.hud, overrides.hud,
+    'The HUD displays git branch, context usage, and session stats\n' +
+    'in the Claude Code status bar. Configurable via devflow hud.',
+    'HUD', 'Enable HUD? (Recommended)', prompts,
+  );
+  if (hud.kind === 'cancelled') return hud;
+  const knowledge = await confirmFeature(ask, seed.knowledge, overrides.knowledge,
+    'Per-feature knowledge bases capture cross-cutting patterns,\n' +
+    'conventions, and gotchas. /devflow:implement can create the first base\n' +
+    'from durable knowledge. Workflows update bases in documented areas.\n' +
+    'Applies to every project.',
+    'Feature Knowledge Bases', 'Enable feature knowledge bases? (Recommended)', prompts,
+  );
+  if (knowledge.kind === 'cancelled') return knowledge;
+  return resolved({ hud: hud.value, knowledge: knowledge.value });
+}
+
+export function askRulesQuestion(
+  ask: boolean, seed: boolean, override: boolean | undefined, prompts = confirmPrompts,
+): Promise<QuestionOutcome<boolean>> {
+  return confirmFeature(ask, seed, override,
+    'Rules are ultra-condensed engineering principles (~10-15 lines each).\n' +
+    'Language rules only load for matching files (e.g., TypeScript rules\n' +
+    'activate for .ts files) — minimal token cost. The compliance rule is\n' +
+    'always available via `devflow compliance`.',
+    'Rules', 'Enable rules? (Recommended)', prompts,
+  );
+}
+
+interface SafeDeleteSetupIO {
+  hasSafeDelete: typeof hasSafeDelete;
+  targets(): readonly SafeDeleteTarget[];
+  readState: typeof readSafeDeleteState;
+}
+
+export async function readSafeDeleteSetup(
+  platform = detectPlatform(),
+  io: SafeDeleteSetupIO = { hasSafeDelete, targets: safeDeleteTargets, readState: readSafeDeleteState },
+) {
+  const info = getSafeDeleteInfo(platform);
+  // The function cannot reach a Claude Code session on Windows.
+  const available = platform !== 'windows' && io.hasSafeDelete(platform);
+  const files = io.targets();
+  const paths = files.map(target => target.profilePath);
+  const state = available && paths.length > 0
+    ? combineSafeDeleteStates(await Promise.all(paths.map(file => io.readState(file))))
+    : null;
+  return { info, available, files, paths, state };
+}
+
+interface SafeDeleteQuestionInput extends Pick<WizardPath, 'mode' | 'isTTY'> {
+  readonly paths: readonly string[];
+  readonly info: Pick<SafeDeleteInfo, 'command'>;
+  readonly state: SafeDeleteState | null;
+}
+
+export async function askSafeDeleteQuestion(
+  { mode, isTTY, paths, info, state }: SafeDeleteQuestionInput,
+  prompts = confirmPrompts,
+): Promise<SafeDeleteAction> {
+  // An existing block shows that the user accepted it.
+  if (state === 'outdated') return 'upgrade';
+  if (state !== 'missing') return 'skip';
+  if (mode === 'recommended') return 'install';
+  if (!isTTY) return 'skip';
+  prompts.note(
+    'Overrides rm to use your system trash CLI instead of permanent\n' +
+    'deletion. Prevents accidental data loss from rm -rf.',
+    'Safe Delete',
+  );
+  const answer = await prompts.confirm({
+    message: `Install safe-delete to ${paths.join(' and ')}? (uses ${info.command ?? 'recycle bin'})`,
+    initialValue: true,
+  });
+  // Cancel at this step means No. The rest of init continues.
+  return answer.kind === 'value' && answer.value ? 'install' : 'skip';
+}
+
 async function askRoutingQuestion(
-  mode: WizardPath['mode'], seed: boolean, override: boolean | undefined, prompts: RoutingPromptIO,
+  mode: WizardPath['mode'], seed: boolean, override: boolean | undefined, prompts: ConfirmPromptIO,
 ): Promise<QuestionOutcome<RoutingAnswer>> {
   // Recommended keeps the saved value unless a flag or platform limit replaces it.
   if (override !== undefined || mode === 'recommended') {
@@ -167,13 +432,7 @@ async function runTrackerStepAt(
 
 function buildClackInitQuestionPrompts(): InitQuestionPrompts {
   return {
-    routing: {
-      note: clackNote,
-      confirm: async options => {
-        const answer = await p.confirm(options);
-        return p.isCancel(answer) ? { kind: 'cancel' } : { kind: 'value', value: answer };
-      },
-    },
+    routing: confirmPrompts,
     compliance: buildClackCompliancePrompts(),
     tracker: buildClackTrackerPrompts(),
     gateLevel: buildClackGateLevelPrompts(),

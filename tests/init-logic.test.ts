@@ -4,8 +4,6 @@ import * as path from 'path';
 import * as os from 'os';
 import * as p from '@clack/prompts';
 import {
-  combineSelection,
-  shouldRetry,
   substituteSettingsTemplate,
   mergeDenyList,
   discoverProjectGitRoots,
@@ -23,7 +21,7 @@ import {
   type TrackerLifecycleIO,
 } from '../src/cli/commands/init.js';
 import { formatTrackerSummary } from '../src/cli/commands/tracker-prompts.js';
-import { trackerOverrideMessage } from '../src/cli/commands/init-questions.js';
+import { combineSelection, shouldRetry, trackerOverrideMessage } from '../src/cli/commands/init-questions.js';
 import type { SummaryLine } from '../src/cli/commands/install-report.js';
 import { stripAnsi } from '../src/core/ansi.js';
 import * as archiveBundle from '../src/core/archive-bundle.js';
