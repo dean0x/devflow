@@ -931,9 +931,9 @@ function collectNoOwnLinkLineDefects(source: string): string[] {
 describe('/implement writes no link line of its own in any build (D-LINK-VERBATIM)', () => {
   const builds: ReadonlyArray<readonly [string, () => string | null]> = [
     ['on', () => requireDistFile('implement.md')],
-    ['curation-off', () => resolveVariantOffSource('curation-off', 'commands', 'implement')],
+    ['design-off', () => resolveVariantOffSource('design-off', 'commands', 'implement')],
     ['compliance-off', () => resolveVariantOffSource('compliance-off', 'commands', 'implement')],
-    ['both-off', () => resolveVariantOffSource('both-off', 'commands', 'implement')],
+    ['compliance-design-off', () => resolveVariantOffSource('compliance-design-off', 'commands', 'implement')],
   ]
 
   it.each(builds)('the %s build forwards the Phase 1 link line and renders none of its own', (_name, read) => {
@@ -995,9 +995,9 @@ function collectPartialPrRuleDefects(source: string): string[] {
 describe('/implement partial-PR rule — Closes by default, Refs for one part of an issue (#793)', () => {
   const builds: ReadonlyArray<readonly [string, () => string | null]> = [
     ['on', () => requireDistFile('implement.md')],
-    ['curation-off', () => resolveVariantOffSource('curation-off', 'commands', 'implement')],
+    ['design-off', () => resolveVariantOffSource('design-off', 'commands', 'implement')],
     ['compliance-off', () => resolveVariantOffSource('compliance-off', 'commands', 'implement')],
-    ['both-off', () => resolveVariantOffSource('both-off', 'commands', 'implement')],
+    ['compliance-design-off', () => resolveVariantOffSource('compliance-design-off', 'commands', 'implement')],
   ]
 
   it.each(builds)('the %s build captures the link with the rule, once, in Phase 1', (_name, read) => {

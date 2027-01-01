@@ -3,7 +3,6 @@ description: Explore codebase with structured analysis; optionally build feature
 output-dir: dist/commands
 ---
 @import "./_partials/_knowledge.mds" as knowledge
-@import { decisions_load } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import "./_partials/_settings.mds" as settings
 # Explore Command
@@ -28,23 +27,12 @@ An empty `COMMAND_INPUT` means: use the conversation context.
 
 ## Phases
 
-<!-- curation:on -->
-### Phase 1: Load Decisions (Orchestrator-Local)
-<!-- curation:off -->
 ### Phase 1: Resolve Settings
-<!-- curation:end -->
 
-<!-- curation:on -->
-**Produces:** DECISIONS_CONTEXT
+**Produces:** KNOWLEDGE
 
-<!-- curation:end -->
 {{settings.settings_resolve()}}
 
-{{decisions_load()}}
-<!-- curation:on -->
-Use `DECISIONS_CONTEXT` locally to frame the exploration. Follow `devflow:apply-decisions` to Read full entry bodies on demand. **Do NOT pass `DECISIONS_CONTEXT` to Explore sub-agents** — decisions context stays in the orchestrator, not in the investigation workers.
-
-<!-- curation:end -->
 {{notes_load()}}
 
 Use the notes in this session to frame the exploration. Give none to the Explore agents.
@@ -55,11 +43,7 @@ Use the notes in this session to frame the exploration. Give none to the Explore
 
 **Produces:** ORIENT_OUTPUT
 
-<!-- curation:on -->
-Spawn `Agent(subagent_type="Skim")` with `CURATION` from the settings line, to get codebase overview relevant to the exploration question:
-<!-- curation:off -->
 Spawn `Agent(subagent_type="Skim")` to get codebase overview relevant to the exploration question:
-<!-- curation:end -->
 
 - File structure and module boundaries in the target area
 - Entry points and key abstractions
@@ -104,11 +88,7 @@ Present findings to user. Use AskUserQuestion to offer focused follow-up explora
 
 ### Phase 6: Suggest Feature Knowledge Creation (Conditional)
 
-<!-- curation:on -->
-**Requires:** MERGED_FINDINGS, DECISIONS_CONTEXT
-<!-- curation:off -->
 **Requires:** MERGED_FINDINGS
-<!-- curation:end -->
 **Produces:** FEATURE_KNOWLEDGE_STATUS (created | skipped)
 
 {{knowledge.knowledge_writeback_root()}}

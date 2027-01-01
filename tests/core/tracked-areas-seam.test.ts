@@ -21,7 +21,8 @@ import {
   probeTrackedArea,
   type TrackedArea,
 } from '../../src/core/tracked-areas.js';
-import { ROOT, git, initGitRepo, pathWithoutGit, trackInGit } from '../decisions/curation-fixtures.js';
+import { git, initGitRepo, pathWithoutGit, trackInGit } from '../git-fixtures.js';
+import { ROOT } from '../helpers.js';
 import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const NODE_REQUIRE = createRequire(import.meta.url);

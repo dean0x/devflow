@@ -1,4 +1,3 @@
-import type { CurationMoveNotice } from '../core/curation-move-notice.js';
 import type { ProviderState } from '../core/provider-state-file.js';
 import type { readRelayHold } from '../core/relay-hold-file.js';
 import type { LimitPool, LimitProviderId, LimitWindowKind } from '../core/routing-providers.js';
@@ -50,7 +49,6 @@ export type ComponentId =
   | 'providers'
   | 'todoProgress'
   | 'configCounts'
-  | 'curationCounts'
   | 'sessionCost'
   | 'releaseInfo'
   | 'worktreeCount';
@@ -108,7 +106,7 @@ export interface TranscriptData {
 }
 
 /** The parts of the line that are gathered on their own, each with its own time limit. */
-export type HudPart = 'git' | 'transcript' | 'curation' | 'quota' | 'providers' | 'config' | 'cost';
+export type HudPart = 'git' | 'transcript' | 'quota' | 'providers' | 'config' | 'cost';
 
 /**
  * Usage quota data extracted from stdin rate_limits.
@@ -180,20 +178,6 @@ export interface ConfigCountsData {
 }
 
 /**
- * Decisions/pitfalls counts data for the curationCounts component. `move` is set only
- * when the old folder exists. With both counts zero it is the pointer to a session start
- * or `devflow init` (the move has not run), the refused line (the move was tried and
- * refused), or a skip notice (the move was tried and git tracks files in a data folder,
- * or git did not answer). With a count above zero it is a skip notice only, which the
- * component shows after the counts.
- */
-export interface CurationCountsData {
-  decisions: number;
-  pitfalls: number;
-  move?: CurationMoveNotice;
-}
-
-/**
  * Gather context passed to all component render functions.
  */
 export interface GatherContext {
@@ -206,7 +190,6 @@ export interface GatherContext {
   providerState?: { readonly snapshot: ProviderState; readonly now: number } | undefined;
   relayHold?: NonNullable<ReturnType<typeof readRelayHold>> | undefined;
   configCounts: ConfigCountsData | null;
-  curationCounts: CurationCountsData | null;
   costHistory: CostAggregation | null;
   config: HudConfig & { components: ComponentId[] };
   devflowDir: string;

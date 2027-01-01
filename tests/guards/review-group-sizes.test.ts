@@ -1,5 +1,5 @@
 /**
- * Size ceilings of the Review group (#720): the Review agent body in both curation builds,
+ * Size ceilings of the Review group (#720): the Review agent body,
  * the `review-methodology` skill that it preloads, and the ten focus skills, one of which
  * each Review spawn loads. A spawn reads these bytes again in every turn, so each ceiling
  * has a byte ceiling. Each row and the reason for any change are in
@@ -9,12 +9,10 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
-import { ROOT, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, resolveAgentSource } from '../helpers.js'
 
-/** The Review agent body of the curation-on build, dist/agents/review.md, in bytes. */
-const REVIEW_BODY_MAX_BYTES = 11_442
-/** The Review agent body of the curation-off build, dist/curation-off/agents/review.md, in bytes. */
-const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_973
+/** The compiled Review agent body, dist/agents/review.md, in bytes. */
+const REVIEW_BODY_MAX_BYTES = 10_954
 
 /** [skill, ceiling of its SKILL.md in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
@@ -38,11 +36,8 @@ function collectSizeDefects(label: string, text: string, ceiling: number): strin
 }
 
 function reviewBuilds(): ReadonlyArray<readonly [string, string, number]> {
-  const off = resolveCurationOffSource('agents', 'review')
-  if (off === null) throw new Error('dist/curation-off/agents/review.md is absent: run `npm run build:mds`')
   return [
-    ['review.md (curation on)', resolveAgentSource('review').content, REVIEW_BODY_MAX_BYTES],
-    ['review.md (curation off)', off, REVIEW_BODY_CURATION_OFF_MAX_BYTES],
+    ['review.md', resolveAgentSource('review').content, REVIEW_BODY_MAX_BYTES],
   ]
 }
 

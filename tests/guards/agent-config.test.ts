@@ -21,7 +21,6 @@
  *                              (load on demand)" column and one instruction before
  *                              Step 1 to load the row's skills with the Skill tool,
  *                              continuing with the methodology if a load fails.
- *  - D-LEARNING-SHIPPED-ROW    tests/fixtures/agent-config.ts (the curate row).
  *  - D-OMIT-CLAUDEMD-SET       tests/fixtures/agent-config.ts (the header): which agents
  *                              omit CLAUDE.md and the rules, and why. The omit arm of the
  *                              row check below pins the frontmatter; the digest each omitting
@@ -42,11 +41,6 @@
  *  - Knowledge refreshes an existing file with `Edit` and uses `Write` only to
  *    create one (Direct Write Protocol in the Knowledge agent). Without
  *    it the granted `Edit` goes unused and the agent rewrites whole files.
- *  - Synthesize states decisions and pitfalls in words, never by ledger ID
- *    (src/assets/agents/synthesize.md). Under `omitClaudeMd` it no longer receives
- *    the project CLAUDE.md, so its own body has to carry the rule.
- *  - Curate names no Grep or Glob tool (src/assets/agents/curate.md). An agent
- *    that has Bash is given neither tool, so its search steps are Bash commands.
  *
  * What a green run does NOT prove
  * -------------------------------
@@ -538,7 +532,7 @@ describe('the table: every agent ships its row (D-AGENT-CONFIG-TABLE)', () => {
     const probes: ReadonlyArray<readonly [string, string, (fm: AgentFrontmatter) => void]> = [
       ['a changed model', 'triage', fm => { fm.model = 'haiku'; }],
       ['a dropped effort', 'triage', fm => { fm.effort = null; }],
-      ['an effort where the row ships none', 'curate', fm => { fm.effort = 'high'; }],
+      ['an effort where the row ships none', 'setup', fm => { fm.effort = 'high'; }],
       ['a changed effort', 'validate', fm => { fm.effort = 'high'; }],
       ['a tool removed from an allowlist', 'triage', fm => { fm.tools = (fm.tools ?? []).slice(1); }],
       ['a tool added to an allowlist', 'triage', fm => { fm.tools = [...(fm.tools ?? []), 'Write']; }],
@@ -550,12 +544,11 @@ describe('the table: every agent ships its row (D-AGENT-CONFIG-TABLE)', () => {
       ['an allowlist on a denylist agent', 'code', fm => { fm.tools = ['Read']; }],
       ['omitClaudeMd turned off', 'skim', fm => { fm.omitClaudeMd = null; }],
       ['omitClaudeMd turned off for Triage', 'triage', fm => { fm.omitClaudeMd = null; }],
-      ['omitClaudeMd turned off for Curate', 'curate', fm => { fm.omitClaudeMd = null; }],
       ['omitClaudeMd turned on for Code, which keeps CLAUDE.md', 'code', fm => { fm.omitClaudeMd = 'true'; }],
       ['omitClaudeMd turned on for Harden, which keeps CLAUDE.md', 'harden', fm => { fm.omitClaudeMd = 'true'; }],
       ['omitClaudeMd turned on for Polish, which keeps CLAUDE.md', 'polish', fm => { fm.omitClaudeMd = 'true'; }],
       ['a trimmed preload restored', 'validate', fm => { fm.skills = [...(fm.skills ?? []), 'devflow:testing']; }],
-      ['a skills key where the row has none', 'curate', fm => { fm.skills = ['devflow:apply-decisions']; }],
+      ['a skills key where the row has none', 'explore', fm => { fm.skills = ['devflow:testing']; }],
       ['an unknown key', 'research', fm => { fm.keys = [...fm.keys, 'disallowedtools']; }],
       ['a duplicated tool', 'triage', fm => { fm.tools = [...(fm.tools ?? []), 'Read']; }],
     ];
@@ -844,11 +837,6 @@ describe('preload trims (D-PRELOAD-TRIM)', () => {
       expect(preloaded, skill).not.toContain(`devflow:${skill}`);
     }
   });
-
-  it('Curate has no skills key at all', () => {
-    expect(agent('curate').fm.skills).toBeNull();
-    expect(agent('curate').fm.keys).not.toContain('skills');
-  });
 });
 
 describe('Debug loads its pattern skills on demand (D-DIAGNOSE-FOCUS-SKILLS)', () => {
@@ -1047,22 +1035,5 @@ describe('body-level decisions', () => {
     expect(protocol).toContain('Refresh an existing `KNOWLEDGE.md` or `index.md` with `Edit`, changing only the lines that differ');
     expect(protocol).toContain('Use `Write` only to create a file that does not exist yet');
     expect(agent('knowledge').fm.tools).toContain('Edit');
-  });
-
-  it('Synthesize states decisions and pitfalls in words, never by ledger ID', () => {
-    expect(flat(agent('synthesize').body)).toContain(
-      'state a decision or pitfall as its rule in words, never by its ledger ID',
-    );
-  });
-
-  it('Curate names no Grep or Glob tool, and searches with Bash commands', () => {
-    const body = agent('curate').body;
-    expect(body).not.toMatch(/\b(?:Grep|Glob)\b/);
-    expect(body).toContain('`git grep -P`');
-  });
-
-  it('known-bad probe: the Curate check sees a tool name in prose', () => {
-    expect('Search the repository (Grep, Glob) for a test.').toMatch(/\b(?:Grep|Glob)\b/);
-    expect('each a glob relative to the repository root').not.toMatch(/\b(?:Grep|Glob)\b/);
   });
 });

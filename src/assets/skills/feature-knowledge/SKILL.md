@@ -113,8 +113,6 @@ Start `description` with "Use when". Name the specific scenarios and the keyword
 
 In **Related**, link to related KBs and key source files.
 
-A decision or pitfall from DECISIONS_CONTEXT that shapes this area is stated in words in the section it governs, never by its ADR/PF ID: KNOWLEDGE.md is git-tracked and shared with every clone, and ledger IDs resolve only on the machine that recorded them.
-
 ---
 
 ## Rules for Code Examples

@@ -6,16 +6,22 @@ import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths
 import { isDevFlowInstalled } from '../../targets/claude-code/install-targets.js';
 
 /** Increase this when a full init must remove more retired hooks. */
-export const INSTALL_FORMAT = 1;
+export const INSTALL_FORMAT = 2;
 
 export const RETIRED_COMMAND_LINES = {
   memory: 'devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status',
+  curation: 'devflow curation was removed in 4.0.0. Your entries stay in .devflow/curation/ or .devflow/learning/. The archive can read them if git does not track the folder. To turn it on, run: devflow archive --enable. Then check this project: devflow archive --status',
   ambient: 'devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
   memoryStopped: 'Working memory was removed in 4.0.0. Your files stay in .devflow/memory/ of each project.',
   ambientStopped: 'Ambient mode was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
+  curationStopped: 'Curation was removed in 4.0.0. Your entries stay in .devflow/curation/ or .devflow/learning/ of each project.',
   version3: 'The version 3 parts still run until you run: devflow init',
   version3HudOnly: 'The version 3 parts still run until you run: devflow init --hud-only',
   initFlag: (flag: string) => `${flag} was removed in 4.0.0 and has no effect. init goes on.`,
+  archiveForSessions: 'For sessions, use --archive.',
+  initScope: '--scope was removed in 4.0.0. init goes on.',
+  updateFacts: 'Finish or restart open Claude Code sessions. An open session holds the old command texts.\n' +
+    'To go back to version 3, see https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#how-to-go-back-to-version-3',
   agent: (name: string) => `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
   partialInit: 'This install is from devflow 3, or its update did not finish. Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.',
   partialUninstall: 'This install is from devflow 3, or its update did not finish. Run devflow init one time, then run this command again. Nothing was changed.',
@@ -59,7 +65,7 @@ export async function inspectInstallUpdate(
   return { needsUpdate: hasHud || hasPrompts, hudOnly: hasHud && !hasPrompts };
 }
 
-export function createRetiredCommand(name: 'memory' | 'ambient'): Command {
+export function createRetiredCommand(name: 'memory' | 'ambient' | 'curation'): Command {
   return new Command(name)
     .allowUnknownOption()
     .allowExcessArguments()

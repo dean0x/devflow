@@ -263,8 +263,8 @@ function movePast(md: string, gate: string, sink: string): string {
 
 describe('knowledge write-back prompt gates', () => {
   it('reads all 12 compiled hosts and both non-empty references', () => {
-    expect(implement).toHaveLength(8)
-    expect(resolve).toHaveLength(4)
+    expect(implement).toHaveLength(4)
+    expect(resolve).toHaveLength(2)
     expect(reference).toContain('## State read')
     expect(continuation).toContain('## Continuation path')
     expect(localResolve).toContain('**Local evidence file.**')
@@ -334,7 +334,7 @@ describe('knowledge write-back prompt gates', () => {
   })
 
   it.each(resolve)('$label writes knowledge between the gate record and its one gated Phase 7 push', ({ text, key }) => {
-    expect(collectResolveDefects(text, key === 'compliance-off' || key === 'both-off')).toEqual([])
+    expect(collectResolveDefects(text, key === 'compliance-off')).toEqual([])
   })
 
   it.each(referenceRules)('reports a lost reference gate in %s: %s', (_section, label, clause) => {
@@ -873,8 +873,8 @@ describe('knowledge errors that the plan lists', { timeout: SUBPROCESS_TIMEOUT_M
   }
 
   it('the reference and each build of implement, plan and Knowledge hold every clause', () => {
-    expect(knowledge).toHaveLength(2)
-    expect(plans).toHaveLength(4)
+    expect(knowledge).toHaveLength(1)
+    expect(plans).toHaveLength(2)
     for (const { label, text } of knowledge) expect(collectCorrectionDefects({ ...texts, agent: text }), label).toEqual([])
     for (const { label, text } of implement) expect(collectCorrectionDefects({ ...texts, implement: text }), label).toEqual([])
     for (const { label, text } of plans) expect(collectCorrectionDefects({ ...texts, plan: text }), label).toEqual([])

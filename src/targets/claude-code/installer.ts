@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, unprefixSkillName, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, unprefixSkillName, getAllSkillNames, getAllAgentNames, getAllCommandNames, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -1874,13 +1874,10 @@ export interface FileCopyOptions {
    * manifest it writes afterwards cannot disagree: the variant follows the machine switch
    * alone.
    *
-   * D-LEARNING-VARIANT-INSTALL: an axis that is off installs the off variant of every
+   * D-VARIANT-INSTALL: an axis that is off installs the off variant of every
    * command and agent that carries an arm on it (the trees of consultedOffKeys first, then
    * the normal order) and leaves the skills that axis gates out (omitGatedSkills:
-   * apply-decisions with curation off, test-driven-development with tdd off); all on
-   * installs the normal files and every skill. A repository that narrows curation off
-   * (`features.curation: false` in its project.json) does not reach this option: the on
-   * variant's runtime gate covers the narrowed repository.
+   * test-driven-development with tdd off); all on installs the normal files and every skill.
    *
    * With any axis off, the install needs a valid variant manifest and must take each
    * required variant file. The check runs before any write. All-on reads no manifest.
@@ -1991,7 +1988,7 @@ export interface ResolvedSkillSource {
  * installed in its place).
  *
  * The ONE spelling of that decision: the install loop and
- * convergeVariantAxes both call it, so a skill the curation toggle installs
+ * convergeVariantAxes both call it, so a skill the tdd toggle installs
  * later is shadowed exactly as one the install installed.
  *
  * The shipped source is stat-checked FIRST, even under a valid shadow, so an
@@ -2379,8 +2376,8 @@ async function requireVariantFiles(opts: {
  * after it removed a retired agent.
  *
  * Commands come from dist/commands/{name}.md, or — with an axis off — the off variant of
- * the host when it has one, such as dist/curation-off/commands/{name}.md
- * (D-LEARNING-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
+ * the host when it has one, such as dist/tdd-off/commands/{name}.md
+ * (D-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
  * with no compiled source file is a hard error, not a skip. The copy checks that it will
  * take the exact file for each prompt with an arm on an off axis. If not, it refuses before
  * any write ({@link requireVariantFiles}).
@@ -2428,8 +2425,8 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
     for (const name of commandsSourceNames) {
       const srcFile = await firstExisting(commandDirs.map(dir => path.join(dir, mdFileName(name))));
       if (srcFile === undefined) {
-        // The error names the curation-ON path: that file exists for every declared
-        // command, while a curation-off file exists only for a host with an arm.
+        // The error names the all-on path: that file exists for every declared
+        // command, while an off-variant file exists only for a host with an arm.
         throw new Error(
           `Command source not found for declared command "${name}": ${path.join(commandSourceDirs(ALL_SWITCHES_ON, packageRoot)[0], mdFileName(name))}. ` +
           `Ensure build:mds ran successfully before install.`,
@@ -2445,7 +2442,6 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
   for (const plugin of plugins) {
     for (const agent of plugin.agents) {
       if (agent === SETUP_AGENT_NAME) continue;
-      if (!switches.curation && CURATION_GATED_AGENTS.some(name => name === agent)) continue;
       if (!allAgentNames.has(agent) && agentsMap.get(agent) === plugin.name) {
         allAgentNames.add(agent);
       }
@@ -2859,7 +2855,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   // A declared skill whose source directory is absent is a build/packaging failure
   // and throws rather than silently skipping (matches command pattern).
   //
-  // D-LEARNING-VARIANT-INSTALL: a machine with an axis off skips the skills that axis
+  // D-VARIANT-INSTALL: a machine with an axis off skips the skills that axis
   // gates here (omitGatedSkills). The pre-clean above walked the UNFILTERED map, so on a full
   // install a leftover copy is already gone; a partial install leaves removal to
   // convergeVariantAxes, which init runs straight after this call.

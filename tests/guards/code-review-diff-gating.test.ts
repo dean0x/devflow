@@ -27,7 +27,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, compiledBuilds, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource, slugSinkLines, EVIDENCE_RENDER_GATE, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers.js'
+import { ROOT, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, compiledBuilds, readAgentReference, requireDistFile, requireDistFiles, resolveAgentSource, slugSinkLines, EVIDENCE_RENDER_GATE, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers.js'
 
 const CORE = ['security', 'architecture', 'performance', 'complexity', 'consistency', 'regression', 'testing', 'reliability'] as const
 const LANGUAGE = ['typescript', 'react', 'accessibility', 'ui-design', 'go', 'java', 'python', 'rust'] as const
@@ -439,20 +439,14 @@ function collectReviewFreshBaseDefects(body: string): string[] {
 }
 
 const VARIANTS: ReadonlyArray<{ label: string; body: string }> = (() => {
-  const off = resolveCurationOffSource('commands', 'code-review')
-  if (off === null) throw new Error('dist/curation-off/commands/code-review.md is absent: run `npm run build:mds`')
   return [
     { label: 'curation on', body: requireDistFile('code-review.md') },
-    { label: 'curation off', body: off },
   ]
 })()
 
 const REVIEW_VARIANTS: ReadonlyArray<{ label: string; body: string }> = (() => {
-  const off = resolveCurationOffSource('agents', 'review')
-  if (off === null) throw new Error('dist/curation-off/agents/review.md is absent: run `npm run build:mds`')
   return [
     { label: 'curation on', body: resolveAgentSource('review').content },
-    { label: 'curation off', body: off },
   ]
 })()
 

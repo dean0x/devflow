@@ -4,20 +4,20 @@ feature: installer-shadowing-init-artifacts
 title: Gitignore Carve-out & CLAUDE.md Import Audit
 description: "Use when changing DEVFLOW_GITIGNORE_BLOCK, computeDevflowGitignore, ensure-root-gitignore or init's CLAUDE.md import audit and stamp. Keywords: gitignore carve-out, claudeignore, audit stamp."
 tags: [architecture]
-directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/assets/scripts/hooks/ensure-devflow-init, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
+directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
 created: 2026-10-10
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # Gitignore Carve-out & CLAUDE.md Import Audit
 
 ## Rules
 
-- **KB-AP-1** `DEVFLOW_GITIGNORE_BLOCK` is never updated in only one of its two implementations: the TS `computeDevflowGitignore` and the shell `ensure-root-gitignore` must emit byte-identical output. Update both, plus the marker name in `ensure-devflow-init`, in the same commit.
+- **KB-AP-1** `DEVFLOW_GITIGNORE_BLOCK` is never updated in only one of its two implementations: the TS `computeDevflowGitignore` and the shell `ensure-root-gitignore` must emit byte-identical output. Update both, with their marker name, in the same commit.
 - **KB-AP-2** `.claudeignore` (and every completion line) is never a block-presence sentinel: users author those lines themselves, so asserting presence through them gives false negatives. Only `!.devflow/conventions.md` (the v3 sentinel) detects the block.
 - **KB-AP-3** Top-ups never append at the end of the file: gitignore is last-match-wins, so a late `!.devflow/project.json` would override a user's own later re-ignore. Missing lines are inserted inside the block, in block order.
 - **KB-AP-4** The fast-path marker is project-local (`.devflow/.root-gitignore-configured-v6`), never under `~/.devflow/`: a global marker would mark every project configured after the first init.
-- **KB-AP-5** Bumping the marker version means updating the marker in `post-install.ts`, `ensure-root-gitignore` and `ensure-devflow-init` together and adding the prior version to both legacy-marker removal lists (`LEGACY_GITIGNORE_MARKERS` / `_erg_drop_legacy_markers`).
+- **KB-AP-5** Bumping the marker version means updating the marker in `post-install.ts` and `ensure-root-gitignore` together and adding the prior version to both legacy-marker removal lists (`LEGACY_GITIGNORE_MARKERS` / `_erg_drop_legacy_markers`).
 - **KB-AP-6** `_erg_drop_legacy_markers` keeps its explicit `return 0`: every hook that sources it runs under `set -e`, and a shell function's own exit status (unlike an inlined loop's last statement) is not exempt, so without it the final false `[ -e ]` test kills the caller.
 - **KB-AP-7** Never write the CLAUDE.md audit stamp without an owner-only `createMode` and without the `lstat` regular-file check: the stamp names the user's project paths, and the atomic writer renames over whatever sits at the target, a symbolic link included.
 - **KB-AP-8** Never create the machine root for the audit stamp: `writeClaudeMdAuditStamp` refuses, writing nothing, when `~/.devflow` does not exist.
@@ -27,6 +27,7 @@ updated: 2026-12-29
 - **KB-INV-4** A linked root `.gitignore` is written only when it resolves inside the project and outside any `.git` (any letter case); init creates the marker exclusively (`wx`) and writes or removes nothing under a `.devflow` or marker that is a symbolic link.
 - **KB-INV-5** The audit step never changes init's exit code and is decided AFTER the install; the audit logic lives once in `claude-md-audit.cjs`, and the typed facade loads the package's own copy, never the installed `~/.devflow/scripts` one.
 - **KB-INV-6** Uninstall classifies the audit stamp and its temp-prefix sibling as install artifacts, not user content.
+- **KB-INV-7** `session-start-context` writes the block only where `df_no_symlink_below` admits `.devflow`. That helper and `df_file_below` (`hooks/git-marker`) check the path below the project root, never the root or a folder above it, and are predicates: call them in an `if` or `||`, never as a plain statement under `set -e`.
 
 ## Overview
 
@@ -46,7 +47,7 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 **Fast path.** Marker file `.devflow/.root-gitignore-configured-v6` (project-local, NOT `~/.devflow/`) AND the v3 sentinel AND every completion line present. The marker is a claim, not proof; bumping the version forces one re-run per install. A change to a block whose marker version has not yet shipped in a release edits it in place with no bump (the in-block insert and the comment wording were done that way); once shipped, a change needs a bump. **Legacy marker cleanup runs on every path:** `removeLegacyGitignoreMarkers` (TS, looping `LEGACY_GITIGNORE_MARKERS`) and the shell's `_erg_drop_legacy_markers` remove every older marker — `-v5` / `-v4` / `-v3` / `-v2` / unversioned — from both the fast-path hit and the on-success stamp.
 
-**Links.** A linked root `.gitignore` is written only when it resolves inside the project and outside any `.git`, in any letter case (`D-GITIGNORE-LINK-INSIDE`; `resolveGitignoreTarget`, shell twin `_erg_resolve_inside`). init creates the marker exclusively (`wx`) and writes or removes nothing under a `.devflow` or marker that is a symbolic link (`D-CLI-NO-SYMLINK`); each skip is reported (link rules: `curation-capture-system` KB).
+**Links.** A linked root `.gitignore` is written only when it resolves inside the project and outside any `.git`, in any letter case (`D-GITIGNORE-LINK-INSIDE`; `resolveGitignoreTarget`, shell twin `_erg_resolve_inside`). init creates the marker exclusively (`wx`) and writes or removes nothing under a `.devflow` or marker that is a symbolic link (`D-CLI-NO-SYMLINK`); each skip is reported.
 
 ## CLAUDE.md Import Audit Step (`init.ts`, `D-CLAUDE-MD-IMPORT-AUDIT`, `D-AUDIT-STAMP`)
 
@@ -66,7 +67,7 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 - **KB-AP-4** A global marker path would mark every project configured after the first init and prevent the block from being written to others.
 - **KB-AP-5** A superseded marker version left unlisted is orphaned rather than cleaned up.
-- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` with a mutant that removes it; the failure is silent and breaks every sourcing hook (capture-prompt, capture-turn, capture-question) on both the fast path and the stamping path.
+- **KB-AP-6** `tests/shell-hooks.test.ts` pins the `return 0` of `_erg_drop_legacy_markers` with a `set -e` caller; without it a hook that sources the helper under `set -e` dies on both the fast path and the stamping path.
 - **`createMode` only governs creation.** `writeFileAtomicExclusive(path, text, createMode)` applies the mode (masked by the umask) to the sibling temp file; an existing target's mode still wins across the rename, so an older stamp keeps whatever mode it had.
 - **Parity tables assert bytes, not structure** (content-anchored fixtures; equality baselines, not floors): a structural assertion would pass a block that differed in a comment line.
 
@@ -74,11 +75,10 @@ Two small init-time side artifacts share this KB because both are written by ini
 
 - `src/targets/claude-code/post-install.ts` — `DEVFLOW_TRACKED_PATHS`, `DEVFLOW_GITIGNORE_BLOCK`, `DEVFLOW_GITIGNORE_BLOCK_WITHOUT_CLAUDEIGNORE`, `computeDevflowGitignore` (idempotent; every upgrade path), the module-private sentinels and completion-line constants, `BLOCK_RUN_MAX`, `GITIGNORE_MARKER_V6`, `LEGACY_GITIGNORE_MARKERS`, `removeLegacyGitignoreMarkers`, `resolveGitignoreTarget`; must stay byte-identical with `ensure-root-gitignore`
 - `src/assets/scripts/hooks/ensure-root-gitignore` — the shell implementation of the same block logic; `_erg_drop_legacy_markers` (shared by the fast path and the on-success stamp, explicit `return 0`), `_erg_resolve_inside`
-- `src/assets/scripts/hooks/ensure-devflow-init` — the fast-path check for the project-local marker; its version must match the stamper's in both other files
 - `src/core/claude-md-audit.ts` — typed facade over `claude-md-audit.cjs`: `auditAndRecordClaudeMd`, `runClaudeMdAudit`, `writeClaudeMdAuditStamp`, `CLAUDE_MD_AUDIT_STAMP_FILE`, `CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX`, `formatClaudeMdAuditNote`, `formatClaudeMdAuditUnavailable`
 - `src/core/fs-atomic.ts` — `writeFileAtomicExclusive(filePath, data, createMode?)`: a PID-scoped `wx` temp file renamed into place, an existing target's mode preserved
 - `src/cli/commands/init.ts` — `claudeMdAuditStep` (pure; one call site after the tracker summary lines), the `auditAndRecordClaudeMd` call
-- `tests/shell-hooks.test.ts` — the TS/shell parity table and the `return 0` mutant
+- `tests/shell-hooks.test.ts` — the TS/shell parity table and the `set -e` callers
 
 ## Related
 
@@ -87,4 +87,3 @@ Two small init-time side artifacts share this KB because both are written by ini
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — the project-data step that keeps `DEVFLOW_TRACKED_PATHS` and the artifact entries for the audit stamp
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md` — the Knowledge agent writes to `.devflow/features/`, tracked in git through this same carve-out
 - `.devflow/features/test-harness/KNOWLEDGE.md` — the residue test that motivated the `.claudeignore` line, and the parity-table conventions
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md` — link rules under `.devflow/`

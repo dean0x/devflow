@@ -4,19 +4,16 @@
  * One Code agent paid for every mode's text and skills on every spawn. Three hosts now share one partial
  * (`src/assets/agents/_partials/_code.mds`): Code (implement, issue-fix), Fix (validation-fix,
  * alignment-fix, qa-fix, ci-fix). This file holds what both must share and what
- * none of them may carry, read from the COMPILED prompts a session loads, in both curation variants:
+ * none of them may carry, read from every COMPILED build of each prompt a session loads:
  *
  *   AC-305  No variant has a Step 0 table, a `DOMAIN` input or a runtime skill-load instruction, so no
  *           variant carries a `Skill(...)` call at all (D-COMPLIANCE-INJECT: the compliance skill's load
  *           reaches a spawn through the command's directive, never through a variant body; the guard in
  *           compliance-injection.test.ts holds that side).
- *   AC-306  Every variant keeps the security-scan block and, with curation on, `apply-decisions` (preload,
- *           input and the instruction to state a decision in words). Only Code preloads
- *           `apply-feature-knowledge` and takes `FEATURE_KNOWLEDGE`: only the implement and issue-fix
- *           spawns pass it.
- *   AC-307  Each variant has a curation-off build, listed in the manifest and present on disk. (The
- *           install of those files is held by the curation-variants install tests, which walk the same
- *           manifest.)
+ *   AC-306  Every variant keeps the security-scan block and preloads or names no decisions skill or input.
+ *           Only Code preloads `apply-feature-knowledge` and takes `FEATURE_KNOWLEDGE`: only the implement
+ *           and issue-fix spawns pass it.
+ *   AC-307  Each variant is a generator host, and every build of it is named for its slug.
  *
  * No Code-family spawn in a compiled command passes `DOMAIN` either: the input is gone, so a spawn that
  * still names it is dead weight in a prompt.
@@ -29,29 +26,23 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { existsSync } from 'fs'
-import * as path from 'path'
 
 import {
-  CODE_AGENT_TYPES, ROOT, codeSlugOf, collectCodeSpawnSites, parseFrontmatterSkills,
-  requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource,
+  CODE_AGENT_TYPES, codeSlugOf, collectCodeSpawnSites, compiledBuilds, parseFrontmatterSkills,
+  requireDistFile, requireDistFiles, resolveAgentSource,
 } from '../helpers.js'
-import { CURATION_OFF_FILES, MDS_GENERATOR_HOSTS, CURATION_VARIANT_HOSTS } from '../fixtures/mds-manifest.js'
+import { MDS_GENERATOR_HOSTS } from '../fixtures/mds-manifest.js'
 
 const SCAN_OPENER = '**Security scan (conditional):**'
 const SCAN_CONDITION = 'Only when this session offers a code-scanning tool.'
 const SCAN_UNAVAILABLE = 'report `Security scan: unavailable`'
 
-type Variant = 'on' | 'off'
+/** Every compiled build of every Code variant. */
+const builds = () => CODE_AGENT_TYPES.flatMap(agentType =>
+  compiledBuilds('agents', codeSlugOf(agentType)).map(build => ({ ...build, agentType })))
 
-/** A compiled variant body: curation on, or curation off. */
-function compiled(agentType: string, variant: Variant): string {
-  const slug = codeSlugOf(agentType)
-  if (variant === 'on') return resolveAgentSource(slug).content
-  const text = resolveCurationOffSource('agents', slug)
-  if (text === null) throw new Error(`dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`)
-  return text
-}
+/** The on build of one variant. */
+const onBuild = (agentType: string): string => resolveAgentSource(codeSlugOf(agentType)).content
 
 /** Named collector: how a variant falls short of AC-305 (no Step 0 table, no DOMAIN, no runtime skill load). */
 export function collectRuntimeSkillDefects(text: string): string[] {
@@ -78,7 +69,7 @@ export function collectDomainSpawnDefects(commands: ReadonlyArray<readonly [stri
  * Named collector: how a variant falls short of AC-306. `takesKnowledge` is true for Code alone. A body is
  * judged on the lines it carries, so a seeded mutation of the real body is enough to trip each clause.
  */
-export function collectSharedKeepDefects(text: string, variant: Variant, takesKnowledge: boolean): string[] {
+export function collectSharedKeepDefects(text: string, takesKnowledge: boolean): string[] {
   const out: string[] = []
   const openers = text.split('\n').filter(l => l.trimStart().startsWith(SCAN_OPENER))
   if (openers.length !== 1) out.push(`carries the scan block ${openers.length} times, expected once`)
@@ -87,14 +78,8 @@ export function collectSharedKeepDefects(text: string, variant: Variant, takesKn
     if (!openers[0].includes(SCAN_UNAVAILABLE)) out.push('the scan block lost its unavailable fallback')
   }
   const skills = parseFrontmatterSkills(text)
-  if (variant === 'on') {
-    if (!skills.includes('apply-decisions')) out.push('does not preload apply-decisions')
-    if (!/^- \*\*DECISIONS_CONTEXT\*\*/m.test(text)) out.push('declares no DECISIONS_CONTEXT input')
-    if (!text.includes('State every decision or pitfall you apply in words')) out.push('does not say to state a decision in words')
-  } else {
-    if (skills.includes('apply-decisions')) out.push('preloads apply-decisions under curation off')
-    if (text.includes('DECISIONS_CONTEXT')) out.push('names DECISIONS_CONTEXT under curation off')
-  }
+  if (skills.includes('apply-decisions')) out.push('preloads apply-decisions')
+  if (text.includes('DECISIONS_CONTEXT')) out.push('names DECISIONS_CONTEXT')
   const knowledgeSkill = skills.includes('apply-feature-knowledge')
   const knowledgeInput = /^- \*\*FEATURE_KNOWLEDGE\*\*/m.test(text)
   if (takesKnowledge) {
@@ -108,22 +93,17 @@ export function collectSharedKeepDefects(text: string, variant: Variant, takesKn
 }
 
 describe('no Code variant carries a Step 0 table, a DOMAIN input or a runtime skill load (AC-305, D-NO-RUNTIME-SKILLS)', () => {
-  for (const variant of ['on', 'off'] as const) {
-    it(`each curation-${variant} variant is free of all three`, () => {
-      for (const agentType of CODE_AGENT_TYPES) {
-        const text = compiled(agentType, variant)
-        expect(text.length, `${agentType}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-        expect(collectRuntimeSkillDefects(text), `${agentType} (curation ${variant})`).toEqual([])
-      }
-    })
-  }
+  it('every build of each variant is free of all three', () => {
+    for (const { label, text } of builds()) {
+      expect(text.length, `${label}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
+      expect(collectRuntimeSkillDefects(text), label).toEqual([])
+    }
+  })
 
   it('no variant carries a Skill(...) call, the compliance load included', () => {
-    for (const variant of ['on', 'off'] as const) {
-      for (const agentType of CODE_AGENT_TYPES) {
-        const calls = [...compiled(agentType, variant).matchAll(/Skill\(skill="([^"]*)"\)/g)].map(m => m[1])
-        expect(calls, `${agentType} (curation ${variant})`).toEqual([])
-      }
+    for (const { label, text } of builds()) {
+      const calls = [...text.matchAll(/Skill\(skill="([^"]*)"\)/g)].map(m => m[1])
+      expect(calls, label).toEqual([])
     }
   })
 
@@ -138,7 +118,7 @@ describe('no Code variant carries a Step 0 table, a DOMAIN input or a runtime sk
   })
 
   it('known-bad probe: a Step 0 section, a mode table, DOMAIN, a domain-skill list and a stray Skill load, compliance included, are each reported', () => {
-    const real = compiled('Code', 'on')
+    const real = onBuild('Code')
     expect(collectRuntimeSkillDefects(real), 'the real body is clean, so each seed fails for its own reason').toEqual([])
     expect(collectRuntimeSkillDefects(`${real}\n## Step 0: Mode Skills\n`)).toEqual(['has a "## Step 0" section'])
     expect(collectRuntimeSkillDefects(`${real}\n| Mode | devflow:patterns |\n|---|---|\n`)).toEqual(['has a mode-by-skill table'])
@@ -162,61 +142,50 @@ describe('no Code variant carries a Step 0 table, a DOMAIN input or a runtime sk
   })
 })
 
-describe('every Code variant keeps the scan and apply-decisions; only Code takes feature knowledge (AC-306)', () => {
-  for (const variant of ['on', 'off'] as const) {
-    it(`each curation-${variant} variant holds its shared text and exactly its own knowledge input`, () => {
-      for (const agentType of CODE_AGENT_TYPES) {
-        expect(collectSharedKeepDefects(compiled(agentType, variant), variant, agentType === 'Code'), `${agentType} (curation ${variant})`).toEqual([])
-      }
-    })
-  }
+describe('every Code variant keeps the scan; only Code takes feature knowledge (AC-306)', () => {
+  it('every build of each variant holds its shared text and exactly its own knowledge input', () => {
+    for (const { agentType, label, text } of builds()) {
+      expect(collectSharedKeepDefects(text, agentType === 'Code'), label).toEqual([])
+    }
+  })
 
-  it('known-bad probe: a lost scan block, a lost decisions preload and a stray knowledge input are each reported', () => {
-    const fix = compiled('Fix', 'on')
-    expect(collectSharedKeepDefects(fix, 'on', false), 'the real body is clean, so each seed fails for its own reason').toEqual([])
+  it('known-bad probe: a lost scan block, a returned decisions skill and a stray knowledge input are each reported', () => {
+    const fix = onBuild('Fix')
+    expect(collectSharedKeepDefects(fix, false), 'the real body is clean, so each seed fails for its own reason').toEqual([])
     const noScan = fix.replace(SCAN_OPENER, '**Scan:**')
     expect(noScan, 'the seed must land').not.toBe(fix)
-    expect(collectSharedKeepDefects(noScan, 'on', false)).toEqual(['carries the scan block 0 times, expected once'])
+    expect(collectSharedKeepDefects(noScan, false)).toEqual(['carries the scan block 0 times, expected once'])
     const noFallback = fix.replace('report `Security scan: unavailable`', 'say nothing')
     expect(noFallback, 'the seed must land').not.toBe(fix)
-    expect(collectSharedKeepDefects(noFallback, 'on', false)).toEqual(['the scan block lost its unavailable fallback'])
-    const noPreload = fix.replace('  - devflow:apply-decisions\n', '')
-    expect(noPreload, 'the seed must land').not.toBe(fix)
-    expect(collectSharedKeepDefects(noPreload, 'on', false)).toEqual(['does not preload apply-decisions'])
-    const withKnowledge = fix.replace('- **DECISIONS_CONTEXT**', '- **FEATURE_KNOWLEDGE** (optional): x\n- **DECISIONS_CONTEXT**')
-    expect(withKnowledge, 'the seed must land').not.toBe(fix)
-    expect(collectSharedKeepDefects(withKnowledge, 'on', false)).toEqual(['names FEATURE_KNOWLEDGE'])
+    expect(collectSharedKeepDefects(noFallback, false)).toEqual(['the scan block lost its unavailable fallback'])
+    const preload = fix.replace('  - devflow:testing\n', '  - devflow:testing\n  - devflow\x3aapply-decisions\n')
+    expect(preload, 'the seed must land').not.toBe(fix)
+    expect(collectSharedKeepDefects(preload, false)).toEqual(['preloads apply-decisions'])
+    expect(collectSharedKeepDefects(`${fix}\nDECISIONS_CONTEXT: x\n`, false)).toEqual(['names DECISIONS_CONTEXT'])
+    expect(collectSharedKeepDefects(`${fix}\n- **FEATURE_KNOWLEDGE** (optional): x\n`, false)).toEqual(['names FEATURE_KNOWLEDGE'])
     const withSkill = fix.replace('  - devflow:testing\n', '  - devflow:testing\n  - devflow:apply-feature-knowledge\n')
     expect(withSkill, 'the seed must land').not.toBe(fix)
-    expect(collectSharedKeepDefects(withSkill, 'on', false)).toEqual(['preloads apply-feature-knowledge', 'names FEATURE_KNOWLEDGE'])
+    expect(collectSharedKeepDefects(withSkill, false)).toEqual(['preloads apply-feature-knowledge', 'names FEATURE_KNOWLEDGE'])
     // Code, which does take knowledge, is reported when it loses it.
-    const code = compiled('Code', 'on')
+    const code = onBuild('Code')
     const lost = code.replace('  - devflow:apply-feature-knowledge\n', '')
     expect(lost, 'the seed must land').not.toBe(code)
-    expect(collectSharedKeepDefects(lost, 'on', true)).toEqual(['does not preload apply-feature-knowledge'])
-    // Curation off: a decisions token that survives the arm is reported.
-    const off = compiled('Fix', 'off')
-    expect(collectSharedKeepDefects(off, 'off', false)).toEqual([])
-    expect(collectSharedKeepDefects(`${off}\nDECISIONS_CONTEXT: x\n`, 'off', false)).toEqual(['names DECISIONS_CONTEXT under curation off'])
+    expect(collectSharedKeepDefects(lost, true)).toEqual(['does not preload apply-feature-knowledge'])
   })
 })
 
-describe('each Code variant is a host with a curation-off build (AC-307)', () => {
-  it('the manifest lists both hosts and their curation-off files, and the files exist', () => {
+describe('each Code variant is a generator host (AC-307)', () => {
+  it('the manifest lists both hosts, each read from its compiled host', () => {
     for (const agentType of CODE_AGENT_TYPES) {
       const slug = codeSlugOf(agentType)
       expect(MDS_GENERATOR_HOSTS, `${slug} is a generator host`).toContain(slug)
-      expect(CURATION_VARIANT_HOSTS, `${slug} has a curation variant`).toContain(`agents/${slug}`)
-      expect(CURATION_OFF_FILES, `${slug} has a curation-off file`).toContain(`agents/${slug}.md`)
-      expect(existsSync(path.join(ROOT, 'dist', 'curation-off', 'agents', `${slug}.md`)), `dist/curation-off/agents/${slug}.md is built`).toBe(true)
       expect(resolveAgentSource(slug).origin, `${slug} is read from its compiled host`).toBe('dist')
     }
   })
 
-  it('each variant is named for its slug, so the agent type a spawn names resolves to its file', () => {
-    for (const agentType of CODE_AGENT_TYPES) {
-      expect(/^name: (\S+)$/m.exec(compiled(agentType, 'on'))?.[1], agentType).toBe(agentType)
-      expect(/^name: (\S+)$/m.exec(compiled(agentType, 'off'))?.[1], `${agentType} (curation off)`).toBe(agentType)
+  it('each build is named for its slug, so the agent type a spawn names resolves to its file', () => {
+    for (const { agentType, label, text } of builds()) {
+      expect(/^name: (\S+)$/m.exec(text)?.[1], label).toBe(agentType)
     }
   })
 })

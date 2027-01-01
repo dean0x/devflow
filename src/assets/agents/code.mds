@@ -2,9 +2,9 @@
 output-dir: dist/agents
 # D-CODE-VARIANTS: Code runs implement and issue-fix. The gate-failure fixes run on Fix and
 # Code and Fix share _partials/_code.mds.
-# D-CODE-PRELOADS: Code preloads git, testing, test-driven-development, worktree-support,
-# apply-feature-knowledge and apply-decisions: implement writes tests first, and only the
-# implement and issue-fix spawns pass FEATURE_KNOWLEDGE. The test-driven-development preload
+# D-CODE-PRELOADS: Code preloads git, testing, test-driven-development, worktree-support and
+# apply-feature-knowledge: implement writes tests first, and only the implement and issue-fix
+# spawns pass FEATURE_KNOWLEDGE. The test-driven-development preload
 # and the test-first wording of steps 3 and 4 sit in the tdd-on arm; the tdd-off build has
 # neither and keeps the test rules.
 # D-NO-RUNTIME-SKILLS: no Step 0 table, no DOMAIN input, no skill chosen by language or mode at run time.
@@ -24,9 +24,6 @@ skills:
 <!-- tdd:end -->
   - devflow:worktree-support
   - devflow:apply-feature-knowledge
-<!-- curation:on -->
-  - devflow:apply-decisions
-<!-- curation:end -->
 disallowedTools:
   - Agent
   - SendMessage
@@ -78,7 +75,6 @@ disallowedTools:
    - In one Bash call, run `git status`, `git diff --stat`, `git diff --cached --stat` and `git log --oneline --stat -n 10`
    - Match changes to EXECUTION_PLAN. Read relevant files once.
    - If `HANDOFF_FILE` is provided, read only the `## Phase {N} Implementation Summary` section of the phase immediately before yours — list its `##` headings with `command grep -n '^## ' "$HANDOFF_FILE"`, then Read that range with `offset` and `limit` — never the whole file. The code wins over it.
-{{code.decisions_orient()}}
 
 2. **Implement the plan**: Match existing patterns. Type everything. Use Result types where used.
 

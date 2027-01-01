@@ -11,12 +11,11 @@ allowed-tools: Read
 <!-- D-AGENT-REFS: a reference-only skill. It holds text that one agent mode needs and the
      other modes do not, so the agent body stays small and the spawn reads one file on demand.
      D-MODE-BY-PATH: Synthesize reads exactly one synthesize/{mode}.md by explicit path.
-     D-MAINTAIN-ON-DUE: Curate reads curate/maintain.md only after claim-due hands out an entry.
      Validate reads validate/passed-alone.md once per run; an unread file
      accepts no path, so nothing is re-run and every failure is REAL.
      D-CMD-REF-HAND: a command moves a rare branch here (hand-authored, byte for byte) and keeps only
      the condition and the read path, so a run that never takes the branch never carries its text.
-     Only text with no curation arm and no Git-spawn fence moves.
+     Only text with no Git-spawn fence moves.
      /code-review reads commands/code-review-levels.md on its default path (standard or lean), once
      per run; a failed read applies the full sets.
      /plan reads commands/plan-levels.md at standard, lean or depth small, once per run; a failed read runs the
@@ -40,7 +39,6 @@ allowed-tools: Read
 | Path under `references/` | Owner | Read when |
 |--------------------------|-------|-----------|
 | `synthesize/{mode}.md` | Synthesize | The prompt's `Mode:` line names `{mode}` |
-| `curate/maintain.md` | Curate | `claim-due` hands out at least one entry |
 | `validate/passed-alone.md` | Validate | A Test row failed |
 | `triage/severity-tiers.md` | Triage | Prompt line 1 is `GATE_LEVEL: standard` or `GATE_LEVEL: lean` |
 | `commands/{name}.md` | The command named in the file | The command's condition for that branch holds |

@@ -1,9 +1,7 @@
 // src/assets/scripts/hooks/lib/mkdir-lock.cjs
 //
-// Shared mkdir-based locking helpers used by curation-store.cjs — whose
-// withDecisionsLock every curation op that writes and the render CLI take, and
-// whose queue claim also takes the queue's own lock — and any other CJS hook that
-// needs exclusive access to a shared resource.
+// Shared mkdir-based locking helpers for a CJS script that needs exclusive access to a
+// shared resource: the consent file of the session archive takes this lock.
 //
 // DESIGN: mkdir is atomic on POSIX — the kernel guarantees that only one caller
 // succeeds on a given path. On EEXIST we check staleness (mtime > staleMs) and
@@ -49,12 +47,8 @@ function _idleSleep50() {
  * Stale-break window: a lock directory older than `staleMs`
  * (default 60 s) is forcibly removed and the caller retries. This protects against
  * crashed holders but creates a narrow TOCTOU window: if a holder is actively
- * working and takes longer than 60 s, its lock can be stolen — leading to concurrent
- * ledger writes. Current callers (the curation ops through withDecisionsLock, and the
- * render CLI) perform only synchronous file I/O + JSON parse and complete well under 60 s in practice,
- * so this window is not reachable under normal operation. For long-running callers
- * call refreshLock(lockDir) periodically to reset the mtime and push the deadline
- * out by another staleMs interval.
+ * working and takes longer than the window, its lock can be stolen, so a holder must
+ * finish well inside it.
  *
  * A stale lock that cannot be removed (it holds files, it is not a directory, or its
  * folder refuses the rmdir) is waited on like a live one, so `timeoutMs` bounds the
@@ -109,17 +103,4 @@ function releaseLock(lockDir) {
   try { fs.rmdirSync(lockDir); } catch { /* already released */ }
 }
 
-/**
- * Refresh a held lock by touching its mtime, extending the stale-break deadline
- * by another staleMs interval. Call periodically from long-running critical sections
- * to prevent the lock from being stolen by a concurrent acquirer's stale-break check.
- * No-op if the lock directory no longer exists (handles benign ENOENT races).
- *
- * @param {string} lockDir
- */
-function refreshLock(lockDir) {
-  const now = new Date();
-  try { fs.utimesSync(lockDir, now, now); } catch { /* lock released or raced away — ignore */ }
-}
-
-module.exports = { acquireMkdirLock, releaseLock, refreshLock };
+module.exports = { acquireMkdirLock, releaseLock };

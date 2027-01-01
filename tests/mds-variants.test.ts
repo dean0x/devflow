@@ -13,8 +13,8 @@
  *      separators, charset violations, over-length names.
  *   2. resolveOutputDir (containment) — resolved-path allowlist, escape guard,
  *      canonical-declaration requirement.
- *   2c. The variant trees (dist/curation-off, dist/compliance-off,
- *      dist/curation-compliance-off) are never an output dir: the allowlist stays the
+ *   2c. The variant trees (dist/compliance-off, dist/tdd-off and the rest)
+ *      are never an output dir: the allowlist stays the
  *      four shipped directories and no host declares another.
  *   3. Result error-union completeness — every declared error kind is reachable
  *      from a test input, and no input produces a kind outside the union.
@@ -110,10 +110,9 @@ import { createSandbox, findConfig, removeSandbox, runCliOk } from './install-sn
 import { getPackFiles } from './packaging-helpers.js';
 import {
   ALL_SWITCHES_ON,
-  BOTH_OFF_OUTPUT_DIR,
+  RETIRED_OFF_OUTPUT_DIRS,
   COMPLIANCE_OFF_OUTPUT_DIR,
-  CURATION_OFF_OUTPUT_DIR,
-  LEGACY_OFF_OUTPUT_DIR,
+  OFF_OUTPUT_DIRS,
   VARIANT_AXES,
   VARIANT_KEYS,
   offAxesOf,
@@ -380,18 +379,16 @@ describe('resolveOutputDir (host variant)', () => {
 // 2c. The variant trees are never an output dir (TP-7)
 // ---------------------------------------------------------------------------
 //
-// The off variants of a prompt (dist/curation-off, dist/compliance-off,
-// dist/curation-compliance-off) are written by the build next to the prompt they
+// The off variants of a prompt (dist/compliance-off, dist/tdd-off and the rest)
+// are written by the build next to the prompt they
 // vary, never declared by a host. The allowlist stays the three shipped
 // directories, so resolveOutputDir remains the one gate on where a host may write,
 // and no source can name a variant tree as its destination.
 
 describe('the variant trees are not output dirs (TP-7)', () => {
   const VARIANT_TREES = [
-    CURATION_OFF_OUTPUT_DIR,
-    COMPLIANCE_OFF_OUTPUT_DIR,
-    BOTH_OFF_OUTPUT_DIR,
-    LEGACY_OFF_OUTPUT_DIR,
+    ...Object.values(OFF_OUTPUT_DIRS),
+    ...RETIRED_OFF_OUTPUT_DIRS,
   ] as const;
 
   /** Named collector: the `.mds` files under src/assets, with their text. */
@@ -454,7 +451,7 @@ describe('the variant trees are not output dirs (TP-7)', () => {
   it('known-bad probe: a host that declares a variant tree is reported, a host that declares a shipped one is not', () => {
     const seeded = [
       { name: 'a.mds', content: '---\ndescription: a\noutput-dir: dist/compliance-off\n---\n' },
-      { name: 'b.mds', content: '---\noutput-dir: dist/curation-compliance-off/commands\n---\n' },
+      { name: 'b.mds', content: '---\noutput-dir: dist/compliance-tdd-off/commands\n---\n' },
       { name: 'c.mds', content: '---\noutput-dir: dist/commands\n---\n' },
       { name: 'd.mds', content: 'a partial with no output-dir\n' },
     ];
@@ -1156,9 +1153,9 @@ describe('the workflow-skill host variant (TP-63)', () => {
   it('only the root is a destination: a folder under it, a variant tree and a trailing slash are refused', () => {
     const REFUSED: ReadonlyArray<readonly [string, OutputDirError['kind']]> = [
       ['dist/workflows/implement', 'not-allowlisted'],
-      ['dist/curation-off/workflows', 'not-allowlisted'],
+      ['dist/tdd-off/workflows', 'not-allowlisted'],
       ['dist/compliance-off/workflows', 'not-allowlisted'],
-      ['dist/curation-compliance-off/workflows', 'not-allowlisted'],
+      ['dist/compliance-tdd-off/workflows', 'not-allowlisted'],
       ['dist/workflows/', 'non-canonical'],
     ];
     for (const [declared, kind] of REFUSED) {
@@ -1360,27 +1357,23 @@ describe('the files each variant key holds', () => {
 
   it('keys follow the machine switches alone', () => {
     expect(workflowFolderKey(ALL_SWITCHES_ON)).toBe('on');
-    expect(workflowFolderKey({ ...ALL_SWITCHES_ON, curation: false })).toBe('curation-off');
     expect(workflowFolderKey({ ...ALL_SWITCHES_ON, compliance: false })).toBe('compliance-off');
-    expect(workflowFolderKey({ ...ALL_SWITCHES_ON, curation: false, compliance: false })).toBe('both-off');
   });
 
   it('a folder has no tdd arm: its key is the same with tdd on or off, and only the tdd-on keys are built', () => {
-    expect(FOLDER_ARMS).toEqual({ curation: true, compliance: true, tdd: false, design: false });
-    expect([...FOLDER_VARIANT_KEYS]).toEqual(['on', 'curation-off', 'compliance-off', 'both-off']);
+    expect(FOLDER_ARMS).toEqual({ compliance: true, tdd: false, design: false });
+    expect([...FOLDER_VARIANT_KEYS]).toEqual(['on', 'compliance-off']);
     for (const key of FOLDER_VARIANT_KEYS) expect(offAxesOf(key), key).not.toContain('tdd');
-    for (const curation of [true, false]) {
-      for (const compliance of [true, false]) {
-        const on = workflowFolderKey({ curation, compliance, tdd: true, design: true });
-        expect(workflowFolderKey({ curation, compliance, tdd: false, design: false }), `${curation}/${compliance}`).toBe(on);
-        expect(FOLDER_VARIANT_KEYS).toContain(on);
-      }
+    for (const compliance of [true, false]) {
+      const on = workflowFolderKey({ compliance, tdd: true, design: true });
+      expect(workflowFolderKey({ compliance, tdd: false, design: false }), `${compliance}`).toBe(on);
+      expect(FOLDER_VARIANT_KEYS).toContain(on);
     }
   });
 
   it('known-bad probe: a machine with tdd off never reads a tdd tree of folders', () => {
-    const everyMachine: readonly VariantSwitches[] = [true, false].flatMap(curation =>
-      [true, false].flatMap(compliance => [true, false].flatMap(tdd => [true, false].map(design => ({ curation, compliance, tdd, design })))),
+    const everyMachine: readonly VariantSwitches[] = [true, false].flatMap(compliance =>
+      [true, false].flatMap(tdd => [true, false].map(design => ({ compliance, tdd, design }))),
     );
     for (const machine of everyMachine) {
       const key = workflowFolderKey(machine);
@@ -1391,16 +1384,12 @@ describe('the files each variant key holds', () => {
 
   it('a file flagged for compliance off is held by the keys that keep compliance on, and by no other', () => {
     expect(workflowFolderFiles(FOLDER, 'on')).toEqual(['SKILL.md', 'note.md', 'references/asks.md']);
-    expect(workflowFolderFiles(FOLDER, 'curation-off')).toEqual(['SKILL.md', 'note.md', 'references/asks.md']);
     expect(workflowFolderFiles(FOLDER, 'compliance-off')).toEqual(['SKILL.md', 'note.md']);
-    expect(workflowFolderFiles(FOLDER, 'both-off')).toEqual(['SKILL.md', 'note.md']);
   });
 
   it('the files follow the compliance axis alone: a key that also turns tdd off holds what its tdd-on twin holds', () => {
     expect(workflowFolderFiles(FOLDER, 'tdd-off')).toEqual(workflowFolderFiles(FOLDER, 'on'));
-    expect(workflowFolderFiles(FOLDER, 'curation-tdd-off')).toEqual(workflowFolderFiles(FOLDER, 'curation-off'));
     expect(workflowFolderFiles(FOLDER, 'compliance-tdd-off')).toEqual(workflowFolderFiles(FOLDER, 'compliance-off'));
-    expect(workflowFolderFiles(FOLDER, 'curation-compliance-tdd-off')).toEqual(workflowFolderFiles(FOLDER, 'both-off'));
   });
 
   it('a folder with no flagged file holds the same files under every key', () => {
@@ -1412,11 +1401,9 @@ describe('the files each variant key holds', () => {
 
   it('places the folders of the on key in dist/workflows and of every other key in its variant tree', () => {
     expect(workflowFoldersRootRelPath('on')).toBe('dist/workflows');
-    expect(workflowFoldersRootRelPath('curation-off')).toBe(`${CURATION_OFF_OUTPUT_DIR}/workflows`);
     expect(workflowFoldersRootRelPath('compliance-off')).toBe(`${COMPLIANCE_OFF_OUTPUT_DIR}/workflows`);
-    expect(workflowFoldersRootRelPath('both-off')).toBe(`${BOTH_OFF_OUTPUT_DIR}/workflows`);
-    expect(workflowFolderRelPath('both-off', 'flow', 'references/asks.md'))
-      .toBe('dist/curation-compliance-off/workflows/flow/references/asks.md');
+    expect(workflowFolderRelPath('compliance-off', 'flow', 'references/asks.md'))
+      .toBe('dist/compliance-off/workflows/flow/references/asks.md');
     expect(new Set(VARIANT_KEYS.map(workflowFoldersRootRelPath)).size, 'two keys share a tree').toBe(VARIANT_KEYS.length);
   });
 
@@ -1433,20 +1420,14 @@ describe('the source root of the folders a machine reads', () => {
 
   it('is the one tree built for exactly the machine switches, never a list to fall through', () => {
     expect(workflowFoldersSourceDir(ALL_SWITCHES_ON, PKG)).toBe(path.join(PKG, 'dist', 'workflows'));
-    expect(workflowFoldersSourceDir({ ...ALL_SWITCHES_ON, curation: false }, PKG))
-      .toBe(path.join(PKG, 'dist', 'curation-off', 'workflows'));
     expect(workflowFoldersSourceDir({ ...ALL_SWITCHES_ON, compliance: false }, PKG))
       .toBe(path.join(PKG, 'dist', 'compliance-off', 'workflows'));
-    expect(workflowFoldersSourceDir({ ...ALL_SWITCHES_ON, curation: false, compliance: false }, PKG))
-      .toBe(path.join(PKG, 'dist', 'curation-compliance-off', 'workflows'));
   });
 
   it('is the same tree with tdd off, because a folder carries no tdd arm', () => {
-    for (const curation of [true, false]) {
-      for (const compliance of [true, false]) {
-        expect(workflowFoldersSourceDir({ curation, compliance, tdd: false, design: false }, PKG), `${curation}/${compliance}`)
-          .toBe(workflowFoldersSourceDir({ curation, compliance, tdd: true, design: true }, PKG));
-      }
+    for (const compliance of [true, false]) {
+      expect(workflowFoldersSourceDir({ compliance, tdd: false, design: false }, PKG), `${compliance}`)
+        .toBe(workflowFoldersSourceDir({ compliance, tdd: true, design: true }, PKG));
     }
   });
 

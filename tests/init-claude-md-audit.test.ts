@@ -97,7 +97,7 @@ describe('init.ts wiring (static)', () => {
     expect(use).toBeGreaterThan(source.indexOf("p.note(summaryLines + `\\n\\nCustomize later"));
     expect(use).toBeGreaterThan(source.indexOf('Advanced path: full interactive flow'));
     expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
-    const persistAt = source.indexOf('await persistManifestFailClosed({');
+    const persistAt = source.indexOf('await persistInitManifest({');
     expect(persistAt).toBeGreaterThan(-1);
     expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(persistAt);
   });

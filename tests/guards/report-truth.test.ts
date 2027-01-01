@@ -135,8 +135,8 @@ function collectValidatePathDefects(text: string): string[] {
 describe('/resolve reports what is open and says that a cut or missing security report is missing', () => {
   const builds = compiledBuilds('commands', 'resolve')
 
-  it('reads the four builds', () => {
-    expect(builds.length).toBeGreaterThanOrEqual(4)
+  it('reads both builds', () => {
+    expect(builds.length).toBeGreaterThanOrEqual(2)
   })
 
   it.each(builds)('$label gives the number of open findings and the file, once', ({ text }) => {

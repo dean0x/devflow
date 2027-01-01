@@ -66,6 +66,14 @@ export const SECTION_EXEMPTIONS: ReadonlyArray<SectionExemption> = [
   },
   {
     path: 'CHANGELOG.md',
+    start: /^- \*\*The setting name `learning` switches nothing\.\*\*/,
+    end: /^(?:- |#)/,
+    reason:
+      'The 4.0.0 breaking change must name the older setting key, so a user can find it in a ' +
+      'settings file. It matches by the title of its bullet, so it holds after the release bump.',
+  },
+  {
+    path: 'CHANGELOG.md',
     start: /^### Upgrade notes — Curation rename/,
     end: /^#{1,3} /,
     reason:
@@ -84,20 +92,6 @@ const PROSE = /^(?:README\.md|docs\/.*\.md|\.devflow\/features\/.*\.md)$/;
 export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // ── Kept names: IDs and stamps ─────────────────────────────────────────────
   {
-    path: /^(?:src|scripts|docs|\.devflow\/features)\//,
-    pattern: /\bD-(?:[A-Z0-9]+-)*LEARNING(?:-[A-Z0-9]+)*/,
-    reason:
-      'The design-decision IDs (D-*) keep their spelling. They name recorded decisions that the ' +
-      'rename does not touch, and committed text cites a decision by this name.',
-  },
-  {
-    path: `${HOOKS}lib/decisions-format.cjs`,
-    pattern: /self-learning:/,
-    reason:
-      'The source stamp of a rendered row stays byte-identical, so rows rendered before the ' +
-      'rename and after it read the same.',
-  },
-  {
     path: 'src/assets/mds/git/_references.mds',
     pattern: /Conventions learning —/,
     reason:
@@ -105,67 +99,23 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'name. The reference table names it so.',
   },
 
-  // ── Migration: the legacy names the move reads, and the shim that probes them ──
+  // ── Retired hook names and legacy folders ──
   {
-    path: /^src\/(?:core\/project-paths\.ts|assets\/scripts\/hooks\/lib\/project-paths\.cjs)$/,
+    path: `${HOOKS}lib/tracked-areas.cjs`,
+    pattern: /'learning(?:\.backup-)?'/,
+    reason:
+      'The tracked-areas check asks git about the old ledger folder and its backup folders, ' +
+      'so uninstall leaves a tracked one alone. The script loads node built-ins only and ' +
+      'holds the two names itself.',
+  },
+  {
+    path: /^src\/core\/project-paths\.ts$/,
     pattern: /(?:folder|backupPrefix|tuningFile): (['"])learning(?:\.backup-|\.json)?\1[,;]/,
     reason:
-      'The LEGACY_NAMES block holds the pre-rename folder, backup prefix and tuning file. The ' +
-      'move reads them to find old data. The TypeScript and CJS copies list the same names. ' +
+      'The LEGACY_NAMES block holds the pre-rename folder, backup prefix and tuning file. ' +
+      'Uninstall matches them. ' +
       'The compiled declaration in dist/ holds them too, with double quotes and a semicolon; ' +
       'the dist scan reads it as a copy of the TypeScript source.',
-  },
-  {
-    path: `${HOOKS}curation-move`,
-    pattern: /DF_CM_OLD_FOLDER="learning"|\.devflow\/learning(?= to \.devflow\/curation)/,
-    reason:
-      'The shell shim holds the old folder name that the LEGACY_NAMES block holds, so the ' +
-      'session-start move finds the old folder.',
-  },
-  {
-    path: HOOKS,
-    pattern: /\bold learning\/ (?:ledger )?(?:folder|name)/,
-    reason:
-      'Comments describe the pre-rename folder that the creator rule and the one-time move ' +
-      'still handle until a project has moved.',
-  },
-
-  // ── Readers: the queue gate reads both manifest and repository keys ──────────
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /features\.learning|`learning`, `decisions`\)/,
-    reason:
-      'The comments name the pre-rename key that the gate still reads as a narrow-only union ' +
-      'with the current key.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /"learning"|\|learning(?=[|)])/,
-    reason:
-      'The builtin fast path looks for a literal false under the current key or the pre-rename ' +
-      'key. A match only sends the file to the full parse.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /curation or learning is false|\[\.curation, \.learning\]|\['curation', 'learning'\]/,
-    reason:
-      'The jq and node parses read the manifest under both keys, and a false in either one ' +
-      'turns the feature off.',
-  },
-  {
-    path: `${HOOKS}queue-append`,
-    pattern: /\$\{_qs_dir\}\/learning(?:\.backup-\*(?:\/\*\*)?)?"|\.devflow\/learning\/\*\|/,
-    reason:
-      'The tracked-area check lists the pre-rename ledger folder and its backup folders beside ' +
-      'the current folder, and the queue gate maps a queue below the pre-rename folder to the ' +
-      'curation area. The lists are the ones the shared check holds.',
-  },
-  {
-    path: `${HOOKS}session-start-context`,
-    pattern: /agents\.learning\.model|agent `learning`\.|drops `learning`,/,
-    reason:
-      'The model fallback reads the agent key from before the agent was renamed, so a mapping ' +
-      'made then still decides the model.',
   },
   {
     path: `${HOOKS}session-start-context`,
@@ -180,6 +130,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
   },
   {
+    path: 'src/cli/commands/retired-commands.ts',
+    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/(?:\.| of each project\.)/,
+    reason: 'The lines on the removed command and feature name each folder that can hold old entries, which stay.',
+  },
+  {
     path: 'src/cli/commands/legacy-hooks.ts',
     pattern: /'(?:(?:background|stop-update|session-end|eval)-learning|learning-lock|lib\/learning-store\.cjs)'/,
     reason:
@@ -188,14 +143,14 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/core/agent-models.ts',
-    pattern: /diagnose, learning\)|'learning':\s+'curate',/,
+    pattern: /diagnose, learning\)|'curate', 'learning'\]/,
     reason:
-      'LEGACY_AGENT_KEYS maps the retired agent key learning to curate, so a saved mapping ' +
-      'keeps working. The comment lists the retired agent names.',
+      'RETIRED_AGENTS names the removed agents, so a saved mapping under an old key is dropped. ' +
+      'The comment lists the retired agent names.',
   },
   {
     path: 'src/core/curation-variants.ts',
-    pattern: /(['"])dist\/learning-off\1|<!--\\s\*learning\\s\*:|retired learning marker/,
+    pattern: /(['"])dist\/learning-off\1|<!--\\s\*\(\?:learning\|curation\)|no axis, `learning`/,
     reason:
       'The build prunes the retired output folder and refuses the retired prompt marker, and ' +
       'both must name the old spelling to find it (LEGACY_OFF_OUTPUT_DIR and the marker rule).',
@@ -210,26 +165,24 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: 'src/core/feature-switch.ts',
-    pattern:
-      /features\.learning|\(`memory`, `learning`, `knowledge`, `decisions`\)|`learning: false`|`curation` and `learning`:|^ \* `learning`\. No precedence|curation: \['curation', 'learning'\]|\(`curation`, `learning`\)|copy `learning`\)/,
-    reason:
-      'The machine switch is stored under the current key and its pre-rename copy. The reader ' +
-      'chain reads both, and a false in either one wins.',
+    pattern: /\(`memory`, `learning`, `knowledge`, `decisions`\)/,
+    reason: 'The comment lists the retired per-repo keys that decide nothing.',
   },
   {
     path: 'src/core/manifest.ts',
     pattern:
-      /renamed from learning \(and, before that, decisions\)|pre-rename (?:copy|key) `learning`|features\.learning|Any `learning` the input|key === 'learning'|mirrored\.learning/,
+      /\[(['"])memory\1, \1curation\1, \1learning\1, \1decisions\1\]|curation: false, learning: false|\{ curation, learning, decisions \}|curation !== false && learning !== false|\[curation, learning, decisions\]|^\s+(?:readonly )?learning(?:\?: unknown|: false);|curation, learning and decisions pass through/,
     reason:
-      'The manifest keeps the pre-rename key equal to the current one, so a downgrade reads ' +
-      'the same answer. The heal and the mirror write and read that key.',
+      'The manifest carries the stored key of the curation switch under its pre-rename name, ' +
+      'so a return to devflow 3 reads the choice.',
   },
   {
     path: 'src/core/retired-shipped-names.ts',
-    pattern: /^\s+'learning',$|'references\/learning\/maintain\.md',/,
+    pattern: /^\s+'learning',$|'references\/learning\/maintain\.md',|'hud\/components\/learning-counts\.js',/,
     reason:
       'RETIRED_SHIPPED freezes the names that earlier releases installed: the retired agent ' +
-      'learning and the retired reference learning/maintain.md, so init removes them by name.',
+      'learning, the retired reference learning/maintain.md and the HUD module learning-counts.js, ' +
+      'so init removes them by name.',
   },
   {
     path: 'src/assets/scripts/lib/project-config.cjs',
@@ -245,11 +198,9 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason: 'The archive respects a committed refusal under either curation key.',
   },
   {
-    path: 'src/assets/scripts/resolve-settings.cjs',
-    pattern: /^ \* `learning` \(#529\)\.|\['curation', 'learning'\]|and `learning`, #529/,
-    reason:
-      'The settings resolver reads the curation switch under the current key and the ' +
-      'pre-rename key, the same rule as the TypeScript reader.',
+    path: 'scripts/token-audit/report.ts',
+    pattern: /'learning': 'curate'/,
+    reason: 'The token audit reads old transcripts, which name an agent by its earlier key.',
   },
   {
     path: 'scripts/token-audit/parse.ts',
@@ -281,62 +232,20 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
   {
     path: PROSE,
-    pattern: /agents\.learning\.model/,
-    reason:
-      'The docs and knowledge bases name the agent key from before the rename, which the ' +
-      'model fallback still reads.',
-  },
-  {
-    path: PROSE,
-    pattern: /devflow learning|--(?:no-)?learning|<!-- learning:/,
-    reason:
-      'The docs and knowledge bases name the old command, the old init flags and the old ' +
-      'prompt marker, to say that they no longer work.',
-  },
-  {
-    path: 'docs/reference/init.md',
-    pattern: /learning-lock|lib\/learning-store\.cjs/,
-    reason: 'The init reference names the two retired hook files that init removes on upgrade.',
-  },
-  {
-    path: PROSE,
     pattern: /`memory`, `learning`, `knowledge`|memory, learning, knowledge/,
     reason:
       'The docs and knowledge bases list RETIRED_CONFIG_KEYS, the retired top-level keys that ' +
       'a config file may still hold and that decide nothing.',
   },
   {
-    path: /^\.devflow\/features\/.*\.md$/,
-    pattern: /(?:mirror|\bin|`curation` and) `learning`|memory\|curation\|learning/,
-    reason:
-      'The knowledge bases state the reader rules for the curation switch, which is stored ' +
-      'under the current key and its pre-rename mirror key. They name the mirror beside it.',
-  },
-  {
-    path: 'docs/reference/architecture.md',
-    pattern: /feature was called learning before 3\.8/,
-    reason: 'The sentence states the former name once, to tie the old folder and file names to it.',
-  },
-  {
     path: 'CLAUDE.md',
-    pattern: /Never read the old `\.devflow\/learning\/` folder as a ledger/,
-    reason:
-      'The invariant names the pre-rename ledger folder to say that devflow only moves it ' +
-      'and never reads it as a ledger.',
+    pattern: /`\.devflow\/curation\/`, `\.devflow\/learning\/`/,
+    reason: 'The invariant names the two folders of devflow 3 that hold entries, so that nothing edits them.',
   },
   {
-    path: 'CLAUDE.md',
-    pattern: /`curation` and `learning`\. Every write sets both/,
-    reason:
-      'The invariant names the manifest switch under its current key and its pre-rename ' +
-      'mirror key, which every write sets together.',
-  },
-  {
-    path: /^\.devflow\/features\/curation-capture-system-store\/KNOWLEDGE\.md$/,
-    pattern: /`area:learning`/,
-    reason:
-      'The format example quotes the scope tag that the ledger fixtures use. The rename keeps ' +
-      'that tag as data (it is a free-form area label).',
+    path: /^(?:CLAUDE\.md|docs\/reference\/architecture\.md)$/,
+    pattern: /`curation`, `learning` and `decisions` choices|`memory`, `curation` and `learning`/,
+    reason: 'The invariant and its description name the stored manifest keys of devflow 3, which the manifest carries as they are.',
   },
 ];
 
@@ -352,11 +261,6 @@ const TEST_FILES = /^tests\/.*\.test\.ts$/;
  * entry that covers no title fails the guard.
  */
 export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
-  {
-    path: TEST_FILES,
-    pattern: /\bD-(?:[A-Z0-9]+-)*LEARNING(?:-[A-Z0-9]+)*/,
-    reason: 'The design decision names keep the old word, so a title that cites one carries it.',
-  },
   {
     path: TEST_FILES,
     pattern: /\blegacy learning key\b/,
@@ -377,23 +281,8 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'the new one and the uninstall removes.',
   },
   {
-    path: /^tests\/(?:cli-unknown-command|decisions\/cli-subcommands)\.test\.ts$/,
+    path: 'tests/cli-unknown-command.test.ts',
     pattern: /\bdevflow learning\b/,
     reason: 'The title names the retired command, which the CLI no longer registers and rejects as unknown.',
-  },
-  {
-    path: 'tests/decisions/cli-subcommands.test.ts',
-    pattern: /"learning"/,
-    reason: 'The title quotes the retired command name that the curation command must not register or alias.',
-  },
-  {
-    path: 'tests/shell-hooks.test.ts',
-    pattern: /\bagents\.learning\b/,
-    reason: 'The title names the pre-rename agent key that the model lookup still reads as a fallback.',
-  },
-  {
-    path: 'tests/decisions/index-content.test.ts',
-    pattern: /\bself-learning source stamp\b/,
-    reason: 'The title names the `self-learning:` source stamp, a kept content identifier.',
   },
 ];

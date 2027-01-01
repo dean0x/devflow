@@ -139,7 +139,6 @@ export interface RepoSettings {
   /** Enabled with no frameworks is the generic lens. */
   readonly compliance: { readonly enabled: boolean; readonly frameworks: readonly string[] };
   readonly switches: {
-    readonly curation: SettingsSwitchState;
     readonly knowledge: SettingsSwitchState;
   };
   /** The gate level that applies. `full` for a fail-closed result or a malformed deciding value. */
@@ -306,7 +305,7 @@ function surfaceMismatches(value: unknown, surface: Readonly<Record<string, Surf
  * throws: a missing file is `not-found`; a module that throws on load or lacks a
  * surface key is `unusable`. The caller's type parameter is justified by the
  * surface check, which `satisfies` ties to the interface's keys. Exported for
- * src/core/curation-store.ts, which loads the curation store the same way.
+ * src/core/tracked-areas.ts, which loads the tracked-areas module the same way.
  */
 export function loadScript<T>(scriptPath: string, surface: Readonly<Record<string, SurfaceKind>>): Result<T, EvidencePolicyLoadError> {
   let loaded: unknown;
@@ -452,11 +451,10 @@ export function settingsSourceFile(source: Exclude<SettingsSwitchSource, 'machin
  * layer narrows it — `disabled (.devflow/project.json)` — and null otherwise, so a
  * `--status` whose machine switch alone decides prints exactly what it always has
  * (D-FEATURES-NARROW-ONLY). A repository file that exists but is unreadable fails
- * every field closed except the compliance lens and the curation switch. Knowledge
- * write-back is off, with the label `disabled (.devflow/project.json is unreadable)`.
- * Curation uses the machine switch and the tracked data check. No settings file turned
- * it off, so it gets no label. Any other failure (the resolver failed to load, or git could not
- * answer) yields null: it knows nothing about this repository.
+ * every field closed except the compliance lens. Knowledge write-back is off, with
+ * the label `disabled (.devflow/project.json is unreadable)`. Any other failure (the
+ * resolver failed to load, or git could not answer) yields null: it knows nothing
+ * about this repository.
  */
 export function narrowedSwitchLabel(
   loaded: SettingsLoad,
@@ -466,7 +464,7 @@ export function narrowedSwitchLabel(
   if (!loaded.ok) return null;
   const settings = loaded.value.resolveSettings(opts);
   if (!settings.ok) {
-    if (settings.unreadable === null || feature !== 'knowledge' || settings.switches[feature].on) return null;
+    if (settings.unreadable === null || settings.switches[feature].on) return null;
     return `disabled (${settingsSourceFile(settings.unreadable)} is unreadable)`;
   }
   const state = settings.switches[feature];

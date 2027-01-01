@@ -1,6 +1,6 @@
 /**
  * Size ceilings of the agents that have no ceiling elsewhere: those that #718 (lean other
- * targets) cut, and Harden and Polish. Each agent body in every curation build has one. A
+ * targets) cut, and Harden and Polish. Each agent body in every build has one. A
  * spawn reads these bytes again in every turn, so each ceiling holds the measured size: after
  * the lean cut for the #718 agents, as found for Harden and Polish. Validate and Synthesize keep
  * their ceilings in validate-lint-pack.test.ts and agent-references.test.ts. Each row is
@@ -10,27 +10,23 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
+import { resolveAgentSource, resolveVariantOffSource } from '../helpers.js'
 
-type Build = 'on' | 'off' | 'design-off' | 'design-on'
+type Build = 'on' | 'design-off' | 'design-on'
 
 /**
- * [agent, curation build, ceiling of its shipped file in bytes]. `on` is the default build.
+ * [agent, build, ceiling of its shipped file in bytes]. `on` is the default build.
  * It reads the compiled file for a generator host, such as Evaluate, and the source file for a hand-authored agent.
  * Each row's text is the pattern its numeric-floors.json entry pins.
  */
 const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
-  ['research', 'on', 5_314],
-  ['research', 'off', 5_030],
+  ['research', 'on', 5_030],
   ['evaluate', 'design-off', 4_498],
   ['evaluate', 'design-on', 6_301],
-  ['debug', 'on', 9_662],
-  ['debug', 'off', 9_302],
-  ['skim', 'on', 7_163],
-  ['skim', 'off', 6_041],
+  ['debug', 'on', 9_285],
+  ['skim', 'on', 6_041],
   ['setup', 'on', 17_465],
-  ['harden', 'on', 5_188],
-  ['harden', 'off', 4_620],
+  ['harden', 'on', 4_620],
   ['polish', 'on', 4_580],
 ]
 
@@ -42,9 +38,7 @@ function collectSizeDefects(label: string, text: string, ceiling: number): strin
 
 function bodyOf(agent: string, build: Build): string {
   if (build === 'on' || build === 'design-on') return resolveAgentSource(agent).content
-  const off = build === 'design-off'
-    ? resolveVariantOffSource(build, 'agents', agent)
-    : resolveCurationOffSource('agents', agent)
+  const off = resolveVariantOffSource(build, 'agents', agent)
   if (off === null) throw new Error(`the ${build} build of ${agent}.md is absent: run \`npm run build:mds\``)
   return off
 }

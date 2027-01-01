@@ -2,6 +2,7 @@
 
 The targets of the [lean prompts guide](lean-prompts.md), ranked by token spend.
 The numbers are a snapshot of commit `3bdc4d50`, after version 3.11.0. Measure again before you start a target.
+The snapshot is older than version 4. Version 4 has no curation and no `apply-decisions` skill. So the `co` and `both` columns measure builds that no longer exist, and some preload lists name that skill.
 
 ## How the numbers were measured
 
@@ -40,7 +41,6 @@ Notes for a cut:
 | Knowledge | sonnet, medium | 8,357 / 7,891 / 8,357 / 7,891 | feature-knowledge, apply-decisions, worktree-support: 21,099 | 29,456 | 84 | 48 | 119 | No |
 | Git | haiku, medium | 10,773 / 10,773 / 9,128 / 9,128 | git, worktree-support: 7,893 | 18,666 | 387 | 11 | 79 | No |
 | Test | sonnet, medium | 11,211 in every key | qa, worktree-support: 7,591 | 18,802 | 88 | 46 | 76 | No |
-| Curate | opus, inherit | 16,655 in every key | none | 16,655 | 108 | 30 | 54 | No |
 | Design | opus, high | 5,529 / 4,776 / 5,529 / 4,776 | worktree-support, apply-decisions, gap-analysis, design-review, apply-feature-knowledge: 17,926 | 23,455 | 50 | 39 | 46 | Yes |
 | Validate | haiku, medium | 6,023 in every key | worktree-support: 1,510 | 7,533 | 205 | 26 | 40 | No |
 | Polish | sonnet, medium | 5,691 in every key | software-design, worktree-support: 6,361 | 12,052 | 70 | 39 | 33 | Yes |
@@ -97,8 +97,7 @@ A preloaded skill loads in every spawn of each agent that lists it. Another skil
 | test-driven-development | 9,055 | 3,248 | Code | 410 |
 | git | 6,383 | 38,435, plus the compiled operation files | Code, Fix, Git, Setup | at least 316 |
 | testing | 4,648 | 31,260 | Code, Fix | at least 210 |
-| apply-decisions | 2,307 | 0 | Code, Debug, Design, Fix, Harden, Knowledge, Research, Review, Triage | at least 155 |
-| worktree-support | 1,510 | 4,031 | every agent except Curate, Explore and Setup | at least 131 |
+| worktree-support | 1,510 | 4,031 | every agent except Explore and Setup | at least 131 |
 | apply-feature-knowledge | 1,584 | 0 | Code, Debug, Design, Evaluate, Harden, Research, Review, Triage | 104 |
 | feature-knowledge | 17,282 | 0 | Knowledge | 70 |
 | software-design | 4,851 | 44,222 | Harden, Polish | 52 |
@@ -122,18 +121,18 @@ Rank by re-read volume. A target with a blank turn count ranks by its load and i
 | 3 | `git` skill | at least 316 | Preloaded by Code, Fix, Git and Setup. |
 | 4 | `testing` skill | at least 210 | Preloaded by Code and Fix. |
 | 5 | Core rules | at least 206 | In every turn of Code, Fix, Harden, Polish, Design, Debug and Review, and in every main turn on top. |
-| 6 | `apply-decisions` skill | at least 155 | Preloaded by nine agents. |
-| 7 | Harden agent, `quality-gates` and `software-design` | about 133 | The most turns per spawn (96), on opus. `software-design` is shared with Polish. |
-| 8 | `worktree-support` skill | at least 131 | Preloaded by sixteen agents. |
-| 9 | Review agent, its methodology and focus skills | about 122 | Eleven spawns for each full review run, on opus at high effort. |
-| 10 | `/implement` command | 61 to 104 | The main session holds it for 27 to 46 turns of each run. |
-| 11 | `apply-feature-knowledge` skill | 104 | Preloaded by eight agents. |
-| 12 | Knowledge agent and `feature-knowledge` skill | 103 | A 17,282-byte preload, the largest `SKILL.md`. |
-| 13 | Test agent and `qa` skill | 70 | 88 spawns of 46 turns. |
-| 14 | Curate agent | 54 | Runs on opus once for each session that has a curation queue. |
-| 15 | Git agent body | 46 | Many short spawns, on Haiku: keep its "finish and verify" text. |
+| 6 | Harden agent, `quality-gates` and `software-design` | about 133 | The most turns per spawn (96), on opus. `software-design` is shared with Polish. |
+| 7 | `worktree-support` skill | at least 131 | Preloaded by sixteen agents. |
+| 8 | Review agent, its methodology and focus skills | about 122 | Eleven spawns for each full review run, on opus at high effort. |
+| 9 | `/implement` command | 61 to 104 | The main session holds it for 27 to 46 turns of each run. |
+| 10 | `apply-feature-knowledge` skill | 104 | Preloaded by eight agents. |
+| 11 | Knowledge agent and `feature-knowledge` skill | 103 | A 17,282-byte preload, the largest `SKILL.md`. |
+| 12 | Test agent and `qa` skill | 70 | 88 spawns of 46 turns. |
+| 13 | Git agent body | 46 | Many short spawns, on Haiku: keep its "finish and verify" text. |
+| 14 | Design agent and its skills | 46 | Few spawns on opus at high effort, with large preloads. |
+| 15 | Validate agent | 40 | The most spawns of these rows (205), on Haiku. |
 
-The table ranks a range by its top value. After these: Design with its skills (46), Validate (40), Polish (33), the always-loaded descriptions, the command partials, and the large commands. The Fix agent has no turn count. Its load per spawn is 23,232 bytes, and it shares the `_code` partial and most of the Code preloads. The large commands rank low only because the sample has no turn counts for them. Count their main turns before you rank them.
+The table ranks a range by its top value. After these: Polish (33), the always-loaded descriptions, the command partials, and the large commands. The Fix agent has no turn count. Its load per spawn is 23,232 bytes, and it shares the `_code` partial and most of the Code preloads. The large commands rank low only because the sample has no turn counts for them. Count their main turns before you rank them.
 
 ## Target groups
 
@@ -144,14 +143,13 @@ Each group is one pull request. No two groups cut the same file. A group that ch
 | Implement | the `implement` host text and its reference files in the `agent-references` skill | Rare branches to references only with run counts. Scripts that print the next action. Turn audit. |
 | Code family | agents `_partials/_code.mds`, `code.mds`, `fix.mds` | Subtract repeats and text that judgment covers. Cut spawn text that the body repeats. Turn audit. |
 | Code-path skills | skills `test-driven-development`, `testing`, `git` (the `SKILL.md` only) | Subtract. Move rare detail to the reference files that exist. Check that each preload is one that the agent reads. The Git agent runs on Haiku and preloads `git`, so keep its "finish and verify" text. |
-| Spawn-wide skills | skills `worktree-support`, `apply-decisions`, `apply-feature-knowledge` | Say it once. Small files with the largest spread: every byte loads in nearly every spawn. |
+| Spawn-wide skills | skills `worktree-support`, `apply-feature-knowledge` | Say it once. Small files with the largest spread: every byte loads in nearly every spawn. |
 | Core rules | rules `security`, `engineering`, `quality`, `reliability`, `context-economy` | Subtract. Some agents quote a rule line in their core-rules digest. Keep those lines, or change the digest in the same pull request. |
 | Review | agent `review.mds`, skill `review-methodology`, the ten focus skills, the `code-review` host text | Subtract. No severity filter in the review report: filter in a second pass. Capital emphasis: 7 hits in the agent. |
 | Harden and Polish | agents `harden.mds`, `polish.md`, skills `quality-gates`, `software-design` | Subtract. Turn audit: Harden runs the most turns per spawn. |
 | Knowledge | agent `knowledge.mds`, skill `feature-knowledge` | Subtract. Move rare detail of the skill to reference files. |
 | Test | agent `test.md`, skill `qa` | Subtract. Keep "finish and verify" text. |
 | Git agent | agent `git.mds` | Subtract. Keep "finish and verify" text on Haiku. |
-| Curate | agent `curate.md` | Subtract. Rare branches to references only if their read rate is low. |
 | Plan path | agents `design.mds`, `explore.md`, `plan.md`, skills `gap-analysis`, `design-review`, the `plan` host text | Subtract. Turn audit. |
 | Command partials | the command partials shared by more than one family: `_settings`, `_knowledge`, `_decisions`, `_evidence_policy`, `_docs_root`, `_compliance`, `_tracker`, `_plan_contract`, `_publication` | Cut each partial once, in this group only. Scripts that print the next action or their own fail-closed line. |
 | Resolve | the `resolve` host text, agent `triage.mds` | Subtract. Rare escalation arms to references. Scripts that print the next action. |

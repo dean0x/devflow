@@ -57,7 +57,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, compiledBuilds, isAgentBlock, parseFences, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, compiledBuilds, isAgentBlock, parseFences, readAgentReference, requireDistFile, resolveAgentSource, sectionBetween, tableRows } from '../helpers.js'
 import { DECIDED_ROWS, FULL_LOOP_LINES, LEVELS, LEVEL_CELL_INDEX, OPEN, POLISH_SPAWN, REFS, RULES_INTRO, TABLE_SEPARATOR, countOf, headingSection, parseRef, referenceRows, rowCells, sectionOf, seed, seedOnce, tableLines, tableRowLines, withRows, type LevelCmd, type ParsedRef } from './level-guard-helpers.js'
 
 // ---------------------------------------------------------------------------
@@ -1287,11 +1287,8 @@ export function collectHardenAlwaysDefects(body: string): string[] {
 interface Build { readonly label: string; readonly spec: LevelSpec; readonly body: string }
 
 const BUILDS: readonly Build[] = SPECS.flatMap(spec => {
-  const off = resolveCurationOffSource('commands', spec.cmd)
-  if (off === null) throw new Error(`dist/curation-off/commands/${spec.cmd}.md is absent: run \`npm run build:mds\``)
   return [
-    { label: `${spec.cmd}, curation on`, spec, body: requireDistFile(`${spec.cmd}.md`) },
-    { label: `${spec.cmd}, curation off`, spec, body: off },
+    { label: spec.cmd, spec, body: requireDistFile(`${spec.cmd}.md`) },
   ]
 })
 const bodyOf = (spec: LevelSpec): string => BUILDS.find(b => b.spec.cmd === spec.cmd)?.body ?? ''
@@ -1353,7 +1350,7 @@ const dropWord = (text: string): string => text.replace(/ \S+/, '')
 
 describe('the corpus is real', () => {
   it('reads both builds of both commands, both sources, both references and the Validate agent', () => {
-    expect(BUILDS).toHaveLength(4)
+    expect(BUILDS).toHaveLength(2)
     for (const { label, body } of BUILDS) expect(body.length, `${label}: nothing read`).toBeGreaterThan(5000)
     for (const spec of SPECS) {
       expect(REFS[spec.cmd].length, `${spec.cmd}: the level reference is empty`).toBeGreaterThan(400)

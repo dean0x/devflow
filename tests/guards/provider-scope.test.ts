@@ -56,14 +56,15 @@ import {
   resolveVariantModules,
 } from '../../src/core/mds-variants.js';
 import { resolveAgentSource, splitFrontmatter, walkFiles, ROOT, SAFETY_AGENTS, type CorpusEntry } from '../helpers.js';
-import { SETTINGS_BLOCK_HOSTS, SETTINGS_BLOCK_HOSTS_CURATION_OFF } from '../fixtures/mds-manifest.js';
-import { CURATION_OFF_OUTPUT_DIR } from '../../src/core/curation-variants.js';
+import { SETTINGS_BLOCK_HOSTS } from '../fixtures/mds-manifest.js';
+import { OFF_OUTPUT_DIRS } from '../../src/core/curation-variants.js';
 
 const DIST_COMMANDS = path.join(ROOT, 'dist', 'commands');
 const DIST_SKILLS = path.join(ROOT, 'dist', 'skills');
-/** The curation-off variants of the commands and agents (D-LEARNING-VARIANTS): prompts an install lays down like any other. */
-const CURATION_OFF_AGENTS = `${CURATION_OFF_OUTPUT_DIR}/agents`;
-const CURATION_OFF_COMMANDS = `${CURATION_OFF_OUTPUT_DIR}/commands`;
+/** The design-off and tdd-off builds of the commands and agents: prompts an install lays down like any other. */
+const DESIGN_OFF_AGENTS = `${OFF_OUTPUT_DIRS['design-off']}/agents`;
+const DESIGN_OFF_COMMANDS = `${OFF_OUTPUT_DIRS['design-off']}/commands`;
+const TDD_OFF_AGENTS = `${OFF_OUTPUT_DIRS['tdd-off']}/agents`;
 const REFS_DIR = compiledSkillRefsDir();
 
 // ---------------------------------------------------------------------------
@@ -91,8 +92,9 @@ const PROVIDER_SCAN_ROOTS: readonly ScanRoot[] = [
   { label: 'dist/agents', dir: compiledAgentsDir(ROOT), exts: ['.md'] },
   { label: 'dist/commands', dir: DIST_COMMANDS, exts: ['.md'] },
   { label: 'dist/skills', dir: DIST_SKILLS, exts: ['.md'] },
-  { label: CURATION_OFF_AGENTS, dir: path.join(ROOT, CURATION_OFF_AGENTS), exts: ['.md'] },
-  { label: CURATION_OFF_COMMANDS, dir: path.join(ROOT, CURATION_OFF_COMMANDS), exts: ['.md'] },
+  { label: DESIGN_OFF_AGENTS, dir: path.join(ROOT, DESIGN_OFF_AGENTS), exts: ['.md'] },
+  { label: DESIGN_OFF_COMMANDS, dir: path.join(ROOT, DESIGN_OFF_COMMANDS), exts: ['.md'] },
+  { label: TDD_OFF_AGENTS, dir: path.join(ROOT, TDD_OFF_AGENTS), exts: ['.md'] },
 ];
 
 function scanCorpus(): CorpusEntry[] {
@@ -201,7 +203,7 @@ const ALLOWLISTED_PROVIDER_REGIONS: readonly AllowlistedRegion[] = [
     label: "the settings partial's accepted-line shape",
     files: [
       ...SETTINGS_BLOCK_HOSTS.flatMap(h => [`src/assets/commands/${h}.md`, `dist/commands/${h}.md`]),
-      ...SETTINGS_BLOCK_HOSTS_CURATION_OFF.map(h => `${CURATION_OFF_COMMANDS}/${h}.md`),
+      `${DESIGN_OFF_COMMANDS}/implement.md`,
     ],
     from: 'one line of the form `TRACKER=<',
     to: ' — these fields, in this order, nothing else',
@@ -665,16 +667,15 @@ function vendorCorpus(source = scanCorpus()): CorpusEntry[] {
 
 /**
  * `VENDOR_ALLOWLIST` (D-SCAN-IN-CODE): the one `mcp__` literal this scan admits is Harden's
- * `  - mcp__*` entry in its `disallowedTools` frontmatter, in the compiled agent and in its
- * curation-off variant. The wildcard denies every MCP tool and names none, so it binds no
+ * `  - mcp__*` entry in its `disallowedTools` frontmatter, in the compiled agent. The wildcard denies every MCP tool and names none, so it binds no
  * contract to a transport; Polish carries the same entry, but it is hand-authored and outside
- * this scan. The exemption is one exact line in two named files: any other `mcp__` literal in
- * those files, and the same line anywhere else (the Git agent included), is still reported.
+ * this scan. The exemption is one exact line in one named file: any other `mcp__` literal in
+ * that file, and the same line anywhere else (the Git agent included), is still reported.
  * The prohibition above and this exemption are one authority: the 'still needed' arm below
- * fails when a file no longer carries its line.
+ * fails when the file no longer carries its line.
  */
 const VENDOR_ALLOWLIST: { readonly files: readonly string[]; readonly line: string; readonly token: string } = {
-  files: ['dist/agents/harden.md', `${CURATION_OFF_AGENTS}/harden.md`],
+  files: ['dist/agents/harden.md'],
   line: '- mcp__*',
   token: 'mcp__ tool literal',
 };
@@ -741,10 +742,10 @@ describe('provider-scope: no vendor tool literal in loadable text (§14.5)', () 
     }
   });
 
-  it('known-bad probe: the allowlist admits one exact line in two files and nothing else', () => {
-    const [compiled, curationOff] = VENDOR_ALLOWLIST.files;
+  it('known-bad probe: the allowlist admits one exact line in one file and nothing else', () => {
+    const [compiled] = VENDOR_ALLOWLIST.files;
     const entry = (path: string, content: string): CorpusEntry => ({ path, content });
-    expect(collectVendorTokens([entry(compiled, '  - mcp__*\n'), entry(curationOff, '  - mcp__*\n')])).toEqual([]);
+    expect(collectVendorTokens([entry(compiled, '  - mcp__*\n')])).toEqual([]);
     // The same line anywhere else, and any other mcp__ literal in an allowlisted file, are reported.
     expect(collectVendorTokens([entry('dist/agents/git.md', '  - mcp__*\n')]).length).toBe(1);
     expect(collectVendorTokens([entry('dist/agents/code.md', '  - mcp__*\n')]).length).toBe(1);

@@ -74,7 +74,6 @@ import {
   readAgentReference,
   requireDistFile,
   resolveAgentSource,
-  resolveCurationOffSource,
   resolveVariantOffSource,
   ROOT,
   sectionBetween,
@@ -704,9 +703,9 @@ function implementMd(): string {
   return requireDistFile('implement.md')
 }
 
-type ImplementKey = 'on' | 'curation-off' | 'compliance-off' | 'both-off'
+type ImplementKey = 'on' | 'design-off' | 'compliance-off' | 'compliance-design-off'
 
-const IMPLEMENT_KEYS: readonly ImplementKey[] = ['on', 'curation-off', 'compliance-off', 'both-off']
+const IMPLEMENT_KEYS: readonly ImplementKey[] = ['on', 'design-off', 'compliance-off', 'compliance-design-off']
 
 function implementMdOfKey(key: ImplementKey): string {
   if (key === 'on') return implementMd()
@@ -715,11 +714,9 @@ function implementMdOfKey(key: ImplementKey): string {
   return text
 }
 
-/** The curation-off build of /implement: it states the same fresh-base text as the curation-on build. */
+/** The design-off build of /implement: it states the same fresh-base text as the design-on build. */
 function implementMdOff(): string {
-  const off = resolveCurationOffSource('commands', 'implement')
-  if (off === null) throw new Error('dist/curation-off/commands/implement.md is absent: run `npm run build:mds`')
-  return off
+  return implementMdOfKey('design-off')
 }
 
 /** D-CMD-REF-HAND: the ticket-link and missing-test-plan steps /implement reads on demand. */
@@ -803,7 +800,7 @@ describe('AC-28: /implement separates issue facts from branch setup', () => {
     expect(git).toHaveLength(1)
     expect(track[0]).toContain('OPERATION: prepare-task-issue')
     expect(track[0]).toMatch(/ISSUE_INPUT:[^\n]*\n/)
-    expect(track[0].includes('PLAN_ARTIFACT_PATH:')).toBe(key === 'on' || key === 'curation-off')
+    expect(track[0].includes('PLAN_ARTIFACT_PATH:')).toBe(key === 'on' || key === 'design-off')
     expect(git[0].match(/^ISSUE_\w+:/gm)).toEqual(['ISSUE_ID:', 'ISSUE_TYPE:', 'ISSUE_SLUG:'])
     expect(git[0]).not.toMatch(/^(?:TASK_ID|BRANCH_NAME|PLAN_ARTIFACT_PATH):/m)
     expect(setup).toMatch(/Only if `ISSUE_INPUT` is given or `ISSUE_REQUIRED` is `true`, spawn Track agent:\n\n```/)
@@ -884,8 +881,8 @@ const EVIDENCE_COPY_ORDER: readonly OrderRule[] = [
 ]
 
 describe('AC-9: the exception the missing-plan ask records reaches the evidence file (compliance-on builds)', () => {
-  it('a step after the missing-plan ask copies PR_EXCEPTIONS into EVIDENCE_FILE, with curation on and off', () => {
-    for (const [label, md] of [['curation on', implementMd()], ['curation off', implementMdOff()]] as const) {
+  it('a step after the missing-plan ask copies PR_EXCEPTIONS into EVIDENCE_FILE, with design on and off', () => {
+    for (const [label, md] of [['design on', implementMd()], ['design off', implementMdOff()]] as const) {
       expect(collectOrderViolations(`implement.md (${label})`, md, EVIDENCE_COPY_ORDER), label).toEqual([])
     }
   })
@@ -1311,7 +1308,7 @@ function collectKnowledgePlacementDefects(md: string): string[] {
 
 describe('write-back opens Phase 6 and Phase 9 pushes before the PR; early stops reach only the report', () => {
   it.each(compiledBuilds('commands', 'implement'))('keeps the order of write-back and pushes in $label', ({ key, label, text }) => {
-    const order = key === 'both-off' || key.includes('compliance') ? PHASE11_ORDER_OFF : PHASE11_ORDER
+    const order = key.includes('compliance') ? PHASE11_ORDER_OFF : PHASE11_ORDER
     expect(collectOrderViolations(label, text, [...order, ...KNOWLEDGE_ORDER])).toEqual([])
     expect(collectPhase11SkipDefects(text)).toEqual([])
     expect(collectKnowledgePlacementDefects(text)).toEqual([])
@@ -1825,13 +1822,12 @@ function collectSelfReviewScopeDefects(md: string, harden: string): string[] {
   return out
 }
 
-/** The two builds of /implement, each with the Harden agent built beside it. */
+/** The two design builds of /implement, each with the Harden agent they spawn. */
 function selfReviewBuilds(): ReadonlyArray<{ readonly label: string; readonly md: string; readonly harden: string }> {
-  const hardenOff = resolveCurationOffSource('agents', 'harden')
-  if (hardenOff === null) throw new Error('dist/curation-off/agents/harden.md is absent: run `npm run build:mds`')
+  const harden = resolveAgentSource('harden').content
   return [
-    { label: 'curation on', md: implementMd(), harden: resolveAgentSource('harden').content },
-    { label: 'curation off', md: implementMdOff(), harden: hardenOff },
+    { label: 'design on', md: implementMd(), harden },
+    { label: 'design off', md: implementMdOff(), harden },
   ]
 }
 
@@ -1839,7 +1835,7 @@ function selfReviewBuilds(): ReadonlyArray<{ readonly label: string; readonly md
 const PHASE_6_LEAD = 'After ALIGNED, a single-pass Fix that reports COMPLETE, or a user who continues after a Phase 5 report, spawn Validate agent:'
 
 describe('#571, #572: /implement and Harden state the self-review scope, in both builds', () => {
-  it.each(['curation on', 'curation off'])('%s: the three lines stand alone and the Phase 4 status line is unchanged', label => {
+  it.each(['design on', 'design off'])('%s: the three lines stand alone and the Phase 4 status line is unchanged', label => {
     const build = selfReviewBuilds().find(b => b.label === label)
     if (build === undefined) throw new Error(`no build named ${label}`)
     expect(phaseSection(build.md, H.p4) ?? '', 'no Phase 4 read').toContain('Harden agent reports')
@@ -1998,9 +1994,9 @@ function collectBlockedArmDefects(md: string): string[] {
 }
 
 describe('#679, #680: the Validate and Test gates each state a BLOCKED arm that halts and spawns no Fix agent', () => {
-  const builds = (): ReadonlyArray<readonly [string, string]> => [['curation on', implementMd()], ['curation off', implementMdOff()]]
+  const builds = (): ReadonlyArray<readonly [string, string]> => [['design on', implementMd()], ['design off', implementMdOff()]]
 
-  it('Phases 6, 7 and 8 hold their BLOCKED arm, in both curation builds', () => {
+  it('Phases 6, 7 and 8 hold their BLOCKED arm, in both design builds', () => {
     for (const [label, md] of builds()) {
       expect(phaseSection(md, H.p7), `${label}: no Phase 7 read`).not.toBeNull()
       expect(collectBlockedArmDefects(md), label).toEqual([])
@@ -2684,7 +2680,6 @@ function collectInlineResolverDefects(md: string): string[] {
 function collectPointerDefects(md: string, revalidate: string = revalidateReference()): string[] {
   const out = RETIRED_POINTERS.filter(p => md.includes(p)).map(p => `a retired pointer remains: "${p}"`)
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
-  need('Phase 1 does not point Harden at Phase 4', md.includes('Harden agent (Phase 4)'))
   need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS.'))
   need('the TP claims do not cover each Test run', md.includes('`TP-<n>` — after each Test run'))
   need('the Test spawn does not point at Phase 6\'s claims', md.includes('append its TP claims (Phase 6\'s **Evidence claims**)'))
@@ -2702,11 +2697,10 @@ describe('#421 AC-26: the cross-references match the new phase numbers', () => {
 
   it('known-bad probes: the old pointers and a lost principle clause are each reported', () => {
     const md = implementMd()
-    const old = md.replace('Harden agent (Phase 4)', 'Harden agent (Phase 5)').replace('after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')
+    const old = `${md.replace('after a Phase 6 PASS; `gate:changed-only` — after a Phase 8 PASS', 'after a Phase 3 or Phase 6 PASS')}\nHarden agent (Phase 5)`
     expect(collectPointerDefects(old)).toEqual(expect.arrayContaining([
       'a retired pointer remains: "Harden agent (Phase 5)"',
       'a retired pointer remains: "Phase 3 or Phase 6 PASS"',
-      'Phase 1 does not point Harden at Phase 4',
     ]))
     expect(collectPointerDefects(md.replace('CI: 3 waits and 2 fixes.', 'CI: 10 waits.'))).toEqual(['the Limits principle does not carry the CI gate budget'])
     const unnamed = md.replace("the fresh base step's resolver calls (Phase 1, re-validation), ", '')
@@ -2816,10 +2810,10 @@ describe('#495: /implement resolves a fresh base once, before Phase 2, and every
   })
 })
 
-describe('#495: the curation-off build of /implement states the same fresh-base text', () => {
+describe('#495: the design-off build of /implement states the same fresh-base text', () => {
   it('the order, the step, the branch diff, the base check and the principle hold in both builds', () => {
     const off = implementMdOff()
-    expect(off, 'the curation-off build is the curation-on build, so this proves nothing').not.toBe(implementMd())
+    expect(off, 'the design-off build is the design-on build, so this proves nothing').not.toBe(implementMd())
     expect(collectOrderViolations('implement.md', off, PHASE1_ORDER)).toEqual([])
     expect(collectImplementFreshBaseDefects(off)).toEqual([])
     expect(collectFilesChangedDefects(off)).toEqual([])
@@ -2897,7 +2891,7 @@ function collectRevalidatePublicationDefects(md: string, revalidate: string = re
 describe('#544: the re-validation path takes the review-publication value from the same settings line as a full run', () => {
   it('step 4 points at the evidence policy, the publication value and the stub rule, and both builds hold the Phase 1 source and the Phase 11 pass', () => {
     expect(REVALIDATE_PUBLICATION_PARTS.length, 'the part table is empty, so this guard proves nothing').toBeGreaterThanOrEqual(5)
-    for (const [label, md] of [['curation on', implementMd()], ['curation off', implementMdOff()]] as const) {
+    for (const [label, md] of [['design on', implementMd()], ['design off', implementMdOff()]] as const) {
       expect(phaseSection(md, H.p1)?.length ?? 0, `${label}: Phase 1 is empty, so this guard proves nothing`).toBeGreaterThan(5_000)
       expect(collectRevalidatePublicationDefects(md, revalidateReference()), label).toEqual([])
     }
@@ -2928,7 +2922,7 @@ describe('#544: the re-validation path takes the review-publication value from t
 
   it('known-bad probes: a Phase 1 label renamed or doubled, or the Phase 11 pass lost, in either build, is reported', () => {
     const reval = revalidateReference()
-    for (const [label, md] of [['curation on', implementMd()], ['curation off', implementMdOff()]] as const) {
+    for (const [label, md] of [['design on', implementMd()], ['design off', implementMdOff()]] as const) {
       for (const text of PUBLICATION_POINTERS) {
         expect(collectRevalidatePublicationDefects(seedOnce(md, text, '**Renamed rule**'), reval), `${label}: ${text} renamed`).toEqual([`Phase 1 does not hold ${text} exactly once`])
         expect(collectRevalidatePublicationDefects(seedOnce(md, text, `${text} ${text}`), reval), `${label}: ${text} twice`).toEqual([`Phase 1 does not hold ${text} exactly once`])
@@ -2982,7 +2976,7 @@ function collectRevalidatePhase1RunDefects(md: string, revalidate: string = reva
 describe('#544: "Phase 1 ran" on the re-validation path means all of Phase 1', () => {
   it('step 1 runs all of Phase 1 on a protected branch, the label it names is in Phase 1 of both builds, and the three conditions that read it stay at their anchors', () => {
     expect(REVALIDATE_PHASE1_CONDITIONS.length, 'the condition table is empty, so this guard proves nothing').toBeGreaterThanOrEqual(3)
-    for (const [label, md] of [['curation on', implementMd()], ['curation off', implementMdOff()]] as const) {
+    for (const [label, md] of [['design on', implementMd()], ['design off', implementMdOff()]] as const) {
       expect(phaseSection(md, H.p1)?.length ?? 0, `${label}: Phase 1 is empty, so this guard proves nothing`).toBeGreaterThan(5_000)
       expect(collectRevalidatePhase1RunDefects(md, revalidateReference()), label).toEqual([])
     }
@@ -3010,7 +3004,7 @@ describe('#544: "Phase 1 ran" on the re-validation path means all of Phase 1', (
     const unpunctuated = seedOnce(reval, '**Fresh base.**', '**Fresh base**')
     expect(collectRevalidatePhase1RunDefects(implementMd(), unpunctuated), 'the label without its period')
       .toEqual([`step 1 does not say: ${REVALIDATE_PHASE1_RUN_PARTS[0][0]}`, 'Phase 1 does not hold **Fresh base**, which step 1 names'])
-    for (const [label, md] of [['curation on', implementMd()], ['curation off', implementMdOff()]] as const) {
+    for (const [label, md] of [['design on', implementMd()], ['design off', implementMdOff()]] as const) {
       expect(collectRevalidatePhase1RunDefects(seedOnce(md, '**Fresh base.**', '**Base.**'), reval), `${label}: the Phase 1 label renamed`)
         .toEqual(['Phase 1 does not hold **Fresh base.**, which step 1 names'])
     }
@@ -3065,15 +3059,15 @@ describe('#544: step 4 of the re-validation reference names every Phase 1 target
 //   #669   The re-validation reference points at three Phase 1 steps (the evidence policy, the publication
 //          value per worktree, the stub rule). The off build keeps each of the three exactly once.
 //
-// Both off builds are read: compliance off with curation on, and both off. Every guard has a named
+// Both off builds are read: compliance off with design on, and compliance and design off. Every guard has a named
 // collector, a non-empty-corpus assertion and a known-bad probe run through the same collector.
 
-type ComplianceOffImplementKey = 'compliance-off' | 'both-off'
+type ComplianceOffImplementKey = 'compliance-off' | 'compliance-design-off'
 
 /** The compliance-off builds of /implement, by label. */
 const COMPLIANCE_OFF_IMPLEMENT_BUILDS: ReadonlyArray<readonly [string, ComplianceOffImplementKey]> = [
   ['compliance off', 'compliance-off'],
-  ['curation and compliance off', 'both-off'],
+  ['compliance and design off', 'compliance-design-off'],
 ]
 
 function implementMdComplianceOff(key: ComplianceOffImplementKey): string {
@@ -3352,7 +3346,7 @@ describe('#669 and #648: the re-validation pointers stay valid in the compliance
 describe('the compliance-on Phase 1 names the evidence script as the owner of the publication value', () => {
   const OWNER_SENTENCE =
     'Phase 11 passes the resolved value to the evidence script (`publish`), which decides what each value means for the evidence comment.'
-  const COMPLIANCE_ON_BUILDS = [['curation on', implementMd], ['curation off', implementMdOff]] as const
+  const COMPLIANCE_ON_BUILDS = [['design on', implementMd], ['design off', implementMdOff]] as const
 
   /** Named collector: the owner sentence sits in Phase 1 exactly once, whole, and has no copy in another phase. */
   function collectOwnerSentenceDefects(md: string): string[] {

@@ -6,7 +6,7 @@
  * them. The build layer ships with an EMPTY real registry (WORKFLOW_FOLDERS), so every
  * test of the layer builds this fixture instead of a shipped folder.
  *
- *   SKILL.mds                    core: real frontmatter, a curation arm and a compliance arm
+ *   SKILL.mds                    core: real frontmatter and a compliance arm
  *   base-note.mds                reference in the folder root: carries the build id
  *   ci-fix.mds                   reference in the folder root, with a compliance arm
  *   references/levels.mds        reference under references/: outside the build id
@@ -66,12 +66,6 @@ const CORE = [
   '# Flow',
   '',
   '{{shared.shared_line()}}',
-  '',
-  '<!-- curation:on -->',
-  'Curation step: write the learned entry.',
-  '<!-- curation:off -->',
-  'Curation step: skip the entry.',
-  '<!-- curation:end -->',
   '',
   '<!-- compliance:on -->',
   'Compliance step: read references/evidence-asks.md.',

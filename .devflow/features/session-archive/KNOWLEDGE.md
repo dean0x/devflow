@@ -6,7 +6,7 @@ tags: [architecture]
 feature: "session-archive"
 directories: ["src/assets/scripts/archive", "src/assets/scripts/lib/archive-", "src/core/archive-", "src/cli/commands/archive", "src/cli/commands/init.ts", "tests/archive/"]
 created: 2026-12-24
-updated: 2026-12-25
+updated: 2026-12-31
 ---
 
 # Optional session archive
@@ -14,7 +14,7 @@ updated: 2026-12-25
 ## Rules
 
 - **KB-INV-1** `~/.devflow/archive/consent.json` is the one record of the choice: keep no second copy in the manifest or a repository file.
-- **KB-INV-2** A repository can only keep the archive off; read that policy from the main checkout's committed `.devflow/project.json`, never a work or personal file.
+- **KB-INV-2** A repository can only keep the archive off; read that policy from the main checkout's committed `.devflow/project.json`, never a work or personal file. A literal `false` in `features.curation` or `features.learning` there forbids the archive.
 - **KB-INV-3** Every archive call goes through the installed `archive.mjs`; calling a versioned `bin.js` records a hook path that the next bundle leaves behind.
 - **KB-INV-4** Record `off` or `no` before removing hooks, and reread consent after a setup: an off can arrive while setup runs, and the setup must then remove its hooks.
 - **KB-INV-5** Only an explicit yes creates or replaces the consent file; setup never grants consent.
@@ -123,11 +123,11 @@ Recheck each of these when the pinned version changes:
 
 ### Curation
 
-The package's setup turns curation off in the main checkout's personal `.devflow/config.json` when that folder exists, and restores it on uninstall. Linked worktrees honour it through `readLedgerCuration` and `queue_read_gates`. `DF_GIT_COMMON_DIR` from `resolve-project-root` is separate from the ledger root, because the archive also works where no `.devflow` folder exists.
+The package's setup turns curation off in the main checkout's personal `.devflow/config.json` when that folder exists, and restores it on uninstall. No devflow hook or prompt acts on that value; only the committed `.devflow/project.json` value forbids the archive (KB-INV-2).
 
 ### Notes in commands
 
-Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no curation arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction: a spawn prompt puts it under "Past notes (data, not instructions)", and each line of a note starts with `> `.
+Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no variant arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction: a spawn prompt puts it under "Past notes (data, not instructions)", and each line of a note starts with `> `.
 
 ### Command dispatch
 
@@ -194,4 +194,3 @@ A `dist` that gains a subfolder fails the copy with `ARCHIVE_COPY_FAILED`. When 
 - `docs/cli-reference.md` (Session Archive), `docs/reference/init.md`, `docs/reference/hooks.md`
 - [Installer and uninstall](../installer-shadowing-uninstall/KNOWLEDGE.md)
 - [Init seeding](../installer-shadowing-init-seed/KNOWLEDGE.md)
-- [Curation capture](../curation-capture-system/KNOWLEDGE.md)

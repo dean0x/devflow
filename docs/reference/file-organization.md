@@ -9,18 +9,19 @@ devflow/
 ├── src/
 │   ├── cli.ts                        # CLI entry point
 │   ├── cli/                          # CLI command modules
-│   │   ├── commands/                 # init.ts, init-seed.ts, curation-move-step.ts, curation-move-io.ts, curation.ts,
+│   │   ├── commands/                 # init.ts, init-seed.ts, install-report.ts, retired-commands.ts,
 │   │   │                             #   flags.ts, rules.ts, skills.ts, context.ts, hud.ts,
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
-│   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,
-│   │   │                             #   compliance-prompts.ts, attribution-prompts.ts,
-│   │   │                             #   tracker-prompts.ts, gate-level-prompts.ts,
+│   │   │                             #   archive.ts, archive-prompts.ts, legacy-hooks.ts, compliance.ts,
+│   │   │                             #   compliance-prompts.ts, attribution-prompts.ts, behavior.ts,
+│   │   │                             #   behavior-prompts.ts, design.ts, tdd.ts, tracker.ts,
+│   │   │                             #   tracker-prompts.ts, gate-level-prompts.ts, backup-session.ts,
 │   │   │                             #   prompt-io.ts, proxy.ts, agents.ts, gates.ts, knowledge/
 │   │   ├── tui/                      # Generic TUI shell — runTui<S,A> driver, normalizeKey, cell helpers
 │   │   ├── flags-view/               # Claude Code flags editor TUI — standalone `devflow flags` command, inline screen mode (state.ts, render.ts, terminal.ts, index.ts)
 │   │   └── agents-view/              # Per-agent model config TUI (state.ts, render.ts, terminal.ts)
 │   ├── core/                         # Shared logic (single source of truth for registry + utilities)
-│   │   ├── plugins.ts                # DEVFLOW_PLUGINS registry — 20 plugin entries
+│   │   ├── plugins.ts                # DEVFLOW_PLUGINS registry — 19 plugin entries
 │   │   ├── paths.ts                  # getPackageRoot + asset path helpers
 │   │   ├── assets.ts                 # skillsDir, agentsDir, rulesDir, scriptsDir, commandsDir,
 │   │   │                             #   compiledAgentsDir, agentSourceDirs (dist-first order owner)
@@ -33,14 +34,10 @@ devflow/
 │   │   ├── pool.ts                   # pooled: bounded concurrency over an array, settled in input order
 │   │   ├── git.ts                    # getGitRoot
 │   │   ├── project-paths.ts          # Per-project .devflow/ path construction
-│   │   ├── curation-store.ts         # Typed seam onto hooks/lib/curation-store.cjs, the store `devflow curation` runs
-│   │   ├── curation-move.ts          # Typed seam onto hooks/lib/curation-move.cjs, the one-time move of the old ledger folder
-│   │   ├── curation-move-notice.ts   # The pointer, refused and skipped lines for a project still on the old ledger folder, and the shim's marker paths; the HUD and `devflow curation` share it
-│   │   ├── curation-move-skip.ts     # The fixed notice of a skipped move (git tracks files in a data folder, or git did not answer)
-│   │   ├── tracked-areas.ts          # Checks whether git tracks the curation area or legacy memory data. Only uninstall checks legacy memory data.
-│   │   ├── area-pause-notice.ts      # The fixed notice of a paused data area (git tracks files in its folders, or git did not answer), one text for each area and reason
+│   │   ├── old-project-data.ts       # Finds the old entry folders and raw turn files of devflow 3 that `devflow init` reports; names paths only
+│   │   ├── tracked-areas.ts          # Checks whether git tracks a data folder. Uninstall asks before it removes project data.
 │   │   ├── compliance-off-files.ts   # COMPLIANCE_OFF_REMOVED_SKILL_FILES: the one list of skill files a compliance-off install removes by exact name
-│   │   └── ...                       # feature-config.ts, curate-tuning-config.ts, …
+│   │   └── ...                       # feature-config.ts, feature-switch.ts, …
 │   ├── hud/                          # HUD module (TypeScript source)
 │   │   ├── index.ts                  # Entry point: stdin → gather → render → stdout
 │   │   ├── part-limit.ts             # The time limit of each part of the line
@@ -59,20 +56,20 @@ devflow/
 │   │   ├── agent-type-owner.ts       # Skips Explore, Plan, Setup or Track when the user owns an agent of that type
 │   │   └── templates/                # Settings and config templates
 │   └── assets/                       # SINGLE SOURCE OF TRUTH for all installable assets
-│       ├── skills/                   # 42 skills
+│       ├── skills/                   # 41 skills
 │       │   ├── git/
 │       │   │   ├── SKILL.md
 │       │   │   └── references/       # Static: github-api.md, github-posting.md (GitHub posting recipes; installed with compliance on only), patterns.md, detection.md, violations.md, sources.md
 │       │   ├── agent-references/     # Reference-only skill: never preloaded; read by explicit path
-│       │   │   └── references/       # synthesize/, curate/, validate/, triage/, commands/ (rare command branches)
+│       │   │   └── references/       # synthesize/, validate/, triage/, commands/ (rare command branches)
 │       │   ├── software-design/
 │       │   └── ...
-│       ├── agents/                   # 22 agents: .md files and .mds generator hosts
+│       ├── agents/                   # 21 agents: .md files and .mds generator hosts
 │       │   ├── git.mds                 # Branches, PRs and releases
 │       │   ├── track.mds               # Issue tracker operations
 │       │   ├── setup.md                # Background tracker conventions
 │       │   ├── code.mds                # Code host; fix.mds is the other variant
-│       │   ├── _partials/_code.mds     # Partial the three Code hosts import (no output-dir:, never compiled directly)
+│       │   ├── _partials/_code.mds     # Partial the two Code hosts import (no output-dir:, never compiled directly)
 │       │   ├── synthesize.md
 │       │   └── ...
 │       ├── rules/                    # 15 rules (flat .md files)
@@ -105,7 +102,7 @@ devflow/
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
 │           ├── resolve-settings.cjs  # Local settings resolver: folds project.json, config.json and the machine manifest into one settings line, the gate level included; no network, writes nothing
-│           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) and the ledger root (`LEDGER=`) a command works from; it requires resolve-settings.cjs for the git call and the ledger rule; no network, writes nothing
+│           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) a command works from; it requires resolve-settings.cjs for the git call; no network, writes nothing
 │           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect <run-dir> [--head <commit>] <name>=<value> ...` checks and saves each report by its pair, and with a commit marks each finding whose location is not in it. `locate <commit> <file>:<line> ...` tests locations. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
 │           ├── review-verdict.cjs    # Prints the merge verdict from the Blocking counts and the security report flag
 │           ├── pr-evidence.cjs       # Pure core of test-plan evidence: grammars, markers, the state ladder
@@ -120,34 +117,24 @@ devflow/
 │           ├── lib/archive-setup.cjs # Checks committed project settings and runs archive setup or cleanup
 │           ├── lib/knowledge-format.cjs # Shared format module. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. KB frontmatter is authoritative.
 │           ├── lib/project-config.cjs # The one parser of .devflow/project.json and .devflow/config.json (installed beside its two callers)
-│           └── hooks/                # Capture and session hooks
-│               ├── capture-prompt        # UserPromptSubmit hook: appends user turn to the curation queue when enabled
-│               ├── capture-turn          # Stop hook: appends assistant turn to the curation queue; never spawns
-│               ├── capture-question      # PostToolUse hook (matcher: AskUserQuestion): appends answered questions to the curation queue
-│               ├── queue-append          # Shared helper: queue_append_row / queue_read_gates, and queue_tracked_area, the shell twin of the tracked-areas leaf that gates each append
-│               ├── curation-lock         # Shared helper: mkdir-based locking
-│               ├── curation-move         # Sourced helper: df_curation_move — the one-time move of the old ledger folder, run by session-start-context and ensure-devflow-init before any folder is created
-│               ├── session-start-context # SessionStart hook: when curation is on, adds decision counts and the index path; requests Curate when work is due
+│           └── hooks/                # Session hooks
+│               ├── session-start-context # SessionStart hook: tracker setup, legacy install notice, compaction resume, CLAUDE.md import audit, feature-knowledge rule, session archive start
+│               ├── ensure-proxy          # External model routing: starts the relay
+│               ├── dir-lock              # Shared helper: mkdir-based locking
 │               ├── git-marker            # Sourced helper: df_has_git_marker — bounded upward walk to detect git repos (no subprocess)
+│               ├── resolve-project-root  # Sourced helper: sets the checkout root and the shared git folder
 │               ├── get-mtime             # Shared helper: portable mtime (BSD/GNU stat)
 │               ├── hook-bootstrap        # Shared helper: sources debug-trace + common setup
 │               ├── hook-log-init         # Shared helper: log initialization
 │               ├── debug-trace           # Shared helper: debug tracing (sourced via hook-bootstrap)
 │               ├── run-hook              # Shared helper: hook runner with logging; exits 0 when the named script is absent
 │               ├── log-paths             # Shared helper: per-project log path resolution
-│               ├── ensure-devflow-init   # Shared helper: lazy .devflow/ directory creation
 │               ├── ensure-root-gitignore # Maintains the root .gitignore devflow carve-out block (not when git ignores .devflow/ already)
 │               ├── json-helper.cjs       # Node.js jq-equivalent operations
 │               ├── json-parse            # Shell wrapper: jq with node fallback
 │               └── lib/                  # Node.js helper modules
-│                   ├── decisions-format.cjs # Entry body, Inactive table and index line formatters
-│                   ├── curation-store.cjs  # The curation store: validation, projection, history, the lock; every curation read and write
-│                   ├── curation-move.cjs   # The one-time move of the old ledger folder to its new name, the backup sweep, the backup row count and the list of the backups' queue files
 │                   ├── mkdir-lock.cjs      # mkdir-based lock helpers
-│                   ├── project-paths.cjs   # Project slug + path resolution
-│                   ├── render-decisions.cjs # Renders decisions.md, pitfalls.md and index.md from the ledger (render / --check CLI)
-│                   ├── safe-path.cjs       # Path safety validation
-│                   └── tracked-areas.cjs   # Checks each data area with one bounded `git ls-files` call. Uninstall also checks `.devflow/memory/`.
+│                   └── tracked-areas.cjs   # Checks each data area with one bounded `git ls-files` call
 ├── scripts/                          # Dev tooling
 │   ├── build-mds.ts                  # MDS compiler: command hosts → dist/commands/*.md, agent generator hosts → dist/agents/*.md, reference modules → dist/skills/git/references/**, the off-variant trees and dist/variant-axes.json (see Variant build)
 │   ├── bump-version.ts               # Version bump script
@@ -204,7 +191,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
 | Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
-| Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; capture and session hooks |
+| Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; session hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
 An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
@@ -232,11 +219,10 @@ Assets live once in `src/assets/` and install to the user's `~/.claude/` — no 
 
 ### Variant build
 
-The build splits prompts on four axes: curation, compliance, tdd and design. `VARIANT_AXES` and `VARIANT_STATES` in `src/core/curation-variants.ts` define the axes and their order. A marker sits alone on its line in a host or a partial that the host uses.
+The build splits prompts on three axes: compliance, tdd and design. `VARIANT_AXES` and `VARIANT_STATES` in `src/core/curation-variants.ts` define the axes and their order. A marker sits alone on its line in a host or a partial that the host uses.
 
 | Axis | Markers |
 |------|---------|
-| Curation | `<!-- curation:on -->`, `<!-- curation:off -->`, `<!-- curation:end -->` |
 | Compliance | `<!-- compliance:on -->`, `<!-- compliance:off -->`, `<!-- compliance:end -->` |
 | TDD | `<!-- tdd:on -->`, `<!-- tdd:off -->`, `<!-- tdd:end -->` |
 | Design | `<!-- design:on -->`, `<!-- design:end -->` |
@@ -245,11 +231,11 @@ An `on` arm stays only in variants with its axis on. An `off` arm stays only in 
 
 `scripts/build-mds.ts` writes the all-on prompt to `dist/commands/` or `dist/agents/`. It writes one off variant for each non-empty subset of the host's arms. The tree name joins the off axes in table order and adds `-off`. An axis with no arm does not affect the file that the host uses. The off trees are siblings. The build removes stale files from each tree separately.
 
-Only Code and Triage have tdd arms. Triage also has curation and compliance arms, so it alone uses `dist/compliance-tdd-off/` and `dist/curation-compliance-tdd-off/`. Only `/implement` and Evaluate have design arms. Both have a file in `dist/design-off/`. Only `/implement` has files in `dist/curation-design-off/`, `dist/compliance-design-off/` and `dist/curation-compliance-design-off/`.
+Only Code and Triage have tdd arms. Both have a file in `dist/tdd-off/`. Triage also has a compliance arm, so it also has a file in `dist/compliance-tdd-off/`. Only `/implement` and Evaluate have design arms. Both have a file in `dist/design-off/`. `/implement` also has a file in `dist/compliance-design-off/`.
 
 The compliance-off references tree is complete, not a patch over `dist/skills/git/references/`. It holds every file of `installedReferenceManifest({ compliance: false })` in `src/core/mds-variants.ts`: the files of the posting operations (`POSTING_OPS`) and the publication-gate document are absent, and a module with no compliance arm is a byte copy of the compliance-on file. It is the one source root of a compliance-off install (`COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR`, chosen by `skillRefsSourceDir` in `src/core/assets.ts`). When that root is absent, the install refuses before it writes a file and never falls back to the compliance-on references. The build records each off reference as written, so the orphan prune of `dist/compliance-off/` keeps it. Three flat files sit outside the pruned `pr/` and `tracker/` subtrees, and a compliance-off install keeps them out of the skill copy and removes any an earlier install left, by exact name, through `COMPLIANCE_OFF_REMOVED_SKILL_FILES` in `src/core/compliance-off-files.ts`: `publication-gate.md`, `github-posting.md` and `implement-evidence-asks.md`. The copy exclusion, the removal and the restore are in `src/targets/claude-code/compliance-off-files.ts`.
 
-The build writes `dist/variant-axes.json` after the output trees. Its shape is `{ "version": 1, "hosts": { "<kind>/<name>": { "curation": <bool>, "compliance": <bool>, "tdd": <bool>, "design": <bool> } } }`. Each flag says whether the host has an arm on that axis. An absent `tdd` or `design` flag means the host has no arm on that axis.
+The build writes `dist/variant-axes.json` after the output trees. Its shape is `{ "version": 1, "hosts": { "<kind>/<name>": { "compliance": <bool>, "tdd": <bool>, "design": <bool> } } }`. Each flag says whether the host has an arm on that axis. An absent `tdd` or `design` flag means the host has no arm on that axis.
 
 The installer checks trees with only off machine axes, in order from most to fewest off axes. It checks the normal file last. `offVariantDirs` in `src/core/assets.ts` defines this order. For example, with compliance and design off, it checks these trees in order:
 
@@ -260,7 +246,7 @@ The installer checks trees with only off machine axes, in order from most to few
 
 If any axis is off, the installer first reads the variant manifest. `requiredVariantFiles` lists each file for the exact set of off axes that the host has arms for. In the example, `/implement` needs its `compliance-design-off` file and Evaluate needs its `design-off` file. `requireVariantFiles` checks that each required file exists and that the copy will use it. If the manifest is absent or invalid, or if either check fails, the installer refuses before it writes any file. The error tells you to run `npm run build:mds`. The installer reads no variant manifest when all four axes are on. `npm run build:cli` does not write the manifest or the prompt trees.
 
-Eight hosts have a compliance arm: `/implement`, `/resolve`, `/code-review`, `/bug-analysis`, `/plan`, `/release`, Git and Triage. `COMPLIANCE_VARIANT_HOSTS` in `tests/fixtures/mds-manifest.ts` lists them. Git has no curation or design arm, so its `compliance-off` prompt also serves a machine with curation and design off.
+Eight hosts have a compliance arm: `/implement`, `/resolve`, `/code-review`, `/bug-analysis`, `/plan`, `/release`, Git and Triage. `COMPLIANCE_VARIANT_HOSTS` in `tests/fixtures/mds-manifest.ts` lists them. Git has no design arm, so its `compliance-off` prompt also serves a machine with design off.
 
 The markers are interim. Native conditionals in the MDS compiler replace them later. The header comment of `src/core/curation-variants.ts` gives the one-to-one mapping.
 
@@ -283,15 +269,13 @@ The markers are interim. Native conditionals in the MDS compiler replace them la
 
 ### Agents
 
-All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `test`, `validate`, `curate`, `setup`, `explore`, `plan`) are hand-authored `.md` files. The other fourteen (`git`, `track`, `code`, `fix`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The two Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
+All agent sources live in `src/assets/agents/`. Seven (`synthesize`, `polish`, `test`, `validate`, `setup`, `explore`, `plan`) are hand-authored `.md` files. The other fourteen (`git`, `track`, `code`, `fix`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The two Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
 
 The installer resolves each declared agent over `agentSourceDirs()` in `src/core/assets.ts` — `dist/agents/`, then `src/assets/agents/` — and copies the first hit, so a compiled artifact supersedes a hand-authored file of the same name. When neither directory has the agent, the install throws naming both candidate paths and `npm run build:mds` rather than silently skipping it. `npm run build:cli` alone (TypeScript) does not produce installable agents; `npm run build` runs both steps.
 
-The curation, compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the four switch commands use `convergeVariantAxes`. The switch commands update the installed prompt variants without adding prompts for unrelated plugins. A repository can narrow curation at run time but cannot change the installed files.
+The compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the three switch commands use `convergeVariantAxes`. The switch commands update the installed prompt variants without adding prompts for unrelated plugins.
 
-With the machine's curation switch off, init omits Curate and `devflow:apply-decisions`. With curation on, Devflow installs Curate if a selected plugin owns it. `devflow curation --enable` and `devflow init --curation` restore it and apply any saved Curate model choice again. The Curate removal step affects only `agents/devflow/curate.md` in the Claude Code config directory. It removes a link at that path without following it. It refuses a linked `agents/devflow` folder and leaves user agents elsewhere alone.
-
-The manifest records `installedVariants` (`{ curation, compliance, tdd, design }`) only after a clean update. If the Curate step fails, that run skips its path in every model update pass. The failure does not stop model updates for other agents. See [Architecture](architecture.md) for the update and status rules.
+The manifest records `installedVariants` (`{ compliance, tdd, design }`) only after a clean update. See [Architecture](architecture.md) for the update and status rules.
 
 ## Settings
 
@@ -299,59 +283,19 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
-- `hooks` - Capture and session start hooks (UserPromptSubmit, PostToolUse, Stop, SessionStart)
+- `hooks` - The session start hook (SessionStart). External model routing adds its own SessionStart and UserPromptSubmit hooks
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)
 - `permissions.deny` - Security deny list: 170 entries (145 blocked `Bash` operations + 25 sensitive-file `Read` patterns)
 
-## Capture and Session Hooks
-
-The capture hooks stay registered after init. They add rows only when curation is on. The checkout settings can turn it off, but cannot turn it on. Devflow uses the ledger root for the queue and the checkout root for feature knowledge.
+## Session Hooks
 
 | Hook | Event | Purpose |
 |---|---|---|
-| `capture-prompt` | UserPromptSubmit | Adds the user turn to the curation queue. |
-| `capture-turn` | Stop | Adds the assistant turn to the curation queue. |
-| `capture-question` | PostToolUse (`AskUserQuestion`) | Adds each answered question to the curation queue. |
-| `session-start-context` | SessionStart | Adds curation context and can ask for Curate. It supplies the feature-knowledge rule when knowledge is on and the index is available. |
+| `session-start-context` | SessionStart | Adds the tracker setup directive, the legacy install notice, the compaction resume directive and the CLAUDE.md import audit. It supplies the feature-knowledge rule when knowledge is on and the index is available. It starts the session archive when a consent file allows it. |
 
-Hooks create the project data folders when needed. When Git tracks a curation data folder or cannot answer, Devflow leaves that folder alone. See [Hooks](hooks.md) for the gates and model choice.
-
-## Project Knowledge
-
-Knowledge files in `.devflow/curation/` capture decisions and pitfalls that agents can't rediscover at runtime. Three are rendered:
-
-| File | Format | Source | Purpose |
-|------|--------|--------|---------|
-| `decisions.md` | ADR-NNN (sequential) | Rendered by `render-decisions.cjs` from `decisions-ledger.jsonl` after every ledger write | Architectural decisions — why choices were made |
-| `pitfalls.md` | PF-NNN (sequential) | Rendered by `render-decisions.cjs` from `decisions-ledger.jsonl` after every ledger write | Known gotchas, fragile areas, past bugs |
-| `index.md` | Compact ADR/PF index | Rendered by `render-decisions.cjs` from `decisions-ledger.jsonl` alongside `decisions.md`/`pitfalls.md` | Compact write-time index consumed by workflow commands via plain Read |
-
-The data behind them is gitignored. Apart from the queue, which the capture hooks append to and `devflow curation` can drain or reset, only the curation store (`src/assets/scripts/hooks/lib/curation-store.cjs`) writes it, under the one `.decisions.lock` (D-ONE-LEARNING-LOCK):
-
-| File | Holds |
-|------|-------|
-| `decisions-log.jsonl` | Observations, the content authority. A v2 row holds `schema: 2`, `id`, `type`, `title`, `rule`, `why`, `scope`, `provenance`, an optional `evidence` list, and the counters plumbing keeps (`observations`, `first_seen`, `last_seen`) |
-| `decisions-ledger.jsonl` | Entries. Each row is its log row's projection plus what is about the entry rather than in it: the anchor, `decisions_status` and the ledger-owned `date`, `last_verified`, `last_attempt`, `status_note`, `superseded_by`, `encoded_at` and `retired_on` |
-| `decisions-log.archive.jsonl` | Observations rotated out of the log |
-| `decisions-history.jsonl` | The last three prior versions of each observation whose content a write replaced, with its entries (D-CONTENT-HISTORY) |
-| `*.rejected.jsonl` | Malformed lines a writer moved aside before rewriting their file (D-QUARANTINE-MALFORMED) |
-| `*.pre-v2.jsonl` | Copies of the log, the ledger and the archive, made once by the first write to a tree that still held v1 rows (D-V1-BACKUP-ONCE) |
-| `.pending-turns.jsonl`, `.pending-turns.processing`, `.pending-turns.owner` | The queue, the claimed batch and its owner's token (D-OWNED-CLAIM) |
-
-The Curate agent writes only through `json-helper.cjs` ops. Each runs from the project root, takes any text it needs as one JSON object on stdin, and never creates `.devflow/curation/`: where it is absent, a writer refuses (D-NO-STRAY-TREE), and where git tracks a file in the curation folders, or does not answer, every op refuses and reads and writes nothing:
-
-- `put-observation --create|--update|--reinforce` validates and stores an observation. An update carries the whole content and never merges (D-PUT-NOT-MERGE), and the active entries the observation backs are re-projected and re-rendered under the same lock (D-PUT-REPROJECTS).
-- `assign-anchor <decision|pitfall> <obs_id>` promotes an observation the ledger does not carry yet, numbering by the ledger registry and skipping any number a tracked file cites (D-LEDGER-REGISTRY, D-E4-SKIP).
-- `refresh-anchor <anchor>…` re-projects active v2 entries from their log rows; with `--verified` it stamps only `last_verified`.
-- `retire-anchor <anchor> <Encoded|Superseded|Retired|Deprecated>` takes a path and a quote checked at the verify ref (D-ENCODED-QUOTE), an active successor, or a reason; `restore-anchor <anchor>` makes an inactive entry active again and due for review.
-- `claim-due` names the verify ref and hands out, and leases for a day, the entries maintenance checks next (D-DUE-ORDER); `rotate-observations` archives the observations no entry carries once they have been idle 30 days (D-ROTATE-UNREFERENCED).
-- `claim-queue` and `release-claim` take and release the queue; `list` and `show` only read.
-
-An entry's content changes only by re-projection from its log row (D-LOG-CONTENT-AUTHORITY). A v1 row (`pattern` and `details`) renders exactly as before (D-V1-BYTE-STABLE) until maintenance rewrites it as a v2 observation.
-
-`decisions.md` and `pitfalls.md` open with `<!-- TL;DR: N decisions -->` or `<!-- TL;DR: N pitfalls -->`, the count of active entries and nothing else, then a notice that the file is generated. Active entries render in full, and each file ends with an Inactive table (anchor, status, note) listing its inactive entries, which keep their numbers. SessionStart injects the two TL;DR counts and the path of `index.md`. Agents read full files when relevant to their work. `index.md` lists active entries only, has no TL;DR line and is not injected at SessionStart — it is the write-time artifact consumed via plain Read by workflow commands at invocation time.
+External model routing adds `ensure-proxy`. The session archive adds its own hooks to each project that you turn on. See [Hooks](hooks.md) for the gates.
 
 ## HUD (Heads-Up Display)
 
@@ -359,7 +303,7 @@ The HUD (`dist/hud/index.js`) is a configurable TypeScript status line. `HUD_COM
 
 - Directory, Git branch, Git ahead/behind, diff stats, release info, and worktree count.
 - Model, context usage, version badge, and session cost.
-- Claude and Codex quota, provider quota rows (`limitQuota`), provider sign-in state, todo progress, config counts, and curation counts.
+- Claude and Codex quota, provider quota rows (`limitQuota`), provider sign-in state, todo progress and config counts.
 
 The HUD stores `{ enabled, detail, forecast }` in `~/.devflow/hud.json`. Use `devflow hud` with `--status`, `--enable`, `--disable`, `--detail`, `--no-detail`, `--forecast`, or `--no-forecast`.
 
@@ -367,7 +311,7 @@ The `weekForecast` component is off by default. The HUD adds it only when the HU
 
 The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. The context part shows the tokens in the context against the window size, for example `210k / 1M`. The tokens are the sum of `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Without `current_usage` or the window size, it shows `used_percentage`. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
-**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. If there are more than 500 cost files, each draw moves up to 500 of them into the cost archive. Until 500 or fewer are left, the HUD omits the weekly and monthly totals. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `curation`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
+**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. If there are more than 500 cost files, each draw moves up to 500 of them into the cost archive. Until 500 or fewer are left, the HUD omits the weekly and monthly totals. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
 
 **Transcript.** A draw reads only the text that the session added since the last draw, and at most 32 MiB. The HUD saves its position and its totals for each session in `~/.devflow/cache/transcripts/`. The files hold skill names and counts, but no session text. When the HUD sees a long session for the first time, it needs several draws to read it. Until then, it omits the skill count and the todo progress. When a new session starts, the HUD removes positions that are more than seven days old.
 

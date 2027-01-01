@@ -265,12 +265,12 @@ describe('a reference module with compliance arms (TP-54)', () => {
     expect(combined).toContain(`${PR_MODULE}: the 'validate-branch' section is empty in the on reference`);
   });
 
-  it('still refuses a curation marker in a reference module, in the same fixture', async () => {
+  it('still refuses a retired marker in a reference module, in the same fixture', async () => {
     const { fakeRoot, status, combined } = await buildFixture({
-      'validate-branch': `A line.\n<!-- curation:on -->\nA curation line.\n<!-- curation:end -->\n`,
+      'validate-branch': `A line.\n<!-- curation:on -->\nA retired arm line.\n<!-- curation:end -->\n`,
     });
     expect(status, `expected exit 1.\n${combined}`).toBe(1);
-    expect(combined).toContain(`${PR_MODULE}: a reference module may not carry curation-variant markers`);
+    expect(combined).toContain(`${PR_MODULE}: variant split refused in the 'validate-branch' section`);
     expect(await readIfPresent(fakeRoot, `${SKILL_REFS_OUTPUT_DIR}/pr/validate-branch.md`)).toBeNull();
   });
 

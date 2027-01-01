@@ -149,7 +149,7 @@ it.each([
   async ({ hold, row, ...width }) => {
     const ctx: GatherContext = {
       stdin: { model: { display_name: 'Test' } }, git: null, transcript: null, usage: null, codexUsage: null,
-      configCounts: null, curationCounts: null, costHistory: null, devflowDir: dir, sessionStartTime: null,
+      configCounts: null, costHistory: null, devflowDir: dir, sessionStartTime: null,
       providerState: { now, snapshot: { schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
         providers: [{ id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, active: true }] } },
       config: { enabled: true, detail: false, forecast: false, components: ['providers', 'model'] },

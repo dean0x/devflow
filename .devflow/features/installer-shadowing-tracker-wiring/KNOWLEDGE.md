@@ -6,7 +6,7 @@ description: "Use when changing the tracker wizard step, devflow tracker (--set/
 tags: [component-patterns]
 directories: [src/core/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/tracker.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/agent-type-owner.ts, src/core/feature-config.ts, src/core/manifest.ts, src/cli/commands/init.ts]
 created: 2026-10-10
-updated: 2026-12-14
+updated: 2026-12-31
 ---
 
 # Tracker Selection Wiring in Init & CLI
@@ -39,7 +39,7 @@ The tracker (a built-in provider selection over `github | jira | linear`, not a 
 
 ## Manifest Group and Per-repo Override
 
-`ManifestData.features.tracker: TrackerFeatureState` (`{ provider }`, enum `github|jira|linear`) holds the machine default in `~/.devflow/manifest.json`. Tracker's distinction is orthogonal to the gate: the manifest holds only the MACHINE default, a repository may select its own tracker in its committed `.devflow/project.json` (`tracker: {provider, site, key}`) and a hand-written personal `tracker` override in `.devflow/config.json` (`TrackerConfigOverride`) can narrow it; `resolve-settings.cjs` folds all three into the settings line the Track agent consumes. In contrast, a repository can only narrow the curation and knowledge switches.
+`ManifestData.features.tracker: TrackerFeatureState` (`{ provider }`, enum `github|jira|linear`) holds the machine default in `~/.devflow/manifest.json`. Tracker's distinction is orthogonal to the gate: the manifest holds only the MACHINE default, a repository may select its own tracker in its committed `.devflow/project.json` (`tracker: {provider, site, key}`) and a hand-written personal `tracker` override in `.devflow/config.json` (`TrackerConfigOverride`) can narrow it; `resolve-settings.cjs` folds all three into the settings line the Track agent consumes. In contrast, a repository can only narrow the knowledge switch.
 
 `readManifest` self-heals an absent or malformed tracker value to `{provider:'github'}` via `normalizeTrackerFeature` and deliberately excludes `features.tracker` from its hard-null validation set (KB-AP-1). `TrackerConfigOverride` (`feature-config.ts`) is the three-state per-repo resolution (`absent | valid | invalid`) that `resolve-settings.cjs` mirrors for the settings line Track reads; `parseTrackerOverride` delegates membership to `parseTrackerId`, the one authority on a provider token, and carries an invalid raw value through for the `unknown tracker provider` DEGRADED reason. `FeatureConfig` keeps the override as `tracker?: unknown`, never written by Devflow (`ManagedConfig = Omit<FeatureConfig, 'tracker'>`).
 
@@ -74,7 +74,7 @@ The action parses the list at the boundary (`parseTrackerServers`; a bad name ex
 
 **Track.** It is not converged here. The generic agent copy loop installs it through `writeStampedAgent`, and `skipsForUserOwnedType` (`agent-type-owner.ts`, shared with Setup) skips it with one warning when a user agent is named Track, after removing devflow's earlier copy; commands still spawn Track by name, so the user's agent receives the tracker operations and handles issue text and the text it posts, which devflow does not check. A partial install that has no Git agent strips an earlier Git stamp. `tests/installer/track-no-clobber.test.ts` and `tests/installer/track-install.test.ts` pin the skip and the link handling.
 
-**Init's counterpart** — `persistManifestThenConvergeTracker({devflowDir, claudeDir, manifestData, io, preserveAttempts})` (`D-TRACKER-CONVERGE`, over `TrackerLifecycleIO`): write the manifest, then — only if it landed — `convergeArtifacts` (the agent), then `rearmInference` and `applySentinel` in parallel (disjoint files, `D-TRACKER-PARALLEL`); the `ManifestTrackerOutcome` carries `manifestWritten`, `converged`, `agent: TrackerAgentState` and the messages, and the summary line comes from `formatTrackerAssetSummary`. A failed manifest write returns before touching any artifact and warns that the selection was not persisted. The same write records the machine gate level, so `manifestWritten` also feeds the gate-level summary: after a failed write it warns that the gate level did not change (wizard-flags KB). `drainDisabledFeatureQueues` runs only after `manifestWritten: true` (init-seed KB). The sentinel's write scope matters: a toggle can converge every artifact it writes and still miss the gate that decides if it writes a narrower scope (one repo's `config.json`) than every reader shares (the manifest).
+**Init's counterpart** — `persistManifestThenConvergeTracker({devflowDir, claudeDir, manifestData, io, preserveAttempts})` (`D-TRACKER-CONVERGE`, over `TrackerLifecycleIO`): write the manifest, then — only if it landed — `convergeArtifacts` (the agent), then `rearmInference` and `applySentinel` in parallel (disjoint files, `D-TRACKER-PARALLEL`); the `ManifestTrackerOutcome` carries `manifestWritten`, `converged`, `agent: TrackerAgentState` and the messages, and the summary line comes from `formatTrackerAssetSummary`. A failed manifest write returns before touching any artifact and warns that the selection was not persisted. The same write records the machine gate level, so `manifestWritten` also feeds the gate-level summary: after a failed write it warns that the gate level did not change (wizard-flags KB). The sentinel's write scope matters: a toggle can converge every artifact it writes and still miss the gate that decides if it writes a narrower scope (one repo's `config.json`) than every reader shares (the manifest).
 
 ## Core Tracker Module (`src/core/tracker.ts`)
 
@@ -110,7 +110,7 @@ The domain leaf module this KB's call sites consume: `TrackerProvider`, `Tracker
 
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub
 - `.devflow/features/installer-shadowing-reference-overlay/KNOWLEDGE.md` — the generated tree every install carries, which `--set` never touches
-- `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — `resolveSeedFeatures` tracker seeding, the migration that moves legacy conventions, the drain ordering
+- `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — `resolveSeedFeatures` tracker seeding, the migration that moves legacy conventions
 - `.devflow/features/installer-shadowing-wizard-flags/KNOWLEDGE.md` — the prompt-IO seam, the shared gate predicate and the other wizard gates (compliance, attribution, gate level)
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — the tracker runtime artifacts and the conventions' user-content classification
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — what a selection means at read time: settings-line resolution, Setup agent protocol, mismatch guard

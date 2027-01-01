@@ -31,10 +31,6 @@ function reviewed(file: string, rows: readonly Review[]): SettingsCaller[] {
 // Both use one settings write in persistFlagConfig.
 // src/cli/commands/init.ts: discoverRepoRoots is user only and reads user Claude history.
 export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
-  ...reviewed('src/cli/commands/curation.ts', [
-    ['convergeInstalledVariants', 'resolver call', 1, 'goes', 'Locates the prompt copies for the curation switch.'],
-    ['handleToggle', 'resolver call', 1, 'goes', 'Opens the backup session for the curation switch.'],
-  ]),
   ...reviewed('src/cli/commands/debug.ts', [
     ['debugCommand.action', 'resolver call', 1, 'user only', 'Selects the user folder for hook trace settings.'],
     ['debugCommand.action', 'settings path', 1, 'user only', 'Reads or changes the hook trace value in user settings.'],

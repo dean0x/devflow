@@ -1,16 +1,15 @@
 /**
- * Prompt-variant installer for the Claude Code target: the curation, compliance and tdd switches.
+ * Prompt-variant installer for the Claude Code target: the compliance, tdd and design switches.
  *
- * D-LEARNING-VARIANT-INSTALL: the install follows the machine's switches
- * (`features.curation`, `features.compliance` and `features.tdd` in ~/.devflow/manifest.json)
+ * D-VARIANT-INSTALL: the install follows the machine's switches
+ * (`features.compliance`, `features.tdd` and `features.design` in ~/.devflow/manifest.json)
  * and nothing else. Each command and agent that has an arm for a switch that is off is
  * installed from the build tree of the machine's exact switch combination
- * (the trees of OFF_OUTPUT_DIRS, such as dist/{curation-off,compliance-off,tdd-off}/{commands,agents},
- * built by D-LEARNING-VARIANTS), and a skill that an off switch gates is not installed (the
- * apply-decisions skill with curation off, the test-driven-development skill with tdd off), so
- * the text reaches no prompt and the skill has no reader. With a switch on,
- * its on files are installed. A compliance-off machine carries no posting step in any prompt
- * that has a compliance arm. Three pieces carry it:
+ * (the trees of OFF_OUTPUT_DIRS, such as dist/{compliance-off,tdd-off}/{commands,agents},
+ * built by D-PROMPT-VARIANTS), and a skill that an off switch gates is not installed (the
+ * test-driven-development skill with tdd off), so the text reaches no prompt and the skill
+ * has no reader. With a switch on, its on files are installed. A compliance-off machine
+ * carries no posting step in any prompt that has a compliance arm. Three pieces carry it:
  *
  *   - the source order (src/core/assets.ts commandSourceDirs / agentSourceDirs):
  *     an off combination takes its own tree, and only the all-on combination takes the
@@ -19,7 +18,7 @@
  *     installViaFileCopy leaves out the skills an off switch gates;
  *   - {@link convergeVariantAxes}, below: the one converge that makes an
  *     ALREADY-installed tree match every switch, run by `devflow init` after the
- *     file copy and by `devflow curation`, `devflow compliance` and `devflow tdd` after
+ *     file copy and by `devflow compliance`, `devflow tdd` and `devflow design` after
  *     the switch is written ({@link applyVariantToggle}).
  *
  * The converge, decided in turn:
@@ -29,7 +28,7 @@
  *   - It fails closed on the posting question. With compliance off, an installed
  *     compliance-armed prompt that could not be converged is named in `posting`, and a build
  *     manifest that cannot name those hosts leaves `posting` unknown. Callers decide the cost:
- *     `devflow compliance` exits non-zero, init and curation warn.
+ *     `devflow compliance` exits non-zero, init warns.
  *   - After a clean converge, {@link applyVariantToggle} and init record which variants are
  *     installed (`installedVariants` in the manifest, see src/core/installed-variants.ts).
  *   - It rewrites only files that are ALREADY installed. A `--plugin` install
@@ -43,17 +42,15 @@
  *     lesson asks for).
  *   - Each file and the skill are tried separately, with per-item isolation: one
  *     failure never skips the rest of the fan-out. Every failure is a warning,
- *     never a throw. A converge failure only warns, because either mismatch is
- *     safe: an on variant is still gated at run time (`decisions_gate()`), and an
- *     off variant loads no decisions at all.
+ *     never a throw.
  *   - A shadow is honoured exactly as the install honours it (a valid shadow wins, an
  *     invalid one is reported and the shipped source installs), because
  *     the skill is resolved through the installer's own resolveSkillSource. Only
  *     skills and rules have shadows; commands and agents have none, so there is
- *     nothing for an off variant to collide with. A shadow of apply-decisions
- *     under curation off is DORMANT in the same sense as one for a deselected
- *     skill: kept in ~/.devflow/skills, never installed, never deleted, and
- *     applied again the moment curation comes back on.
+ *     nothing for an off variant to collide with. A shadow of test-driven-development
+ *     under tdd off is DORMANT in the same sense as one for a deselected skill: kept in
+ *     ~/.devflow/skills, never installed, never deleted, and applied again the moment
+ *     tdd comes back on.
  *   - Version skew: the variants in this package were built with this version.
  *     When the manifest records another version, the installed files are not the
  *     ones this package would rewrite, so {@link applyVariantToggle} skips the
@@ -64,16 +61,9 @@
  *     so the overrides `devflow agents` and the proxy put there are never written
  *     back to the shipped values and a no-op converge writes no agent.
  *     {@link applyVariantToggle} reapplies the saved mapping after the converge
- *     rewrites an agent or installs Curate. The mapping remains the authority.
+ *     rewrites an agent. The mapping remains the authority.
  *
- * D-LEARNING-PRELOAD-MACHINE-ONLY (amended): the apply-decisions preload follows
- * the machine switch only, never a repository's narrowing, because a repository
- * can narrow curation off on a machine where it is on and the installed agents are
- * machine-wide. Met by the variant: the curation-off agent files do not preload
- * the skill (no install-time frontmatter rewrite exists), and the curation-on files
- * keep the preload and their run-time gate for a narrowed repository. A repo
- * `project.json` with `curation: false` on a curation-on machine therefore changes
- * nothing installed.
+ * A repository's `project.json` never changes the installed files: agents are machine-wide.
  *
  * I/O orchestration in src/targets/; the pure selection rules stay in src/core/.
  */
@@ -83,7 +73,6 @@ import * as path from 'path';
 import {
   agentSourceDirs,
   commandSourceDirs,
-  curationOffDir,
   variantOffDir,
 } from '../../core/assets.js';
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
@@ -129,7 +118,6 @@ import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.j
 import {
   DEVFLOW_PLUGINS,
   AXIS_GATED_SKILLS,
-  CURATION_GATED_AGENTS,
   installedLanguageFocuses,
   prefixSkillName,
   selectedWorkflowFolders,
@@ -188,7 +176,7 @@ export interface ConvergeCurationVariantsOptions {
   /** The effective plugin selection: the skill is installed on switch-on only if its closure holds it. */
   plugins: readonly PluginDefinition[];
   warn: (msg: string) => void;
-  /** Package root the variants and sources, the apply-decisions skill included, are read from. Injectable for a temp tree; defaults to this package. */
+  /** Package root the variants and sources are read from. Injectable for a temp tree; defaults to this package. */
   packageRoot?: string;
   /** The backup session of the run, for the skill folders this converge removes or swaps. */
   backups: BackupSession;
@@ -205,15 +193,12 @@ export interface ConvergeCurationVariantsResult {
   unchanged: number;
   /** Roster entries with no installed file (another plugin's, or never installed): left alone. */
   notInstalled: number;
-  /** What the converge left the curation-gated skill (apply-decisions) in. */
-  skill: CurationSkillState;
   /** What the converge left the tdd-gated skill (test-driven-development) in. */
   tddSkill: CurationSkillState;
 }
 
 type DescribedVariantConverge = ConvergeCurationVariantsResult & {
   readonly references?: ConvergeReferencesResult;
-  readonly curateAgent?: CurationSkillState;
 };
 
 type FileOutcome = 'rewritten' | 'unchanged' | 'not-installed' | 'failed';
@@ -292,8 +277,8 @@ async function readVariantHosts(root: string): Promise<{ ok: true; hosts: Readon
  * The files under the off trees name them (the build owns which hosts have an arm), and a host the
  * build manifest lists is added, so a tree removed from the package still leaves its hosts in the roster.
  * An arm comes from the manifest entry, or from the trees the file is in when the manifest does not list it:
- * a file in a tree has an arm on each axis its tree turns off (offAxesOf), so a curation arm has a file under
- * curation-off or both-off, a compliance arm under compliance-off or both-off, and so on for the other trees.
+ * a file in a tree has an arm on each axis its tree turns off (offAxesOf), so a compliance arm has a file
+ * under compliance-off or compliance-tdd-off, and so on for the other trees.
  *
  * `present` is false when no tree holds this kind and the manifest lists none (the build has not run, or
  * only `build:cli` did), so the caller can say so instead of reporting a converge that had nothing to do.
@@ -571,7 +556,7 @@ async function swapInSkillDirectory(
 }
 
 /**
- * Remove a curation-gated skill folder. The files devflow shipped go by the session's list, anything
+ * Remove a switch-gated skill folder. The files devflow shipped go by the session's list, anything
  * else moves to the backup folder first, and the folder goes with a plain `rmdir`: 'kept' means it
  * still stands because a file could not move. A link is unlinked and a file in its place moves aside.
  */
@@ -647,55 +632,6 @@ async function convergeSkills(
     }
   }
   return states;
-}
-
-/** Converge only the devflow Curate file. A failed step warns and does not throw. */
-export async function convergeGatedAgents(
-  opts: Pick<ConvergeCurationVariantsOptions, 'claudeDir' | 'switches' | 'plugins' | 'warn' | 'packageRoot'>,
-): Promise<{ readonly state: CurationSkillState; readonly links: LinkReport }> {
-  const { claudeDir, switches, plugins, warn, packageRoot = getPackageRoot() } = opts;
-  const [agent] = CURATION_GATED_AGENTS;
-  const fileName = `${agent}.md`;
-  const target = installedFile(claudeDir, 'agents', fileName);
-  const folder = path.dirname(target);
-  const links = newLinkReport();
-  const finish = (state: CurationSkillState, message?: string) => {
-    if (message !== undefined) warn(message);
-    return { state, links };
-  };
-  const fail = (reason: string) => finish('failed', `curation variants: could not converge the Curate agent (${target}) — ${reason}`);
-
-  try {
-    if (await refuseUnrealFolder(links, folder)) return finish('failed', refusedFolderMessage(folder));
-    if (!switches.curation) {
-      const entry = await fs.lstat(target);
-      if (entry.isSymbolicLink()) {
-        return (await unlinkLinkAt(target)) === 'unlinked' ? finish('removed') : fail('could not unlink the file');
-      }
-      if (!entry.isFile()) return fail('not a regular file');
-      await fs.unlink(target);
-      return finish('removed');
-    }
-
-    if (!plugins.some(plugin => plugin.agents.includes(agent))) return finish('not-selected');
-    const current = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
-    if (current.kind === 'ok') return finish('unchanged');
-    if (current.kind === 'rejected' && current.reason !== 'link') {
-      return fail(`could not read the installed file (${current.reason})`);
-    }
-
-    const source = await firstReadable(onSourceDirs('agents', packageRoot).map(dir => path.join(dir, fileName)));
-    if (source === undefined) return fail('the shipped Curate source is missing or unreadable');
-    if (await directoryState(folder) === 'absent') await fs.mkdir(folder, { recursive: true });
-    if (await refuseUnrealFolder(links, folder)) return finish('failed', refusedFolderMessage(folder));
-    if (!(await writeFileReplacingLink(target, source.bytes.toString('utf-8'), links))) {
-      return fail('could not write the file');
-    }
-    return finish('installed');
-  } catch (err) {
-    if (!switches.curation && (err as NodeJS.ErrnoException).code === 'ENOENT') return finish('unchanged');
-    return fail(err instanceof Error ? err.message : String(err));
-  }
 }
 
 // ── Convergence ────────────────────────────────────────────────────────────
@@ -818,7 +754,7 @@ export async function convergePromptVariants(opts: ConvergePromptVariantsOptions
       unknownReason = `the build manifest lists ${kind}/${refusedPosting.file}, a name the converge cannot hold, so it was not converged`;
     }
     if (!roster.present) {
-      warn(`prompt variants: no ${kind} variants under ${curationOffDir(kind, root)} — run \`npm run build:mds\`; installed ${kind} left as they are`);
+      warn(`prompt variants: no ${kind} variants under ${variantOffDir('compliance-off', kind, root)} — run \`npm run build:mds\`; installed ${kind} left as they are`);
       failed = true;
       continue;
     }
@@ -900,8 +836,6 @@ export interface ConvergeWorkflowFoldersResult {
 }
 
 export interface ConvergeVariantAxesResult extends ConvergeCurationVariantsResult {
-  /** What the converge left the Curate agent in. */
-  curateAgent: CurationSkillState;
   /** What the compliance-artifact converge (the skill and the rule) did. */
   compliance: ConvergeComplianceArtifactsResult;
   /** What the references converge did: the overlay, then the removal list or the restore. */
@@ -1006,26 +940,24 @@ export function workflowFoldersPosting(folders: ConvergeWorkflowFoldersResult, c
 }
 
 /**
- * The one converge for every switch: it makes the installed tree match the machine's curation,
+ * The one converge for every switch: it makes the installed tree match the machine's
  * compliance, tdd and design switches. Init and each of those toggles call it.
  *
- * It composes seven per-kind converges, each a result and never a throw:
+ * It composes six per-kind converges, each a result and never a throw:
  *   - {@link convergePromptVariants}: the commands and agents, for every axis;
  *   - {@link sweepLegacyDevflowFiles}: the retired command and rule files, by exact name, on every
  *     converge (a retired command that stays makes a compliance-off `posting` `left`);
- *   - the gated skills: apply-decisions follows the curation switch and test-driven-development
- *     the tdd switch;
- *   - {@link convergeGatedAgents}: the Curate agent follows the curation switch;
+ *   - the gated skills: test-driven-development follows the tdd switch;
  *   - {@link convergeFromManifest}: the compliance skill and rule, the one place the manifest
  *     becomes compliance options;
  *   - {@link convergeReferences}: the `devflow:git` references, which follow the compliance switch
  *     (the overlay from the one source root of the switch, then the removal list or the restore);
- *   - the workflow skill folders, which follow the curation and compliance switches (the folder of
- *     the exact key; a folder has no tdd arm).
+ *   - the workflow skill folders, which follow the compliance switch (the folder of the exact
+ *     key; a folder has no tdd or design arm).
  * A failed kind is a warning and `converged: false`, and the next kind still runs. A compliance-off
  * machine that still has a prompt, a retired command or a reference file that posts, or cannot name one, is `posting`
  * and never `clear`: the caller decides what that costs (the compliance command exits non-zero,
- * init and curation warn).
+ * init warns).
  *
  * Never throws.
  */
@@ -1038,9 +970,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
     warn(`prompt variants: claudeDir is not an absolute path ("${claudeDir}") — skipping convergence`);
     return {
       ...notRun(switches, 'the Claude directory is not an absolute path'),
-      skill: 'unchanged',
       tddSkill: 'unchanged',
-      curateAgent: 'unchanged',
       compliance: { removedPreexisting: false, converged: false, replacedLinks: [], refusedFolders: [] },
       references: {
         converged: false,
@@ -1072,15 +1002,8 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
   const skills = await attempt('gated skills', warn, perAxis((): CurationSkillState => 'failed'), () =>
     convergeSkills({ claudeDir, devflowDir, switches, plugins, warn, packageRoot, backups }, skillLinks),
   );
-  const { curation: skill, tdd: tddSkill } = skills;
+  const { tdd: tddSkill } = skills;
   warnLinkReport(skillLinks, warn);
-  const { state: curateAgent, links: curateLinks } = await attempt<Awaited<ReturnType<typeof convergeGatedAgents>>>(
-    'gated agents',
-    warn,
-    { state: 'failed', links: newLinkReport() },
-    () => convergeGatedAgents({ claudeDir, switches, plugins, warn, packageRoot }),
-  );
-  warnLinkReport({ replacedLinks: curateLinks.replacedLinks, refusedFolders: [] }, warn);
   const compliance = await attempt<ConvergeComplianceArtifactsResult>(
     'compliance artifacts',
     warn,
@@ -1128,7 +1051,6 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
       retired !== null &&
       (switches.compliance || retired.commandsLeft.length === 0) &&
       VARIANT_AXES.every(axis => skills[axis] !== 'failed') &&
-      curateAgent !== 'failed' &&
       compliance.converged &&
       references.converged &&
       workflowFolders.converged,
@@ -1136,9 +1058,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
     agentsRewritten: prompts.agentsRewritten,
     unchanged: prompts.unchanged,
     notInstalled: prompts.notInstalled,
-    skill,
     tddSkill,
-    curateAgent,
     compliance,
     references,
     workflowFolders,
@@ -1149,8 +1069,8 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
       ),
       retiredCommandsPosting(retired, switches.compliance),
     ),
-    replacedLinks: [...prompts.replacedLinks, ...skillLinks.replacedLinks, ...curateLinks.replacedLinks, ...compliance.replacedLinks],
-    refusedFolders: [...new Set([...prompts.refusedFolders, ...curateLinks.refusedFolders, ...compliance.refusedFolders])],
+    replacedLinks: [...prompts.replacedLinks, ...skillLinks.replacedLinks, ...compliance.replacedLinks],
+    refusedFolders: [...new Set([...prompts.refusedFolders, ...compliance.refusedFolders])],
   };
 }
 
@@ -1201,21 +1121,9 @@ export async function readRunningVersion(packageRoot: string = getPackageRoot())
 }
 
 /**
- * One line for what a converge changed, or null when it changed nothing.
- *
- * The caller prints it only on a toggle: a run that moved nothing says nothing.
- */
-export function describeCurationConverge(
-  result: DescribedVariantConverge,
-  curation: boolean,
-): string | null {
-  return describeVariantConverge(result, 'curation', curation);
-}
-
-/**
  * One line for what a converge changed on an axis, or null when it changed nothing: the prompts
- * rewritten for the variant the axis now holds and the gated skills and Curate agent
- * it installed or removed.
+ * rewritten for the variant the axis now holds and the gated skills it installed or removed.
+ * The caller prints it only on a toggle: a run that moved nothing says nothing.
  */
 export function describeVariantConverge(
   result: DescribedVariantConverge,
@@ -1231,15 +1139,12 @@ export function describeVariantConverge(
     );
   }
   const skillStates: ReadonlyArray<readonly [string, CurationSkillState]> = [
-    [AXIS_GATED_SKILLS.curation[0], result.skill],
     [AXIS_GATED_SKILLS.tdd[0], result.tddSkill],
   ];
   for (const [skill, state] of skillStates) {
     if (state === 'installed') parts.push(`the ${skill} skill installed`);
     if (state === 'removed') parts.push(`the ${skill} skill removed`);
   }
-  if (result.curateAgent === 'installed') parts.push('the Curate agent installed');
-  if (result.curateAgent === 'removed') parts.push('the Curate agent removed');
   const references = result.references;
   if (references !== undefined) {
     const changed = references.rewritten.length + references.restored.length;
@@ -1305,19 +1210,11 @@ export function installedVersionMatches(installedVersion: string, runningVersion
 }
 
 /**
- * The version-skew check, apart from the I/O so it is provable by itself: null when
- * the installed prompts and this package agree, else the message to print. The
- * installed version is hand-editable file content, so it prints through
- * `describeEchoedValue`.
- */
-export function curationToggleSkew(installedVersion: string, runningVersion: string | null, curation: boolean): string | null {
-  return variantToggleSkew(installedVersion, runningVersion, 'curation', curation);
-}
-
-/**
- * The version-skew check for a toggle of either axis. A compliance-off toggle also says that posting
- * steps remain installed, because that is the unsafe side of the mismatch: the installed prompts are
- * the ones that carry them.
+ * The version-skew check for a toggle of an axis, apart from the I/O so it is provable by itself:
+ * null when the installed prompts and this package agree, else the message to print. The installed
+ * version is hand-editable file content, so it prints through `describeEchoedValue`. A
+ * compliance-off toggle also says that posting steps remain installed, because that is the unsafe
+ * side of the mismatch: the installed prompts are the ones that carry them.
  */
 export function variantToggleSkew(
   installedVersion: string,
@@ -1339,28 +1236,6 @@ function unreadableManifestMessage(axis: VariantAxis, enabled: boolean): string 
   return axis === 'compliance' && !enabled
     ? 'No readable install manifest, so the compliance-off variants were not applied, and posting steps remain installed until devflow init. Run `devflow init`.'
     : `No readable install manifest, so the ${axis} variants were not applied. Run \`devflow init\`.`;
-}
-
-/**
- * The version-skew line for a command that writes curation data, or null when the
- * installed scripts are the ones this CLI would write. A hook of another version
- * reads and creates a different ledger folder, so such a command writes nothing until
- * `devflow init` has run. Apart from the toggle's own check (`curationToggleSkew`,
- * which also names the prompt variants): this line is for configure and the other
- * mutating subcommands. The installed version is hand-editable file content, so it
- * prints through `describeEchoedValue`.
- */
-export async function installedScriptsSkew(devflowDir: string, packageRoot?: string): Promise<string | null> {
-  const manifest = await readManifest(devflowDir);
-  if (manifest === null) {
-    return 'No readable install manifest, so the installed scripts are not known. Run `devflow init` first. Nothing was written.';
-  }
-  const running = await readRunningVersion(packageRoot);
-  if (installedVersionMatches(manifest.version, running)) return null;
-  return (
-    `The installed scripts come from devflow ${describeEchoedValue(manifest.version)} and this CLI is ` +
-    `${running ?? 'of unknown version'}. Run \`devflow init\` first. Nothing was written.`
-  );
 }
 
 /**
@@ -1407,30 +1282,8 @@ async function recordInstalledVariants(devflowDir: string, switches: VariantSwit
   }
 }
 
-/** Use one saved row for the new Curate file. Keep rows that name distinct files. */
-async function mappingForNewCurate(installDir: string, mapping: AgentMappingFile): Promise<AgentMappingFile> {
-  const [curate] = CURATION_GATED_AGENTS;
-  const aliases = Object.keys(mapping.agents).filter(name => name !== curate && name.toLowerCase() === curate).sort();
-  if (aliases.length === 0 || await directoryState(installDir) !== 'real') return mapping;
-
-  const entry = (name: string) => fs.lstat(path.join(installDir, `${name}.md`), { bigint: true }).catch(() => undefined);
-  const target = await entry(curate);
-  // The new file has one directory entry. Do not merge distinct hard links.
-  if (!target?.isFile() || target.nlink !== 1n) return mapping;
-
-  const agents = { ...mapping.agents };
-  for (const name of aliases) {
-    const alias = await entry(name);
-    if (alias?.nlink !== 1n || alias.dev !== target.dev || alias.ino !== target.ino) continue;
-    // The exact key wins. If it is absent, use the first alias in name order.
-    agents[curate] ??= agents[name];
-    delete agents[name];
-  }
-  return { ...mapping, agents };
-}
-
 /**
- * What `devflow curation`, `devflow compliance` and `devflow tdd` do after the switch is
+ * What `devflow compliance`, `devflow tdd` and `devflow design` do after the switch is
  * written: converge the installed tree onto every switch with the one converge, record the
  * installed variants when it finished clean, then reapply the saved agent model and effort mapping.
  *
@@ -1444,9 +1297,7 @@ async function mappingForNewCurate(installDir: string, mapping: AgentMappingFile
  * writes (D-AGENT-OVERRIDE-CARRY), so the overrides are already on the file and this
  * reapply is the authority behind that carry, not a repair of a default window: it
  * re-reads agent-models.json and corrects any agent whose installed values had
- * drifted from it. If the converge only installed Curate, reapply only to Curate.
- * If the Curate step failed, leave that path out of the mapping pass. A failure
- * in the reapply is a warning like every other failure here.
+ * drifted from it. A failure in the reapply is a warning like every other failure here.
  *
  * Never throws.
  */
@@ -1480,32 +1331,20 @@ export async function applyVariantToggle(opts: ApplyVariantToggleOptions): Promi
 
   let agentMappingReapplied = false;
   const rewroteAgents = result.agentsRewritten.length > 0;
-  const newCurate = result.curateAgent === 'installed';
-  if (rewroteAgents || newCurate) {
+  if (rewroteAgents) {
     try {
       const installDir = path.join(claudeDir, 'agents', 'devflow');
       const reapply = {
         proxyEnabled: await isProxyEnabled(devflowDir),
         installDir,
         devflowDir,
-        includeAgent: (name: string) => rewroteAgents
-          ? result.curateAgent !== 'failed' || !CURATION_GATED_AGENTS.some(agent => agent === name.toLowerCase())
-          : name === CURATION_GATED_AGENTS[0],
         onWarning: warn,
       };
-      const locked = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-        if (!newCurate) return reapplyAgentMappingLocked(handle, reapply);
-        const saved = await readAgentMapping(devflowDir, { onWarning: warn });
-        if (!saved.ok) {
-          warn(`reapplyAgentMapping: failed to read mapping — ${saved.error}`);
-          return undefined;
-        }
-        const mapping = await mappingForNewCurate(installDir, saved.value);
-        return reapplyAgentMappingLocked(handle, { ...reapply, mapping });
-      });
+      const locked = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, handle =>
+        reapplyAgentMappingLocked(handle, reapply));
       if (!locked.ok) {
         warn(proxyUpdateLockMessage(locked.error));
-      } else if (locked.value !== undefined) {
+      } else {
         agentMappingReapplied = locked.value.failed.length === 0 && locked.value.refusedFolders.length === 0;
       }
     } catch (err) {

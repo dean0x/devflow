@@ -7,25 +7,15 @@ D-DESIGN-VARIANTS: a spawn runs exactly one mode, so one agent for both modes wo
 mode skills on every spawn. Each host preloads only its own mode skill and carries its own first
 responsibility; what both need is written once here.
 
-The hosts import this partial as an alias (`as design`) and call each define once. A curation arm
-inside a define is split by the build like an arm in a host: the markers sit on lines of their own.
+The hosts import this partial as an alias (`as design`) and call each define once.
 
 @define input():
 - **Artifacts**: Design documents, specifications, issue bodies or plans
 
 **Worktree Support**: With `WORKTREE_PATH`, resolve paths by the `devflow:worktree-support` skill; without it, use cwd.
 
-<!-- curation:on -->
-- **DECISIONS_CONTEXT** (optional): Compact index of active ADR/PF entries for this repository (pre-rendered to `.devflow/curation/index.md` in its main worktree). `(none)` when absent. Use `devflow:apply-decisions` to Read full bodies on demand.
-<!-- curation:end -->
 - **FEATURE_KNOWLEDGE** (optional): Per KB, the Rules bullets most relevant to the feature, the KB path and a heading index. Read the indexed sections for the architecture you build on, so that additions fit it. Follow `devflow:apply-feature-knowledge`.
 
-<!-- curation:on -->
-## Apply Decisions
-
-Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. A finding that rests on a decision or pitfall states that rule in words, never its ID: findings feed plans and tickets that are posted to the tracker. Skip when `DECISIONS_CONTEXT` is empty or `(none)`.
-
-<!-- curation:end -->
 @end
 
 @define rules():

@@ -58,8 +58,7 @@ import {
   MDS_REFERENCE_MODULES,
   ALL_DISCOVERED_HOSTS,
   DIST_COMMAND_FILES,
-  CURATION_OFF_FILES,
-  CURATION_VARIANT_HOSTS,
+  TDD_OFF_FILES,
   TDD_VARIANT_HOSTS,
 } from './fixtures/mds-manifest.js';
 import {
@@ -155,13 +154,13 @@ async function hashDistSubtree(
 
 /** Every build destination of a dist/ tree, hashed into one map. */
 async function hashDistTree(root: string): Promise<Map<string, string>> {
-  const [commands, agents, skills, curationOff] = await Promise.all([
+  const [commands, agents, skills, tddOff] = await Promise.all([
     hashDistSubtree(root, 'commands'),
     hashDistSubtree(root, 'agents'),
     hashDistSubtree(root, 'skills'),
-    hashDistSubtree(root, 'curation-off'),
+    hashDistSubtree(root, 'tdd-off'),
   ]);
-  return new Map([...commands, ...agents, ...skills, ...curationOff]);
+  return new Map([...commands, ...agents, ...skills, ...tddOff]);
 }
 
 /**
@@ -454,9 +453,9 @@ describe('14 command outputs byte-unchanged (key-only strip retained)', () => {
     for (const key of EXPECTED_REFERENCE_KEYS) {
       expect([...fresh.keys()], `${key} missing from the fresh build`).toContain(key);
     }
-    for (const file of CURATION_OFF_FILES) {
-      expect([...fresh.keys()], `curation-off/${file} missing from the fresh build`)
-        .toContain(`curation-off/${file}`);
+    for (const file of TDD_OFF_FILES) {
+      expect([...fresh.keys()], `tdd-off/${file} missing from the fresh build`)
+        .toContain(`tdd-off/${file}`);
     }
 
     const diff = diffDistTrees(fresh, onDisk);
@@ -464,7 +463,7 @@ describe('14 command outputs byte-unchanged (key-only strip retained)', () => {
     expect(diff.compared, 'no file was byte-compared')
       .toBe(
         DIST_COMMAND_FILES.length + MDS_GENERATOR_HOSTS.length + EXPECTED_REFERENCE_KEYS.length +
-        CURATION_OFF_FILES.length,
+        TDD_OFF_FILES.length,
       );
     expect(diff.missingOnDisk, `built from src/ but absent from dist/ — ${remedy}`).toEqual([]);
     expect(diff.orphanOnDisk, `present in dist/ but built by nothing — ${remedy}`).toEqual([]);
@@ -783,7 +782,6 @@ describe('IGNORE_DIRS covers tests/ and coverage/', () => {
 //
 //     {partialCount} partial(s) skipped (no output-dir:)
 //     {hosts.length} host(s) to compile:
-//     {curationOffCount} curation-off variant(s) written
 //     {tddOffCount} tdd-off variant(s) written
 //
 // Until now nothing read them: `grep 'partial(s) skipped' tests/` returned zero
@@ -800,11 +798,10 @@ describe('printed host/partial counts agree with the manifest (AC-1.8)', () => {
    */
   function parsePrintedCounts(
     output: string,
-  ): { hosts: number; partials: number; deferred: number; curationOff: number; tddOff: number } {
+  ): { hosts: number; partials: number; deferred: number; tddOff: number } {
     const hostMatch = /^\s*(\d+) host\(s\) to compile:/m.exec(output);
     const partialMatch = /^\s*(\d+) partial\(s\) skipped \(no output-dir:\)/m.exec(output);
     const deferredMatch = /^\s*(\d+) reference module\(s\) deferred \(generation gated\)/m.exec(output);
-    const curationOffMatch = /^\s*(\d+) curation-off variant\(s\) written/m.exec(output);
     const tddOffMatch = /^\s*(\d+) tdd-off variant\(s\) written/m.exec(output);
     if (!hostMatch) {
       throw new Error(`build output has no "N host(s) to compile:" line:\n${output}`);
@@ -815,9 +812,6 @@ describe('printed host/partial counts agree with the manifest (AC-1.8)', () => {
     if (!deferredMatch) {
       throw new Error(`build output has no "N reference module(s) deferred" line:\n${output}`);
     }
-    if (!curationOffMatch) {
-      throw new Error(`build output has no "N curation-off variant(s) written" line:\n${output}`);
-    }
     if (!tddOffMatch) {
       throw new Error(`build output has no "N tdd-off variant(s) written" line:\n${output}`);
     }
@@ -825,7 +819,6 @@ describe('printed host/partial counts agree with the manifest (AC-1.8)', () => {
       hosts: Number(hostMatch[1]),
       partials: Number(partialMatch[1]),
       deferred: Number(deferredMatch[1]),
-      curationOff: Number(curationOffMatch[1]),
       tddOff: Number(tddOffMatch[1]),
     };
   }
@@ -873,14 +866,9 @@ describe('printed host/partial counts agree with the manifest (AC-1.8)', () => {
       `build printed ${counts.deferred} deferred reference module(s); the manifest names ` +
       `${EXPECTED_DEFERRED} gated module(s) held back by this registry.`,
     ).toBe(EXPECTED_DEFERRED);
-    // The curation-off count is a roster, not a floor: it equals CURATION_VARIANT_HOSTS
-    // at every step, zero included. The files themselves are held to the same roster
-    // by tests/curation/curation-variants-build.test.ts.
-    expect(
-      counts.curationOff,
-      `build printed ${counts.curationOff} curation-off variant(s); the manifest names ` +
-      `${CURATION_VARIANT_HOSTS.length}. Update CURATION_VARIANT_HOSTS if a host gained or lost an arm.`,
-    ).toBe(CURATION_VARIANT_HOSTS.length);
+    // The tdd-off count is a roster, not a floor: it equals TDD_VARIANT_HOSTS at every
+    // step, zero included. The files themselves are held to the same roster by
+    // tests/curation/curation-variants-build.test.ts.
     expect(
       counts.tddOff,
       `build printed ${counts.tddOff} tdd-off variant(s); the manifest names ` +

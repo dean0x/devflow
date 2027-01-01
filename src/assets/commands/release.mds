@@ -4,10 +4,8 @@ disable-model-invocation: true
 output-dir: dist/commands
 ---
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
-@import { decisions_gate, decisions_locate, decisions_slice } from "./_partials/_decisions.mds"
 @import { notes_load } from "./_partials/_notes.mds"
 @import { knowledge_load } from "./_partials/_knowledge.mds"
-@import "./_partials/_settings.mds" as settings
 
 # Release Command
 
@@ -38,35 +36,15 @@ Read `.release/RELEASE-FLOW.md`:
 
 ### Phase 1b: Load Context
 
-<!-- curation:on -->
-**Produces:** DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES
-<!-- curation:off -->
 **Produces:** FEATURE_KNOWLEDGE, FEATURE_KNOWLEDGE_RULES
-<!-- curation:end -->
 
-<!-- curation:on -->
-{{settings.settings_resolve()}}
-
-{{decisions_gate()}}
-
-{{decisions_locate()}}
-
-Read `{ledger}/.devflow/curation/index.md`. If the file is absent or empty, set `DECISIONS_CONTEXT` to `(none)`; otherwise use the file content as `DECISIONS_CONTEXT`.
-
-{{decisions_slice()}}
-
-<!-- curation:end -->
 {{notes_load()}}
 
 Use the notes in this session only.
 
 {{knowledge_load()}}
 
-<!-- curation:on -->
-Pass `DECISIONS_CONTEXT` and `FEATURE_KNOWLEDGE` only to agents whose contract declares them; the agents this command spawns do not.
-<!-- curation:off -->
 Pass `FEATURE_KNOWLEDGE` only to agents whose contract declares it; the agents this command spawns do not.
-<!-- curation:end -->
 
 ### Phase 1c: Resolve the Evidence Policy
 

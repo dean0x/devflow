@@ -8,12 +8,9 @@
  *
  * Requires a build: `npm run build` first (dist/cli.js is spawned as a subprocess).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'child_process';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { requireBuiltCli } from './helpers.js';
 import { createSandbox, runCli as runSandboxCli, removeSandbox, readSandbox, diffTree } from './install-snapshot-helpers.js';
 
 const CLI = requireBuiltCli();
@@ -143,51 +140,28 @@ describe('CLI: the retired devflow learning command and flags fail with the pars
     expect(result.stderr).toContain(`unknown option '${flag}'`);
   });
 
-  it('the root help lists curation and not devflow learning', () => {
+  it('the root help lists neither curation nor devflow learning', () => {
     const result = runCli('--help');
     expect(result.status).toBe(0);
-    expect(result.stdout).toMatch(/^\s+curation\b/m);
-    expect(result.stdout).not.toMatch(/^\s+learning\b/m);
+    expect(result.stdout).not.toMatch(/^\s+(?:curation|learning)\b/m);
   });
 });
 
-describe('CLI: the curation forms exit 0 (#529)', () => {
-  let home: string;
-  let cwd: string;
+const CURATION_LINE = 'devflow curation was removed in 4.0.0. Your entries stay in .devflow/curation/ or .devflow/learning/. The archive can read them if git does not track the folder. To turn it on, run: devflow archive --enable. Then check this project: devflow archive --status';
 
-  beforeEach(() => {
-    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'df-curation-cli-home-')));
-    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'df-curation-cli-cwd-')));
-    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+it.each([[[]], [['--enable']], [['--disable']], [['--status']], [['--configure']], [['--help']], [['--restore', 'PF-001']]])(
+  'devflow curation %j on a fresh machine prints only its retirement line and writes nothing', args => {
+    const sb = createSandbox();
+    try {
+      const before = readSandbox(sb);
+      const { status, output } = runSandboxCli(sb, ['curation', ...args]);
+      expect(status).toBe(1);
+      expect(output.trim()).toBe(CURATION_LINE);
+      expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+    } finally {
+      removeSandbox(sb);
+    }
   });
-
-  afterEach(() => {
-    fs.rmSync(home, { recursive: true, force: true });
-    fs.rmSync(cwd, { recursive: true, force: true });
-  });
-
-  function runIn(...args: string[]) {
-    return spawnSync('node', [CLI, ...args], { encoding: 'utf-8', cwd, env: sandboxEnv(home), timeout: 60_000 });
-  }
-
-  it('devflow curation --help exits 0', () => {
-    expect(runIn('curation', '--help').status).toBe(0);
-  });
-
-  it('devflow curation --status exits 0 and names the new feature word', () => {
-    const result = runIn('curation', '--status');
-    expect(result.status).toBe(0);
-    expect(`${result.stdout}${result.stderr}`).toContain('Curation: enabled');
-  });
-
-  it('devflow init --help lists --curation and --no-curation, and not the old pair', () => {
-    const result = runIn('init', '--help');
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('--curation');
-    expect(result.stdout).toContain('--no-curation');
-    expect(result.stdout).not.toMatch(/--(no-)?learning/);
-  });
-});
 
 it('devflow ambient on a fresh machine prints only its retirement line and writes nothing', () => {
   const sb = createSandbox();

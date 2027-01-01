@@ -25,13 +25,13 @@ import { reapplyAgentMappingForInit } from '../../src/cli/commands/init.js';
 import { formatLinksSummary, formatRefusedFoldersSummary, formatReplacedLinksSummary } from '../../src/cli/commands/install-report.js';
 import { runRulesEnable } from '../../src/cli/commands/rules.js';
 import { reapplyAgentMapping, saveAgentMapping } from '../../src/core/agent-models.js';
-import { curationOffDir, skillsDir } from '../../src/core/assets.js';
+import { variantOffDir, skillsDir } from '../../src/core/assets.js';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { readManifest, writeManifest } from '../../src/core/manifest.js';
 import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js';
 import { convergeBehaviorRule } from '../../src/targets/claude-code/behavior-install.js';
 import { convergeComplianceArtifacts } from '../../src/targets/claude-code/compliance-install.js';
-import { convergeGatedAgents, convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
+import { convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
 import { mergeLinkReports, writeFileReplacingLink } from '../../src/targets/claude-code/linked-folder.js';
 import { convergeTrackerArtifacts } from '../../src/targets/claude-code/tracker-install.js';
 import { restampTrackerAgents } from '../../src/targets/claude-code/tracker-servers.js';
@@ -40,7 +40,7 @@ import { testBackups } from '../helpers.js';
 
 const STRAY = 'a stray file the user keeps\n';
 const PRIVATE_BYTES = 'a private file the user keeps\n';
-const SKILL_DIR = 'devflow:apply-decisions';
+const SKILL_DIR = 'devflow:test-driven-development';
 
 let tmp: string;
 let claudeDir: string;
@@ -100,14 +100,13 @@ async function linkFile(entry: string, text: string): Promise<void> {
   await fs.symlink(outside, entry, 'file');
 }
 
-/** A package root with one command and one agent that have a curation-off variant. */
+/** A package root with one command and one agent that have a tdd-off variant. */
 async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'commands', 'implement.md'), 'implement ON\n');
-  await write(path.join(curationOffDir('commands', pkg), 'implement.md'), 'implement OFF\n');
+  await write(path.join(variantOffDir('tdd-off', 'commands', pkg), 'implement.md'), 'implement OFF\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
-  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the package\n');
-  await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code OFF\n');
-  await write(path.join(skillsDir(pkg), 'apply-decisions', 'SKILL.md'), 'apply-decisions of the package\n');
+  await write(path.join(variantOffDir('tdd-off', 'agents', pkg), 'code.md'), 'code OFF\n');
+  await write(path.join(skillsDir(pkg), 'test-driven-development', 'SKILL.md'), 'test-driven-development of the package\n');
 }
 
 const AGENT_WITH_TOOLS = (name: string): string => `---\nname: ${name}\nmodel: sonnet\ntools: ["Bash", "Read"]\n---\n\nbody\n`;
@@ -139,9 +138,9 @@ const installedAgents = (): string => path.join(claudeDir, 'agents', 'devflow');
 const installedRules = (): string => path.join(claudeDir, 'rules', 'devflow');
 
 const plugins = DEVFLOW_PLUGINS;
-/** The machine's switches for a prompt converge: curation off, compliance on, so the curation arm of each prompt flips. */
+/** The machine's switches for a prompt converge: tdd off, compliance on, so the tdd arm of each prompt flips. */
 const promptConverge = (): Promise<Links> =>
-  convergePromptVariants({ claudeDir, switches: { ...ALL_SWITCHES_ON, curation: false }, plugins, warn, packageRoot: pkg });
+  convergePromptVariants({ claudeDir, switches: { ...ALL_SWITCHES_ON, tdd: false }, plugins, warn, packageRoot: pkg });
 const reapply = (): Promise<Links> =>
   reapplyAgentMapping({ installDir: installedAgents(), devflowDir, proxyEnabled: false, onWarning: warn });
 const restamp = (): Promise<Links> => restampTrackerAgents({ claudeDir, servers: ['linear'], warn });
@@ -448,10 +447,10 @@ describe('a file written over a link gets the mode of a new file, never the mode
 describe('a skill folder that is a link is swapped whole and what it points to is left as it was', () => {
   const skillFolder = (name: string): string => path.join(claudeDir, 'skills', name);
 
-  const axes = async (curation: boolean) => convergeVariantAxes({
+  const axes = async (tdd: boolean) => convergeVariantAxes({
     claudeDir,
     devflowDir,
-    switches: { ...ALL_SWITCHES_ON, curation },
+    switches: { ...ALL_SWITCHES_ON, tdd },
     frameworks: [],
     rulesEnabled: false,
     plugins,
@@ -469,8 +468,8 @@ describe('a skill folder that is a link is swapped whole and what it points to i
 
   const SKILL_ROWS: readonly SkillRow[] = [
     { name: 'the compliance skill, converge', folder: () => skillFolder('devflow:compliance'), run: () => complianceConverge(true), after: 'real folder' },
-    { name: 'the apply-decisions skill, curation on', folder: () => skillFolder(SKILL_DIR), run: () => axes(true), after: 'real folder' },
-    { name: 'the apply-decisions skill, curation off', folder: () => skillFolder(SKILL_DIR), run: () => axes(false), after: 'nothing' },
+    { name: 'the test-driven-development skill, tdd on', folder: () => skillFolder(SKILL_DIR), run: () => axes(true), after: 'real folder' },
+    { name: 'the test-driven-development skill, tdd off', folder: () => skillFolder(SKILL_DIR), run: () => axes(false), after: 'nothing' },
   ];
 
   const SWAP_ROWS = SKILL_ROWS.filter(row => row.after === 'real folder');
@@ -515,7 +514,7 @@ describe('a skill folder that is a link is swapped whole and what it points to i
     expect(warnings.filter(message => message.includes('was a link'))).toEqual([]);
   });
 
-  it('the apply-decisions skill as a link to nothing is replaced by a real folder and named in the report', async () => {
+  it('the test-driven-development skill as a link to nothing is replaced by a real folder and named in the report', async () => {
     const folder = skillFolder(SKILL_DIR);
     await fs.mkdir(path.dirname(folder), { recursive: true });
     await fs.symlink(path.join(tmp, 'gone'), folder, 'dir');
@@ -550,12 +549,12 @@ describe('a commands folder that is a link, with a retired command below it (AC-
   });
 
   beforeEach(async () => {
-    // The build manifest that a compliance-off converge reads: both hosts of the package carry a curation arm only.
+    // The build manifest that a compliance-off converge reads: both hosts of the package carry a tdd arm only.
     await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({
       version: 1,
       hosts: {
-        'commands/implement': { curation: true, compliance: false, tdd: false, design: false },
-        'agents/code': { curation: true, compliance: false, tdd: false, design: false },
+        'commands/implement': { compliance: false, tdd: true, design: false },
+        'agents/code': { compliance: false, tdd: true, design: false },
       },
     }));
   });
@@ -611,7 +610,7 @@ describe('init reapplies the agent model mapping and reports its links without -
   });
 
   const reapplyForInit = (verbose: boolean): Promise<Links> =>
-    reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose, curateFailed: false });
+    reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose });
 
   it.each([false, true])('a linked agents/devflow, verbose %s: the folder is returned for the summary and printed by no one else', async verbose => {
     await linkFolder(installedAgents(), { 'code.md': CODE_AGENT });
@@ -643,32 +642,6 @@ describe('init reapplies the agent model mapping and reports its links without -
 
     expect(await fs.readFile(path.join(installedAgents(), 'code.md'), 'utf-8')).toContain('model: opus');
     expect(links).toEqual({ replacedLinks: [], refusedFolders: [] });
-  });
-
-  it('does not read Curate after a failed link replacement but applies the saved Code model', async () => {
-    const curate = path.join(installedAgents(), 'curate.md');
-    const curateAgent = AGENT_WITH_TOOLS('Curate');
-    await linkFile(curate, curateAgent);
-    const before = await snapshot(outside);
-    await fs.mkdir(`${curate}.tmp.${process.pid}`);
-    await write(path.join(installedAgents(), 'code.md'), CODE_AGENT);
-    const saved = await saveAgentMapping(devflowDir, {
-      version: 1, agents: { curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' } },
-    });
-    expect(saved.ok).toBe(true);
-
-    const { state } = await convergeGatedAgents({ claudeDir, switches: ALL_SWITCHES_ON, plugins, warn, packageRoot: pkg });
-    expect(state).toBe('failed');
-    const stat = vi.spyOn(fs, 'stat');
-    const options = { proxyEnabled: false, claudeDir, devflowDir, verbose: true, curateFailed: state === 'failed' };
-    const links = await reapplyAgentMappingForInit(options);
-
-    const curateReads = stat.mock.calls.filter(([file]) => file === curate || file === path.join(installedAgents(), 'Curate.md'));
-    expect(curateReads).toEqual([]);
-    expect(links).toEqual({ replacedLinks: [], refusedFolders: [] });
-    expect(await fs.readlink(curate)).toBe(outside);
-    expect(await snapshot(outside)).toEqual(before);
-    expect(await fs.readFile(path.join(installedAgents(), 'code.md'), 'utf-8')).toMatch(/^model: opus$/m);
   });
 
   it('an empty mapping with the proxy off skips the reapply and returns no link', async () => {

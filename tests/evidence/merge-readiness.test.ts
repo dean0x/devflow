@@ -59,7 +59,7 @@ import * as path from 'path'
 import { createRequire } from 'module'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
-import { extractOpSectionFromCorpus, gitOperationReferenceCorpus, prHostRel, requireDistFile, resolveVariantOffSource } from '../helpers.js'
+import { extractOpSectionFromCorpus, gitOperationReferenceCorpus, prHostRel, requireDistFile, resolveVariantOffSource, compiledBuilds } from '../helpers.js'
 import { cleanShimRoots, runScript, SHIM_HEAD, warmGhShim, type ShimLatestReview, type ShimScenario } from './pr-shim.js'
 import { green } from './readiness-scenario.js'
 import { CI_WAIT_SCRIPT, PR_EVIDENCE_SCRIPT, SUBPROCESS_TIMEOUT_MS, VERIFY_EVIDENCE_SCRIPT } from './seam.js'
@@ -349,8 +349,9 @@ function collectUnhandledNexts(block: string, nexts: readonly string[]): string[
 }
 
 const GATE_HOSTS = ['implement', 'resolve'] as const
-type GateBuild = 'on' | 'curation-off' | 'compliance-off' | 'both-off'
-const GATE_BUILDS: readonly GateBuild[] = ['on', 'curation-off', 'compliance-off', 'both-off']
+/** The variant keys both commands are built in; the design axis adds builds of /implement alone. */
+type GateBuild = 'on' | 'compliance-off'
+const GATE_BUILDS: readonly GateBuild[] = ['on', 'compliance-off']
 
 /** The ci-status-gate block of one command in one build. A build the tree lacks throws, never skips. */
 function gateBlockOf(host: (typeof GATE_HOSTS)[number], build: GateBuild): string {
@@ -360,14 +361,14 @@ function gateBlockOf(host: (typeof GATE_HOSTS)[number], build: GateBuild): strin
 }
 
 /** Every gate block in every build, labelled `host (build)`. */
-function allGateBlocks(): Array<readonly [label: string, build: GateBuild, block: string]> {
-  return GATE_HOSTS.flatMap(host => GATE_BUILDS.map(build => [`${host} (${build})`, build, gateBlockOf(host, build)] as const))
+function allGateBlocks(): Array<readonly [label: string, block: string]> {
+  return GATE_HOSTS.flatMap(host => compiledBuilds('commands', host).map(b => [b.label, gateBlock(b.text)] as const))
 }
 
 describe('each ci-status-gate block has an arm for every NEXT value ci-wait prints', () => {
-  it('the blocks of both commands, in all four builds, name wait, fix and proceed and the unreadable-answer fallback', () => {
-    expect(allGateBlocks()).toHaveLength(8)
-    for (const [label, , block] of allGateBlocks()) {
+  it('the blocks of both commands, in every build, name wait, fix and proceed and the unreadable-answer fallback', () => {
+    expect(allGateBlocks()).toHaveLength(6)
+    for (const [label, block] of allGateBlocks()) {
       expect(block.length, `${label}: no ci-status-gate block`).toBeGreaterThan(200)
       expect(collectUnhandledNexts(block, CW.NEXTS), label).toEqual([])
       expect(block, `${label}: an unreadable answer is never a pass`).toContain('CI status unknown — verify manually before merging')
@@ -393,7 +394,7 @@ describe('#421: ci-wait\'s STATUSES are check-ci-status\'s declared list, and th
     for (const status of CW.STATUSES) {
       const { next } = CW.nextAction({ status, reason: null, waited: 2 }, 1, 0)
       expect(CW.NEXTS, status).toContain(next)
-      for (const [label, , block] of allGateBlocks()) expect(collectUnhandledNexts(block, [next]), `${label}: ${status}`).toEqual([])
+      for (const [label, block] of allGateBlocks()) expect(collectUnhandledNexts(block, [next]), `${label}: ${status}`).toEqual([])
     }
   })
 
@@ -459,17 +460,10 @@ function collectGateBlockDefects(block: string): string[] {
 }
 
 describe('#421 AC-6/7: the gate blocks wait through ci-wait, pass it the counts, spawn Fix only on `NEXT=fix` and say nothing the script owns', () => {
-  it('the blocks of both commands, in all four builds, hold every statement', () => {
-    for (const [label, , block] of allGateBlocks()) {
+  it('the blocks of both commands, in every build, hold every statement', () => {
+    for (const [label, block] of allGateBlocks()) {
       expect(block.length, `${label}: no ci-status-gate block`).toBeGreaterThan(200)
       expect(collectGateBlockDefects(block), label).toEqual([])
-    }
-  })
-
-  it('DECISIONS_CONTEXT is on the Fix spawn in the curation-on builds and in no curation-off build', () => {
-    for (const [label, build, block] of allGateBlocks()) {
-      const fixArm = block.split('\n').find(l => l.includes('**If `NEXT=fix`**')) ?? ''
-      expect(fixArm.includes('`DECISIONS_CONTEXT`'), label).toBe(build === 'on' || build === 'compliance-off')
     }
   })
 
@@ -615,7 +609,7 @@ describe('#664: the gate ends after a full-deadline head-mismatch or no-workflow
   })
 
   it('no gate block states the rule: it lives in the script alone', () => {
-    for (const [label, , block] of allGateBlocks()) {
+    for (const [label, block] of allGateBlocks()) {
       expect(block, label).not.toMatch(/head-mismatch|no-workflow-check|waited=570/)
     }
   })

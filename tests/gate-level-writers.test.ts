@@ -104,7 +104,6 @@ const WRITERS: ReadonlyArray<{ name: string; args: readonly string[] }> = [
   { name: 'init --hud-only', args: ['init', '--hud-only'] },
   { name: 'tracker --set', args: ['tracker', '--set', 'jira'] },
   { name: 'hud --enable', args: ['hud', '--enable'] },
-  { name: 'curation --enable', args: ['curation', '--enable'] },
   { name: 'knowledge --disable', args: ['knowledge', '--disable'] },
   { name: 'compliance --enable', args: ['compliance', '--enable'] },
   { name: 'flags --enable', args: ['flags', '--enable', 'lsp'] },
@@ -138,7 +137,7 @@ describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
       expect(run.status, `${writer.name} failed:\n${run.out}`).toBe(0);
 
       const after = await readRaw();
-      expect(after).toHaveProperty('installFormat', 1);
+      expect(after).toHaveProperty('installFormat', 2);
       // Non-vacuity: this writer really rewrote the manifest.
       expect(after.updatedAt, `${writer.name} did not rewrite the manifest`).not.toBe(before.updatedAt);
       expect(Object.hasOwn(after.features, 'gateLevel'), `${writer.name} dropped the key`).toBe(true);

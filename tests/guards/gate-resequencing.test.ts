@@ -37,7 +37,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { PR_ONLY_KEYS, ROOT, compiledBuilds, countOf, isAgentBlock, parseFences, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween } from '../helpers.js'
+import { PR_ONLY_KEYS, ROOT, compiledBuilds, countOf, isAgentBlock, parseFences, requireDistFile, resolveAgentSource, sectionBetween } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
 
 const skill = (rel: string): string => readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'quality-gates', rel), 'utf-8')
@@ -299,7 +299,7 @@ function collectValidateRouteDefects(md: string): string[] {
 }
 
 describe('D-VALIDATE-STATUS-ROUTE (#695): /self-review continues only on a Validate PASS', () => {
-  for (const [build, md] of [['curation-on', requireDistFile('self-review.md')], ['curation-off', resolveCurationOffSource('commands', 'self-review') ?? '']] as const) {
+  for (const [build, md] of [['installed', requireDistFile('self-review.md')]] as const) {
     it(`${build}: every status other than PASS halts with its cause`, () => {
       expect(selfReviewPhase3(md)?.length, `no Phase 3 read in ${build}`).toBeGreaterThan(200)
       expect(collectValidateRouteDefects(md)).toEqual([])
@@ -506,11 +506,8 @@ function collectEvaluatePrInputDefects(fences: readonly string[], agentBody: str
 
 /** The Evaluate spawn fences of /implement in both builds, keyed by build label. */
 function evaluateSpawnFences(): ReadonlyArray<{ readonly label: string; readonly fences: string[] }> {
-  const off = resolveCurationOffSource('commands', 'implement')
-  if (off === null) throw new Error('dist/curation-off/commands/implement.md is absent: run `npm run build:mds`')
   return [
     { label: 'dist/commands/implement.md', text: requireDistFile('implement.md') },
-    { label: 'dist/curation-off/commands/implement.md', text: off },
   ].map(({ label, text }) => ({ label, fences: parseFences(text).filter(fence => isAgentBlock(fence, 'Evaluate')) }))
 }
 

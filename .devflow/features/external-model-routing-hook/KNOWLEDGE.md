@@ -27,7 +27,7 @@ updated: 2026-12-25
 - **KB-INV-2** It is registered on both `SessionStart` and `UserPromptSubmit`, is not git-gated, and is never project-scoped: state lives at `$HOME/.devflow`.
 - **KB-INV-3** The port is digit-validated, falling back to the default, before it reaches `/dev/tcp` or any string.
 - **KB-INV-4** Keep bounds on the recorded path walk, the log size, and the legacy start's port wait.
-- **KB-INV-5** The spawn lock (`.proxy-spawn.lock`) is held across spawn and wait, so concurrent sessions never double-spawn.
+- **KB-INV-5** The spawn lock (`.proxy-spawn.lock`) is held across spawn and wait, so concurrent sessions never double-spawn. It is the `mkdir` lock of `hooks/dir-lock`: source `get-mtime` before it, or an existing lock reads as stale at once.
 - **KB-INV-6** `proxy.log` is mode 0600 in a 0700 directory; rotation temp files are created under `umask 077` so the replacement inode is born 0600.
 - **KB-INV-7** On a cold start, check the selected relay version. If the check fails, retry with the relay from Devflow's own package. Warn only if neither passes.
 - **KB-INV-8** Use only the recorded and verified entry paths for the background refresh. Never use `PATH` to recover a missing Node.js or Devflow entry.

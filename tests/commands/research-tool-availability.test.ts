@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { requireDistFile } from '../helpers.js'
 
 const TOOL_CHECK = '**Tool availability check**: If WebSearch/WebFetch are unavailable, restrict to `codebase` type only, telling the user why.'
 
@@ -25,7 +25,6 @@ export function collectToolCheckDefects(label: string, text: string): string[] {
 describe('/research tells the user why the type narrowed (tool-availability check)', () => {
   const builds: ReadonlyArray<readonly [string, string | null]> = [
     ['research (curation on)', requireDistFile('research.md')],
-    ['research (curation off)', resolveCurationOffSource('commands', 'research')],
   ]
 
   it.each(builds)('%s holds the sentence once, in Phase 2', (label, text) => {

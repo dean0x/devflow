@@ -133,6 +133,30 @@ type ArchiveEnableResult =
 const notReady = (status: number) => ({ kind: 'not-ready', status } as const);
 const notEnabled = (status: number): ArchiveEnableResult => ({ kind: 'not-enabled', status });
 
+/**
+ * What `init` can say about the old entries of a project. `forbidden`: its committed settings.
+ * `no` and `off`: a command turns the archive on. `unknown`: no command can be promised.
+ */
+export type ArchiveStanding = 'on' | 'off' | 'no' | 'forbidden' | 'unknown';
+
+/** The committed refusal comes first: it is stored as a `no` too, and no command can undo it. */
+export function archiveStanding(ctx: ArchiveContext, cwd: string): ArchiveStanding {
+  const project = ctx.setup.resolveArchiveProject(cwd);
+  if (!project.ok) return 'unknown';
+  const policy = ctx.setup.readArchiveProjectPolicy(project.value);
+  if (!policy.ok) return 'unknown';
+  if (policy.value === 'forbidden') return 'forbidden';
+  if (!ctx.runtime.checkArchivePlatform().ok) return 'unknown';
+  const selected = ctx.consent.readConsent(ctx.dir);
+  // An invalid file reads as no consent, and a new yes replaces it.
+  if (!selected.ok || selected.value.kind !== 'valid') return 'off';
+  const { consent } = selected.value;
+  const { key } = project.value;
+  if (!Object.hasOwn(consent.projects, key)) return consent.all ? 'on' : 'off';
+  if (consent.projects[key]?.state === 'no') return 'no';
+  return ctx.consent.projectHasConsent(consent, key) ? 'on' : 'off';
+}
+
 export async function enableArchive(ctx: ArchiveContext, options: {
   readonly projectOnly?: boolean;
   readonly machineOnly?: boolean;

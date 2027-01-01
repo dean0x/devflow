@@ -56,7 +56,7 @@ const COMMANDS: readonly Command[] = [{
   name: 'code-review', family: 'reviews', agent: 'Review', directory: 'REVIEW_DIR', summary: 'review-summary',
   names: /^\| ([a-z-]+) \| (?:core|stamp-gated|conditional|lens-gated) \|/gm,
   summaryFormat: REPORT_FORMATS['review-summary'],
-  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 4: Write Review Head Marker & Report', variants: 4,
+  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 4: Write Review Head Marker & Report', variants: 2,
   runSource: 'REVIEW_FOCUS_LIST',
   unsavedSummary: [
     'List the saved focus paths.', 'Include each `Report not saved:` line.',
@@ -66,7 +66,7 @@ const COMMANDS: readonly Command[] = [{
   name: 'bug-analysis', family: 'bug-analysis', agent: 'Debug', directory: 'ANALYSIS_DIR', summary: 'bug-analysis-summary',
   names: /^\| `([a-z-]+)` \|/gm,
   summaryFormat: REPORT_FORMATS['bug-analysis-summary'],
-  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 7: Finalize', variants: 4,
+  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 7: Finalize', variants: 2,
   runSource: 'ACTIVE_FOCUSES',
   unsavedSummary: [
     'Only if Passed, show `## Bug Analysis Complete`.',
@@ -80,7 +80,7 @@ const COMMANDS: readonly Command[] = [{
   name: 'research', family: 'research', agent: 'Research', directory: 'RESEARCH_DIR', summary: 'research-summary',
   names: /^- `RESEARCH_TYPE`: `([a-z]+(?: \| [a-z]+)*)`$/gm,
   summaryFormat: REPORT_FORMATS['research-summary'],
-  saveReports: '#### Save type reports', reportStep: '### Phase 6: Present', variants: 2,
+  saveReports: '#### Save type reports', reportStep: '### Phase 6: Present', variants: 1,
   runSource: 'RESEARCH_PLAN',
   unsavedSummary: [
     'For each `{name}: saved`, print', 'Include each `Report not saved:` line.',

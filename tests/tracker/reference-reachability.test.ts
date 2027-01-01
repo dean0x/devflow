@@ -33,7 +33,6 @@ import * as path from 'path';
 import { compiledSkillRefsDir } from '../../src/core/assets.js';
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../src/core/compliance-off-files.js';
 import {
-  BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
   VARIANT_MANIFEST_REL_PATH,
   machineVariantKey,
@@ -983,16 +982,13 @@ describe('PR-host references: the merged step list is executable from what one s
 //
 // The guard fails on both. The prompts are the files a compliance-off machine installs for
 // each host with a compliance arm, taken from the build's variant manifest and from
-// `machineVariantKey`, the function the installer chooses with. The Git agent has no
-// curation arm, so a machine with curation also off installs the same compliance-off file.
+// `machineVariantKey`, the function the installer chooses with.
 // ---------------------------------------------------------------------------
 
-/** The two machine states that install compliance-off prompts: curation on and curation off, compliance off in both. */
+/** The machine states that install compliance-off prompts. */
 const OFF_MACHINES: readonly VariantSwitches[] = [
-  { curation: true, compliance: false, tdd: true, design: false },
-  { curation: false, compliance: false, tdd: true, design: false },
+  { compliance: false, tdd: true, design: false },
 ];
-
 /** A built compliance-off prompt: its repo-relative path and its text. */
 interface OffPrompt {
   readonly path: string;
@@ -1019,7 +1015,7 @@ export function offPromptPaths(hosts: readonly VariantManifestHost[], kind: Vari
     if (host.kind !== kind || !host.axes.compliance) continue;
     for (const machine of OFF_MACHINES) {
       const key = machineVariantKey(machine, host.axes);
-      if (key === 'on' || key === 'curation-off') {
+      if (key === 'on') {
         throw new Error(`${host.kind}/${host.name} has a compliance arm, so a compliance-off machine cannot install its '${key}' file`);
       }
       paths.add(variantOffRelPath(key, kind, `${host.name}.md`));
@@ -1092,9 +1088,8 @@ describe('compliance-off prompts: every operation and reference they name is in 
     }
   });
 
-  it('serves a machine with curation also off from the same Git agent file, and lists the both-off command files', () => {
-    expect(agentPaths.filter(rel => rel.endsWith('/git.md')), 'the Git agent has no curation arm, so no both-off Git agent exists').toEqual([gitAgentPath]);
-    expect(commandPaths.some(rel => rel.startsWith(`${BOTH_OFF_OUTPUT_DIR}/commands/`)), 'a command with both arms has a both-off file').toBe(true);
+  it('serves a compliance-off machine from the same Git agent file, and lists its command files', () => {
+    expect(agentPaths.filter(rel => rel.endsWith('/git.md')), 'the Git agent has no compliance arm, so no off-tree Git agent exists').toEqual([gitAgentPath]);
     expect(commandPaths.some(rel => rel.startsWith(`${COMPLIANCE_OFF_OUTPUT_DIR}/commands/`))).toBe(true);
   });
 

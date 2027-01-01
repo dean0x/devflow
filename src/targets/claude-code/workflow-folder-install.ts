@@ -3,7 +3,7 @@
  * machine's exact variant key.
  *
  * D-WORKFLOW-FOLDER-INSTALL: the install (installViaFileCopy) and the converge
- * (convergeVariantAxes, for init, `devflow curation` and `devflow compliance`) both call
+ * (convergeVariantAxes, for init and `devflow compliance`) both call
  * {@link installWorkflowFolder} after {@link readWorkflowFolder}, so a folder the install writes
  * and a folder the converge writes after a switch are the same bytes. Three rules hold:
  *

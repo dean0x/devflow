@@ -323,7 +323,7 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
   })
 
   it.each(compiledBuilds('commands', 'resolve'))('$label detects STALE by script and re-verifies with one wrapped Test spawn', ({ key, label, text }) => {
-    const staleVerify = key === 'compliance-off' || key === 'both-off' ? LOCAL_STALE_VERIFY : STALE_VERIFY
+    const staleVerify = key === 'compliance-off' ? LOCAL_STALE_VERIFY : STALE_VERIFY
     expect(parseFences(text).filter(f => isAgentBlock(f, 'Test')), `${label}: one Test spawn`).toHaveLength(1)
     expect(collectStaleReverifyDefects(text, staleVerify), label).toEqual([])
   })
@@ -383,7 +383,7 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
   })
 
   it.each(compiledBuilds('commands', 'resolve'))('$label shows a worktree with a security gap that stopped early', ({ key, text }) => {
-    const localEvidence = key === 'compliance-off' || key === 'both-off'
+    const localEvidence = key === 'compliance-off'
     expect(collectEarlyStopDefects(text, localEvidence)).toEqual([])
     expect(collectEarlyStopDefects(seedOnce(text, EARLY_STOP_REPORT_RULE, ''), localEvidence)).toEqual(['the report has no rule for a worktree that stopped early'])
     if (localEvidence) {

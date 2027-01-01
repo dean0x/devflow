@@ -35,7 +35,6 @@ import { ALL_SWITCHES_ON, type VariantSwitches } from '../../src/core/curation-v
 import {
   DEVFLOW_PLUGINS,
   FEATURE_OWNED_SKILLS,
-  CURATION_GATED_SKILLS,
   TDD_GATED_SKILLS,
   SKILL_NAMESPACE,
   PRESENCE_GATED_SKILLS,
@@ -62,8 +61,9 @@ const AGENT_DIRS = [path.join(ROOT, 'dist', 'agents'), path.join(ROOT, 'src', 'a
  * accepted by the user 2026-10-12.
  * RAISED 41 -> 42 by #756: the Plan agent's ladder names dependency-research
  * again, in the line that sends a new package through it before install.
+ * LOWERED 42 -> 41: apply-decisions is not a shipped skill, so no file of the corpus names it.
  */
-const REF_TOKEN_FLOOR = 42;
+const REF_TOKEN_FLOOR = 41;
 
 /**
  * The namespace prefix, composed rather than spelled inline in the probes below.
@@ -423,101 +423,13 @@ describe('requires structure', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Curation-gated skills: the closure reasons over the curation-on variant
-// ---------------------------------------------------------------------------
-
-/**
- * D-LEARNING-VARIANT-INSTALL: a curation-off machine does not install the skills in
- * CURATION_GATED_SKILLS, yet every arm above reasons over the curation-ON variant
- * (dist/commands, dist/agents), where those skills are referenced and therefore
- * required. That is deliberate and pinned here, in both directions:
- *
- *   - the on variant is the superset, so a gated skill is a `requires` entry like any
- *     other and the forward and reverse arms above hold for it unchanged;
- *   - the prompts a curation-off machine actually installs (the off variant where one
- *     exists, the one file otherwise, in the installer's own source order) reference
- *     no gated skill, so the skill's absence there leaves no dangling reference.
- *
- * The skill being ABSENT under curation off is therefore explicit rather than an
- * accident of the closure: it is a machine-switch condition on top of the selection.
- */
-
-/** Named collector: references in the prompts a curation-off machine installs. */
-async function collectCurationOffInstalledRefs(): Promise<RawRef[]> {
-  const files: string[] = [];
-  const commandNames = new Set(DEVFLOW_PLUGINS.flatMap(p => p.commands.map(c => c.replace(/^\//, ''))));
-  for (const name of commandNames) {
-    for (const dir of commandSourceDirs({ ...ALL_SWITCHES_ON, curation: false }, ROOT)) {
-      const candidate = path.join(dir, `${name}.md`);
-      if (await fs.access(candidate).then(() => true, () => false)) { files.push(candidate); break; }
-    }
-  }
-  const agentNames = new Set(DEVFLOW_PLUGINS.flatMap(p => p.agents));
-  for (const name of agentNames) {
-    for (const dir of agentSourceDirs(ROOT, { ...ALL_SWITCHES_ON, curation: false })) {
-      const candidate = path.join(dir, `${name}.md`);
-      if (await fs.access(candidate).then(() => true, () => false)) { files.push(candidate); break; }
-    }
-  }
-  return readRefs(files);
-}
-
-/** Named predicate: the references that point at a skill a curation-off machine does not install. */
-function danglingUnderCurationOff(refs: readonly RawRef[]): string[] {
-  const gated = new Set<string>(CURATION_GATED_SKILLS);
-  return refs.filter(r => gated.has(r.token)).map(r => `${r.raw} in ${r.file}`);
-}
-
-describe('curation-gated skills (AC-148)', () => {
-  it('every gated skill is a registry skill that a plugin requires, and the curation-on corpus references it', async () => {
-    expect(CURATION_GATED_SKILLS.length, 'the gated set is not empty').toBeGreaterThan(0);
-    const known = new Set(getAllSkillNames());
-    for (const skill of CURATION_GATED_SKILLS) {
-      expect(known.has(skill), `${skill} is a registry skill`).toBe(true);
-      expect(
-        DEVFLOW_PLUGINS.some(p => p.requires.includes(skill)),
-        `${skill} stays in at least one plugin's requires: the closure reasons over the curation-on variant`,
-      ).toBe(true);
-      const onRefs = await readRefs([
-        ...await walkMarkdown(COMMANDS_DIR),
-        ...await walkMarkdown(path.join(ROOT, 'dist', 'agents')),
-      ]);
-      expect(onRefs.some(r => r.token === skill), `the curation-on corpus references ${skill} (non-vacuity)`).toBe(true);
-    }
-  });
-
-  it('no prompt a curation-off machine installs references a skill it does not install', async () => {
-    const refs = await collectCurationOffInstalledRefs();
-    expect(refs.length, 'the off corpus was read (non-vacuity)').toBeGreaterThan(50);
-    expect(
-      danglingUnderCurationOff(refs),
-      'A prompt installed with curation off must not point at a curation-gated skill: ' +
-      'give the host a curation arm so its off variant drops the reference.',
-    ).toEqual([]);
-  });
-
-  it('known-bad probe: a curation-off corpus naming the skill is reported', () => {
-    const refs = collectSkillRefs(`Load via Skill(skill="${NS}${CURATION_GATED_SKILLS[0]}").`, 'synthetic-off.md');
-    expect(danglingUnderCurationOff(refs)).toEqual([`${NS}${CURATION_GATED_SKILLS[0]} in synthetic-off.md`]);
-    expect(danglingUnderCurationOff(collectSkillRefs(`Load via Skill(skill="${NS}security").`, 'synthetic-off.md'))).toEqual([]);
-  });
-
-  it('a gated skill is neither feature-owned nor presence-gated: its plugins own and require it normally', () => {
-    for (const skill of CURATION_GATED_SKILLS) {
-      expect((FEATURE_OWNED_SKILLS as readonly string[]).includes(skill)).toBe(false);
-      expect(PRESENCE_GATED_SKILLS.includes(skill)).toBe(false);
-    }
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Compliance-off prompts: the forward closure reads the files a compliance-off machine installs
 // ---------------------------------------------------------------------------
 
 /**
  * #648: a compliance-off machine installs the compliance-off file of each host that carries a
- * compliance arm (and the both-off file when it also carries a curation arm), in the installer's
- * own source order. Every arm above reads the all-on variant, so a reference that an off arm adds
+ * compliance arm (and the compliance-design-off file when it also carries a design arm), in the
+ * installer's own source order. Every arm above reads the all-on variant, so a reference that an off arm adds
  * would escape them. The forward arm runs here over the files each variant installs.
  *
  * The reverse arm needs no off twin: an off prompt only ever drops text from the on variant, so
@@ -525,7 +437,7 @@ describe('curation-gated skills (AC-148)', () => {
  */
 const COMPLIANCE_OFF_SWITCHES: ReadonlyArray<readonly [string, VariantSwitches]> = [
   ['compliance off', { ...ALL_SWITCHES_ON, compliance: false }],
-  ['both off', { ...ALL_SWITCHES_ON, curation: false, compliance: false }],
+  ['compliance and design off', { ...ALL_SWITCHES_ON, compliance: false, design: false }],
 ];
 
 /** The command and agent files one plugin installs under the given switches, each from the first directory that holds it. */
@@ -564,13 +476,13 @@ describe('compliance-off prompts: every skill reference resolves in its plugin s
     expect(dangling).toEqual([]);
   });
 
-  it('the corpus reads the compliance-off files of the rostered commands, and the both-off files too', async () => {
+  it('the corpus reads the compliance-off files of the rostered commands, and the compliance-design-off files too', async () => {
     const implement = DEVFLOW_PLUGINS.find(p => p.commands.includes('/implement'));
     expect(implement, 'a plugin owns /implement').toBeDefined();
     const [off, both] = await Promise.all(COMPLIANCE_OFF_SWITCHES.map(([, switches]) => installedPromptFiles(implement!, switches)));
     const rel = (files: readonly string[]): string[] => files.map(f => path.relative(ROOT, f));
     expect(rel(off), 'compliance off installs the compliance-off file').toContain('dist/compliance-off/commands/implement.md');
-    expect(rel(both), 'both off installs the both-off file').toContain('dist/curation-compliance-off/commands/implement.md');
+    expect(rel(both), 'both switches off install the two-axis file').toContain('dist/compliance-design-off/commands/implement.md');
   });
 
   it('known-bad probe: a reference an off arm adds without a requires entry is reported', () => {
@@ -594,9 +506,9 @@ describe('compliance-off prompts: every skill reference resolves in its plugin s
  */
 const TDD_OFF_SWITCHES: ReadonlyArray<readonly [string, VariantSwitches]> = [
   ['tdd off', { ...ALL_SWITCHES_ON, tdd: false }],
-  ['curation and tdd off', { ...ALL_SWITCHES_ON, curation: false, tdd: false }],
+  ['tdd and design off', { ...ALL_SWITCHES_ON, tdd: false, design: false }],
   ['compliance and tdd off', { ...ALL_SWITCHES_ON, compliance: false, tdd: false }],
-  ['every axis off', { curation: false, compliance: false, tdd: false, design: false }],
+  ['every axis off', { compliance: false, tdd: false, design: false }],
 ];
 
 /** Named predicate: the references that point at a skill a tdd-off machine does not install. */
@@ -633,17 +545,17 @@ describe('tdd-gated skills (#758)', () => {
     expect(dangling).toEqual([]);
   });
 
-  it('the corpus reads the tdd-off Code file on a tdd-off machine and the curation-tdd-off file when curation is off too', async () => {
+  it('the corpus reads the tdd-off Code file on a tdd-off machine, compliance off or on', async () => {
     const code = DEVFLOW_PLUGINS.find(p => p.agents.includes('code'));
     expect(code, 'a plugin owns the Code agent').toBeDefined();
-    const [tddOff, curationTddOff, onFile] = await Promise.all([
+    const [tddOff, complianceTddOff, onFile] = await Promise.all([
       installedPromptFiles(code!, TDD_OFF_SWITCHES[0][1]),
-      installedPromptFiles(code!, TDD_OFF_SWITCHES[1][1]),
+      installedPromptFiles(code!, TDD_OFF_SWITCHES[2][1]),
       installedPromptFiles(code!, ALL_SWITCHES_ON),
     ]);
     const rel = (files: readonly string[]): string[] => files.map(f => path.relative(ROOT, f));
     expect(rel(tddOff)).toContain('dist/tdd-off/agents/code.md');
-    expect(rel(curationTddOff)).toContain('dist/curation-tdd-off/agents/code.md');
+    expect(rel(complianceTddOff), 'Code has no compliance arm').toContain('dist/tdd-off/agents/code.md');
     expect(rel(onFile), 'the tdd-on machine installs the plain file').toContain('dist/agents/code.md');
   });
 

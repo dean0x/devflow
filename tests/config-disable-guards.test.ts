@@ -1,6 +1,6 @@
 /**
- * Tests for the disable guards for curation,
- * the session-start-context hook and hook registration utilities.
+ * Tests for the guards of the session-start-context hook and the hook
+ * registration utilities.
  *
  * Test order follows TDD RED-GREEN-REFACTOR.
  */
@@ -19,17 +19,12 @@ const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hoo
 /**
  * A temp project inside a git checkout: the hooks scaffold and inject project
  * context only in a git project (D-HOOKS-GIT-ONLY). The project is a real repository in a
- * folder that is its own realpath: an empty `.git` folder is none, git would not answer the
- * check of the curation folders, and curation would pause.
+ * folder that is its own realpath.
  */
 function mkTmpDir(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-config-disable-guards-test-')));
   execSync('git init -q', { cwd: dir, stdio: 'pipe', timeout: HOOK_RUN_ALLOWANCE_MS });
   return dir;
-}
-
-function mkCurationDir(base: string): void {
-  fs.mkdirSync(path.join(base, '.devflow', 'curation'), { recursive: true });
 }
 
 function sessionInput(tmpDir: string, extra: Record<string, unknown> = {}): string {
@@ -39,9 +34,9 @@ function sessionInput(tmpDir: string, extra: Record<string, unknown> = {}): stri
 /**
  * Seed a temp HOME that stands in for `~/.devflow` (AC-3.22).
  *
- * `session-start-context` reads user-scope state — the global curation.json and,
- * since Section 3, the tracker manifest and its `.tracker.enabled` sentinel — out
- * of `$HOME/.devflow`. Every hook in this file additionally
+ * `session-start-context` reads user-scope state — the tracker manifest and its
+ * `.tracker.enabled` sentinel — out of `$HOME/.devflow`. Every hook in this file
+ * additionally
  * sources `hook-log-init`, whose `devflow_log_dir` does an unconditional
  * `mkdir -p "$HOME/.devflow/logs/<slug>"`. Every hook invocation below therefore
  * passes an explicit HOME, so no assertion in
@@ -59,8 +54,8 @@ function mkTmpHome(): string {
 }
 
 /**
- * A user-scope manifest holding `features` — where curation and
- * knowledge are switched for the machine (D-FEATURES-NARROW-ONLY).
+ * A user-scope manifest holding `features` — where a feature is switched for the
+ * machine (D-FEATURES-NARROW-ONLY).
  */
 function writeManifest(home: string, features: Record<string, unknown>): void {
   fs.mkdirSync(path.join(home, '.devflow'), { recursive: true });
@@ -72,11 +67,6 @@ function writeManifest(home: string, features: Record<string, unknown>): void {
     updatedAt: '2026-01-01T00:00:00.000Z',
     features,
   }, null, 2));
-}
-
-/** A per-repo config. Its memory/learning keys are retired: no gate reads them. */
-function writeRepoConfig(base: string, fields: Record<string, unknown>): void {
-  fs.writeFileSync(path.join(base, '.devflow', 'config.json'), JSON.stringify(fields));
 }
 
 /** A user-scope manifest naming `provider` at features.tracker.provider. */
@@ -153,77 +143,20 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     expect(runContextHook(input)).toBe('');
   });
 
-  it('starts context with the decisions and pitfalls summaries when only the rendered ledger exists', () => {
-    mkCurationDir(tmpDir);
-    const ledgerDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.writeFileSync(path.join(ledgerDir, 'decisions.md'), '<!-- TL;DR: 2 decisions -->\n# Decisions\n');
-    fs.writeFileSync(path.join(ledgerDir, 'pitfalls.md'), '<!-- TL;DR: 1 pitfall -->\n# Pitfalls\n');
-
-    const additionalContext = parseHookOutput(runContextHook(sessionInput(tmpDir)));
-
-    expect(additionalContext).toMatch(/^--- PROJECT DECISIONS \(TL;DR\) ---\n2 decisions\n1 pitfall/);
-  });
-
-  it('omits the decisions section when the ledger folder is empty', () => {
-    mkCurationDir(tmpDir);
-    expect(runContextHook(sessionInput(tmpDir))).not.toContain('PROJECT DECISIONS');
-  });
-
-  it('skips decisions TL;DR when curation is switched off machine-wide', () => {
-    mkCurationDir(tmpDir);
-    const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
-    writeManifest(tmpHome, { learning: false });
-    // No output (nothing else to inject in this minimal test)
-    expect(runContextHook(sessionInput(tmpDir))).toBe('');
-  });
-
-  it('a stale repo config with the legacy learning key false does not skip the decisions TL;DR', () => {
-    mkCurationDir(tmpDir);
-    fs.writeFileSync(
-      path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
-      '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n',
-    );
-    writeRepoConfig(tmpDir, { learning: false });
-    writeManifest(tmpHome, { learning: true });
-    expect(parseHookOutput(runContextHook(sessionInput(tmpDir)))).toContain('PROJECT DECISIONS');
-  });
-
   // ─── AC-3.22 — the developer's real $HOME never decides these assertions ───
   //
-  // Both emptiness assertions above ran with NO `env`, so they inherited the
-  // developer's real HOME. Since Section 3 reads user-scope tracker state out of
-  // `$HOME/.devflow`, a maintainer who ran `devflow --tracker jira`
-  // on their own machine turned both of them red locally while CI — whose HOME has
-  // no devflow install — stayed green. The temp HOME above is the fix; the two
-  // cases below are what keeps it honest.
-
-  it('AC-3.22: the curation-off emptiness assertion survives a HOME with provider jira', () => {
-    // The seeded HOME is the hostile one: manifest provider jira AND the presence
-    // sentinel, i.e. exactly the machine state that used to break this file.
-    // The curation switch rides in the same manifest (here as its pre-rename
-    // `learning` key) — it is the machine-wide switch.
-    seedTrackerProvider(tmpHome, 'jira', { learning: false });
-    mkCurationDir(tmpDir);
-    fs.writeFileSync(
-      path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
-      '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n',
-    );
-    // The SessionStart event these guards send carries no `source`, and Section 3
-    // emits only on startup/clear — so the output is empty for a reason that does
-    // not depend on which HOME is in play.
-    expect(runContextHook(sessionInput(tmpDir))).toBe('');
-  });
+  // Section 3 reads user-scope tracker state out of `$HOME/.devflow`. An emptiness
+  // assertion that inherits the developer's real HOME turns red on the machine of a
+  // maintainer who ran `devflow --tracker jira`, while CI stays green. The temp HOME
+  // above is the fix; the case below is what keeps it honest.
 
   it('AC-3.22: two temp HOMEs produce identical output, and the seeded one is not inert', () => {
     const otherHome = mkTmpHome();
     try {
       seedTrackerProvider(tmpHome, 'jira');
       seedSetupAgent(path.join(tmpHome, '.claude'));
-      mkCurationDir(tmpDir);
-      // Section 3 is gated on the project root being inside a repository: the
-      // `.git` marker mkTmpDir() seeds satisfies df_has_git_marker's `-e` walk
-      // without being a repository to `git rev-parse`.
+      // Section 3 is gated on the project root being inside a repository, and
+      // mkTmpDir() makes one.
 
       // (a) Identical output across a bare HOME and a tracker-configured one.
       const bare = runContextHook(sessionInput(tmpDir), otherHome);
@@ -242,28 +175,6 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
       fs.rmSync(otherHome, { recursive: true, force: true });
     }
   });
-
-  it('session-start-context does not output LEARNED BEHAVIORS (the old pipeline is removed)', () => {
-    // Section 1.75 removed — LEARNED BEHAVIORS must never appear
-    mkCurationDir(tmpDir);
-    // Create an old learning log that would have triggered the old section
-    const curationDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.mkdirSync(curationDir, { recursive: true });
-    const logPath = path.join(curationDir, 'learning-log.jsonl');
-    fs.writeFileSync(logPath, JSON.stringify({
-      id: 'obs_abc123', type: 'workflow', status: 'created',
-      artifact_path: '/.claude/commands/self-learning/deploy-flow.md', confidence: 0.95,
-      last_seen: new Date().toISOString(),
-    }) + '\n');
-    const output = runContextHook(sessionInput(tmpDir));
-    // LEARNED BEHAVIORS section must never appear (AC-F1)
-    if (output.length > 0) {
-      const additionalContext = parseHookOutput(output);
-      expect(additionalContext).not.toContain('LEARNED BEHAVIORS');
-    }
-    // Empty output is also acceptable — hook correctly skips section
-  });
-
 });
 
 // ─── Part A: Hook registration utilities ────────────────────────────────────
@@ -329,56 +240,23 @@ describe('context hook registration', () => {
 // ─── Part A: dream hook upgrade cleanup (spawn-dream-worker) ────────────────
 //
 // The spawn-dream-worker SessionStart hook belonged to the retired detached
-// dream worker. removeDreamHook/hasDreamHook exist for upgrade cleanup only:
-// init and uninstall strip any stale entry left by a prior install.
+// dream worker. init and uninstall strip any stale entry left by a prior install.
 
 describe('dream hook upgrade cleanup', () => {
-  const SETTINGS_WITH_DREAM_HOOK = JSON.stringify({
-    hooks: {
-      SessionStart: [
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-memory' }] },
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] },
-        { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook spawn-dream-worker', timeout: 10 }] },
-      ],
-    },
+  const context = { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] };
+  const dream = { hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook spawn-dream-worker', timeout: 10 }] };
+
+  it('removes a stale spawn-dream-worker entry and keeps the context hook', () => {
+    const removed = removeRetiredHooks(JSON.stringify({ hooks: { SessionStart: [context, dream] } }));
+
+    expect(JSON.parse(removed).hooks.SessionStart).toEqual([context]);
   });
 
-  it('removeDreamHook removes a stale spawn-dream-worker entry from settings', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const removed = removeDreamHook(SETTINGS_WITH_DREAM_HOOK);
-    const settings = JSON.parse(removed);
-    const hookPresent = settings.hooks?.SessionStart?.some(
-      (m: { hooks: { command: string }[] }) =>
-        m.hooks.some((h: { command: string }) => h.command.includes('spawn-dream-worker')),
-    ) ?? false;
-    expect(hookPresent).toBe(false);
-  });
+  it('returns settings unchanged when no stale entry exists', () => {
+    const input = JSON.stringify({ hooks: { SessionStart: [context] } });
 
-  it('removeDreamHook preserves other SessionStart hooks (session-start-memory, session-start-context)', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const removed = removeDreamHook(SETTINGS_WITH_DREAM_HOOK);
-    const settings = JSON.parse(removed);
-    expect(settings.hooks?.SessionStart).toHaveLength(2);
-    const commands = settings.hooks.SessionStart.map((m: { hooks: { command: string }[] }) => m.hooks[0].command);
-    expect(commands.some((c: string) => c.includes('session-start-memory'))).toBe(true);
-    expect(commands.some((c: string) => c.includes('session-start-context'))).toBe(true);
-  });
-
-  it('removeDreamHook returns settings unchanged when no stale entry exists', async () => {
-    const { removeDreamHook } = await import('../src/cli/commands/init.js');
-    const input = JSON.stringify({
-      hooks: {
-        SessionStart: [{ hooks: [{ type: 'command', command: '/path/.devflow/scripts/hooks/run-hook session-start-context' }] }],
-      },
-    });
-    expect(removeDreamHook(input)).toBe(input);
-    expect(removeDreamHook('{}')).toBe('{}');
-  });
-
-  it('hasDreamHook detects a stale entry and its absence', async () => {
-    const { hasDreamHook } = await import('../src/cli/commands/init.js');
-    expect(hasDreamHook(SETTINGS_WITH_DREAM_HOOK)).toBe(true);
-    expect(hasDreamHook('{}')).toBe(false);
+    expect(removeRetiredHooks(input)).toBe(input);
+    expect(removeRetiredHooks('{}')).toBe('{}');
   });
 });
 
@@ -401,17 +279,16 @@ describe('context and dream hook ownership is exact (#391)', () => {
   ] };
   const userSettings = (): string => JSON.stringify({ hooks: { SessionStart: [USER_GROUP] } }, null, 2) + '\n';
 
-  it('user hooks that contain a marker word are neither the context nor the dream hook', async () => {
-    const { hasContextHook, hasDreamHook } = await import('../src/cli/commands/init.js');
+  it('a user hook that contains a marker word is not the context hook', async () => {
+    const { hasContextHook } = await import('../src/cli/commands/init.js');
     expect(hasContextHook(userSettings())).toBe(false);
-    expect(hasDreamHook(userSettings())).toBe(false);
   });
 
   it('remove on settings holding only the user group is a byte-identical no-op', async () => {
-    const { removeContextHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { removeContextHook } = await import('../src/cli/commands/init.js');
     const input = userSettings();
     expect(removeContextHook(input)).toBe(input);
-    expect(removeDreamHook(input)).toBe(input);
+    expect(removeRetiredHooks(input)).toBe(input);
   });
 
   it('add registers the context hook after the byte-identical user group; init (remove-then-add) and uninstall keep it', async () => {
@@ -425,7 +302,7 @@ describe('context and dream hook ownership is exact (#391)', () => {
   });
 
   it('removes only devflow\'s hook from a shared group and keeps the siblings in order', async () => {
-    const { removeContextHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { removeContextHook } = await import('../src/cli/commands/init.js');
     const input = JSON.stringify({ hooks: { SessionStart: [{ hooks: [
       { type: 'command', command: 'say hello' },
       { type: 'command', command: run('session-start-context'), timeout: 10 },
@@ -433,7 +310,7 @@ describe('context and dream hook ownership is exact (#391)', () => {
       { type: 'command', command: 'say ready' },
     ] }] } });
 
-    const settings = JSON.parse(removeDreamHook(removeContextHook(input)));
+    const settings = JSON.parse(removeRetiredHooks(removeContextHook(input)));
 
     expect(settings.hooks.SessionStart).toEqual([{ hooks: [
       { type: 'command', command: 'say hello' },
@@ -445,14 +322,13 @@ describe('context and dream hook ownership is exact (#391)', () => {
     ['another directory', '/srv/old/.devflow/scripts/hooks/run-hook'],
     ['a Windows path', 'C:\\Users\\u\\.devflow\\scripts\\hooks\\run-hook'],
   ])('still recognises and removes devflow\'s hooks registered under %s', async (_label, runHook) => {
-    const { hasContextHook, removeContextHook, hasDreamHook, removeDreamHook } = await import('../src/cli/commands/init.js');
+    const { hasContextHook, removeContextHook } = await import('../src/cli/commands/init.js');
     const input = JSON.stringify({ hooks: { SessionStart: [
       { hooks: [{ type: 'command', command: `${runHook} session-start-context` }] },
       { hooks: [{ type: 'command', command: `${runHook} spawn-dream-worker` }] },
     ] } });
     expect(hasContextHook(input)).toBe(true);
-    expect(hasDreamHook(input)).toBe(true);
-    expect(JSON.parse(removeDreamHook(removeContextHook(input))).hooks).toBeUndefined();
+    expect(JSON.parse(removeRetiredHooks(removeContextHook(input))).hooks).toBeUndefined();
   });
 });
 
@@ -479,12 +355,8 @@ describe('re-entrancy guard: session-start-context DEVFLOW_BG_UPDATER', () => {
     }).toString().trim();
   }
 
-  it('outputs nothing when DEVFLOW_BG_UPDATER=1, even with a decisions TL;DR present', () => {
-    mkCurationDir(tmpDir);
-    const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
-    fs.mkdirSync(decisionsDir, { recursive: true });
-    fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
-    const input = sessionInput(tmpDir);
+  it('outputs nothing when DEVFLOW_BG_UPDATER=1, even on a start that always adds a line', () => {
+    const input = sessionInput(tmpDir, { source: 'compact' });
     const output = backgroundContext(input);
     expect(output).toBe('');
   });
@@ -503,7 +375,7 @@ describe('retired hook registrations', () => {
   const cases = [
     ['UserPromptSubmit', ['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt']],
     ['Stop', ['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture']],
-    ['SessionStart', ['session-start-memory', 'session-start-orchestrator', 'session-start-classification']],
+    ['SessionStart', ['session-start-memory', 'session-start-orchestrator', 'session-start-classification', 'spawn-dream-worker']],
     ['PreCompact', ['pre-compact-memory']],
     ['SessionEnd', ['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']],
   ] as const;
@@ -511,7 +383,7 @@ describe('retired hook registrations', () => {
 
   it.each(cases)('%s drops exact markers and keeps user hooks in order', (event, markers) => {
     const user = markers.map(marker => hook(`echo ${marker}`));
-    const live = hook('/custom/scripts/hooks/run-hook capture-turn');
+    const live = hook('/custom/scripts/hooks/run-hook session-start-context');
     const retired = markers.map(marker => hook(`/custom/scripts/hooks/run-hook ${marker}`));
     const settings = { env: { USER_OPTION: 'on' }, hooks: {
       [event]: [{ matcher: '*', hooks: [live, ...retired, ...user] }],

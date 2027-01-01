@@ -3,14 +3,14 @@
  *
  * `/implement` and `/resolve` read `GATE_LEVEL` and apply the rows of a level reference at `standard` and `lean`.
  * At `full` they read no reference and run as written. This file holds the claim that a change to either command
- * leaves every fenced `Agent(` spawn as it was: the sha256 of each such fence, in both builds of both commands, as
+ * leaves every fenced `Agent(` spawn as it was: the sha256 of each such fence, in both commands, as
  * last pinned. A fence that is added, removed or edited by one character fails here, and the failure names the file,
  * the phase heading and the agent type.
  *
  * Scope: fenced spawns only. A spawn written in prose is not covered.
  *
  * One more arm covers the text between two spawns (#483): the `full` re-check loop of /implement Phase 5. A fence digest
- * does not see it, because the loop is prose. `collectFullLoopDefects` holds each of its lines once, in this order, in both builds.
+ * does not see it, because the loop is prose. `collectFullLoopDefects` holds each of its lines once, in this order.
  *
  * A change that edits a fence on purpose repins only that fence: run the repin case and apply what it prints to
  * `PINNED_FENCES`. It prints only the rows that changed or were added, to paste over the row with the same heading,
@@ -20,7 +20,7 @@
 import { createHash } from 'crypto'
 import { describe, it, expect } from 'vitest'
 
-import { isAgentBlock, parseFences, requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { isAgentBlock, parseFences, requireDistFile } from '../helpers.js'
 import { FULL_LOOP_LINES, countOf, headingSection } from './level-guard-helpers.js'
 
 const REPIN_COMMAND = 'REPIN_FENCES=1 npx vitest run tests/guards/implement-resolve-full-fences.test.ts --reporter=verbose'
@@ -28,67 +28,19 @@ const REPIN_COMMAND = 'REPIN_FENCES=1 npx vitest run tests/guards/implement-reso
 /** One pinned fence: the nearest heading above it, its agent type(s), its ordinal under that heading and agent type, and the sha256 of the fence text. */
 type PinnedFence = readonly [heading: string, agent: string, ordinal: number, sha256: string]
 
-/** The four compiled files, by the label that every failure names. */
-const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = (() => {
-  const off = (name: string): string => {
-    const text = resolveCurationOffSource('commands', name)
-    if (text === null) throw new Error(`dist/curation-off/commands/${name}.md is absent: run \`npm run build:mds\``)
-    return text
-  }
-  return [
-    { label: 'dist/commands/implement.md', text: requireDistFile('implement.md') },
-    { label: 'dist/commands/resolve.md', text: requireDistFile('resolve.md') },
-    { label: 'dist/curation-off/commands/implement.md', text: off('implement') },
-    { label: 'dist/curation-off/commands/resolve.md', text: off('resolve') },
-  ]
-})()
+/** The two compiled files, by the label that every failure names. */
+const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
+  { label: 'dist/commands/implement.md', text: requireDistFile('implement.md') },
+  { label: 'dist/commands/resolve.md', text: requireDistFile('resolve.md') },
+]
 
 /**
- * The fence table of the four compiled files as last pinned, from the parser below.
+ * The fence table of the two compiled files as last pinned, from the parser below.
  * The Knowledge spawn sits in Implement Phase 6 and Resolve Phase 7. In Implement, Validate, CI and evidence see its commit.
- * At those phase keys the OKF index line changes the on digest from bed1e6fb to 53e748a4,
- * and the curation-off digest from 0796535f to 884b91b7, in both commands.
  * Triage takes the PR body path and keeps its input rules in the agent body.
  */
 const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
-    ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
-    ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
-    ['Phase 2: Implement', 'Code', 1, '162bd67e58c6de52ebd331afd4ba1daaa8f3650f0c5a9d3113373c9dcc900e64'],
-    ['Phase 2: Implement', 'Code', 2, '9f6a10181530759b473b2d1a4ca0a3c216f6cef00e6dd6a7dd69a2c564e415b8'],
-    ['Phase 2: Implement', 'Code', 3, 'f0b72985fccb80b98e79f37eaf863ef15e268c9556d731db0a1f06e215130388'],
-    ['Phase 2: Implement', 'Code+Code', 1, 'f1b2e86aca3981d511bfc4f2966a3cb6b9bdf7a2dee87833ded2f460bc1d8345'],
-    ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
-    // Pass the plan Overview by path and line range.
-    ['Phase 4: Self-Review', 'Harden', 1, 'a1d15c2c4ad3838f9bd8a62915387007d727e4534ca3420f3412d1d1d9817701'],
-    ['Phase 5: Alignment Check', 'Evaluate', 1, '46780dea6a61bd99be44e78b48d9b1d0505af422f8bf96d95636b46faba9fa58'],
-    ['Phase 5: Alignment Check', 'Fix', 1, 'd0d4daa820421f3a96c572ad0b769f887d5e8fca3e3df0a89df494fcd15ffb74'],
-    ['Phase 6: Validate', 'Validate', 1, '669c574ebd8f84a83291d73bfaae5136cc48276bcaea85164364007836bbd538'],
-    ['Phase 6: Validate', 'Fix', 1, 'd17318934a4de28c478453380f87416155ecbd4f764c25f084b0b5615ddfc66c'],
-    // Pass the test plan by path and digest.
-    ['Phase 7: QA Testing', 'Test', 1, 'ab5b9e8d99f19ea08dd22d0c1bb1a36e933cf5255dc1ffe347215ff767ddcfaa'],
-    ['Phase 7: QA Testing', 'Fix', 1, 'f9f74798fa080320ef76f2b865da6e7a3c26ca9a574db0dc4853dac91aaaf26f'],
-    ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, '8f188438e234571d700338e08b96a744ef4406b5cc96ef64df841edbd660d888'],
-    ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
-    // Pass the plan, digest and selected TP IDs by field.
-    ['Phase 9: Open PR', 'Test', 1, 'ffca0cda6fae95ef7c7b2c13ecab7772e8c2ff23c149b3a083f8359b7d0628d3'],
-    ['Phase 6: Validate', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
-  ],
-  'dist/commands/resolve.md': [
-    ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
-    ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
-    ['Phase 2: Global Triage', 'Triage', 1, 'c3d48f7a3facbcc0f30e67abd8bd593735cd98947724184d186804c69c6b46d3'],
-    ['Phase 4: Fix (Code agent × N)', 'Code', 1, '7e54face746737465e47a32bde91082eaea4a935c83dd91e94054bd805a2e0f2'],
-    ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
-    ['Phase 7: Verification Gate', 'Validate', 1, 'ef9edc5e00a18fced0492c50058b56175375cd1b9bd956cae91c98bc252d90d2'],
-    ['Phase 7: Verification Gate', 'Fix', 1, '4e19778bd39a814eb121710156a3bc4303ef77218d8effab634e9516bfedfa10'],
-    ['Phase 7: Verification Gate', 'Knowledge', 1, '40ab91ec69d9db48c7b492a19726402b17cbf8e0ccaadd286d1d1e94fe2a4c58'],
-    ['Phase 9: Manage Debt (Sequential)', 'Track', 1, '7af2d610107da9500a8ece455a139830748998b73d652f88e414c1f35b810e22'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'ea0cc2b7017d9fae7428a8da2327021f3d9ee75b31f90088353e5db2d0f25f9e'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
-  ],
-  'dist/curation-off/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
     ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
     ['Phase 2: Implement', 'Code', 1, '401fa28f421294839f93c3ee56801bb39faee9ad32071c4b0a58d354d97ddfcf'],
@@ -111,7 +63,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Test', 1, 'ffca0cda6fae95ef7c7b2c13ecab7772e8c2ff23c149b3a083f8359b7d0628d3'],
     ['Phase 6: Validate', 'Knowledge', 1, '22473cc07377ce704b390a3042dcf2cdc9fcedbd40dff9b9631aaa78d88f151e'],
   ],
-  'dist/curation-off/commands/resolve.md': [
+  'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
     ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
     ['Phase 2: Global Triage', 'Triage', 1, 'c88dbbc59e5d0f691399dfaa6ea92141a0fe090caeeb2700bc07e2ba70599803'],
@@ -292,7 +244,7 @@ export function collectFullLoopDefects(body: string): string[] {
 }
 
 describe('the corpus is real', () => {
-  it('reads the four compiled files, each with spawn fences, and pins every one of them', () => {
+  it('reads the two compiled files, each with spawn fences, and pins every one of them', () => {
     expect(FILES.map(f => f.label)).toEqual(Object.keys(PINNED_FENCES))
     for (const { label, text } of FILES) {
       expect(text.length, `${label}: nothing read`).toBeGreaterThan(5000)
@@ -392,8 +344,8 @@ describe('the full-level Phase 5 re-check loop is as written (AC-3 of #483)', ()
   const builds = FILES.filter(f => f.label.endsWith('/implement.md'))
   const LOOP_BACK = FULL_LOOP_LINES[2]
 
-  it('reads both builds of /implement', () => {
-    expect(builds.map(f => f.label)).toEqual(['dist/commands/implement.md', 'dist/curation-off/commands/implement.md'])
+  it('reads the build of /implement', () => {
+    expect(builds.map(f => f.label)).toEqual(['dist/commands/implement.md'])
   })
 
   it.each(builds)('$label: Phase 5 holds the counter, the two-attempt test, the loop-back line and the user report once each', ({ text }) => {

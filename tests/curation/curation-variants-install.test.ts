@@ -1,5 +1,5 @@
 /**
- * The curation-variant converge (D-LEARNING-VARIANT-INSTALL), against temp trees.
+ * The curation-variant converge (D-VARIANT-INSTALL), against temp trees.
  *
  * Covers convergeVariantAxes (with compliance on, so only the curation switch moves), applyVariantToggle
  * and the install-side source order and skill condition in isolation: what the converge reads, what it writes,
@@ -25,8 +25,8 @@ import {
   applyVariantToggle,
   convergePromptVariants,
   convergeVariantAxes,
-  describeCurationConverge,
-  curationToggleSkew,
+  describeVariantConverge,
+  variantToggleSkew,
   MAX_CURATION_ROSTER,
   readRunningVersion,
   type ConvergeCurationVariantsResult,
@@ -40,7 +40,6 @@ import { modelPayload, modelRow } from '../fixtures/model-catalog.js';
 import {
   agentSourceDirs,
   commandSourceDirs,
-  curationOffDir,
   skillsDir,
   variantOffDir,
 } from '../../src/core/assets.js';
@@ -50,8 +49,6 @@ import {
   DEVFLOW_PLUGINS,
   buildAssetMaps,
   buildScopedSkillsMap,
-  CURATION_GATED_AGENTS,
-  CURATION_GATED_SKILLS,
   TDD_GATED_SKILLS,
   omitGatedSkills,
   skillsOf,
@@ -61,13 +58,10 @@ import { assertTempHome } from '../setup/home-isolation.js';
 import { testBackups } from '../helpers.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const SKILL = 'apply-decisions';
-const SKILL_DIR = 'devflow:apply-decisions';
-/** The temp package's own apply-decisions text: not the real skill's, so a read of the wrong root shows. */
-const PKG_SKILL = 'apply-decisions of the injected package root\n';
-const TDD_SKILL = 'test-driven-development';
-const TDD_SKILL_DIR = 'devflow:test-driven-development';
-const PKG_TDD_SKILL = 'test-driven-development of the injected package root\n';
+const SKILL = 'test-driven-development';
+const SKILL_DIR = 'devflow:test-driven-development';
+/** The temp package's own skill text: not the real skill's, so a read of the wrong root shows. */
+const PKG_SKILL = 'test-driven-development of the injected package root\n';
 
 let tmp: string;
 let claudeDir: string;
@@ -77,12 +71,12 @@ let warnings: string[];
 
 const warn = (msg: string): void => { warnings.push(msg); };
 
-/** Every plugin: the selection a default full install carries, apply-decisions included. */
+/** Every plugin: the selection a default full install carries, test-driven-development included. */
 const FULL_SELECTION: readonly PluginDefinition[] = DEVFLOW_PLUGINS;
 /** A real plugin whose closure does not hold the skill (a language plugin). */
 const WITHOUT_SKILL: PluginDefinition = (() => {
   const found = DEVFLOW_PLUGINS.find(plugin => !skillsOf([plugin]).has(SKILL));
-  if (found === undefined) throw new Error('the registry has no plugin without apply-decisions');
+  if (found === undefined) throw new Error('the registry has no plugin without test-driven-development');
   return found;
 })();
 
@@ -102,28 +96,25 @@ async function exists(file: string): Promise<boolean> {
 const installedCommand = (name: string): string => path.join(claudeDir, 'commands', 'devflow', `${name}.md`);
 const installedAgent = (name: string): string => path.join(claudeDir, 'agents', 'devflow', `${name}.md`);
 const installedSkill = (): string => path.join(claudeDir, 'skills', SKILL_DIR);
-const installedTddSkill = (): string => path.join(claudeDir, 'skills', TDD_SKILL_DIR);
 
 /**
  * A package root with two hosts that have an arm (one command, one agent) and one
  * command with no arm, so the "no variant, no touch" rule has a subject.
- * Curation-on text is the normal path, curation-off text the dist/curation-off path.
+ * Tdd-on text is the normal path, tdd-off text the dist/tdd-off path.
  */
 async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'commands', 'implement.md'), 'implement ON\n');
-  await write(path.join(curationOffDir('commands', pkg), 'implement.md'), 'implement OFF\n');
+  await write(path.join(variantOffDir('tdd-off', 'commands', pkg), 'implement.md'), 'implement OFF\n');
   await write(path.join(pkg, 'dist', 'commands', 'no-arm.md'), 'no-arm\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
-  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the package\n');
-  await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code OFF\n');
+  await write(path.join(variantOffDir('tdd-off', 'agents', pkg), 'code.md'), 'code OFF\n');
   await write(path.join(skillsDir(pkg), SKILL, 'SKILL.md'), PKG_SKILL);
-  await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), PKG_TDD_SKILL);
-  // The build manifest a compliance-off machine reads: both hosts carry a curation arm and no compliance arm.
+  // The build manifest a compliance-off machine reads: both hosts carry a tdd arm and no compliance arm.
   await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({
     version: 1,
     hosts: {
-      'agents/code': { curation: true, compliance: false, tdd: false, design: false },
-      'commands/implement': { curation: true, compliance: false, tdd: false, design: false },
+      'agents/code': { compliance: false, tdd: true, design: false },
+      'commands/implement': { compliance: false, tdd: true, design: false },
     },
   }));
 }
@@ -134,18 +125,18 @@ async function installOn(): Promise<void> {
   await write(installedAgent('code'), 'code ON\n');
 }
 
-/** The machine for a converge: curation as given, the other switches on (the curation axis alone moves here). */
-const machine = (curation: boolean) => ({
-  switches: { ...ALL_SWITCHES_ON, curation },
+/** The machine for a converge: tdd as given, the other switches on (the tdd axis alone moves here). */
+const machine = (tdd: boolean) => ({
+  switches: { ...ALL_SWITCHES_ON, tdd },
   frameworks: [] as string[],
   rulesEnabled: false,
 });
 
 const backupsOf = () => testBackups(tmp, { claudeDir, devflowDir });
 
-async function converge(curation: boolean, plugins: readonly PluginDefinition[] = FULL_SELECTION) {
+async function converge(tdd: boolean, plugins: readonly PluginDefinition[] = FULL_SELECTION) {
   return convergeVariantAxes({
-    claudeDir, devflowDir, ...machine(curation), plugins, warn, packageRoot: pkg, backups: await backupsOf(),
+    claudeDir, devflowDir, ...machine(tdd), plugins, warn, packageRoot: pkg, backups: await backupsOf(),
   });
 }
 
@@ -170,39 +161,27 @@ afterEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe('source order (assets.ts)', () => {
-  it('curation off puts the curation-off directory first for commands and for agents', () => {
-    expect(commandSourceDirs({ ...ALL_SWITCHES_ON, curation: false }, pkg)).toEqual([curationOffDir('commands', pkg), path.join(pkg, 'dist', 'commands')]);
-    expect(agentSourceDirs(pkg, { ...ALL_SWITCHES_ON, curation: false })).toEqual([
-      curationOffDir('agents', pkg),
+  it('tdd off puts the tdd-off directory first for commands and for agents', () => {
+    expect(commandSourceDirs({ ...ALL_SWITCHES_ON, tdd: false }, pkg)).toEqual([variantOffDir('tdd-off', 'commands', pkg), path.join(pkg, 'dist', 'commands')]);
+    expect(agentSourceDirs(pkg, { ...ALL_SWITCHES_ON, tdd: false })).toEqual([
+      variantOffDir('tdd-off', 'agents', pkg),
       path.join(pkg, 'dist', 'agents'),
       path.join(pkg, 'src', 'assets', 'agents'),
     ]);
   });
 
-  it('curation on keeps today\'s order exactly, and the default is every switch on', () => {
+  it('every switch on keeps the normal order, and it is the default', () => {
     expect(commandSourceDirs(ALL_SWITCHES_ON, pkg)).toEqual([path.join(pkg, 'dist', 'commands')]);
     expect(agentSourceDirs(pkg, ALL_SWITCHES_ON)).toEqual([path.join(pkg, 'dist', 'agents'), path.join(pkg, 'src', 'assets', 'agents')]);
     expect(agentSourceDirs(pkg)).toEqual(agentSourceDirs(pkg, ALL_SWITCHES_ON));
   });
 
-  it('known-bad probe: the curation-off directory is never consulted when curation is on', () => {
-    expect(commandSourceDirs(ALL_SWITCHES_ON, pkg).some(dir => dir.includes('curation-off'))).toBe(false);
-    expect(agentSourceDirs(pkg, ALL_SWITCHES_ON).some(dir => dir.includes('curation-off'))).toBe(false);
-  });
-
-  /** The tree names a machine consults, most-preferred first, spelled out by hand: today's four states unchanged. */
+  /** The tree names a machine consults, most-preferred first, spelled out by hand. */
   const CONSULTED: ReadonlyArray<readonly [VariantSwitches, readonly string[]]> = [
-    [{ curation: true, compliance: true, tdd: true, design: true }, []],
-    [{ curation: false, compliance: true, tdd: true, design: true }, ['curation-off']],
-    [{ curation: true, compliance: false, tdd: true, design: true }, ['compliance-off']],
-    [{ curation: false, compliance: false, tdd: true, design: true }, ['curation-compliance-off', 'curation-off', 'compliance-off']],
-    [{ curation: true, compliance: true, tdd: false, design: true }, ['tdd-off']],
-    [{ curation: false, compliance: true, tdd: false, design: true }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
-    [{ curation: true, compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
-    [
-      { curation: false, compliance: false, tdd: false, design: true },
-      ['curation-compliance-tdd-off', 'curation-compliance-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-off', 'compliance-off', 'tdd-off'],
-    ],
+    [{ compliance: true, tdd: true, design: true }, []],
+    [{ compliance: false, tdd: true, design: true }, ['compliance-off']],
+    [{ compliance: true, tdd: false, design: true }, ['tdd-off']],
+    [{ compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
   ];
 
   it.each(CONSULTED)('machine %j consults %j in that order, for commands and for agents', (switches, trees) => {
@@ -217,8 +196,8 @@ describe('source order (assets.ts)', () => {
     ]);
   });
 
-  it('the table covers each of the eight machine states once', () => {
-    expect(new Set(CONSULTED.map(([s]) => `${s.curation}/${s.compliance}/${s.tdd}`)).size).toBe(8);
+  it('the table covers each compliance and tdd state once', () => {
+    expect(new Set(CONSULTED.map(([s]) => `${s.compliance}/${s.tdd}`)).size).toBe(4);
   });
 
   it('known-bad probe: a machine with tdd on never consults a tdd tree', () => {
@@ -230,37 +209,25 @@ describe('source order (assets.ts)', () => {
 
   it('variantOffDir resolves a key under its own tree', () => {
     expect(variantOffDir('tdd-off', 'agents', pkg)).toBe(path.join(pkg, 'dist', 'tdd-off', 'agents'));
-    expect(variantOffDir('curation-compliance-tdd-off', 'commands', pkg)).toBe(path.join(pkg, 'dist', 'curation-compliance-tdd-off', 'commands'));
+    expect(variantOffDir('compliance-tdd-off', 'commands', pkg)).toBe(path.join(pkg, 'dist', 'compliance-tdd-off', 'commands'));
   });
-});
-
-it('gates only Curate on the curation switch', () => {
-  expect(CURATION_GATED_AGENTS).toEqual(['curate']);
 });
 
 describe('the skill condition (plugins.ts)', () => {
   it('the gated sets are pinned as independent literals', () => {
-    expect([...CURATION_GATED_SKILLS]).toEqual(['apply-decisions']);
     expect([...TDD_GATED_SKILLS]).toEqual(['test-driven-development']);
     expect(Object.keys(AXIS_GATED_SKILLS).sort()).toEqual([...VARIANT_AXES].sort());
     expect(AXIS_GATED_SKILLS.compliance).toEqual([]);
   });
 
-  it('omitGatedSkills drops the curation skill with curation off and returns the map itself with every switch on', () => {
-    const map = new Map([['apply-decisions', 'devflow-core-skills'], ['git', 'devflow-core-skills']]);
-    expect([...omitGatedSkills(map, { ...ALL_SWITCHES_ON, curation: false }).keys()]).toEqual(['git']);
+  it('omitGatedSkills drops the tdd skill with tdd off, and returns the map itself with every switch on', () => {
+    const map = new Map([['test-driven-development', 'devflow-core-skills'], ['git', 'devflow-core-skills']]);
+    expect([...omitGatedSkills(map, { ...ALL_SWITCHES_ON, tdd: false }).keys()]).toEqual(['git']);
     expect(omitGatedSkills(map, ALL_SWITCHES_ON)).toBe(map);
-    expect([...map.keys()], 'the input is never mutated').toEqual(['apply-decisions', 'git']);
-  });
-
-  it('omitGatedSkills drops the tdd skill with tdd off, and only that one', () => {
-    const map = new Map([['test-driven-development', 'devflow-core-skills'], ['apply-decisions', 'devflow-core-skills'], ['git', 'devflow-core-skills']]);
-    expect([...omitGatedSkills(map, { ...ALL_SWITCHES_ON, tdd: false }).keys()]).toEqual(['apply-decisions', 'git']);
-    expect([...omitGatedSkills(map, { ...ALL_SWITCHES_ON, curation: false, tdd: false }).keys()]).toEqual(['git']);
     expect([...omitGatedSkills(map, { ...ALL_SWITCHES_ON, compliance: false }).keys()], 'compliance gates no skill').toEqual([
-      'test-driven-development', 'apply-decisions', 'git',
+      'test-driven-development', 'git',
     ]);
-    expect([...map.keys()], 'the input is never mutated').toEqual(['test-driven-development', 'apply-decisions', 'git']);
+    expect([...map.keys()], 'the input is never mutated').toEqual(['test-driven-development', 'git']);
   });
 });
 
@@ -268,7 +235,7 @@ describe('the skill condition (plugins.ts)', () => {
 // installViaFileCopy honours the switch (AC-139, AC-148)
 // ---------------------------------------------------------------------------
 
-describe('installViaFileCopy honours the curation switch', () => {
+describe('installViaFileCopy honours the tdd switch', () => {
   const noopSpinner: Spinner = { start() {}, stop() {}, message() {} };
   const plugin = (name: string): PluginDefinition => {
     const found = DEVFLOW_PLUGINS.find(p => p.name === name);
@@ -277,9 +244,9 @@ describe('installViaFileCopy honours the curation switch', () => {
   };
   const selection = (): PluginDefinition[] => [plugin('devflow-core-skills'), plugin('devflow-implement')];
 
-  async function install(curation: boolean, isPartialInstall = false, plugins = selection()) {
+  async function install(tdd: boolean, isPartialInstall = false, plugins = selection()) {
     return installViaFileCopy({
-      switches: { ...ALL_SWITCHES_ON, curation },
+      switches: { ...ALL_SWITCHES_ON, tdd },
       plugins,
       effectivePlugins: plugins,
       claudeDir,
@@ -295,70 +262,59 @@ describe('installViaFileCopy honours the curation switch', () => {
 
   const real = (...segments: string[]): Promise<string> => read(path.join(ROOT, ...segments));
 
-  it('curation off installs the curation-off variant of a command and an agent that have one, and no apply-decisions skill', async () => {
+  it('tdd off installs the tdd-off variant of an agent that has one, and no test-driven-development skill', async () => {
     const report = await install(false);
 
-    expect(await read(installedCommand('implement'))).toBe(await real('dist', 'curation-off', 'commands', 'implement.md'));
-    expect(await read(installedAgent('code'))).toBe(await real('dist', 'curation-off', 'agents', 'code.md'));
-    expect(await exists(installedSkill()), 'the skill has no reader with curation off').toBe(false);
+    expect(await read(installedCommand('implement'))).toBe(await real('dist', 'commands', 'implement.md'));
+    expect(await read(installedAgent('code'))).toBe(await real('dist', 'tdd-off', 'agents', 'code.md'));
+    expect(await exists(installedSkill()), 'the skill has no reader with tdd off').toBe(false);
     expect(await exists(path.join(claudeDir, 'skills', 'devflow:git')), 'every other skill still installs').toBe(true);
     expect(report.removedSkills, 'a machine condition is not reported as a deselection').toEqual([]);
     expect(report.dormantShadows).toEqual([]);
   });
 
-  it.each([false, true])('curation off skips Curate at copy time (partial: %s)', async partial => {
-    await install(false, partial, selection());
-
-    const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
-    expect(copiedAgents).toContain('code.md');
-    expect(copiedAgents).not.toContain('curate.md');
-  });
-
-  it('the selective uninstall re-copy skips Curate with saved curation off', async () => {
+  it('the selective uninstall re-copy takes the variant of the saved tdd switch', async () => {
     const retained = selection();
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
       version: '3.5.0',
       plugins: retained.map(p => p.name),
       scope: 'user',
-      features: { ambient: true, memory: false, curation: false },
+      features: { ambient: true, memory: false, tdd: false },
       installedAt: 'x',
       updatedAt: 'x',
     }));
 
     await refreshRetainedCommandsAndAgents({ claudeDir, devflowDir, retained, retiredAgents: ['code-fix'] });
 
-    const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
-    expect(copiedAgents).toContain('code.md');
-    expect(copiedAgents).not.toContain('curate.md');
+    expect(await read(installedAgent('code'))).toBe(await real('dist', 'tdd-off', 'agents', 'code.md'));
   });
 
-  it('curation on installs the curation-on variant, the Curate agent and the skill', async () => {
+  it('tdd on installs the tdd-on variant and the skill', async () => {
     await install(true);
 
     expect(await read(installedCommand('implement'))).toBe(await real('dist', 'commands', 'implement.md'));
     expect(await read(installedAgent('code'))).toBe(await real('dist', 'agents', 'code.md'));
-    expect(await exists(installedAgent('curate'))).toBe(true);
     expect(await exists(installedSkill())).toBe(true);
   });
 
-  it('curation does not change the design-on Evaluate file', async () => {
+  it('tdd does not change the design-on Evaluate file', async () => {
     await install(false);
 
-    expect(await exists(path.join(curationOffDir('agents', ROOT), 'evaluate.md'))).toBe(false);
+    expect(await exists(path.join(variantOffDir('tdd-off', 'agents', ROOT), 'evaluate.md'))).toBe(false);
     expect(await read(installedAgent('evaluate'))).toBe(await real('dist', 'agents', 'evaluate.md'));
   });
 
-  it('a full install with curation off removes a skill copy a curation-on install left behind', async () => {
+  it('a full install with tdd off removes a skill copy a tdd-on install left behind', async () => {
     await install(true);
     expect(await exists(installedSkill())).toBe(true);
 
     await install(false);
 
     expect(await exists(installedSkill())).toBe(false);
-    expect(await read(installedCommand('implement'))).toBe(await real('dist', 'curation-off', 'commands', 'implement.md'));
+    expect(await read(installedAgent('code'))).toBe(await real('dist', 'tdd-off', 'agents', 'code.md'));
   });
 
-  it('a partial install with curation off skips the skill but never removes it: that is the converge\'s job', async () => {
+  it('a partial install with tdd off skips the skill but never removes it: that is the converge\'s job', async () => {
     await install(true);
 
     await install(false, true);
@@ -367,13 +323,13 @@ describe('installViaFileCopy honours the curation switch', () => {
     const converged = await convergeVariantAxes({
       claudeDir, devflowDir, ...machine(false), plugins: selection(), warn, backups: await backupsOf(),
     });
-    expect(converged.skill).toBe('removed');
+    expect(converged.tddSkill).toBe('removed');
     expect(await exists(installedSkill())).toBe(false);
   });
 
-  it('known-bad probe: a curation-on install is not the curation-off bytes (the comparison is not vacuous)', async () => {
+  it('known-bad probe: a tdd-on install is not the tdd-off bytes (the comparison is not vacuous)', async () => {
     await install(true);
-    expect(await read(installedCommand('implement'))).not.toBe(await real('dist', 'curation-off', 'commands', 'implement.md'));
+    expect(await read(installedAgent('code'))).not.toBe(await real('dist', 'tdd-off', 'agents', 'code.md'));
   });
 });
 
@@ -381,8 +337,8 @@ describe('installViaFileCopy honours the curation switch', () => {
 // The converge with compliance on: the files
 // ---------------------------------------------------------------------------
 
-describe('convergeVariantAxes on the curation axis: installed prompts', () => {
-  it('curation off rewrites the installed commands and agents that have a variant (AC-139)', async () => {
+describe('convergeVariantAxes on the tdd axis: installed prompts', () => {
+  it('tdd off rewrites the installed commands and agents that have a variant (AC-139)', async () => {
     await installOn();
 
     const result = await converge(false);
@@ -395,7 +351,7 @@ describe('convergeVariantAxes on the curation axis: installed prompts', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('curation on restores them from the normal source order (AC-140)', async () => {
+  it('tdd on restores them from the normal source order (AC-140)', async () => {
     await write(installedCommand('implement'), 'implement OFF\n');
     await write(installedAgent('code'), 'code OFF\n');
 
@@ -406,7 +362,7 @@ describe('convergeVariantAxes on the curation axis: installed prompts', () => {
     expect(await read(installedAgent('code'))).toBe('code ON\n');
   });
 
-  it('curation on prefers dist/agents over the src fallback for the restored agent', async () => {
+  it('tdd on prefers dist/agents over the src fallback for the restored agent', async () => {
     await write(path.join(pkg, 'src', 'assets', 'agents', 'code.md'), 'code SRC\n');
     await write(installedAgent('code'), 'code OFF\n');
 
@@ -474,7 +430,7 @@ describe('convergeVariantAxes on the curation axis: installed prompts', () => {
 
   it('converges the roster of a kind in sorted order and ignores names that are not flat lowercase markdown', async () => {
     for (const bad of ['UPPER.md', 'notes.txt', '.hidden.md', 'two words.md']) {
-      await write(path.join(curationOffDir('commands', pkg), bad), 'junk OFF\n');
+      await write(path.join(variantOffDir('tdd-off', 'commands', pkg), bad), 'junk OFF\n');
       await write(installedCommand(bad.replace(/\.md$/, '')), 'junk ON\n');
     }
     await installOn();
@@ -488,7 +444,7 @@ describe('convergeVariantAxes on the curation axis: installed prompts', () => {
   it('bounds the roster: more entries than the cap are not all converged', async () => {
     for (let i = 0; i < MAX_CURATION_ROSTER + 3; i++) {
       const name = `cmd-${String(i).padStart(4, '0')}`;
-      await write(path.join(curationOffDir('commands', pkg), `${name}.md`), 'OFF\n');
+      await write(path.join(variantOffDir('tdd-off', 'commands', pkg), `${name}.md`), 'OFF\n');
       await write(installedCommand(name), 'ON\n');
     }
 
@@ -503,7 +459,7 @@ describe('convergeVariantAxes on the curation axis: installed prompts', () => {
 // The converge with compliance on: agent overrides (D-AGENT-OVERRIDE-CARRY)
 // ---------------------------------------------------------------------------
 
-describe('convergeVariantAxes on the curation axis: agent model and effort overrides', () => {
+describe('convergeVariantAxes on the tdd axis: agent model and effort overrides', () => {
   /** An agent file: frontmatter with the given model and effort (null: no effort line), then the variant body. */
   const agentText = (variant: 'ON' | 'OFF', model = 'sonnet', effort: string | null = 'high'): string =>
     `---\nname: Code\nmodel: ${model}\n${effort === null ? '' : `effort: ${effort}\n`}---\n\nbody ${variant}\n`;
@@ -521,7 +477,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
 
   beforeEach(async () => {
     await write(path.join(pkg, 'dist', 'agents', 'code.md'), agentText('ON'));
-    await write(path.join(curationOffDir('agents', pkg), 'code.md'), agentText('OFF'));
+    await write(path.join(variantOffDir('tdd-off', 'agents', pkg), 'code.md'), agentText('OFF'));
   });
 
   it.each([
@@ -543,7 +499,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
     if (!proxyEnabled) await write(proxyState(), '{"enabled":false,"port":49123}');
     const result = await reapplyAgentMapping({
       installDir: path.dirname(installedAgent('code')), devflowDir, proxyEnabled,
-      agentSourceDirs: [curationOffDir('agents', pkg)],
+      agentSourceDirs: [variantOffDir('tdd-off', 'agents', pkg)],
     });
 
     expect(result.failed).toEqual([]);
@@ -570,7 +526,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
       const routed = shipped.replace('model: haiku\neffort: medium', 'model: grok\nprovider: grok\neffort: low');
       const stamp = (text: string) => text.replace('"ToolSearch"]', '"ToolSearch", "mcp__linear"]');
       await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts: {
-        'agents/track': { compliance: true, curation: false, tdd: false, design: false },
+        'agents/track': { compliance: true, tdd: false, design: false },
       } }));
       await write(path.join(variantOffDir('compliance-off', 'agents', pkg), 'track.md'), shipped + 'OFF\n');
       await seedCarryCatalog(kind === 'agreed' ? 'grok' : 'gemini');
@@ -587,20 +543,20 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
     },
   );
 
-  it.each([true, false])('a no-op converge (curation %s) with an override installed writes no agent file and reports none rewritten', async (curation) => {
-    const variant = curation ? 'ON' : 'OFF';
+  it.each([true, false])('a no-op converge (tdd %s) with an override installed writes no agent file and reports none rewritten', async (tdd) => {
+    const variant = tdd ? 'ON' : 'OFF';
     await write(installedAgent('code'), agentText(variant, 'opus', 'low'));
-    await converge(curation); // settles the skill, the one other thing a converge installs or removes
+    await converge(tdd); // settles the skill, the one other thing a converge installs or removes
     const before = await fs.stat(installedAgent('code'));
 
-    const result = await converge(curation);
+    const result = await converge(tdd);
 
     expect(result.converged).toBe(true);
     expect(result.agentsRewritten).toEqual([]);
     expect(result.unchanged).toBe(1);
     expect(await read(installedAgent('code'))).toBe(agentText(variant, 'opus', 'low'));
     expect((await fs.stat(installedAgent('code'))).ino, 'an atomic rewrite would have replaced the inode').toBe(before.ino);
-    expect(describeCurationConverge(result, curation), 'a no-op prints nothing').toBeNull();
+    expect(describeVariantConverge(result, 'tdd', tdd), 'a no-op prints nothing').toBeNull();
     expect(warnings).toEqual([]);
   });
 
@@ -651,7 +607,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
 
   it('commands are never given an agent\'s frontmatter carry', async () => {
     await write(path.join(pkg, 'dist', 'commands', 'implement.md'), '---\nmodel: sonnet\n---\n\nimplement ON\n');
-    await write(path.join(curationOffDir('commands', pkg), 'implement.md'), '---\nmodel: sonnet\n---\n\nimplement OFF\n');
+    await write(path.join(variantOffDir('tdd-off', 'commands', pkg), 'implement.md'), '---\nmodel: sonnet\n---\n\nimplement OFF\n');
     await write(installedCommand('implement'), '---\nmodel: opus\n---\n\nimplement ON\n');
 
     await converge(false);
@@ -664,7 +620,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
 // The converge with compliance on: failure handling (AC-146)
 // ---------------------------------------------------------------------------
 
-describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)', () => {
+describe('convergeVariantAxes on the tdd axis: failures only warn (AC-146)', () => {
   it('one unreadable installed file warns and fails the result, while every other file and the skill still converge', async () => {
     await installOn();
     // A directory where the installed command should be: readFile fails with EISDIR.
@@ -677,7 +633,7 @@ describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)'
     expect(result.converged).toBe(false);
     expect(warnings.some(w => w.includes('commands/implement.md'))).toBe(true);
     expect(await read(installedAgent('code')), 'the next file is still converged').toBe('code OFF\n');
-    expect(result.skill, 'the skill step still runs after a failed prompt').toBe('removed');
+    expect(result.tddSkill, 'the skill step still runs after a failed prompt').toBe('removed');
     expect(await exists(installedSkill())).toBe(false);
   });
 
@@ -714,9 +670,9 @@ describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)'
     expect(await read(installedCommand('implement'))).toBe('implement ON\n');
   });
 
-  it('an absent curation-off tree warns for both kinds and touches nothing', async () => {
+  it('an absent tdd-off tree warns for both kinds and touches nothing', async () => {
     await installOn();
-    await fs.rm(path.join(pkg, 'dist', 'curation-off'), { recursive: true });
+    await fs.rm(path.join(pkg, 'dist', 'tdd-off'), { recursive: true });
 
     const result = await converge(false);
 
@@ -728,35 +684,35 @@ describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)'
 });
 
 // ---------------------------------------------------------------------------
-// The converge with compliance on: the apply-decisions skill (AC-148)
+// The converge with compliance on: the tdd-gated skill (AC-148)
 // ---------------------------------------------------------------------------
 
-describe('convergeVariantAxes on the curation axis: the apply-decisions skill', () => {
+describe('convergeVariantAxes on the tdd axis: the test-driven-development skill', () => {
   const sourceSkill = (): Promise<string> => read(path.join(skillsDir(pkg), SKILL, 'SKILL.md'));
 
-  it('curation on installs the skill when the selection requires it (AC-140)', async () => {
+  it('tdd on installs the skill when the selection requires it (AC-140)', async () => {
     const result = await converge(true);
 
-    expect(result.skill).toBe('installed');
+    expect(result.tddSkill).toBe('installed');
     expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe(await sourceSkill());
   });
 
-  it('curation off removes the installed skill, and does it again as a no-op (AC-141)', async () => {
+  it('tdd off removes the installed skill, and does it again as a no-op (AC-141)', async () => {
     await converge(true);
 
     const off = await converge(false);
-    expect(off.skill).toBe('removed');
+    expect(off.tddSkill).toBe('removed');
     expect(await exists(installedSkill())).toBe(false);
 
-    expect((await converge(false)).skill).toBe('unchanged');
+    expect((await converge(false)).tddSkill).toBe('unchanged');
   });
 
-  it('known-bad probe: curation on does NOT add the skill to a selection that never carried it (AC-143)', async () => {
+  it('known-bad probe: tdd on does NOT add the skill to a selection that never carried it (AC-143)', async () => {
     expect(skillsOf([WITHOUT_SKILL]).has(SKILL)).toBe(false);
 
     const result = await converge(true, [WITHOUT_SKILL]);
 
-    expect(result.skill).toBe('not-selected');
+    expect(result.tddSkill).toBe('not-selected');
     expect(await exists(installedSkill())).toBe(false);
     expect(await fs.readdir(path.join(claudeDir, 'skills')), 'the compliance skill is the only one a converge installs').toEqual(['devflow:compliance']);
   });
@@ -767,7 +723,7 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
 
     const again = await converge(true);
 
-    expect(again.skill).toBe('unchanged');
+    expect(again.tddSkill).toBe('unchanged');
     expect((await fs.stat(path.join(installedSkill(), 'SKILL.md'))).mtimeMs).toBe(before.mtimeMs);
   });
 
@@ -777,7 +733,7 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
 
     const result = await converge(true);
 
-    expect(result.skill).toBe('installed');
+    expect(result.tddSkill).toBe('installed');
     expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe(await sourceSkill());
     expect(await exists(path.join(installedSkill(), 'EXTRA.md'))).toBe(false);
     expect((await fs.readdir(claudeDir)).filter(name => name.startsWith('.devflow-curation-'))).toEqual([]);
@@ -786,12 +742,12 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
   it('the skill source is the injected package root\'s, never the running package\'s', async () => {
     const result = await converge(true);
 
-    expect(result.skill).toBe('installed');
+    expect(result.tddSkill).toBe('installed');
     const text = await read(path.join(installedSkill(), 'SKILL.md'));
     expect(text).toBe(PKG_SKILL);
     expect(
       text,
-      'non-vacuity: the running package ships a different apply-decisions',
+      'non-vacuity: the running package ships a different test-driven-development',
     ).not.toBe(await read(path.join(skillsDir(ROOT), SKILL, 'SKILL.md')));
   });
 
@@ -800,19 +756,19 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
 
     const result = await converge(true);
 
-    expect(result.skill).toBe('failed');
+    expect(result.tddSkill).toBe('failed');
     expect(result.converged).toBe(false);
     expect(warnings.some(w => w.includes(skillsDir(pkg)))).toBe(true);
     expect(await exists(installedSkill())).toBe(false);
   });
 
   it('a valid shadow is what the toggle installs, exactly as the install installs it', async () => {
-    await write(path.join(devflowDir, 'skills', SKILL, 'SKILL.md'), 'my own apply-decisions\n');
+    await write(path.join(devflowDir, 'skills', SKILL, 'SKILL.md'), 'my own test-driven-development\n');
 
     const result = await converge(true);
 
-    expect(result.skill).toBe('installed');
-    expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe('my own apply-decisions\n');
+    expect(result.tddSkill).toBe('installed');
+    expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe('my own test-driven-development\n');
   });
 
   it('an invalid shadow (no SKILL.md) installs the shipped source instead', async () => {
@@ -823,17 +779,17 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
     expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe(await sourceSkill());
   });
 
-  it('under curation off a shadow is dormant: the installed skill goes, the shadow stays, and enabling brings it back', async () => {
+  it('under tdd off a shadow is dormant: the installed skill goes, the shadow stays, and enabling brings it back', async () => {
     const shadow = path.join(devflowDir, 'skills', SKILL, 'SKILL.md');
-    await write(shadow, 'my own apply-decisions\n');
+    await write(shadow, 'my own test-driven-development\n');
     await converge(true);
 
     await converge(false);
     expect(await exists(installedSkill())).toBe(false);
-    expect(await read(shadow), 'a shadow is user content and is never deleted').toBe('my own apply-decisions\n');
+    expect(await read(shadow), 'a shadow is user content and is never deleted').toBe('my own test-driven-development\n');
 
     await converge(true);
-    expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe('my own apply-decisions\n');
+    expect(await read(path.join(installedSkill(), 'SKILL.md'))).toBe('my own test-driven-development\n');
   });
 });
 
@@ -841,50 +797,50 @@ describe('convergeVariantAxes on the curation axis: the apply-decisions skill', 
 // The toggle: version skew and the manifest (AC-145)
 // ---------------------------------------------------------------------------
 
-describe('curationToggleSkew (AC-145)', () => {
+describe('variantToggleSkew (AC-145)', () => {
   it('names nothing when the installed and running versions agree', () => {
-    expect(curationToggleSkew('3.3.0', '3.3.0', false)).toBeNull();
+    expect(variantToggleSkew('3.3.0', '3.3.0', 'tdd', false)).toBeNull();
   });
 
   it('names both versions, the variant and the remedy when they differ', () => {
-    const message = curationToggleSkew('3.2.0', '3.3.0', true);
+    const message = variantToggleSkew('3.2.0', '3.3.0', 'tdd', true);
     expect(message).toContain('3.2.0');
     expect(message).toContain('3.3.0');
-    expect(message).toContain('curation-on');
+    expect(message).toContain('tdd-on');
     expect(message).toContain('devflow init');
-    expect(curationToggleSkew('3.2.0', '3.3.0', false)).toContain('curation-off');
+    expect(variantToggleSkew('3.2.0', '3.3.0', 'tdd', false)).toContain('tdd-off');
   });
 
   it('known-bad probe: an unreadable running version is skew, never a match', () => {
-    expect(curationToggleSkew('3.3.0', null, false)).toContain('devflow init');
+    expect(variantToggleSkew('3.3.0', null, 'tdd', false)).toContain('devflow init');
   });
 
   it('prints an installed version with its control characters replaced', () => {
     // The manifest check on `version` is only that it is truthy, so a hand-edited
     // file can put terminal escapes and a newline in it. The escapes are written
     // as source escapes: tests/guards/no-control-bytes.test.ts forbids raw bytes.
-    const message = curationToggleSkew('3.2.0\u001b[31m\u0007\n', '3.3.0', true);
+    const message = variantToggleSkew('3.2.0\u001b[31m\u0007\n', '3.3.0', 'tdd', true);
     expect(message).toContain('devflow 3.2.0?[31m??');
     expect([...(message ?? '')].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)).toBe(false);
   });
 });
 
-describe('applyVariantToggle on the curation axis', () => {
-  /** The manifest as the toggle's caller leaves it: the curation switch is already written to the value being toggled to. */
-  async function writeManifest(version: string, plugins: readonly string[], curation: boolean): Promise<void> {
+describe('applyVariantToggle on the tdd axis', () => {
+  /** The manifest as the toggle's caller leaves it: the tdd switch is already written to the value being toggled to. */
+  async function writeManifest(version: string, plugins: readonly string[], tdd: boolean): Promise<void> {
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
       version,
       plugins,
       scope: 'user',
-      features: { ambient: false, memory: false, hud: false, knowledge: true, curation, learning: curation, rules: false },
+      features: { ambient: false, memory: false, hud: false, knowledge: true, tdd, rules: false },
       installedAt: '2026-10-10T00:00:00.000Z',
       updatedAt: '2026-10-10T00:00:00.000Z',
     }));
   }
 
-  const toggle = async (curation: boolean, runningVersion: string | null) =>
+  const toggle = async (tdd: boolean, runningVersion: string | null) =>
     applyVariantToggle({
-      claudeDir, devflowDir, axis: 'curation', enabled: curation, runningVersion, warn, packageRoot: pkg, backups: await backupsOf(),
+      claudeDir, devflowDir, axis: 'tdd', enabled: tdd, runningVersion, warn, packageRoot: pkg, backups: await backupsOf(),
     });
 
   it('without a readable manifest it skips and says to run init', async () => {
@@ -925,7 +881,7 @@ describe('applyVariantToggle on the curation axis', () => {
     expect(outcome.kind).toBe('converged');
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.commandsRewritten).toEqual(['implement.md']);
-    expect(outcome.result.skill).toBe('removed');
+    expect(outcome.result.tddSkill).toBe('removed');
     expect(await read(installedCommand('implement'))).toBe('implement OFF\n');
   });
 
@@ -947,27 +903,26 @@ describe('applyVariantToggle with a saved agent override (D-AGENT-OVERRIDE-CARRY
 
   beforeEach(async () => {
     await write(path.join(pkg, 'dist', 'agents', 'code.md'), agent('ON', 'sonnet', 'high'));
-    await write(path.join(curationOffDir('agents', pkg), 'code.md'), agent('OFF', 'sonnet', 'high'));
+    await write(path.join(variantOffDir('tdd-off', 'agents', pkg), 'code.md'), agent('OFF', 'sonnet', 'high'));
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
       version: '3.3.0',
       plugins: ['devflow-core-skills'],
       scope: 'user',
-      // Curation is already off: the switch is written before the toggle, and both tests toggle it off.
-      features: { ambient: false, memory: false, hud: false, knowledge: true, curation: false, learning: false, rules: false },
+      // Tdd is already off: the switch is written before the toggle, and both tests toggle it off.
+      features: { ambient: false, memory: false, hud: false, knowledge: true, tdd: false, rules: false },
       installedAt: '2026-10-10T00:00:00.000Z',
       updatedAt: '2026-10-10T00:00:00.000Z',
     }));
     await saveAgentMapping(devflowDir, { version: 1, agents: { code: { model: 'opus', effort: 'low' } } });
   });
 
-  const toggle = async (curation: boolean) =>
+  const toggle = async (tdd: boolean) =>
     applyVariantToggle({
-      claudeDir, devflowDir, axis: 'curation', enabled: curation, runningVersion: '3.3.0', warn, packageRoot: pkg, backups: await backupsOf(),
+      claudeDir, devflowDir, axis: 'tdd', enabled: tdd, runningVersion: '3.3.0', warn, packageRoot: pkg, backups: await backupsOf(),
     });
 
   it('a no-op toggle writes no agent file, reports none rewritten and does not reach for the reapply', async () => {
     await write(installedAgent('code'), agent('OFF', 'opus', 'low'));
-    await write(path.join(installedTddSkill(), 'SKILL.md'), PKG_TDD_SKILL);
     const before = await fs.stat(installedAgent('code'));
 
     const outcome = await toggle(false);
@@ -976,7 +931,7 @@ describe('applyVariantToggle with a saved agent override (D-AGENT-OVERRIDE-CARRY
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.agentsRewritten).toEqual([]);
     expect(outcome.agentMappingReapplied).toBe(false);
-    expect(describeCurationConverge(outcome.result, false)).toBeNull();
+    expect(describeVariantConverge(outcome.result, 'tdd', false)).toBeNull();
     expect((await fs.stat(installedAgent('code'))).ino).toBe(before.ino);
     expect(warnings).toEqual([]);
   });
@@ -995,37 +950,28 @@ describe('applyVariantToggle with a saved agent override (D-AGENT-OVERRIDE-CARRY
   });
 });
 
-describe('describeCurationConverge and readRunningVersion', () => {
+describe('describeVariantConverge and readRunningVersion', () => {
   const base: ConvergeCurationVariantsResult = {
     converged: true, commandsRewritten: [], agentsRewritten: [], unchanged: 0, notInstalled: 0,
-    skill: 'unchanged', tddSkill: 'unchanged',
+    tddSkill: 'unchanged',
   };
 
   it('says nothing when nothing changed, so a no-op toggle prints nothing', () => {
-    expect(describeCurationConverge(base, false)).toBeNull();
-    expect(describeCurationConverge({ ...base, skill: 'not-selected', tddSkill: 'not-selected' }, true)).toBeNull();
+    expect(describeVariantConverge(base, 'tdd', false)).toBeNull();
+    expect(describeVariantConverge({ ...base, tddSkill: 'not-selected' }, 'tdd', true)).toBeNull();
   });
 
-  it('names the test-driven-development skill change, alone or beside the other skill', () => {
-    expect(describeCurationConverge({ ...base, tddSkill: 'removed' }, true)).toBe(
+  it('names the test-driven-development skill change', () => {
+    expect(describeVariantConverge({ ...base, tddSkill: 'removed' }, 'tdd', false)).toBe(
       'the test-driven-development skill removed');
-    expect(describeCurationConverge({ ...base, tddSkill: 'installed' }, true)).toBe(
+    expect(describeVariantConverge({ ...base, tddSkill: 'installed' }, 'tdd', true)).toBe(
       'the test-driven-development skill installed');
-    const both = describeCurationConverge({ ...base, skill: 'removed', tddSkill: 'removed' }, false);
-    expect(both).toContain('the apply-decisions skill removed');
-    expect(both).toContain('the test-driven-development skill removed');
-  });
-
-  it.each(['installed', 'removed'] as const)('names the Curate agent when %s', state => {
-    expect(describeCurationConverge({ ...base, curateAgent: state }, state === 'installed')).toBe(
-      `the Curate agent ${state}`);
   });
 
   it('counts the rewritten prompts and names the skill change', () => {
-    const line = describeCurationConverge(
-      { ...base, commandsRewritten: ['a.md', 'b.md'], agentsRewritten: ['c.md'], skill: 'removed' }, false);
-    expect(line).toBe('2 command(s) and 1 agent(s) rewritten for the curation-off variant; the apply-decisions skill removed');
-    expect(describeCurationConverge({ ...base, skill: 'installed' }, true)).toBe('the apply-decisions skill installed');
+    const line = describeVariantConverge(
+      { ...base, commandsRewritten: ['a.md', 'b.md'], agentsRewritten: ['c.md'], tddSkill: 'removed' }, 'tdd', false);
+    expect(line).toBe('2 command(s) and 1 agent(s) rewritten for the tdd-off variant; the test-driven-development skill removed');
   });
 
   it('reads the package version, and null when package.json is missing or holds none', async () => {

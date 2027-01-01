@@ -17,22 +17,12 @@ D-COMPLIANCE-INJECT: no variant names the compliance skill or takes a compliance
 injects the compliance directive into a spawn prompt only when the resolved lens is on, so a
 lens-off spawn pays nothing for it (the directive's home is `commands/_partials/_compliance.mds`).
 
-The hosts import this partial as an alias (`as code`) and call each define once. A curation arm
-inside a define is split by the build like an arm in a host: the markers sit on lines of their own.
+The hosts import this partial as an alias (`as code`) and call each define once.
 
 @define input_core():
 - **TASK_ID**: Unique identifier
 - **TASK_DESCRIPTION**: What to do
 - **PUSH** (optional): `true` (default) | `false` — when false, commit only; orchestrator owns push/CI gate
-<!-- curation:on -->
-- **DECISIONS_CONTEXT** (optional): Compact index of active ADR/PF entries
-<!-- curation:end -->
-@end
-
-@define decisions_orient():
-<!-- curation:on -->
-   - If `DECISIONS_CONTEXT` is provided, follow `devflow:apply-decisions` on it. An absent key or `(none)` means no decisions context. State every decision or pitfall you apply in words in code, comments, tests and commit messages, never by its ID.
-<!-- curation:end -->
 @end
 
 @define commit_push():
@@ -94,7 +84,6 @@ Never switch branches, push outside your feature branch or merge PRs. The orches
 @end
 
 @export input_core
-@export decisions_orient
 @export commit_push
 @export commit_link
 @export tail

@@ -14,11 +14,11 @@
 | `.claudeignore` | A new file in each Git repository of your Claude Code history that has none. Init shows each path. | Delete the files that init listed |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
-Curation, the session archive, compliance and the model proxy are off until you turn them on.
+The session archive, compliance and the model proxy are off until you turn them on.
 
 ## Your data
 
-Project data lives under `.devflow/` — decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks.
+Project data lives under `.devflow/` — feature knowledge bases, naming conventions, docs and transient locks. Decisions and pitfalls from version 3 can stay there too.
 Version 3 memory files stay in `.devflow/memory/` of each project and can contain your prompts and replies.
 Version 4 does not add to these files or send them to a model.
 To remove the files, run `rm -r .devflow/memory` in the project folder.
@@ -56,13 +56,14 @@ If Git ignores the folder `.devflow` already, Devflow changes no ignore file. Th
 
 ## Session archive
 
-**Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Session Archive](cli-reference.md#session-archive).
+**Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no new lessons. The search of old entries still works. See [Session Archive](cli-reference.md#session-archive).
 
 **Version 4.0.0.** Version 3 memory files stay in `.devflow/memory/` of each project.
 The note and any unprocessed turns can contain text from your conversations, such as prompts and replies.
 Version 4 does not add to these files or send them to a model.
 To remove the files, run `rm -r .devflow/memory` in the project folder.
 To search lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
+Version 3 can also leave files with raw text of old sessions. See [Old entries and raw turns](cli-reference.md#old-entries-and-raw-turns).
 
 ## Network
 
@@ -76,7 +77,7 @@ These parts use the network by default:
 - The Skim agent runs `npx rskim` if `skim` is not installed. This can download the package.
 - `/devflow:research` can use the web. `/devflow:bug-analysis` runs Semgrep and Snyk if you have them.
 
-These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive and curation.
+These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive.
 
 With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 
@@ -86,8 +87,8 @@ With compliance on, the review commands can post a comment on the pull request. 
 npx devflow-kit uninstall
 ```
 
-A full interactive uninstall can offer to remove local data from the current Git project, which includes version 3 memory files.
-It keeps the memory folder if Git tracks files in it or if Devflow cannot check the Git state.
+A full interactive uninstall can offer to remove local data from the current Git project, which includes the version 3 memory files, decisions and pitfalls. It deletes them only after you say yes.
+It keeps these folders if Git tracks files in them or if Devflow cannot check the Git state.
 The `--keep-docs` option and non-interactive runs keep the project data.
 The feature knowledge bases, naming conventions and shared settings stay in all cases.
 See [Uninstall](cli-reference.md#uninstall) for each option.

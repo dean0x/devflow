@@ -10,11 +10,11 @@ import { loadFile, extractSection } from '../helpers'
 // that share while CI stays green.
 //
 // Additive-safe sections (## Verification, ## By Design, ## Fix Separately,
-// ## Escalations) are already pinned in decisions-citation.test.ts. This
+// ## Escalations) are already pinned in resolve-and-triage.test.ts. This
 // file pins the UNSAFE-to-rename literals only.
 //
 // Read target: compiled dist/commands/resolve.md
-// (same convention as decisions-citation.test.ts which loads the compiled file)
+// (same convention as resolve-and-triage.test.ts which loads the compiled file)
 // -------------------------------------------------------------------------
 
 describe('resolve.md — byte-stable Statistics row labels (parser contract)', () => {

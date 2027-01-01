@@ -6,7 +6,7 @@ description: "Use when changing the install backup session, shipped set, retired
 tags: [architecture]
 directories: [src/targets/claude-code/install-backup.ts, src/targets/claude-code/shipped-set.ts, src/targets/claude-code/folder-swap.ts, src/targets/claude-code/rules-folder.ts, src/targets/claude-code/legacy-skill-hashes.ts, src/cli/commands/backup-session.ts, src/targets/claude-code/legacy-sweep.ts, src/core/retired-shipped-names.ts, src/core/path-set.ts]
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-31
 ---
 
 # Install Backup Session & Legacy Sweeps
@@ -31,19 +31,19 @@ updated: 2026-10-30
 
 Before this layer, the installer wiped devflow folders with recursive removals, so a file the user had put in `commands/devflow`, `rules/devflow` or a skill folder was lost on the next `devflow init`. A backup session now sits in front of every removal. It classifies each entry in a folder as shipped, retired, sidecar, junk or unknown. Unknown entries move to the run folder. Only the entries the scan listed are removed, then the folder goes with a plain `rmdir`.
 
-One session serves one command run. `devflow init`, `curation`, `compliance` and `rules` each open it with `openBackupSession` (`src/cli/commands/backup-session.ts`) before the first change, share it with the install and the converge steps, and print its record once with `runWithBackupReport` or `runWithLateBackupReport`.
+One session serves one command run. `devflow init`, `compliance`, `tdd`, `design` and `rules` each open it with `openBackupSession` or `openBackupSessionOrFail` (`src/cli/commands/backup-session.ts`) before the first change, share it with the install and the converge steps, and print its record once with `runWithBackupReport` or `runWithLateBackupReport`.
 
 ## The Shipped Set and the Retired Set
 
 Both are `PathSet` values (`src/core/path-set.ts`): file paths relative to the Claude dir with `/` separators; `holds(folder)` is true for a listed path and for every folder above one.
 
-- **Shipped set** (`shipped-set.ts`, `loadShippedSet`): every file some install of this build can write into `commands/devflow`, `agents/devflow`, `rules/devflow` and `skills/devflow:*`. It comes from the full registries and all four variants (compliance and curation, on and off), the package skill source, the compliance-on reference manifest, the workflow folder files, the Setup agent, and the listing of each valid skill shadow beside the listing it replaces. It errs toward too large. The listing is bounded by file, depth and folder limits, and a breach or read error is a failed load with a reason, never a smaller set.
+- **Shipped set** (`shipped-set.ts`, `loadShippedSet`): every file some install of this build can write into `commands/devflow`, `agents/devflow`, `rules/devflow` and `skills/devflow:*`. It comes from the full registries and every variant (each workflow folder under each key of `FOLDER_VARIANT_KEYS`), the package skill source, the compliance-on reference manifest, the workflow folder files, the Setup agent, and the listing of each valid skill shadow beside the listing it replaces. It errs toward too large. The listing is bounded by file, depth and folder limits, and a breach or read error is a failed load with a reason, never a smaller set.
 - **Retired set** (`retired-shipped-names.ts`, `retiredPathSet`): files an earlier release shipped and this one does not. `RETIRED_SHIPPED` is a frozen literal that imports no `LEGACY_*` list, because those lists are cleanup manifests that a change may prune while this one only grows. Lists: `commands`, `agents`, `rules` (names without `.md`), `skillFiles` (a skill folder that exists today mapped to the released files the build dropped) and `skills` (whole folders). Files in the retired set are removed and named; folders in `skills` move whole.
 - `tests/guards/install-backup-sets.test.ts` proves each listed file was shipped by some release, against `tests/fixtures/released-shipped-names.ts`.
 
 ## Classification and the Pre-pass
 
-`classify(rel, kind, sets)` runs in fixed order: shipped, retired, sidecar, junk, unknown. A directory or link is named when the set holds the path; a file is named only at a listed file path. Sidecars are what an interrupted write leaves: a `.tmp.<pid>` file, a `.tmp`, `.old` or `.<pid>-<time>.tmp` folder, the curation and workflow swap scratch folders, and the pr-host and cross-cutting overlay scratch folders. Only a `.DS_Store` file is junk; any other dot file is unknown.
+`classify(rel, kind, sets)` runs in fixed order: shipped, retired, sidecar, junk, unknown. A directory or link is named when the set holds the path; a file is named only at a listed file path. Sidecars are what an interrupted write leaves: a `.tmp.<pid>` file, a `.tmp`, `.old` or `.<pid>-<time>.tmp` folder, the `.devflow-curation-*` (gated skills) and `.devflow-workflow-*` swap scratch folders, and the pr-host and cross-cutting overlay scratch folders. Only a `.DS_Store` file is junk; any other dot file is unknown.
 
 `prepass(targets)` scans each folder (bounded by an entry cap and a depth bound) and moves unknown entries into the run folder, keeping their path relative to the Claude dir. A `PrepassTarget` may carry `include` (an entry it refuses is left whole and is not listed for removal) and `displacedFrom` (a folder renamed away, scanned as if it still stood at its shipped path). `removeListed(folder)` then removes the listed entries that were not kept and `rmdir`s the scanned folders. `moveWhole(entry)` is one rename with no walk. `isKept` and `keptUnder` tell callers what stays; every caller that writes or removes consults them.
 
@@ -51,7 +51,7 @@ The run folder is `YYYYMMDDTHHMMSSZ-<8 hex>` under the backup root, made owner-o
 
 ## Folder Swaps and the Rules Folder
 
-`swapFolderIn` (`folder-swap.ts`) replaces a folder devflow owns (the curation and compliance skill converges use it). It runs the pre-pass on the old folder first. If anything is kept, or the aside name is taken by a folder that keeps a file, it takes the in-place path: `mergeInto` writes the new files, then a second pre-pass with a filter that spares every staged path, every kept entry and everything below a kept folder lets `removeListed` take only the leftovers and the shipped files the new release dropped. If the staged listing is incomplete, nothing is removed. Otherwise the old folder renames to the aside name, the new one renames in, and `discardDisplacedFolder` scans the aside folder again (a file can arrive between the scan and the rename) before a plain `rmdir`. A file at the aside name moves to the backup folder first; a link there makes the swap throw. A swap that cannot finish throws and the caller reports it.
+`swapFolderIn` (`folder-swap.ts`) replaces a folder devflow owns (the gated-skill and compliance skill converges use it). It runs the pre-pass on the old folder first. If anything is kept, or the aside name is taken by a folder that keeps a file, it takes the in-place path: `mergeInto` writes the new files, then a second pre-pass with a filter that spares every staged path, every kept entry and everything below a kept folder lets `removeListed` take only the leftovers and the shipped files the new release dropped. If the staged listing is incomplete, nothing is removed. Otherwise the old folder renames to the aside name, the new one renames in, and `discardDisplacedFolder` scans the aside folder again (a file can arrive between the scan and the rename) before a plain `rmdir`. A file at the aside name moves to the backup folder first; a link there makes the swap throw. A swap that cannot finish throws and the caller reports it.
 
 `removeRulesFolder` (`rules-folder.ts`) is the rules-off path: it returns `absent`, `removed`, `unlinked`, `kept` or `refused` and never throws.
 

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, realpathSync, statSync, promises as fsp } from 'fs'
+import { readFileSync, readdirSync, existsSync, realpathSync, statSync, lstatSync, readlinkSync, promises as fsp } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -530,22 +530,11 @@ export function resolveAgentSource(name: string, root: string = ROOT): AgentSour
 }
 
 /**
- * The curation-off variant of a compiled prompt (D-LEARNING-VARIANTS): the file the build writes under
- * `dist/curation-off/<kind>/<name>.md` for a host that has an arm, or null when the host has none. The
- * curation-on variant is what `resolveAgentSource` and `requireDistFile` read.
- *
- * @param root - Repository root to resolve paths against (default: ROOT).
- */
-export function resolveCurationOffSource(kind: VariantKind, name: string, root: string = ROOT): string | null {
-  return resolveVariantOffSource('curation-off', kind, name, root)
-}
-
-/**
  * An off variant of a compiled prompt: the file the build writes under the tree of `key`
- * (`dist/curation-off/`, `dist/compliance-off/` or `dist/curation-compliance-off/`) for a host that has
+ * (such as `dist/compliance-off/` or `dist/compliance-tdd-off/`) for a host that has
  * an arm on each axis the variant turns off, or null when the host has no such variant.
  *
- * @param key - the off variant: `curation-off`, `compliance-off` or `both-off`.
+ * @param key - the off variant, such as `compliance-off`.
  * @param root - Repository root to resolve paths against (default: ROOT).
  */
 export function resolveVariantOffSource(key: OffVariantKey, kind: VariantKind, name: string, root: string = ROOT): string | null {
@@ -711,11 +700,9 @@ export interface CodeSpawnSite {
 
 /**
  * Named collector: every spawn site of one agent type in a compiled command — the ONE collector,
- * shared by the compliance-lens test (tests/compliance-prompts.test.ts), the OPERATION guard
- * (tests/guards/code-operation.test.ts) and the decisions seam guard (tests/decisions/decisions-seam.test.ts),
- * so the three cannot disagree about what a spawn is. `agentType` defaults to the whole Code family (Code and
- * Fix: D-CODE-VARIANTS), which is what the first two read; the seam guard asks for every
- * declared type (D-DECISIONS-DECLARED-ONLY). Five shapes, as the
+ * shared by the compliance-lens test (tests/compliance-prompts.test.ts) and the OPERATION guard
+ * (tests/guards/code-operation.test.ts), so the two cannot disagree about what a spawn is. `agentType`
+ * defaults to the whole Code family (Code and Fix: D-CODE-VARIANTS). Five shapes, as the
  * command layer writes them: a fenced spawn (`Agent(subagent_type="<T>"):` then a quoted payload up to its
  * closing quote, indented or not; one fence may hold two spawns), a one-line prose spawn (Spawn
  * `Agent(subagent_type="<T>")` …), a prose sentence that begins "Spawn a <T> agent" (the merge-conflict
@@ -2407,7 +2394,6 @@ export function makeManifest(overrides: Partial<ManifestData> = {}): ManifestDat
       memory: true,
       hud: true,
       knowledge: true,
-      curation: true,
       rules: true,
       proxy: false,
       behavior: false,
@@ -2694,4 +2680,33 @@ export function collectMissingMechanicsClaims(
     }
   }
   return missing
+}
+
+export interface SnapshotOptions {
+  /** Also record each entry's type, mode and mtime, and the root folder's own. */
+  readonly stat?: boolean;
+}
+
+/**
+ * Every entry under `dir`, relative to it, with what it holds: a folder as '', a link
+ * as its target (never followed), a file as its bytes. For "this call changed nothing"
+ * assertions; with `stat` the mode and the mtime of every entry are part of the answer.
+ */
+export function snapshotTree(dir: string, { stat = false }: SnapshotOptions = {}): Map<string, string> {
+  const entries = new Map<string, string>();
+  const describe = (abs: string): string => {
+    const info = lstatSync(abs);
+    const body = info.isSymbolicLink() ? `-> ${readlinkSync(abs)}` : info.isDirectory() ? '' : readFileSync(abs, 'latin1');
+    return stat ? `${info.mode.toString(8)} ${info.mtimeMs} ${body}` : body;
+  };
+  const walk = (rel: string): void => {
+    for (const entry of readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const child = rel ? path.join(rel, entry.name) : entry.name;
+      entries.set(entry.isDirectory() ? child + path.sep : child, describe(path.join(dir, child)));
+      if (entry.isDirectory()) walk(child);
+    }
+  };
+  if (stat) entries.set('.', describe(dir));
+  walk('');
+  return entries;
 }

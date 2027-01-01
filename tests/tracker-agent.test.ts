@@ -550,8 +550,7 @@ function shellBody(
  * satisfies that trivially — so sequencing cannot DISTINGUISH a claim primitive
  * from a non-exclusive one either. A claim primitive is exclusive or it is not,
  * and only genuinely concurrent claimants can tell the two apart.
- * Shape copied from tests/queue-append.test.ts's parallel-append harness: spawn
- * N, resolve on `close`, `Promise.all`.
+ * The shape: spawn N, resolve on `close`, `Promise.all`.
  *
  * Each run reports the wall-clock window it occupied, because "spawned" is not
  * "raced": the runner may still serialise them under load, and every claimant
@@ -1967,14 +1966,6 @@ describe('Setup agent registration (P3a-S10, EC-68)', () => {
       owners[0].commands,
       `${owners[0].name} must stay commands-less for the structural pass to hold`,
     ).toEqual([]);
-  });
-
-  it('shares its owning plugin with the other hook-spawned agent', () => {
-    // curate escapes Guard 5 reverse for exactly the same reason. Asserting
-    // they sit together means a future split of that plugin cannot silently move
-    // one out from under the structural pass.
-    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(SETUP_SLUG));
-    expect(owners[0].agents).toContain('curate');
   });
 
 });

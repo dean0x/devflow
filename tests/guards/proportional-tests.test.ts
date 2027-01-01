@@ -17,7 +17,7 @@
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync } from 'fs'
 import * as path from 'path'
-import { ROOT, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, resolveAgentSource } from '../helpers.js'
 
 const ASSETS = path.join(ROOT, 'src', 'assets')
 const readAsset = (...parts: string[]): string => readFileSync(path.join(ASSETS, ...parts), 'utf-8')
@@ -128,7 +128,6 @@ function promptFiles(dir: string): TextFile[] {
 describe('the Architect flags a step above the lowest rung (AC4)', () => {
   const builds = [
     ['architect (curation on)', resolveAgentSource('architect').content],
-    ['architect (curation off)', resolveCurationOffSource('agents', 'architect') ?? ''],
   ] as const
 
   it.each(builds)('%s carries the minimum lens', (label, body) => {
@@ -183,7 +182,6 @@ describe('design review asks for a retry, compensation step or cache only with a
 describe('the Review agent skips speculative asks and keeps the missing-bound finding (AC6)', () => {
   const builds = [
     ['review (curation on)', resolveAgentSource('review').content],
-    ['review (curation off)', resolveCurationOffSource('agents', 'review') ?? ''],
   ] as const
 
   it.each(builds)('%s carries the rule', (label, body) => {
@@ -238,7 +236,6 @@ describe('the proportional-test rule replaces the cover-everything line, and the
   const tdd = readAsset('skills', 'test-driven-development', 'SKILL.md')
   const builds = [
     ['code (curation on)', resolveAgentSource('code').content],
-    ['code (curation off)', resolveCurationOffSource('agents', 'code') ?? ''],
   ] as const
 
   it.each(builds)('%s keeps the Iron Law, the RED step and the regression rule, and states the proportional rule', (label, code) => {

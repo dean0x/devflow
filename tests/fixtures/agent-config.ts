@@ -7,15 +7,12 @@
  *   - tests/guards/agent-config.test.ts  pins every row against the agent's
  *     frontmatter, and holds the denylist, the preload sets and the tool/body
  *     arm to it;
- *   - tests/curate-agent.test.ts       pins the Curate row;
- *   - tests/decisions/config.test.ts     pins the tuning module's default model
- *     to the Curate row.
  *
  * One table instead of one copy per file is what lets a shipped tier change be
  * an edit to a row, with the frontmatter line it describes, and nothing else.
  *
- * D-OMIT-CLAUDEMD-SET: fourteen agents ship `omitClaudeMd: true`: Validate, Git, Track, Triage,
- * Evaluate, Test, Research, Knowledge, Setup, Curate, Skim, Synthesize, Explore and Plan.
+ * D-OMIT-CLAUDEMD-SET: thirteen agents ship `omitClaudeMd: true`: Validate, Git, Track, Triage,
+ * Evaluate, Test, Research, Knowledge, Setup, Skim, Synthesize, Explore and Plan.
  * Code, Harden and Polish keep CLAUDE.md, because they write or rewrite code to the
  * project's conventions; Review, Design and Debug are not in the set. A live probe (Claude Code 2.1.296) found that the flag drops BOTH the CLAUDE.md files and
  * `~/.claude/rules/**`, where devflow installs its rules (`~/.claude/rules/devflow/*.md`):
@@ -25,7 +22,7 @@
  * agents the rules, and the in-body CORE_RULES_DIGEST replaces them: each omitting agent
  * body carries exactly the digest lines its row declares, and
  * tests/guards/core-rules-digest.test.ts holds the bodies to the rows. An agent whose body
- * needs more of CLAUDE.md than the digest states reads it itself (Curate does).
+ * needs more of CLAUDE.md than the digest states reads it itself.
  */
 
 import type { EffortLevel } from '../../src/core/agent-models.js';
@@ -238,7 +235,7 @@ const TEST_TOOLS: readonly string[] = [
  * D-PRELOAD-TRIM: the preloads that left, because the agent's body never reads
  * the skill: `testing` from Validate and Test, `software-design` from Evaluate,
  * the five pattern skills from Debug (now loaded on demand, see
- * DEBUG_FOCUS_SKILLS) and `apply-decisions` from Curate.
+ * DEBUG_FOCUS_SKILLS).
  */
 export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
   code: {
@@ -268,7 +265,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'medium',
     policy: { kind: 'deny', extra: ['Skill', 'mcp__*'] },
     omitClaudeMd: false,
-    skills: ['quality-gates', 'software-design', 'worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+    skills: ['quality-gates', 'software-design', 'worktree-support', 'apply-feature-knowledge'],
     digest: [],
   },
   polish: {
@@ -284,7 +281,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'medium',
     policy: { kind: 'deny', extra: RESEARCH_FILE_TOOLS },
     omitClaudeMd: true,
-    skills: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+    skills: ['worktree-support', 'apply-feature-knowledge'],
     digest: ['context-economy', 'untrusted-input'],
   },
   /**
@@ -298,7 +295,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'high',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill', 'StructuredOutput'] },
     omitClaudeMd: false,
-    skills: ['review-methodology', 'worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+    skills: ['review-methodology', 'worktree-support', 'apply-feature-knowledge'],
     digest: [],
   },
   triage: {
@@ -306,7 +303,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'high',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash'] },
     omitClaudeMd: true,
-    skills: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+    skills: ['worktree-support', 'apply-feature-knowledge'],
     digest: ['context-economy', 'untrusted-input'],
   },
   /**
@@ -331,7 +328,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'high',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'Skill', 'StructuredOutput'] },
     omitClaudeMd: false,
-    skills: ['worktree-support', 'apply-decisions', 'gap-analysis', 'apply-feature-knowledge'],
+    skills: ['worktree-support', 'gap-analysis', 'apply-feature-knowledge'],
     digest: [],
   },
   /**
@@ -344,7 +341,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'high',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write'] },
     omitClaudeMd: false,
-    skills: ['worktree-support', 'apply-decisions', 'design-review', 'apply-feature-knowledge'],
+    skills: ['worktree-support', 'design-review', 'apply-feature-knowledge'],
     digest: [],
   },
   debug: {
@@ -352,7 +349,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'medium',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill'] },
     omitClaudeMd: false,
-    skills: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+    skills: ['worktree-support', 'apply-feature-knowledge'],
     digest: [],
   },
   test: {
@@ -368,33 +365,8 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     effort: 'medium',
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash'] },
     omitClaudeMd: true,
-    skills: ['feature-knowledge', 'apply-decisions', 'worktree-support'],
+    skills: ['feature-knowledge', 'worktree-support'],
     digest: ['context-economy', 'untrusted-input', 'no-secrets'],
-  },
-  /**
-   * D-LEARNING-SHIPPED-ROW: Curate keeps the model and the absent effort that main ships,
-   * and omits CLAUDE.md and the rules. An A/B run over frozen batches decided the tier: the
-   * cheaper candidate (sonnet at high effort) fell clearly short of the capture bar, and the
-   * opus-at-medium fallback came in just under it. Series 2's other changes stay: no preload
-   * and the same Read/Bash/Glob/Grep tools.
-   *
-   * The same A/B showed that without the injected CLAUDE.md context Curate stops retiring
-   * entries as Encoded, because its Encoded check compares a lesson against the rule that
-   * already states it. The explicit Read replaces that context: Curate reads the root
-   * CLAUDE.md and the installed rule files itself, once per run, before its first
-   * already-encoded comparison (the Inputs section of curate.md; tests/curate-agent.test.ts
-   * holds the step and its position). A change of tier is an edit to this row and to the
-   * `model:` and `effort:` lines of curate.md, and the default model in
-   * src/core/curate-tuning-config.ts, which tests/decisions/config.test.ts holds equal to
-   * this row.
-   */
-  curate: {
-    model: 'opus',
-    effort: null,
-    policy: { kind: 'allow', tools: ['Read', 'Bash', 'Glob', 'Grep'] },
-    omitClaudeMd: true,
-    skills: [],
-    digest: ['context-economy', 'untrusted-input'],
   },
   validate: {
     model: 'haiku',

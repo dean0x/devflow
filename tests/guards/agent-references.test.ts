@@ -6,9 +6,7 @@
  *     Boundaries. Its six mode templates live in `references/synthesize/{mode}.md`, and a spawn reads
  *     exactly one, named by the prompt's `Mode: <mode>` line. No `Mode:` line reads none; an unknown mode
  *     answers `BLOCKED: unknown mode` (AC-402, AC-405).
- *   - Curate keeps claim-due in its body. The maintenance ladder lives in `references/curate/maintain.md`,
- *     read only when claim-due hands out an entry (AC-403, tests/curate-agent.test.ts).
- *   - Both bodies and the largest mode reference sit under ceilings registered in
+ *   - The body and the largest mode reference sit under ceilings registered in
  *     tests/fixtures/numeric-floors.json (AC-401), which records each change and its reason.
  *
  * The skill's own flags, its one-name `disable-model-invocation` exception and the rule that nothing
@@ -25,7 +23,7 @@ import {
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
 
 /** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`. */
-const SYNTHESIZE_BODY_MAX_BYTES = 3_695
+const SYNTHESIZE_BODY_MAX_BYTES = 3_505
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
 const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_449
@@ -46,16 +44,11 @@ const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 const TRIAGE_TIERS_REF_MAX_BYTES = 6_119
 
 /** Triage body ceilings in bytes. The manifest records each change and its reason. */
-const TRIAGE_BODY_MAX_BYTES = 11_647
-const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_912
-const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_586
-const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_851
+const TRIAGE_BODY_MAX_BYTES = 10_906
+const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 10_845
 
 /** The Validate passed-alone re-run reference, in bytes. Registered as `validate-passed-alone-ref-max`; lowered, never raised. */
 const VALIDATE_PASSED_ALONE_REF_MAX_BYTES = 3_400
-
-/** The Curate agent body, in bytes. Registered as `curate-body-max`; lowered, never raised. */
-const CURATE_BODY_MAX_BYTES = 16_562
 
 /** What each mode's reference starts with and the output template it holds. */
 const MODE_TEMPLATES: Readonly<Record<string, { readonly heading: string; readonly template: string }>> = {
@@ -226,14 +219,13 @@ describe('the Triage body sits under its ceiling in every build (#484, #648)', (
     if (text === null) throw new Error(`${variantOffRelPath(key, 'agents', 'triage.md')} is absent: run \`npm run build:mds\``)
     return text
   }
-  const builds: ReadonlyArray<readonly [string, string, number]> = [
-    ['all on', resolveAgentSource('triage').content, TRIAGE_BODY_MAX_BYTES],
-    ['curation off', triageBuild('curation-off'), TRIAGE_BODY_CURATION_OFF_MAX_BYTES],
-    ['compliance off', triageBuild('compliance-off'), TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES],
-    ['curation and compliance off', triageBuild('both-off'), TRIAGE_BODY_BOTH_OFF_MAX_BYTES],
+  const builds: ReadonlyArray<readonly [string, () => string, number]> = [
+    ['all on', () => resolveAgentSource('triage').content, TRIAGE_BODY_MAX_BYTES],
+    ['compliance off', () => triageBuild('compliance-off'), TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES],
   ]
 
-  it.each(builds)('%s: the Triage body fits its ceiling, and a probe one byte under its size is reported', (label, body, ceiling) => {
+  it.each(builds)('%s: the Triage body fits its ceiling, and a probe one byte under its size is reported', (label, read, ceiling) => {
+    const body = read()
     expect(Buffer.byteLength(body), 'the body is read: the guard would pass vacuously on an empty one').toBeGreaterThan(8_000)
     expect(collectSizeDefects(`triage.md (${label})`, body, ceiling)).toEqual([])
     const bytes = Buffer.byteLength(body)
@@ -241,9 +233,8 @@ describe('the Triage body sits under its ceiling in every build (#484, #648)', (
   })
 })
 
-describe('the Synthesize and Curate bodies sit under their ceilings, and the moved text lives in the references (AC-401)', () => {
+describe('the Synthesize body sits under its ceiling, and the moved text lives in the references (AC-401)', () => {
   const synthesize = resolveAgentSource('synthesize').content
-  const curate = resolveAgentSource('curate').content
   const modeRefs = SYNTHESIZE_MODES.map(mode => [mode, readAgentReference(`${REFERENCE_DIR}/${mode}.md`)] as const)
 
   it('the Synthesize body fits `synthesize-body-max`, and every mode reference fits `synthesize-mode-ref-max`', () => {
@@ -301,15 +292,6 @@ describe('the Synthesize and Curate bodies sit under their ceilings, and the mov
     expect(collectSizeDefects('passed-alone.md', ref, VALIDATE_PASSED_ALONE_REF_MAX_BYTES)).toEqual([])
     const bytes = Buffer.byteLength(ref)
     expect(collectSizeDefects('passed-alone.md', ref, bytes - 1)).toEqual([`passed-alone.md is ${bytes} bytes, ceiling ${bytes - 1}`])
-  })
-
-  it('the Curate body fits `curate-body-max`, and the maintenance ladder is in maintain.md, not the body', () => {
-    expect(Buffer.byteLength(curate), 'the body is read: the guard would pass vacuously on an empty one').toBeGreaterThan(10_000)
-    expect(collectSizeDefects('curate.md', curate, CURATE_BODY_MAX_BYTES)).toEqual([])
-    const maintain = readAgentReference('curate/maintain.md')
-    expect(Buffer.byteLength(maintain), 'maintain.md holds the moved ladder').toBeGreaterThan(3_000)
-    expect(curate).not.toContain('the maintenance ladder')
-    expect(maintain).toContain('the maintenance ladder')
   })
 
   it('a spawn that runs one mode loads far less than the old whole body', () => {

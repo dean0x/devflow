@@ -21,7 +21,7 @@
  *
  * Six arms, each through a named collector with known-bad probes driven through that same collector:
  *
- *   implement arm  the four /implement builds (on, curation off, compliance off, both off) carry the path
+ *   implement arm  the four /implement builds (on, design off, compliance off, both off) carry the path
  *                  resolution and its stop, the two-line `EXECUTION_PLAN`, the hash call and its stop, the
  *                  phase line, the two criteria placeholders, and one check after the Evaluate spawn and one
  *                  after the Test spawn, each only for a run that recorded `PLAN_SHA`; the Orchestration-only
@@ -79,7 +79,7 @@ import {
 // 1. The /implement arm
 // ---------------------------------------------------------------------------
 
-/** The builds of a command, as many as its manifest names: for /implement, /plan and /code-review, curation and compliance on, then each switch off, then both. */
+/** The builds of a command, as many as its manifest names. */
 const commandBuilds = (name: string): Build[] => compiledBuilds('commands', name)
 
 const RESOLVE = 'Resolve and normalize the path against `{worktree}`.'
@@ -301,7 +301,7 @@ export function collectReaderDefects(label: string, body: string, neverEdit: boo
 }
 
 const READERS: ReadonlyArray<{ readonly name: string; readonly neverEdit: boolean; readonly minBuilds: number }> = [
-  { name: 'code', neverEdit: true, minBuilds: 4 },
+  { name: 'code', neverEdit: true, minBuilds: 2 },
   { name: 'evaluate', neverEdit: false, minBuilds: 1 },
   { name: 'test', neverEdit: false, minBuilds: 1 },
 ]
@@ -386,8 +386,8 @@ describe('Skim and Design check a passed path, then write their report to it, in
   for (const { name, assessment } of [{ name: 'skim', assessment: false }, { name: 'design', assessment: true }]) {
     const builds = agentBuilds(name)
 
-    it(`${name}: the on and curation-off builds are read`, () => {
-      expect(builds.length).toBeGreaterThanOrEqual(2)
+    it(`${name}: the on build is read`, () => {
+      expect(builds.length).toBeGreaterThanOrEqual(1)
     })
 
     it.each(builds.map(b => [b.label, b.text] as const))('%s carries the REPORT_PATH clauses', (label, body) => {
@@ -776,8 +776,8 @@ describe('Review, Debug, Triage and Synthesize read the passed files whole, as d
   const reviewBuilds = agentBuilds('review')
   const synthesizeBody = readAgentReference('synthesize/review.md')
 
-  it('review: the on and curation-off builds are read', () => {
-    expect(reviewBuilds.length).toBeGreaterThanOrEqual(2)
+  it('review: the on build is read', () => {
+    expect(reviewBuilds.length).toBeGreaterThanOrEqual(1)
   })
 
   it.each(reviewBuilds.map(b => [b.label, b.text] as const))('%s reads both files whole, as data', (label, body) => {

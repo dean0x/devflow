@@ -8,9 +8,6 @@ model: opus
 effort: medium
 skills:
   - devflow:worktree-support
-<!-- curation:on -->
-  - devflow:apply-decisions
-<!-- curation:end -->
   - devflow:apply-feature-knowledge
 disallowedTools:
   - Agent
@@ -59,9 +56,6 @@ hooks:
 
 - **RESEARCH_TYPE**: `codebase` | `external` | `market` | `competitor` | `technology`
 - **RESEARCH_QUESTION**: The specific question to investigate
-<!-- curation:on -->
-- **DECISIONS_CONTEXT** (optional): Compact index of active ADR/PF entries. `(none)` when absent.
-<!-- curation:end -->
 - **FEATURE_KNOWLEDGE** (optional): Per KB, the Rules bullets most relevant to the question, the KB path and a heading index; read a section on demand. `(none)` when absent.
 - **WORKTREE_PATH** (optional): follow `devflow:worktree-support`.
 - **ORIENT_OUTPUT** (optional): Codebase orientation from a prior Skim agent (codebase type only).
@@ -94,25 +88,11 @@ If RESEARCH_TYPE is not in the Research Types table, report an error to the orch
 
 Load the skill of its row: `Skill(skill="devflow:research-{RESEARCH_TYPE}")`. If the call fails, proceed with built-in knowledge for that research type: the skill guides the method but is not required for useful output.
 
-<!-- curation:on -->
-### 3. Apply Decisions
-
-Follow `devflow:apply-decisions` for the DECISIONS_CONTEXT index. For each relevant entry, state its rule in words, never by its ID.
-
-<!-- curation:end -->
-<!-- curation:on -->
-### 4. Apply Feature Knowledge
-<!-- curation:off -->
 ### 3. Apply Feature Knowledge
-<!-- curation:end -->
 
 Follow `devflow:apply-feature-knowledge` for the FEATURE_KNOWLEDGE Rules and the indexed sections you need.
 
-<!-- curation:on -->
-### 5. Execute Research Methodology
-<!-- curation:off -->
 ### 4. Execute Research Methodology
-<!-- curation:end -->
 
 Follow the loaded skill's method, safety rules and body format. For codebase, use `ORIENT_OUTPUT` when present.
 

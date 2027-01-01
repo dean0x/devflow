@@ -27,7 +27,6 @@ import * as path from 'path';
 import { readManifest } from '../../src/core/manifest.js';
 import { readMachineFeature } from '../../src/core/feature-switch.js';
 import { readGateManifest } from '../../src/core/gate-level.js';
-import { AREA_PAUSE_NOTICE } from '../../src/core/area-pause-notice.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -42,10 +41,10 @@ interface MovedParagraph {
  * paragraph, such as an agent rename, re-sets its length and digest in the same commit.
  */
 const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
-  { lead: 'LLM-vs-plumbing principle', bytes: 739, sha256: '21fc423e27ee801ddb9ef191e0738b02b10e63e2cf5fc925b6a9f16ff57aac2f' },
-  { lead: 'Runtime data', bytes: 2255, sha256: 'f2de508f9943b85e4f7bb10a6dc9a8aa92cccd1bf1d0b390f106fa1e6b7c30f4' },
-  // Moves from 890 to 1534 bytes: state the OKF bundle layout and the migration commit exception.
-  { lead: 'Feature Knowledge Bases', bytes: 1534, sha256: '59079fd0bdfc6cdbfa59754692e8ecefa5d43d863966e5e461db8a01a83e7feb' },
+  { lead: 'LLM-vs-plumbing principle', bytes: 361, sha256: '05bc53ef8893acc64bf775523aa2b5aa68c498ee9f122ce80e0f16cf9e845c96' },
+  { lead: 'Runtime data', bytes: 2243, sha256: '9af3b4dc9c3633e7eb0661d252f3ea8eb75df39b13a8147598681f2abfc3f76a' },
+  // Moves from 890 to 1523 bytes: state the OKF bundle layout and the migration commit exception.
+  { lead: 'Feature Knowledge Bases', bytes: 1523, sha256: 'a8ecb99271244db0d0af658f535d1f92368cc293ed901744a66cd6ff358d4fc2' },
   { lead: 'Rules', bytes: 319, sha256: 'd6826dc4b431132b12df032831419dd384630b6a9b62244122fcbf6bb15963e9' },
   { lead: 'Selection-scoped Skill Installation', bytes: 532, sha256: '6fb4e7f9edd3e3fadfa766384dfcedffaddb178beff86543823dfe0aa8aec9fb' },
   { lead: 'Compliance', bytes: 1678, sha256: 'a018b44dc934f6b7fad19152a393247ba6197799fc476f369b5408e517106284' },
@@ -120,111 +119,27 @@ function lineStarting(lines: readonly string[], start: string): string {
   return flat(line);
 }
 
-describe('the curation move and switch paragraphs state the same rules', () => {
-  const dataMove = lineStarting(ARCHITECTURE_LINES, '**Curation data move**');
-  const switchRule = lineStarting(ARCHITECTURE_LINES, '**Curation switch**');
-  const hooksPipeline = lineStarting(HOOKS_LINES, '**Curation pipeline**');
-  const hooksMove = lineStarting(HOOKS_LINES, '**The ledger folder move**');
-  const hooksBoth = lineStarting(HOOKS_LINES, 'When a project already has both folders');
-  const hooksPointer = lineStarting(HOOKS_LINES, 'Until a project moves');
-
-  const winner = '`.devflow/curation/` has a non-empty log, it wins and the old folder becomes the backup';
-  const loser = 'the old ledger set moves in and the rest of the old folder becomes the backup';
-
-  it('names the winner of a project with both folders by the new folder log alone', () => {
-    for (const text of [dataMove, hooksBoth]) {
-      expect(text).toContain(winner);
-      expect(text).toContain(loser);
-      expect(text).not.toContain('the folder with a non-empty log wins');
-      expect(text).not.toContain('the folder whose log is non-empty wins');
-    }
-  });
+describe('the machine switches paragraph states the manifest rules', () => {
+  const switchRule = lineStarting(ARCHITECTURE_LINES, '**Machine switches**');
 
   it('says which commands heal the manifest and which write nothing', () => {
-    const heals = 'The first `devflow` command that loads the whole manifest (for example `devflow init` or `devflow flags --status`) heals it.';
-    const quiet = 'The `--status` commands of curation, knowledge and gates write nothing.';
-    for (const text of [switchRule, hooksPipeline]) {
-      expect(text).toContain(heals);
-      expect(text).toContain(quiet);
-      expect(text).not.toContain('The first read of an older manifest rewrites it once');
-    }
-  });
-
-  it('says that a refusal and a failed move both leave the marker that the HUD shows', () => {
-    expect(hooksMove).toContain('A refusal or a failed move leaves a marker');
-    expect(hooksMove).toContain('A busy marker is a separate file, and the HUD does not show it.');
-    expect(hooksPointer).toContain('when the move was refused or failed');
-    expect(dataMove).toContain('a refused line after a refusal or a failed move');
+    expect(switchRule).toContain('The first `devflow` command that loads the whole manifest (for example `devflow init` or `devflow flags --status`) heals a legacy `kb` key.');
+    expect(switchRule).toContain('The `--status` commands of knowledge and gates write nothing.');
+    expect(switchRule).not.toContain('The first read of an older manifest rewrites it once');
   });
 });
 
-describe('the CLI reference agrees with the upgrade notes on backups and a failed move', () => {
-  const cliLines = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8').split('\n');
-  const status = lineStarting(cliLines, '`curation --status` counts the active entries');
-  const oldFolder = lineStarting(cliLines, 'A project that still has the old `.devflow/learning/` folder');
-
-  it('warns that a backup made on re-upgrade can hold the only copy of 3.7 entries', () => {
-    expect(status).toContain('Delete a backup only when its line shows 0 pending rows.');
-    expect(status).toContain('A backup made on re-upgrade can hold the only copy of entries that 3.7 wrote. Check them before you delete it.');
-  });
-
-  it('says the refused line also shows after a failed move, and that the hook log names the cause', () => {
-    expect(oldFolder).toContain('`Curation: move refused, see the hook log` when the move was refused or failed.');
-    expect(oldFolder).toContain('The hook log names the cause.');
-  });
-});
-
-describe('the docs name whose backups uninstall removes', () => {
-  const scope = 'removes the backups of the project at the git root of the current directory';
-
-  it('says it in architecture.md and hooks.md', () => {
-    for (const text of [
-      lineStarting(ARCHITECTURE_LINES, '**Curation data move**'),
-      lineStarting(HOOKS_LINES, 'When a project already has both folders'),
-    ]) {
-      expect(text).toContain(scope);
-      expect(text).not.toContain('removes it with the project data');
-      expect(text).not.toContain('It removes the backup with the project data');
-    }
-  });
-});
-
-describe('the docs describe a paused data folder in the same words', () => {
-  const cliLines = readFileSync(path.join(ROOT, 'docs/cli-reference.md'), 'utf8').split('\n');
+describe('the changelog records the tracked data folders change', () => {
   const changelog = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
-  const architecture = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
-  const hooksCuration = lineStarting(HOOKS_LINES, '**A paused curation folder.**');
-  const cliCuration = lineStarting(cliLines, 'When git tracks a file in a curation data folder at the ledger root');
-  const untrackSteps = ['`git ls-files .devflow`', '`git rm --cached <file>`'];
 
-  it('treats a git that does not answer like a git that tracks', () => {
-    for (const text of [architecture, hooksCuration]) {
-      expect(text).toMatch(/`unknown` pauses (?:(?:an area|curation) )?like `tracked`/);
-    }
-    expect(cliCuration).toContain('does not answer');
-  });
-
-  it('names the two commands that the fixed notice tells the user to run', () => {
-    for (const step of untrackSteps) expect(AREA_PAUSE_NOTICE.curation.tracked).toContain(step.replace(/`/g, ''));
-    for (const text of [hooksCuration, cliCuration]) {
-      for (const step of untrackSteps) expect(text).toContain(step);
-    }
-  });
-
-  it('gives the exit code of the curation status and of the other curation commands', () => {
-    expect(cliCuration).toContain('`--status` prints the machine state line, then the fixed pause notice, and exits 0.');
-    expect(cliCuration).toContain('`--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1.');
-  });
-
-  it('says in the changelog what the change does, once, with its issue link', () => {
+  it('says what the change does, once, with its issue link', () => {
     const entry = '- **devflow ignores curation and memory files that git tracks, and says so at session start** ([#626](https://github.com/dean0x/devflow/issues/626)).';
     expect(changelog.split(entry)).toHaveLength(2);
   });
 });
 
 describe('CLAUDE.md names the rules that architecture.md describes', () => {
-  const dataMove = lineStarting(ARCHITECTURE_LINES, '**Curation data move**');
-  const switchRule = lineStarting(ARCHITECTURE_LINES, '**Curation switch**');
+  const switchRule = lineStarting(ARCHITECTURE_LINES, '**Machine switches**');
   const invariants = CLAUDE_MD.split('\n').filter(line => /^\d+\. /.test(line));
 
   it('numbers the invariants one to n with no gap', () => {
@@ -232,29 +147,28 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
     expect(invariants.length).toBeGreaterThanOrEqual(44);
   });
 
-  it('a folder that git tracks, or git not answering, pauses the feature, and architecture.md says so', () => {
+  it('uninstall keeps a data folder that git tracks or does not answer for, and architecture.md says so', () => {
     const trackedFolders = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
-    expect(invariants[43]).toBe('44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.');
-    expect(trackedFolders).toContain('curation reads and writes no file there');
-    expect(trackedFolders).toContain('`unknown` pauses curation like `tracked`');
+    expect(invariants[43]).toBe('44. When git tracks a curation or memory data folder, or does not answer, uninstall keeps it.');
+    expect(trackedFolders).toContain('It keeps a data folder when git tracks a file in it, or when git does not answer.');
   });
 
-  it('the tracked data folders paragraph follows the curation switch paragraph', () => {
+  it('the tracked data folders paragraph follows the machine switches paragraph', () => {
     const leads = ARCHITECTURE_LINES.map(line => /^\*\*([^*]+)\*\*/.exec(line)?.[1]).filter(lead => lead !== undefined);
-    expect(leads.indexOf('Curation switch')).toBeGreaterThanOrEqual(0);
-    expect(leads.indexOf('Tracked data folders')).toBe(leads.indexOf('Curation switch') + 1);
+    expect(leads.indexOf('Machine switches')).toBeGreaterThanOrEqual(0);
+    expect(leads.indexOf('Tracked data folders')).toBe(leads.indexOf('Machine switches') + 1);
   });
 
-  it('the old folder is only moved, never read as a ledger', () => {
-    expect(invariants[1]).toContain('Never read the old `.devflow/learning/` folder as a ledger. Only move it.');
-    expect(dataMove).toContain('nothing reads the old folder as a ledger');
+  it('the old entry files are reported and only a confirmed uninstall deletes them', () => {
+    expect(invariants[1]).toContain('Only a confirmed uninstall deletes them.');
+    const oldData = lineStarting(ARCHITECTURE_LINES, '**Old project data**');
+    expect(oldData).toContain('No devflow command moves or edits these files. Only a confirmed uninstall deletes them.');
   });
 
-  it('the manifest keeps the switch under both keys, every write sets both, and false wins', () => {
-    expect(invariants[42]).toBe('43. The manifest keeps the curation switch in `curation` and `learning`. Every write sets both. False wins.');
-    expect(switchRule).toContain('under two keys, `features.curation` and its pre-rename copy `features.learning`');
-    expect(switchRule).toContain('Every write sets both to the same value');
-    expect(switchRule).toContain('A `false` in either key wins');
+  it('the manifest carries the stored choices of devflow 3 as they are', () => {
+    expect(invariants[42]).toBe('43. The manifest carries the stored `memory`, `curation`, `learning` and `decisions` choices as they are. A new install and `--reset` write `false` for the first three.');
+    expect(switchRule).toContain('keeps the `memory`, `curation`, `learning` and `decisions` choices of devflow 3 as they are stored');
+    expect(switchRule).toContain('write `false` for `memory`, `curation` and `learning`');
   });
 
   it('describes the build command by its output paths', () => {
@@ -265,24 +179,25 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
 describe('the manifest heal that the docs describe holds in code', () => {
   const unhealed = JSON.stringify({
     version: '3.7.0', plugins: [], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    features: { ambient: true, memory: true, hud: false, knowledge: true, rules: true, flags: {}, proxy: false, learning: false },
+    features: { ambient: true, memory: true, hud: false, kb: false, rules: true, flags: {}, proxy: false, learning: false },
   });
 
-  it('the status readers of curation, knowledge and gates leave an unhealed manifest as it is, and the full reader heals it', async () => {
+  it('the status readers of knowledge and gates leave an unhealed manifest as it is, and the full reader heals the kb key alone', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'devflow-heal-doc-'));
     const file = path.join(dir, 'manifest.json');
     try {
       writeFileSync(file, unhealed, 'utf8');
-      await readMachineFeature(dir, 'curation');
       await readMachineFeature(dir, 'knowledge');
       await readGateManifest(dir);
       expect(readFileSync(file, 'utf8')).toBe(unhealed);
 
       const manifest = await readManifest(dir);
-      expect(manifest?.features.curation).toBe(false);
+      expect(manifest?.features.knowledge).toBe(false);
       const healed = (JSON.parse(readFileSync(file, 'utf8')) as { features: Record<string, unknown> }).features;
-      expect(healed.curation).toBe(false);
+      expect(healed.knowledge).toBe(false);
+      expect(healed).not.toHaveProperty('kb');
       expect(healed.learning).toBe(false);
+      expect(healed).not.toHaveProperty('curation');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

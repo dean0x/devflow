@@ -45,7 +45,7 @@ const SCRIPTS_DIR = scriptsDir();
 const SCANNED_EXTENSIONS: readonly string[] = ['.ts', '.md', '.mds', '.cjs', '.js', '.json'];
 
 /**
- * A shell hook (`session-start-context`, `queue-append`, …) has no extension, so
+ * A shell hook (`session-start-context`, `ensure-proxy`, …) has no extension, so
  * the extension list cannot reach it. Accept extension-less files, but only under
  * `src/assets/scripts/` — that is where every such file lives, and an
  * extension-less file elsewhere under `src/` would be a binary asset.

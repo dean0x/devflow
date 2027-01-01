@@ -138,53 +138,50 @@ describe.skipIf(skipReason !== null)('subagent skill preload', () => {
       allPreloads.some((p) => expected.every((s) => p.includes(s))),
       `No transcript contains ${expected.join(', ')}. Found: ${JSON.stringify(allPreloads)}`,
     ).toBe(true);
-    // Polish agent must NOT have apply-decisions (PR #182 explicit assertion)
-    const polishTranscript = allPreloads.find((p) => expected.every((s) => p.includes(s)))!;
-    expect(polishTranscript).not.toContain('apply-decisions');
   }, 90000);
 
-  it('Harden agent preloads quality-gates, software-design, worktree-support, apply-decisions', async () => {
+  it('Harden agent preloads quality-gates, software-design, worktree-support', async () => {
     const allPreloads = await spawnAgentAndGetAllPreloads(ctx, 'Harden', 'reply with one line only — do not create, modify, or delete any file, do not run git: const x = 1;');
-    const expected = ['quality-gates', 'software-design', 'worktree-support', 'apply-decisions'];
+    const expected = ['quality-gates', 'software-design', 'worktree-support'];
     expect(
       allPreloads.some((p) => expected.every((s) => p.includes(s))),
       `No transcript contains ${expected.join(', ')}. Found: ${JSON.stringify(allPreloads)}`,
     ).toBe(true);
   }, 90000);
 
-  it('Review agent preloads review-methodology, worktree-support, apply-decisions', async () => {
+  it('Review agent preloads review-methodology, worktree-support', async () => {
     const allPreloads = await spawnAgentAndGetAllPreloads(ctx, 'Review', 'reply with one line only — do not create, modify, or delete any file, do not run git: const y = 2;');
-    const expected = ['review-methodology', 'worktree-support', 'apply-decisions'];
+    const expected = ['review-methodology', 'worktree-support'];
     expect(
       allPreloads.some((p) => expected.every((s) => p.includes(s))),
       `No transcript contains ${expected.join(', ')}. Found: ${JSON.stringify(allPreloads)}`,
     ).toBe(true);
   }, 90000);
 
-  it('Code agent preloads the six core skills, and none of the four mode skills', async () => {
+  it('Code agent preloads the five core skills, and none of the four mode skills', async () => {
     await expectRetainedPreloads(
       'Code',
       'reply with one line only — do not create, modify, or delete any file, do not run git, do not write any code',
-      ['git', 'testing', 'test-driven-development', 'worktree-support', 'apply-feature-knowledge', 'apply-decisions'],
+      ['git', 'testing', 'test-driven-development', 'worktree-support', 'apply-feature-knowledge'],
       ['software-design', 'patterns', 'boundary-validation', 'dependency-research'],
     );
   }, 90000);
 
   // D-DESIGN-VARIANTS: each Design variant preloads its own mode skill and not the other one.
-  it('Design agent preloads worktree-support, apply-decisions, gap-analysis, and not design-review', async () => {
+  it('Design agent preloads worktree-support, gap-analysis, and not design-review', async () => {
     await expectRetainedPreloads(
       'Design',
       'reply with one line only — do not create, modify, or delete any file, do not run git: Add a cache layer.',
-      ['worktree-support', 'apply-decisions', 'gap-analysis'],
+      ['worktree-support', 'gap-analysis'],
       ['design-review'],
     );
   }, 90000);
 
-  it('Architect agent preloads worktree-support, apply-decisions, design-review, and not gap-analysis', async () => {
+  it('Architect agent preloads worktree-support, design-review, and not gap-analysis', async () => {
     await expectRetainedPreloads(
       'Architect',
       'reply with one line only — do not create, modify, or delete any file, do not run git: Add a cache layer.',
-      ['worktree-support', 'apply-decisions', 'design-review'],
+      ['worktree-support', 'design-review'],
       ['gap-analysis'],
     );
   }, 90000);
@@ -198,9 +195,9 @@ describe.skipIf(skipReason !== null)('subagent skill preload', () => {
     ).toBe(true);
   }, 90000);
 
-  it('Research agent preloads worktree-support, apply-decisions, apply-feature-knowledge', async () => {
+  it('Research agent preloads worktree-support, apply-feature-knowledge', async () => {
     const allPreloads = await spawnAgentAndGetAllPreloads(ctx, 'Research', 'reply with one line only naming one testing framework — do not create, modify, or delete any file, do not run git');
-    const expected = ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'];
+    const expected = ['worktree-support', 'apply-feature-knowledge'];
     expect(
       allPreloads.some((p) => expected.every((s) => p.includes(s))),
       `No transcript contains ${expected.join(', ')}. Found: ${JSON.stringify(allPreloads)}`,
@@ -230,20 +227,20 @@ describe.skipIf(skipReason !== null)('subagent skill preload', () => {
     }
   }
 
-  it('Triage agent preloads worktree-support, apply-decisions, apply-feature-knowledge, and no longer security', async () => {
+  it('Triage agent preloads worktree-support, apply-feature-knowledge, and no longer security', async () => {
     await expectRetainedPreloads(
       'Triage',
       'reply with one line only — do not create, modify, or delete any file, do not run git: there are no issues to triage.',
-      ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+      ['worktree-support', 'apply-feature-knowledge'],
       ['security'],
     );
   }, 90000);
 
-  it('Knowledge agent preloads feature-knowledge, apply-decisions, worktree-support, and no longer apply-feature-knowledge', async () => {
+  it('Knowledge agent preloads feature-knowledge, worktree-support, and no longer apply-feature-knowledge', async () => {
     await expectRetainedPreloads(
       'Knowledge',
       'reply with one line only — do not create, modify, or delete any file, do not run git: there is no feature area to document.',
-      ['feature-knowledge', 'apply-decisions', 'worktree-support'],
+      ['feature-knowledge', 'worktree-support'],
       ['apply-feature-knowledge'],
     );
   }, 90000);
@@ -283,11 +280,11 @@ describe.skipIf(skipReason !== null)('subagent skill preload', () => {
     );
   }, 90000);
 
-  it('Debug agent preloads worktree-support, apply-decisions, apply-feature-knowledge, and none of the five pattern skills', async () => {
+  it('Debug agent preloads worktree-support, apply-feature-knowledge, and none of the five pattern skills', async () => {
     await expectRetainedPreloads(
       'Debug',
       'reply with one line only — do not create, modify, or delete any file, do not run git, do not write a report: FOCUS security, nothing to analyse.',
-      ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
+      ['worktree-support', 'apply-feature-knowledge'],
       ['security', 'reliability', 'regression', 'consistency', 'complexity'],
     );
   }, 90000);

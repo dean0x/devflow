@@ -2,7 +2,7 @@
  * The references kind of the variant converge: make the installed `devflow:git` references
  * match the machine's compliance switch (AC-41, AC-50).
  *
- * `devflow init`, `devflow compliance` and `devflow curation` reach it through
+ * `devflow init` and `devflow compliance` reach it through
  * convergeVariantAxes, so a compliance toggle needs no reinstall. It does, in order:
  *
  *   1. the overlay, with the manifest and the ONE source root of the switch

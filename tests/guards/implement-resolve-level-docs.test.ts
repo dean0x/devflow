@@ -37,7 +37,7 @@ import { readFileSync } from 'fs'
 import * as path from 'path'
 
 import { GATE_LEVEL_EFFECT } from '../../src/cli/commands/gates.js'
-import { ROOT, requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, requireDistFile } from '../helpers.js'
 import { DECIDED_ROWS, LEVEL_CMDS, OPEN, REFS, countOf, parseRef, referenceRows, rowCells, sectionOf, seed, seedOnce, withRows, type LevelCmd } from './level-guard-helpers.js'
 
 /** The clauses that say the references hold no rows. No doc site keeps one once any table has a row. */
@@ -300,7 +300,6 @@ const COMMAND_EFFECT_CHECKS: readonly RouteCheck[] = COMMAND_EFFECTS.map(({ what
 /** The compiled `/implement`, curation on and curation off: the texts that hold the command effects. */
 const IMPLEMENT_COMMANDS: ReadonlyArray<readonly [label: string, text: string]> = [
   ['implement, curation on', requireDistFile('implement.md')],
-  ['implement, curation off', resolveCurationOffSource('commands', 'implement') ?? ''],
 ]
 
 /** What the Harden block of a doc says of the files Harden skips over (#571). */

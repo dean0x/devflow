@@ -95,6 +95,21 @@ const V3_INSTALL_LINES = [
   /^      data\.features\.memory !== true \|\| data\.features\.ambient !== true \|\| data\.features\.curation !== true\) \{$/,
 ];
 
+/** The one docs line that names the parts version 4 removes. */
+const UPGRADE_STOPS_LINE = /^\*\*What stops\.\*\* Version 4 has no working memory, no ambient mode, no curation and no Refactor agent\./;
+
+/**
+ * Every tracked root the corpus reaches except CHANGELOG.md, for a name that a change
+ * note has to state. A scope and no allow line: the release bump moves the note out of
+ * [Unreleased], and an allow line would then match nothing.
+ */
+const OUTSIDE_CHANGE_NOTES: readonly string[] = [
+  '.claudeignore', '.devflow/', '.github/', '.gitignore', '.release/', 'CLAUDE.md', 'CONTRIBUTING.md',
+  'LICENSE', 'README.md', 'SECURITY.md', 'dist/', 'docs/', 'package-lock.json', 'package.json',
+  'scripts/', 'src/', 'templates/', 'tsconfig.json', 'tsconfig.scripts.json', 'vitest.config.ts',
+  'vitest.integration.config.ts',
+];
+
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'ISSUE_NUMBERS',
@@ -606,9 +621,10 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'working memory',
     removedFrom: 'the working-memory hooks, setup and commands',
-    justification: 'Only curation captures turns. Legacy install cleanup and the command stub retain their names.',
+    justification: 'No devflow part keeps this note. Legacy install cleanup, the command stub and the upgrade text retain the names.',
     pattern: /\b(?:(?:working|persistent)[ -]memory|background-memory-update|memory-(?:worker|permission)|(?:session-start|pre-compact|prompt-capture|stop-update)-memory|is-hex-sha|devflow[ :]+memory|agents\.memory|WORKER_AGENTS|MEMORY=(?:on|off))\b|\bfeatures\.memory\b|(?<!\w)--(?:no-)?memory\b/i,
     allowLine: {
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
       'scripts/capture-v3-install.ts': V3_INSTALL_LINES,
       'src/assets/scripts/hooks/session-start-context': [/^\s*_SC_LEGACY_MARKERS=/, /^\s*_SC_LEGACY_RE=/],
       'src/cli/commands/legacy-hooks.ts': [
@@ -636,15 +652,13 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
         /^  \.addOption\(new Option\('--memory'\)\.hideHelp\(\)\)$/,
         /^  \.addOption\(new Option\('--no-memory'\)\.hideHelp\(\)\)$/,
         /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.memory\b/,
-        /^\s*: Object\.hasOwn\(priorChoices\.features, 'memory'\)/,
       ],
       'src/cli/commands/retired-commands.ts': [
         /^\s*memory: 'devflow memory was removed in 4\.0\.0\./,
         /^\s*memoryStopped: 'Working memory was removed in 4\.0\.0\./,
       ],
       'src/core/manifest.ts': [
-        /^ \* - features\.memory passes through as stored for downgrade compatibility$/,
-        /^\s*\.\.\.\(Object\.hasOwn\(features, 'memory'\)/,
+        /^ \* - features\.memory, curation, learning and decisions pass through as stored \(no heal\)$/,
       ],
       'src/targets/claude-code/hooks.ts': [
         /^ \* `\/scripts\/hooks\/session-start-memory\.sh`\)/,
@@ -663,6 +677,9 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     literal: 'retired memory switch or output',
     removedFrom: 'the CLI, settings resolver, hook helper, skills and docs',
     justification: 'The stored manifest key and data area remain for downgrade and uninstall.',
+    allowLine: {
+      'docs/cli-reference.md': [/^"Your earlier choices" are the ones for memory, curation and ambient mode\./],
+    },
     pattern: /\b(?:memory and curation (?:capture|switches)|memory, curation and|memory` is a settable worker|Memory header|removeMemoryHooks|array-length|extract-cwd-sid-field|backup-construct|switches\.memory)\b|<curation\|memory\|both>|\b(?:MachineFeature =|formatRefusedDrain\()[^\n]*['"]memory['"]|\bmemory:\s*(?:\[['"]memory['"]\]|SettingsSwitchState)/i,
   },
   {
@@ -689,9 +706,13 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'ambient mode',
     removedFrom: 'ambient hooks, setup and prompts',
-    justification: 'Start workflows with their commands. Legacy install cleanup and stubs retain the old names.',
+    justification: 'Start workflows with their commands. Legacy install cleanup, stubs and the upgrade text retain the old names.',
     pattern: /\b(?:ambient[ -](?:mode|orchestration|plugin)|devflow[- :]+ambient|orchestrator[ -]charter|session-start-(?:orchestrator|classification)|ambient-prompt|assets\/implement-installed|run-hook preamble|hooks\/preamble)\b|\bfeatures\.ambient\b|(?<!\w)--(?:no-)?ambient\b/i,
     allowLine: {
+      'docs/cli-reference.md': [
+        UPGRADE_STOPS_LINE,
+        /^"Your earlier choices" are the ones for memory, curation and ambient mode\./,
+      ],
       'scripts/capture-v3-install.ts': [
         ...V3_INSTALL_LINES,
         /^    throw new Error\('Capture requires the original 3\.32\.0 install with memory, ambient mode and curation on\.'\);$/,
@@ -730,15 +751,120 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'Refactor agent',
     removedFrom: 'Code-family prompts and agent registration',
-    justification: 'Code and Fix are the two Code variants. The retire notice and cleanup retain the old agent names.',
+    justification: 'Code and Fix are the two Code variants. The retire notice, cleanup and the upgrade text retain the old agent names.',
     pattern: /\b(?:Refactor agent|refactor\.(?:md|mds)|devflow\x3arefactor|code-edit|agents\.refactor|Code, Fix, Refactor|EDIT_MODE)\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Refactor["']/i,
     allowLine: {
-      'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor' \};$/],
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
+      'scripts/token-audit/report.ts': [/^const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = \{ \.\.\.LEGACY_AGENT_KEYS, 'code-edit': 'refactor', 'learning': 'curate' \};$/],
       'src/core/agent-models.ts': [
         /^const RETIRED_AGENTS: ReadonlySet<string>/,
         /^ \*   - The rename of six agents to the names that state their job /,
       ],
       'src/core/retired-shipped-names.ts': [/^\s*'code-edit',$/],
+    },
+  },
+  {
+    literal: 'devflow curation',
+    scope: OUTSIDE_CHANGE_NOTES,
+    removedFrom: 'the curation command and the init flags of curation',
+    justification: 'The session archive takes the place of curation. The command stub, the hidden init flags, the old-install capture and the upgrade text retain the names.',
+    pattern: /\bdevflow[ :]+curation\b|(?<!\w)--(?:no-)?curation\b/i,
+    allowLine: {
+      // Change note: the upgrade text says what stops.
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
+      // Old-install marker: the capture runs the version 3 init with its flags.
+      'scripts/capture-v3-install.ts': V3_INSTALL_LINES,
+      // Stubs: init accepts each old flag and says that it has no effect.
+      'src/cli/commands/init.ts': [
+        /^  \.addOption\(new Option\('--curation'\)\.hideHelp\(\)\)$/,
+        /^  \.addOption\(new Option\('--no-curation'\)\.hideHelp\(\)\)$/,
+        /^\s*console\.log\(RETIRED_COMMAND_LINES\.initFlag\(options\.curation\b/,
+      ],
+      // Stub: the line that the old command prints.
+      'src/cli/commands/retired-commands.ts': [/^\s*curation: 'devflow curation was removed in 4\.0\.0\./],
+    },
+  },
+  {
+    literal: 'Curate agent',
+    removedFrom: 'the curation agent, its reference file and its spawn sites',
+    justification: 'No devflow part spawns this agent. The upgrade text and the clean-up list retain its names.',
+    pattern: /\bCurate agent\b|\b(?:subagent_type|agentType)\s*[:=]\s*["']Curate["']|\bcurate\.mds?\b|\breferences\/curate\/|\bdevflow\x3acurate\b|\bagents\.curate\b/i,
+    allowLine: {
+      // Change note: the upgrade text says what stops.
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE],
+      // Clean-up list: the reference file that init removes.
+      'src/core/retired-shipped-names.ts': [/^\s*'references\/curate\/maintain\.md',$/],
+    },
+  },
+  {
+    literal: 'apply-decisions',
+    scope: OUTSIDE_CHANGE_NOTES,
+    removedFrom: 'the skill, its preload lines and its prompt references',
+    justification: 'The skill is not shipped. The upgrade text, the clean-up lists and a dated measurement record retain its name.',
+    allowLine: {
+      // Change notes: what stops, and what happens to a copy of the user.
+      'docs/cli-reference.md': [UPGRADE_STOPS_LINE, /^\*\*Your own copy of `apply-decisions`\.\*\* /],
+      // Historical record: its date note and the rows of its preload table.
+      'docs/reference/lean-prompts-targets.md': [
+        /^The snapshot is older than version 4\./,
+        /^\| [A-Z][a-z]+ \| (?:sonnet|opus), (?:medium|high) \|/,
+      ],
+      // Clean-up lists: the installed skill that init and uninstall remove.
+      'src/core/retired-shipped-names.ts': [/^\s*'devflow\x3aapply-decisions',$/],
+      'src/targets/claude-code/legacy.ts': [/^\s*'devflow\x3aapply-decisions',$/],
+    },
+  },
+  {
+    literal: 'DECISIONS_CONTEXT',
+    removedFrom: 'the commands, the agents and the spawn prompts',
+    justification: 'No prompt passes a decisions index. The token audit retains the name to read old transcripts.',
+    allowLine: {
+      // Historical record: the audit reads transcripts of earlier releases.
+      'scripts/token-audit/parse.ts': [
+        /^\s*\/\*\* UTF-8 bytes of the DECISIONS_CONTEXT block,/,
+        /^\/\*\* Longest slice of a spawn prompt read as the DECISIONS_CONTEXT block /,
+        /^const DECISIONS_(?:MARKER|NONE)_RE = /,
+        /^ \* D-AUDIT-DECISIONS-SIGNAL: the DECISIONS_CONTEXT block of a spawn prompt,/,
+        /^\s*\/\*\* The first real user prompt of the transcript: OPERATION and DECISIONS_CONTEXT /,
+      ],
+      'scripts/token-audit/report.ts': [/^\s*\/\*\* DECISIONS_CONTEXT shapes, always the four /],
+    },
+  },
+  {
+    literal: 'capture hooks and curation scripts',
+    removedFrom: 'src/assets/scripts/hooks/ and its lib/ folder',
+    justification: 'No devflow part records turns or keeps a ledger with a script. The clean-up lists and the old-install markers retain the file names.',
+    pattern: /\bcapture hooks?\b|\b(?:capture-(?:prompt|question|turn)|queue-append|ensure-devflow-init|curation-store|decisions-format|render-decisions)\b|\b(?:safe-path|project-paths|curation-move)\.cjs\b|(?<![.\w])curation-move(?![-\w])/i,
+    allowLine: {
+      // Old-install marker: the hook matches the commands of an earlier install.
+      'src/assets/scripts/hooks/session-start-context': [/^\s*_SC_LEGACY_MARKERS=/],
+      // Clean-up list: the hook registrations that init removes.
+      'src/cli/commands/legacy-hooks.ts': [
+        /^  UserPromptSubmit: devflowHookOwner\(/,
+        /^  Stop: devflowHookOwner\(/,
+        /^  PostToolUse: devflowHookOwner\(\['capture-question'\]\),$/,
+      ],
+      // Clean-up list: the script files that init removes.
+      'src/core/retired-shipped-names.ts': [
+        /^    'decisions-format',$/,
+        /^ \* the copies of an earlier one\. The three capture hooks come first:/,
+        /^  '(?:capture-(?:prompt|turn|question)|queue-append|ensure-devflow-init|curation-move)',$/,
+        /^  'lib\/(?:curation-move|curation-store|decisions-format|render-decisions|safe-path|project-paths)\.cjs',$/,
+      ],
+      // Clean-up list: the shipped names that uninstall removes.
+      'src/targets/claude-code/legacy.ts': [/^\s*'decisions-format',$/],
+      // Old-install clean-up: the example of a user command that the matcher keeps.
+      'src/targets/claude-code/hooks.ts': [/^ \* `echo capture-turn` or `\/opt\/tools\/run-hook preamble`/],
+    },
+  },
+  {
+    literal: 'curation-off builds',
+    removedFrom: 'the variant build trees',
+    justification: 'The build has no curation axis. It removes the old trees of a checkout by name.',
+    pattern: /\bcuration-(?:(?:compliance|tdd|design)-)*off\b/i,
+    allowLine: {
+      // Clean-up list: the trees that the build deletes.
+      'src/core/curation-variants.ts': [/^  'dist\/curation-(?:compliance-)?(?:tdd-)?(?:design-)?off',$/],
     },
   },
 ];
@@ -941,6 +1067,13 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     expect(stale, `Stale compatibility exceptions:\n${stale.join('\n')}`).toEqual([]);
   });
 
+  it('the change-note scope leaves out CHANGELOG.md and no other corpus file', () => {
+    const uncovered = buildCorpus()
+      .map(file => file.relPath)
+      .filter(relPath => !OUTSIDE_CHANGE_NOTES.some(prefix => relPath.startsWith(prefix)));
+    expect(uncovered).toEqual(['CHANGELOG.md']);
+  });
+
   it('known-bad probe: a seeded phase label in a src/ source is caught (mechanic 2)', () => {
     // The pattern entry has no fixed spelling to seed, so the probe mints one the
     // denylist has never seen — which is the property a literal list cannot have.
@@ -1019,6 +1152,25 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     ['23 agents', 'README.md', '23 agents plan, code and test.'],
     ['ambient mode', 'docs/probe.md', 'Use ambient mode to start a workflow.'],
     ['Refactor agent', 'dist/commands/probe.md', 'Spawn the Refactor agent.'],
+    ['devflow curation', 'docs/probe.md', 'Run devflow curation --enable.'],
+    ['devflow curation', 'src/core/probe.ts', "const flag = '--no-curation';"],
+    ['Curate agent', 'dist/commands/probe.md', 'Spawn the Curate agent.'],
+    ['Curate agent', 'src/assets/commands/probe.mds', 'Agent(subagent_type="Curate")'],
+    ['Curate agent', 'docs/probe.md', 'Read references/curate/maintain.md.'],
+    ['apply-decisions', 'src/assets/agents/probe.md', 'Load the apply-decisions skill.'],
+    ['DECISIONS_CONTEXT', 'dist/agents/probe.md', 'DECISIONS_CONTEXT: (none)'],
+    ['capture hooks and curation scripts', 'docs/probe.md', 'The capture hooks save each turn.'],
+    ...[
+      'capture-prompt', 'capture-question', 'capture-turn', 'curation-move', 'ensure-devflow-init',
+      'lib/curation-move.cjs', 'lib/curation-store.cjs', 'lib/decisions-format.cjs', 'lib/project-paths.cjs',
+      'lib/render-decisions.cjs', 'lib/safe-path.cjs', 'queue-append',
+    ].map(script => [
+      'capture hooks and curation scripts',
+      'src/assets/scripts/hooks/probe',
+      `source "$SCRIPT_DIR/${script}"`,
+    ]),
+    ['curation-off builds', 'src/core/probe.ts', "const out = 'dist/curation-off';"],
+    ['curation-off builds', 'docs/probe.md', 'The build writes dist/curation-compliance-tdd-off.'],
   ])('detects a live reference to %s', (label, relPath, content) => {
     expect(collectRetiredLiteralViolations([{ relPath, content }])).toEqual([
       expect.stringContaining(`${relPath}: contains retired literal "${label}"`),
@@ -1029,6 +1181,18 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     expect(collectRetiredLiteralViolations([{
       relPath: 'docs/probe.md',
       content: 'Keep this value in memory. If the process runs out of memory, restart it.',
+    }])).toEqual([]);
+  });
+
+  it('allows the ledger, the curation word and the move lock that uninstall removes', () => {
+    expect(collectRetiredLiteralViolations([{
+      relPath: 'docs/probe.md',
+      content: [
+        'The ledger holds each entry.',
+        'Curation of the session archive: the doctor report has a Curation section.',
+        'A false in features.curation forbids the archive.',
+        'Uninstall removes .curation-move-0123456789abcdef.lock and core/curation-move-notice.js.',
+      ].join('\n'),
     }])).toEqual([]);
   });
 
@@ -1339,8 +1503,8 @@ const trackedTestSources = (): ScannedFile[] =>
 // The build maps source to output in three ways:
 //   tsc            src/<x>.ts                        -> dist/<x>.js, <x>.d.ts and their .map files
 //   command/agent  src/assets/{commands,agents}/<n>.mds -> dist/{,<variant>/}{commands,agents}/<n>.md
-//                  (variant: the off axes joined in the order curation, compliance, tdd, such as
-//                  curation-off, tdd-off or curation-compliance-tdd-off)
+//                  (variant: the off axes joined in the order compliance, tdd, design, such as
+//                  tdd-off, design-off or compliance-tdd-off)
 //   manifest       scripts/build-mds.ts                -> dist/variant-axes.json
 //   references     the active reference module -> dist/skills/git/references/**
 //                  and, as a second output of the same module, dist/compliance-off/skills/git/references/**
@@ -1586,7 +1750,7 @@ describe.skipIf(builtFiles === null)('feature-word guard — the built output in
 
   it('reads the compiled code, the built commands and agents, and the built references (non-vacuity)', () => {
     expect(built.length, 'the dist scan reached almost no files').toBeGreaterThan(100);
-    for (const prefix of ['dist/core/', 'dist/cli/', 'dist/commands/', 'dist/agents/', 'dist/curation-off/', ...REFERENCES_PREFIXES]) {
+    for (const prefix of ['dist/core/', 'dist/cli/', 'dist/commands/', 'dist/agents/', 'dist/tdd-off/', 'dist/design-off/', ...REFERENCES_PREFIXES]) {
       expect(built.some(file => file.relPath.startsWith(prefix)), `${prefix} is not in the dist scan`).toBe(true);
     }
   });
@@ -1615,12 +1779,12 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
     expect(distSourceOf('dist/core/project-paths.js.map')).toBe('src/core/project-paths.ts');
     expect(distSourceOf('dist/cli/commands/init.js')).toBe('src/cli/commands/init.ts');
     expect(distSourceOf('dist/commands/implement.md')).toBe('src/assets/commands/implement.mds');
-    expect(distSourceOf('dist/curation-off/agents/code.md')).toBe('src/assets/agents/code.mds');
+    expect(distSourceOf('dist/design-off/agents/evaluate.md')).toBe('src/assets/agents/evaluate.mds');
+    expect(distSourceOf('dist/compliance-tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
     expect(distSourceOf('dist/compliance-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-compliance-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
+    expect(distSourceOf('dist/compliance-design-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
     expect(distSourceOf('dist/tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-tdd-off/agents/code.md')).toBe('src/assets/agents/code.mds');
-    expect(distSourceOf('dist/curation-compliance-tdd-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
+    expect(distSourceOf('dist/compliance-tdd-design-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
     expect(distSourceOf('dist/variant-axes.json')).toBe('scripts/build-mds.ts');
     expect(distSourceOf('dist/skills/git/references/decision-markers.md')).toBe('src/assets/mds/git/_references.mds');
     expect(distSourceOf('dist/skills/git/references/pr/create-release.md')).toBe('src/assets/mds/git/_pr.mds');
@@ -1646,12 +1810,12 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
 
   it('known-bad probes: a file outside every module, or outside the two reference trees, has no source', () => {
     expect(distSourceOf(`${OFF_REFERENCES_PREFIX}stray.md`)).toBeNull();
-    expect(distSourceOf('dist/curation-off/skills/git/references/pr/check-ci-status.md')).toBeNull();
+    expect(distSourceOf('dist/design-off/skills/git/references/pr/check-ci-status.md')).toBeNull();
     expect(distSourceOf('dist/tdd-off/stray/code.md'), 'a tdd tree holds commands and agents only').toBeNull();
     expect(distSourceOf('dist/tdd/agents/code.md'), 'a tree that is not an off tree has no source').toBeNull();
-    expect(distSourceOf('dist/tdd-curation-off/agents/code.md'), 'a misordered tree name has no source').toBeNull();
+    expect(distSourceOf('dist/tdd-compliance-off/agents/code.md'), 'a misordered tree name has no source').toBeNull();
     expect(distSourceOf('dist/tdd-tdd-off/agents/code.md'), 'a repeated axis in a tree name has no source').toBeNull();
-    expect(distSourceOf('dist/curation-tdd-off/agents/code.md'), 'a real tree name maps to its source').toBe('src/assets/agents/code.mds');
+    expect(distSourceOf('dist/compliance-tdd-off/agents/code.md'), 'a real tree name maps to its source').toBe('src/assets/agents/code.mds');
     expect(scanDist(`${OFF_REFERENCES_PREFIX}stray.md`, 'The learning step.\n')).toHaveLength(1);
   });
 
@@ -1824,7 +1988,7 @@ describe('test-title guard — no test title uses the old feature word for the c
   it('reads the titles of the whole tests/ tree (non-vacuity)', () => {
     expect(files.length, 'the scan reached almost no test files').toBeGreaterThan(200);
     expect(report.titlesRead, 'the scan read almost no titles').toBeGreaterThan(5000);
-    for (const relPath of ['tests/guards/retired-wording.test.ts', 'tests/queue-append.test.ts', 'tests/manifest.test.ts']) {
+    for (const relPath of ['tests/guards/retired-wording.test.ts', 'tests/shell-hooks.test.ts', 'tests/manifest.test.ts']) {
       expect(files.some(file => file.relPath === relPath), `${relPath} is not in the scan`).toBe(true);
     }
   });
@@ -1967,7 +2131,7 @@ describe('derived-stem guard — no identifier built on the old feature stem in 
 
   it('reads the hook scripts, the resolver and the libraries (non-vacuity)', () => {
     for (const relPath of [
-      'src/assets/scripts/hooks/queue-append',
+      'src/assets/scripts/hooks/ensure-proxy',
       'src/assets/scripts/hooks/session-start-context',
       'src/assets/scripts/resolve-settings.cjs',
     ]) {

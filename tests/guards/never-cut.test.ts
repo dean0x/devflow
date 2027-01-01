@@ -309,11 +309,10 @@ function requireCleanBaseline(): void {
 describe('the never-cut prompt items are in every build', () => {
   it('reads each target in the builds that the build writes', () => {
     const labels = (set: BuildSetName): string[] => (CORPUS.get(set) ?? []).map(b => b.label)
-    expect(labels('implement')).toEqual(['implement (on)', 'implement (curation-off)', 'implement (compliance-off)', 'implement (both-off)',
-      'implement (design-off)', 'implement (curation-design-off)', 'implement (compliance-design-off)', 'implement (curation-compliance-design-off)'])
-    expect(labels('implement (compliance on)')).toEqual(['implement (on)', 'implement (curation-off)', 'implement (design-off)', 'implement (curation-design-off)'])
-    expect(labels('plan')).toEqual(['plan (on)', 'plan (curation-off)', 'plan (compliance-off)', 'plan (both-off)'])
-    expect(labels('code')).toEqual(['code (on)', 'code (curation-off)', 'code (tdd-off)', 'code (curation-tdd-off)'])
+    expect(labels('implement')).toEqual(['implement (on)', 'implement (compliance-off)', 'implement (design-off)', 'implement (compliance-design-off)'])
+    expect(labels('implement (compliance on)')).toEqual(['implement (on)', 'implement (design-off)'])
+    expect(labels('plan')).toEqual(['plan (on)', 'plan (compliance-off)'])
+    expect(labels('code')).toEqual(['code (on)', 'code (tdd-off)'])
     expect(labels('evaluate')).toEqual(['evaluate (on)', 'evaluate (design-off)'])
     expect(labels('docs-framework')).toEqual(['docs-framework (skill)'])
     expect(labels('react rule')).toEqual(['react (rule)'])
@@ -390,10 +389,10 @@ describe('the never-cut prompt items are in every build', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'never-cut-'))
     try {
       mkdirSync(path.join(root, 'dist', 'commands'), { recursive: true })
-      const hosts = { 'commands/implement': { curation: true, compliance: false, tdd: false, design: false } }
+      const hosts = { 'commands/implement': { compliance: true, tdd: false, design: false } }
       writeFileSync(path.join(root, VARIANT_MANIFEST_REL_PATH), JSON.stringify({ version: VARIANT_MANIFEST_VERSION, hosts }))
       writeFileSync(path.join(root, 'dist', 'commands', 'implement.md'), 'the on build')
-      expect(() => compiledBuilds('commands', 'implement', root)).toThrow(/the curation-off build of commands\/implement is absent/)
+      expect(() => compiledBuilds('commands', 'implement', root)).toThrow(/the compliance-off build of commands\/implement is absent/)
       expect(() => compiledBuilds('commands', 'plan', root)).toThrow(/commands\/plan is not in/)
     } finally {
       rmSync(root, { recursive: true })

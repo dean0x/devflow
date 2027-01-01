@@ -330,7 +330,7 @@ describe('anchored resolve findings', () => {
   })
 
   it('counts the Suggestions that are not listed, in the report and in the summary', () => {
-    expect(compiledBuilds('agents', 'review').length).toBeGreaterThan(1)
+    expect(compiledBuilds('agents', 'review').length, 'the Review builds are read').toBeGreaterThan(0)
     for (const build of compiledBuilds('agents', 'review')) expect(build.text, build.label).toMatch(/^Not listed: \{.+\}$/m)
     expect(readAgentReference('synthesize/review.md')).toMatch(/^Not listed in the reports: \{.+\}$/m)
   })

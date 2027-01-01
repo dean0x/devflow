@@ -441,8 +441,8 @@ describe('substituteSettingsTemplate', () => {
   });
 });
 
-// The template registers the capture and context hooks.
-describe('settings.json template: AC-C2 complete hook seed shape', () => {
+// The template registers the context hook alone.
+describe('settings.json template: hook seed shape', () => {
   const TEMPLATE_PATH = path.resolve(__dirname, '..', 'src', 'targets', 'claude-code', 'templates', 'settings.json');
 
   async function loadHooks(): Promise<Record<string, Array<{ matcher?: string; hooks: { command: string }[] }>>> {
@@ -450,30 +450,9 @@ describe('settings.json template: AC-C2 complete hook seed shape', () => {
     return JSON.parse(raw).hooks;
   }
 
-  it('seeds the four hook events', async () => {
+  it('seeds the SessionStart event alone, so no capture hook comes back', async () => {
     const hooks = await loadHooks();
-    expect(Object.keys(hooks).sort()).toEqual(
-      ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit'],
-    );
-  });
-
-  it('UserPromptSubmit seeds capture-prompt', async () => {
-    const hooks = await loadHooks();
-    expect(hooks.UserPromptSubmit).toHaveLength(1);
-    expect(hooks.UserPromptSubmit[0].hooks[0].command).toContain('run-hook capture-prompt');
-  });
-
-  it('PostToolUse seeds capture-question scoped to matcher: "AskUserQuestion"', async () => {
-    const hooks = await loadHooks();
-    expect(hooks.PostToolUse).toHaveLength(1);
-    expect(hooks.PostToolUse[0].matcher).toBe('AskUserQuestion');
-    expect(hooks.PostToolUse[0].hooks[0].command).toContain('run-hook capture-question');
-  });
-
-  it('Stop seeds capture-turn', async () => {
-    const hooks = await loadHooks();
-    expect(hooks.Stop).toHaveLength(1);
-    expect(hooks.Stop[0].hooks[0].command).toContain('run-hook capture-turn');
+    expect(Object.keys(hooks)).toEqual(['SessionStart']);
   });
 
   it('SessionStart seeds session-start-context', async () => {

@@ -46,12 +46,12 @@ Devflow installs skills, rules, agents, commands and scripts through one path: `
 
 The shadow override system lets users place personal versions of skills or rules under `~/.devflow/`. On every `devflow init` or `devflow rules --enable` a valid shadow is installed instead of the Devflow source; an invalid one warns and the source installs, so init never fails on it.
 
-Skills are scoped to the selection: they install for the selected plugins plus every skill those plugins declare in `requires:`. Two things are deliberately NOT selection-scoped, because a repository can turn them on by itself in its committed `.devflow/project.json`: the generated skill-reference overlay (every provider's tree converges into the installed `devflow:git` skill) together with the Setup agent file (`D-INSTALL-ALL-PROVIDERS`), and the feature-owned compliance skill with every framework reference (`D-COMPLIANCE-INSTALL-ALWAYS`, owned by the `compliance-feature` KB; the machine switch decides only the rule and the SKILL.md stamp). A third install condition is neither selection nor repository choice: the machine's curation switch picks the curation-off variant of every command and agent that has one and drops the `apply-decisions` skill (`D-LEARNING-VARIANT-INSTALL`). The machine's compliance switch likewise picks the compliance-off prompts and the compliance-off reference set (KB-INV-11). Tests pin roster sizes (`tests/fixtures/mds-manifest.ts`, `tests/fixtures/numeric-floors.json`).
+Skills are scoped to the selection: they install for the selected plugins plus every skill those plugins declare in `requires:`. Two things are deliberately NOT selection-scoped, because a repository can turn them on by itself in its committed `.devflow/project.json`: the generated skill-reference overlay (every provider's tree converges into the installed `devflow:git` skill) together with the Setup agent file (`D-INSTALL-ALL-PROVIDERS`), and the feature-owned compliance skill with every framework reference (`D-COMPLIANCE-INSTALL-ALWAYS`, owned by the `compliance-feature` KB; the machine switch decides only the rule and the SKILL.md stamp). A third install condition is neither selection nor repository choice: the machine's compliance, tdd and design switches pick the off variant of every command and agent that has a matching arm, and tdd off drops the `test-driven-development` skill (`D-VARIANT-INSTALL`). The compliance switch also picks the compliance-off reference set (KB-INV-11). Tests pin roster sizes (`tests/fixtures/mds-manifest.ts`, `tests/fixtures/numeric-floors.json`).
 
 This KB is the hub for the install-to-uninstall lifecycle and owns the core pipeline and shadowing. Facets live in sub-KBs (paths under Related):
 
 - `installer-shadowing-reference-overlay` — generated reference overlay and its prune.
-- `installer-shadowing-curation-variants` — curation-aware install/converge and the `/code-review` language-focus stamp.
+- `installer-shadowing-curation-variants` — variant-aware install/converge and the `/code-review` language-focus stamp.
 - `installer-shadowing-uninstall` — uninstall lifecycle and the managed security deny-list removal.
 - `installer-shadowing-backups` — the install backup session, shipped and retired sets, folder swaps, the bare legacy skill hash gate.
 - `installer-shadowing-init-seed` — init seeding, manifest snapshots, managed config write, drain, proxy preflight order, migrations.
@@ -62,9 +62,9 @@ This KB is the hub for the install-to-uninstall lifecycle and owns the core pipe
 ## System Context
 
 The installer is reached from three entry points:
-- **`devflow init`** calls `installViaFileCopy` (passing the settled `curation` switch), then `convergeCurationVariants` straight after it; it consumes `InstallReport` for the post-install summary and prints the CLAUDE.md import audit note last.
+- **`devflow init`** calls `installViaFileCopy` (passing the settled switches), then `convergeVariantAxes` straight after it; it consumes `InstallReport` for the post-install summary and prints the CLAUDE.md import audit note last.
 - **`devflow rules --enable`** calls `installAllRules` directly, mirroring init's rules block without re-running skill install.
-- **`devflow curation --enable/--disable`** never calls `installViaFileCopy`; `applyCurationToggle` re-points the installed commands, agents and the `apply-decisions` skill at the new variant.
+- **`devflow compliance|tdd|design`** never call `installViaFileCopy`; `applyVariantToggle` re-points the installed commands and agents, and the gated skills, at the new variant.
 
 Shadow state is also read by `devflow skills list` and `devflow rules list` for the status display, and by `uninstall.ts` to enumerate user-authored content before cleanup.
 
@@ -76,7 +76,7 @@ Every path to a source asset comes through a named accessor; there are no scatte
 
 | Accessor | Resolves to |
 |----------|-------------|
-| `skillsDir(root?)` | `{root}/src/assets/skills/` — flat, one subdir per skill. The `root` parameter lets the curation converge read the skill from the same package root as its other sources |
+| `skillsDir(root?)` | `{root}/src/assets/skills/` — flat, one subdir per skill. The `root` parameter lets the variant converge read the skill from the same package root as its other sources |
 | `agentsDir(root?)` | `{root}/src/assets/agents/` — hand-authored `.md` agents plus `.mds` generator hosts |
 | `compiledAgentsDir(root?)` | `{root}/dist/agents/` — compiled output of the `.mds` generator hosts (the roster is named in `tests/fixtures/mds-manifest.ts`) |
 | `compiledSkillRefsDir(root?)` | `{root}/dist/skills/git/references/` — generated reference tree, spelled from `SKILL_REFS_OUTPUT_DIR` in `mds-variants.ts` |
@@ -84,7 +84,7 @@ Every path to a source asset comes through a named accessor; there are no scatte
 | `rulesDir()` | `{root}/src/assets/rules/` — flat, one `.md` per rule |
 | `scriptsDir()` | `{root}/src/assets/scripts/` — `hooks/` and `hud.sh` |
 | `commandsDir()` | `{root}/dist/commands/` — compiled output of the command hosts (every command is an `.mds` host). The installer reads it through `commandSourceDirs`, not directly |
-| `curationOffDir(kind, root?)` (also `complianceOffDir`, `bothOffDir`) | `{root}/dist/curation-off/{commands,agents}/` (or `compliance-off`, `curation-compliance-off`) — the off variant of each prompt with the matching arm, and only those; absent until the build has run, so readers tolerate it |
+| `variantOffDir(key, kind, root?)` (also `complianceOffDir`) | `{root}/dist/{off tree}/{commands,agents}/` (for example `compliance-off` or `tdd-off`) — the off variant of each prompt with the matching arm, and only those; absent until the build has run, so readers tolerate it |
 | `commandSourceDirs(switches, root?)` | `[dist/commands]` with both `VariantSwitches` on; the matching off dirs first otherwise — non-empty tuple `CommandSourceDirs` |
 | `agentSourceDirs(root?, switches = ALL_SWITCHES_ON)` | `[compiledAgentsDir(), agentsDir()]` most-preferred first; with an axis off, its off dirs are prepended. The single owner of the dist-first agent-resolution policy. Returns the non-empty tuple `AgentSourceDirs`, so an empty list is a compile error at every call site |
 
@@ -100,12 +100,12 @@ All four asset types **throw** when a declared source is absent; registered asse
 
 | Asset | Source checked | Error trigger |
 |-------|---------------|---------------|
-| Command | `dist/commands/{name}.md`; with curation off, `dist/curation-off/commands/{name}.md` first | `fs.access` fails for every candidate in `commandSourceDirs(switches)` |
-| Agent | `dist/agents/{name}.md`, then `src/assets/agents/{name}.md`; with curation off, `dist/curation-off/agents/{name}.md` first | `fs.access` fails for every candidate |
+| Command | `dist/commands/{name}.md`; with an axis off, the matching off tree first | `fs.access` fails for every candidate in `commandSourceDirs(switches)` |
+| Agent | `dist/agents/{name}.md`, then `src/assets/agents/{name}.md`; with an axis off, the matching off trees first | `fs.access` fails for every candidate |
 | Skill | `src/assets/skills/{name}/` | `stat` not a directory |
 | Rule | `src/assets/rules/{name}.md` | `fs.access` fails |
 
-Agents resolve **dist-first with a src fallback**: `installCommandsAndAgents` (the copy `installViaFileCopy` delegates to) walks `options.agentSourceDirs ?? agentSourceDirs(undefined, curation)` through the module-level `firstExisting(candidates)` helper and installs the first `{name}.md` that `fs.access` accepts, so a generator host's compiled artifact wins and hand-authored agents install unchanged. An injected `options.agentSourceDirs` wins as given and is not made curation-aware. Commands resolve the same way over `commandSourceDirs(switches)`. When no candidate exists the install throws, naming the curation-ON compiled path rather than the first candidate searched: a curation-off file exists only for a host with an arm, so naming it would point at a path that never existed for most hosts. An agent error lists every location searched and leads with `npm run build:mds`.
+Agents resolve **dist-first with a src fallback**: `installCommandsAndAgents` (the copy `installViaFileCopy` delegates to) walks `options.agentSourceDirs ?? agentSourceDirs(packageRoot, switches)` through the module-level `firstExisting(candidates)` helper and installs the first `{name}.md` that `fs.access` accepts, so a generator host's compiled artifact wins and hand-authored agents install unchanged. An injected `options.agentSourceDirs` wins as given and is not made variant-aware. Commands resolve the same way over `commandSourceDirs(switches)`. When no candidate exists the install throws, naming the all-on compiled path rather than the first candidate searched: an off file exists only for a host with an arm, so naming it would point at a path that never existed for most hosts. An agent error lists every location searched and leads with `npm run build:mds`.
 
 **The ordering convention has one owner.** Both production consumers take `agentSourceDirs()` as-is: the installer resolves first-hit-wins, and `loadShippedAgentDefaults` (`src/core/agent-models.ts`) merges first-wins over the same order. The `switches` argument is the installer's and the converge's alone; the other consumers keep the all-on default, because the shipped model and effort are identical in both variants. Order is invisible to the type system, so `tests/guards/agent-source-precedence.test.ts` pins that both consumers resolve every registry agent out of the same tree, with a reversed-list known-bad probe.
 
@@ -140,7 +140,7 @@ Results fold into `InstallReport.sweptOrphans` and `sweepFailures` through `reco
 - `overlaidRefs` (manifest-relative paths the reference overlay WROTE this run), `unchangedRefs` (paths whose unit already held the staged bytes and was not promoted: no summary line renders it, but it tells "already correct" from a failed unit and makes a re-init that wrote nothing assertable), and `overlayFailures: OverlayFailure[]` (`{ unit, state, error }`);
 - `replacedLinks` (a link replaced by a real entry) and `refusedFolders` (a path left alone, a link that stays or not a folder); `formatLinksSummary` renders both.
 
-`init.ts` iterates `skippedShadows` and warns per entry via an exhaustive switch on `ShadowSkipReason` with a `never` guard; an invalid shadow never makes init exit non-zero. The report carries nothing from the curation converge: that run's warnings go to init's `installWarnings`.
+`init.ts` iterates `skippedShadows` and warns per entry via an exhaustive switch on `ShadowSkipReason` with a `never` guard; an invalid shadow never makes init exit non-zero. The report carries nothing from the variant converge: that run's warnings go to init's `installWarnings`.
 
 ### Agent Install: the Explore Override and the Tracker-server Stamp
 
@@ -153,7 +153,7 @@ Two things happen in the per-agent copy loop of `installCommandsAndAgents` beyon
 ### Shadow States, Validation and Rule Install
 
 - `SkillShadowState = 'valid' | 'missing-skill-md' | 'none'`; `RuleShadowState = 'valid' | 'empty-shadow-file' | 'not-a-file' | 'none'`. Both are exported from `installer.ts` and imported by `skills.ts` and `rules.ts` for the exhaustive `buildSkillShadowTag` / `buildRuleShadowTag` display switches (with `never` guards).
-- `validateSkillShadow(shadowDir)`: `'none'` when the dir is absent, `'valid'` when it holds a non-empty `SKILL.md`, `'missing-skill-md'` when `SKILL.md` is absent, empty or not a file. On `'valid'` the user's copy installs; on `'missing-skill-md'` the skip is recorded in `skippedShadows` and the Devflow source installs. Before any copy the skill source directory is stat-checked and throws if absent. The install loop and the curation converge both reach this through `resolveSkillSource`, so the shadow decision has one spelling (see the curation-variants KB).
+- `validateSkillShadow(shadowDir)`: `'none'` when the dir is absent, `'valid'` when it holds a non-empty `SKILL.md`, `'missing-skill-md'` when `SKILL.md` is absent, empty or not a file. On `'valid'` the user's copy installs; on `'missing-skill-md'` the skip is recorded in `skippedShadows` and the Devflow source installs. Before any copy the skill source directory is stat-checked and throws if absent. The install loop and the variant converge both reach this through `resolveSkillSource`, so the shadow decision has one spelling (see the curation-variants KB).
 - `validateRuleShadow(shadowFile)`: `'none'`, `'valid'`, `'empty-shadow-file'` or `'not-a-file'`. `installRuleFile(ruleName, devflowDir, rulesTarget)` uses it and resolves the source internally as `path.join(rulesDir(), `${ruleName}.md`)`; the declared source is `fs.access`-checked after shadow validation, so a valid shadow bypasses that check.
 - `installRuleFile` returns a discriminated `RuleInstallOutcome` per rule; `installViaFileCopy` decodes the outcomes into `InstallReport.skippedShadows`. A per-rule try/catch isolates copy-level failures.
 - `installAllRules` is the single compute site for rule installation: `installViaFileCopy` and `rules --enable` both call it, and callers only present the outcomes.
@@ -180,13 +180,13 @@ Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries
 | `resolveSkillInstallPlan({effectivePlugins, isPartialInstall, shadowedSkills})` | pure → `{ install, remove, dormantShadows }` |
 | `PRESENCE_GATED_SKILLS` | derived: the skills of command-less optional plugins. `/code-review` spawns one of their focuses only when the installer stamped it into the command; there is no run-time probe of Claude Code's directory |
 | `installedLanguageFocuses(effectivePlugins)` | pure: `PRESENCE_GATED_SKILLS` filtered by the keys of `buildScopedSkillsMap(effectivePlugins)`, in registry order |
-| `CURATION_GATED_SKILLS`, `omitCurationGatedSkills(map, curation)` | `['apply-decisions']`: owned and required in the registry but not installed when curation is off |
+| `AXIS_GATED_SKILLS`, `omitGatedSkills(map, switches)` | the skills an off switch gates (`TDD_GATED_SKILLS`): owned and required in the registry but not installed while the switch is off |
 | `TEMPLATE_SKILL_REFS` | the classified exceptions to the closure guard, each with its site and reason |
 | `FEATURE_OWNED_SKILLS`, `FEATURE_OWNED_RULES` | `['compliance']` each: owned by a feature, not a plugin |
 
-`installViaFileCopy` still takes `skillsMap` as the install driver and has an OPTIONAL `effectivePlugins` (defaulting to `plugins`). Letting the plan drive the loop would break the many call sites that pass a deliberately narrow map (for example `plugins: []` plus `skillsMap: {git}`); on a full install the two lists agree, and the removal set, the only place the distinction bites, is always computed from `effectivePlugins`. It also takes a REQUIRED `curation: boolean` with no default (curation-variants KB).
+`installViaFileCopy` still takes `skillsMap` as the install driver and has an OPTIONAL `effectivePlugins` (defaulting to `plugins`). Letting the plan drive the loop would break the many call sites that pass a deliberately narrow map (for example `plugins: []` plus `skillsMap: {git}`); on a full install the two lists agree, and the removal set, the only place the distinction bites, is always computed from `effectivePlugins`. It also takes REQUIRED `switches` with no default (curation-variants KB).
 
-`tests/guards/requires-closure.test.ts` guards the closure in BOTH directions: every `devflow:` reference in a plugin's corpus (its commands ∪ agents ∪ the bodies of every skill already in the closure, iterated to a fixed point) must resolve inside `skills ∪ requires`, and every declared `requires` entry must be reachable from that corpus. Non-skill `devflow:` spellings are classified out by LEFT CONTEXT (`/devflow:…` is a slash command, `<!-- devflow:…` a marker comment), never by an allowlist of names, so a misspelt skill still fails. The one reference no literal can resolve, the Review agent's focus-templated `devflow:{focus}`, is registered in `TEMPLATE_SKILL_REFS`. The guard reasons over the curation-ON variant (the superset): `apply-decisions` stays in its plugins' `requires`, and a separate describe pins that every `CURATION_GATED_SKILLS` entry is a registry skill some plugin requires, that the curation-on corpus references it (non-vacuity), and that no prompt a curation-off machine installs does.
+`tests/guards/requires-closure.test.ts` guards the closure in BOTH directions: every `devflow:` reference in a plugin's corpus (its commands ∪ agents ∪ the bodies of every skill already in the closure, iterated to a fixed point) must resolve inside `skills ∪ requires`, and every declared `requires` entry must be reachable from that corpus. Non-skill `devflow:` spellings are classified out by LEFT CONTEXT (`/devflow:…` is a slash command, `<!-- devflow:…` a marker comment), never by an allowlist of names, so a misspelt skill still fails. The one reference no literal can resolve, the Review agent's focus-templated `devflow:{focus}`, is registered in `TEMPLATE_SKILL_REFS`. The guard reasons over the all-on variant (the superset): a gated skill stays in its plugins' `requires`, and a separate describe pins the `TDD_GATED_SKILLS` side, including that no prompt a tdd-off machine installs names a gated skill.
 
 ### Registry Symbol Split: LEGACY_*, DELETED_*, EXCLUDED
 
@@ -236,9 +236,9 @@ Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries
 ## Key Files
 
 - `src/core/orphan-sweep.ts` — `sweepOrphanedAssets`, `SweepResult`, `mdFileName` / `mdEntryName`; shared by installer and uninstall
-- `src/targets/claude-code/installer.ts` — `installViaFileCopy`, `installCommandsAndAgents` (`CommandsAndAgentsOptions`), `installAllRules`, `installRuleFile`, `composeScripts`, `validateSkillShadow`, `validateRuleShadow`, `InstallReport`, `SweptAssetKind`, `SweepFailure`, `ShadowSkip`, `RuleInstallOutcome`, `SkillShadowState`, `RuleShadowState`, `copyDirectory`, `chmodRecursive`, `firstExisting`, `FileCopyOptions` (`curation` and `compliance` REQUIRED, `effectivePlugins`, `agentSourceDirs`, `warn`), `resolveSkillSource`; the overlay, curation and stamp pieces are covered by their own KBs
+- `src/targets/claude-code/installer.ts` — `installViaFileCopy`, `installCommandsAndAgents` (`CommandsAndAgentsOptions`), `installAllRules`, `installRuleFile`, `composeScripts`, `validateSkillShadow`, `validateRuleShadow`, `InstallReport`, `SweptAssetKind`, `SweepFailure`, `ShadowSkip`, `RuleInstallOutcome`, `SkillShadowState`, `RuleShadowState`, `copyDirectory`, `chmodRecursive`, `firstExisting`, `FileCopyOptions` (`switches` REQUIRED, `effectivePlugins`, `agentSourceDirs`, `warn`), `resolveSkillSource`; the overlay, variant and stamp pieces are covered by their own KBs
 - `src/targets/claude-code/agent-type-owner.ts` — `BUILTIN_OVERRIDE_AGENTS`, `parseAgentType`, `findForeignAgentOwner`, the scan bounds; `src/targets/claude-code/tracker-servers.ts` — `TRACKER_STAMPED_AGENTS`, `isTrackerStampedAgent`, `restampTrackerAgents`; `tests/installer/explore-no-clobber.test.ts`, `tests/explore-agent.test.ts`, `tests/tracker-servers.test.ts` — their pins
-- `src/core/assets.ts` — every accessor in the table above; the dist-first agent order and the curation-aware command/agent source order live here
+- `src/core/assets.ts` — every accessor in the table above; the dist-first agent order and the variant-aware command/agent source order live here
 - `src/core/paths.ts` — `getPackageRoot()` (hard `package.json` assertion), `isContainedIn`
 - `src/targets/claude-code/linked-folder.ts` — `refuseUnrealFolder`, `removeReportingLink`, `writeFileReplacingLink`, `LinkReport`; `compliance-off-files.ts` beside it — the compliance-off copy exclusions, removal and restore
 - `src/targets/claude-code/legacy.ts` — `LEGACY_SKILL_NAMES` and its component lists (candidate names; the backups KB lists the files that act on them)
@@ -253,7 +253,6 @@ Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries
 - `.devflow/features/compliance-feature/KNOWLEDGE.md` — owner of the always-installed compliance skill and its references
 - `.devflow/features/tracker-references/KNOWLEDGE.md` — build side of the generated reference tree the overlay converges
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — what a tracker selection means at read time
-- `.devflow/features/curation-capture-system/KNOWLEDGE.md` — the machine feature switch and the build-side curation-variant splitter
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — proxy mechanics; this KB family covers only proxy's footprint in install, uninstall and init seeding
 - `.devflow/features/test-harness/KNOWLEDGE.md` — install-snapshot goldens that pin re-init idempotency
 - `src/core/mds-variants.ts`, `src/core/agent-models.ts` — manifest source for the overlay and the second consumer of the agent source order

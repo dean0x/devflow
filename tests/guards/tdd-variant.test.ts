@@ -1,14 +1,13 @@
 /**
  * The tdd variants of the Code agent and Triage (#758). Triage says the Code agent works
- * test-first only with tdd on; its four tdd-off files say it writes one test for each behaviour.
+ * test-first only with tdd on; its tdd-off files say it writes one test for each behaviour.
  *
  * `features.tdd` picks which Code file a machine installs. With tdd on, the Code agent preloads the
  * test-driven-development skill and its steps say "write one failing test first" and name the "TDD
  * cycle". With tdd off, the Code agent carries none of that text and keeps its test rules: one test
  * per behaviour, the trust-boundary, data-loss, security and fail-closed tests, the regression test
  * rule of issue-fix, and the typing rule. This file holds both sides, read from the COMPILED files a
- * session loads, in both curation variants (`dist/tdd-off/` and `dist/curation-tdd-off/` against
- * `dist/agents/` and `dist/curation-off/agents/`):
+ * session loads (`dist/tdd-off/` against `dist/agents/`):
  *
  *   off   no preload of the skill, no general test-first order, no "TDD", and the kept test rules present,
  *         including the test-first rule for a bug fix or regression;
@@ -31,7 +30,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-import { ROOT, compiledBuilds, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, seedOnce } from '../helpers.js'
+import { ROOT, compiledBuilds, resolveAgentSource, resolveVariantOffSource, seedOnce } from '../helpers.js'
 import { TDD_GATED_SKILLS } from '../../src/core/plugins.js'
 import type { OffVariantKey } from '../../src/core/curation-variants.js'
 
@@ -75,24 +74,15 @@ const KEPT_TEXT: ReadonlyArray<readonly [label: string, text: string]> = [
 
 interface Pair { readonly label: string; readonly on: string; readonly off: string }
 
-function offFile(key: 'tdd-off' | 'curation-tdd-off'): string {
-  const text = resolveVariantOffSource(key, 'agents', 'code')
-  if (text === null) throw new Error(`dist/${key}/agents/code.md is absent — run \`npm run build\` first`)
+function offFile(): string {
+  const text = resolveVariantOffSource('tdd-off', 'agents', 'code')
+  if (text === null) throw new Error('dist/tdd-off/agents/code.md is absent — run `npm run build` first')
   return text
 }
 
-function onCurationOff(): string {
-  const text = resolveCurationOffSource('agents', 'code')
-  if (text === null) throw new Error('dist/curation-off/agents/code.md is absent — run `npm run build` first')
-  return text
-}
-
-/** The two on/off pairs: curation on, and curation off. */
+/** The tdd-on Code file and its tdd-off build. */
 function pairs(): Pair[] {
-  return [
-    { label: 'curation on', on: resolveAgentSource('code').content, off: offFile('tdd-off') },
-    { label: 'curation off', on: onCurationOff(), off: offFile('curation-tdd-off') },
-  ]
+  return [{ label: 'code', on: resolveAgentSource('code').content, off: offFile() }]
 }
 
 /** Named collector: how a Code file falls short of the tdd-off shape. */
@@ -130,7 +120,7 @@ export function deriveTddOff(on: string): string {
 }
 
 describe('the tdd-off Code file (#758)', () => {
-  const offBuilds = compiledBuilds('agents', 'code').filter(({ key }) => key.endsWith('tdd-off'))
+  const offBuilds = compiledBuilds('agents', 'code').filter(({ key }) => key === 'tdd-off')
 
   it.each(offBuilds)('$label: no skill preload, no test-first wording, and the test rules kept', ({ text }) => {
     expect(text.length, 'the file was read (non-vacuity)').toBeGreaterThan(1000)
@@ -145,7 +135,7 @@ describe('the tdd-off Code file (#758)', () => {
     ])
   })
 
-  it('both trees are the tdd-on file with exactly the preload, the step 3 sentence and the gate words replaced', () => {
+  it('the tdd-off file is the tdd-on file with exactly the preload, the step 3 sentence and the gate words replaced', () => {
     for (const { label, on, off } of pairs()) {
       expect(deriveTddOff(on), `${label}: the replacements change the on file (non-vacuity)`).not.toBe(on)
       expect(deriveTddOff(on), `${label}: the tdd-off file differs from the tdd-on file beyond the tdd arms`).toBe(off)
@@ -180,7 +170,7 @@ describe('the tdd-off Code file (#758)', () => {
 })
 
 describe('the tdd-on Code file (#758)', () => {
-  it.each(pairs())('with $label: the skill preload and the test-first wording are there', ({ on }) => {
+  it.each(pairs())('$label: the skill preload and the test-first wording are there', ({ on }) => {
     expect(collectTddOnDefects(on)).toEqual([])
   })
 
@@ -267,12 +257,10 @@ describe('the skills a tdd-off machine keeps (#758)', () => {
 const TRIAGE_ON_LINE = '**Careful** (Code agent works test-first):'
 const TRIAGE_OFF_LINE = '**Careful** (Code agent writes one test for each behaviour, with the code):'
 
-/** The eight Triage files: each tdd-off tree against the tdd-on tree with the same curation and compliance state. */
+/** The four Triage files: each tdd-off tree against the tdd-on tree with the same compliance state. */
 const TRIAGE_PAIRS: ReadonlyArray<{ label: string; onKey: OffVariantKey | null; offKey: OffVariantKey }> = [
-  { label: 'curation on, compliance on', onKey: null, offKey: 'tdd-off' },
-  { label: 'curation off, compliance on', onKey: 'curation-off', offKey: 'curation-tdd-off' },
-  { label: 'curation on, compliance off', onKey: 'compliance-off', offKey: 'compliance-tdd-off' },
-  { label: 'curation off, compliance off', onKey: 'both-off', offKey: 'curation-compliance-tdd-off' },
+  { label: 'compliance on', onKey: null, offKey: 'tdd-off' },
+  { label: 'compliance off', onKey: 'compliance-off', offKey: 'compliance-tdd-off' },
 ]
 
 function triageFile(key: OffVariantKey | null): string {
@@ -333,7 +321,6 @@ describe('the other Code variants (#758)', () => {
   it('Fix is not a test-first build and has no tdd variant', () => {
     const name = 'fix'
     expect(resolveVariantOffSource('tdd-off', 'agents', name)).toBeNull()
-    expect(resolveVariantOffSource('curation-tdd-off', 'agents', name)).toBeNull()
     expect(resolveAgentSource(name).content).not.toContain(`devflow:${TDD_GATED_SKILLS[0]}`)
   })
 })

@@ -69,7 +69,6 @@ import {
   readAgentReference,
   requireDistFile,
   resolveAgentSource,
-  resolveCurationOffSource,
 } from '../helpers.js'
 
 const BLOCK_HEADING = '## Running commands'
@@ -114,7 +113,7 @@ interface Body {
   readonly content: string
 }
 
-/** Code and Fix, curation on and curation off: four compiled bodies, each read or the run fails. */
+/** Code and Fix: two compiled bodies, each read or the run fails. */
 function codeFamilyBodies(): Body[] {
   const out: Body[] = []
   for (const name of AGENTS) {
@@ -122,10 +121,7 @@ function codeFamilyBodies(): Body[] {
     if (on.origin !== 'dist') {
       throw new Error(`${name}: only the source tree was found, run \`npm run build:mds\` first (a generator host has no source body)`)
     }
-    out.push({ label: `${name} (curation on)`, content: on.content })
-    const off = resolveCurationOffSource('agents', name)
-    if (off === null) throw new Error(`dist/curation-off/agents/${name}.md is absent, run \`npm run build:mds\` first`)
-    out.push({ label: `${name} (curation off)`, content: off })
+    out.push({ label: name, content: on.content })
   }
   return out
 }
@@ -139,14 +135,11 @@ function sharedOutputLine(): string {
   return line
 }
 
-/** The compiled /implement and /resolve, curation on and off: four commands, each read or the run fails. */
+/** The compiled /implement and /resolve: two commands, each read or the run fails. */
 function spawningCommands(): Body[] {
   const out: Body[] = []
   for (const name of ['implement', 'resolve']) {
-    out.push({ label: `${name} (curation on)`, content: requireDistFile(`${name}.md`) })
-    const off = resolveCurationOffSource('commands', name)
-    if (off === null) throw new Error(`dist/curation-off/commands/${name}.md is absent, run \`npm run build:mds\` first`)
-    out.push({ label: `${name} (curation off)`, content: off })
+    out.push({ label: name, content: requireDistFile(`${name}.md`) })
   }
   return out
 }
@@ -323,12 +316,11 @@ export function collectRecordDefects(header: string, records: ReadonlyArray<read
 // The corpus arms
 // ---------------------------------------------------------------------------
 
-describe('Code and Fix read a file once and cap their output, in both builds (D-CODE-READ-ONCE, D-CODE-QUIET)', () => {
-  it('reads Code and Fix with curation on and off', () => {
+describe('Code and Fix read a file once and cap their output (D-CODE-READ-ONCE, D-CODE-QUIET)', () => {
+  it('reads Code and Fix', () => {
     const bodies = codeFamilyBodies()
     expect(bodies.map(b => b.label)).toEqual([
-      'code (curation on)', 'code (curation off)',
-      'fix (curation on)', 'fix (curation off)',
+      'code', 'fix',
     ])
     for (const { label, content } of bodies) expect(content.length, `${label}: nothing read`).toBeGreaterThan(MIN_BODY_BYTES)
   })
@@ -403,14 +395,10 @@ describe('a long plan splits into sequential phases and a run with no plan is on
     expect(collectSplitRuleDefects(text)).toEqual([])
   })
 
-  it('the compiled /implement, curation on and off, sends a run with no plan to one Code agent and agrees on the trigger', () => {
+  it('the compiled /implement sends a run with no plan to one Code agent and agrees on the trigger', () => {
     const on = requireDistFile('implement.md')
-    const off = resolveCurationOffSource('commands', 'implement')
-    if (off === null) throw new Error('dist/curation-off/commands/implement.md is absent, run `npm run build:mds` first')
-    for (const [label, content] of [['curation on', on], ['curation off', off]] as const) {
-      expect(content.length, `${label}: nothing read`).toBeGreaterThan(MIN_BODY_BYTES)
-      expect(collectNoPlanDefects(content), label).toEqual([])
-    }
+    expect(on.length, 'nothing read').toBeGreaterThan(MIN_BODY_BYTES)
+    expect(collectNoPlanDefects(on)).toEqual([])
   })
 
   it('known-bad probe: a lost or changed threshold, a "Consider", a percent label and a lost column are each reported', () => {
@@ -479,12 +467,11 @@ describe('a long plan splits into sequential phases and a run with no plan is on
 // The spawn prompts and the full suite
 // ---------------------------------------------------------------------------
 
-describe('the /implement and /resolve spawn prompts never ask a Code-family agent for the full suite, in both builds (D-CODE-FULL-SUITE-BRIEF)', () => {
-  it('reads four compiled commands, each with Code and Fix spawns', () => {
+describe('the /implement and /resolve spawn prompts never ask a Code-family agent for the full suite (D-CODE-FULL-SUITE-BRIEF)', () => {
+  it('reads two compiled commands, each with Code and Fix spawns', () => {
     const commands = spawningCommands()
     expect(commands.map(c => c.label)).toEqual([
-      'implement (curation on)', 'implement (curation off)',
-      'resolve (curation on)', 'resolve (curation off)',
+      'implement', 'resolve',
     ])
     for (const { label, content } of commands) {
       expect(content.length, `${label}: nothing read`).toBeGreaterThan(MIN_BODY_BYTES)

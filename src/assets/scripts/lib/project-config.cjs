@@ -82,9 +82,11 @@ const TRACKER_PROVIDER_IDS = Object.freeze(['github', 'jira', 'linear']);
 const COMPLIANCE_IDS = Object.freeze(['gdpr', 'hipaa', 'pci-dss', 'soc2', 'iso-27001', 'sox']);
 
 /**
- * The feature keys a repo layer may narrow with. `curation` is the curation
- * feature's current name and `learning` its pre-rename one (#529): both are read,
- * each on its own, and a literal false in either turns the feature off.
+ * The feature keys a repo file may set to false. `curation` is the current key
+ * and `learning` its pre-rename one (#529): each is read on its own, and a
+ * literal false in either, in the committed project.json, forbids the session
+ * archive for that repository. A literal false in `knowledge`, in either repo
+ * file, turns the knowledge write-back off.
  */
 const FEATURE_SWITCHES = Object.freeze(['curation', 'learning', 'knowledge']);
 
@@ -534,7 +536,7 @@ function asKey(value) {
 /**
  * The `features` object: each switch its own field, boolean only. A consumer
  * narrows on a literal `false` alone. `curation` and `learning` are two keys of
- * one feature, parsed independently: a duplicate or a non-boolean value in one
+ * one refusal, parsed independently: a duplicate or a non-boolean value in one
  * leaves the other readable. The retired `decisions` key is never read here.
  *
  * @param {Record<string, unknown>} obj

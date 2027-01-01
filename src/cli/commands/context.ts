@@ -55,6 +55,17 @@ export function removeContextHook(settingsJson: string): string {
 }
 
 /**
+ * Replace the context hook with the current one. Removal drops a `hooks` key that
+ * holds nothing else, so the keys take their earlier places again: a second init
+ * leaves the file byte for byte.
+ */
+export function renewContextHook(settingsJson: string, devflowDir: string): string {
+  const before: Settings = JSON.parse(settingsJson);
+  const after: Settings = JSON.parse(addContextHook(removeContextHook(settingsJson), devflowDir));
+  return JSON.stringify({ ...before, ...after }, null, 2) + '\n';
+}
+
+/**
  * Check if the session-start-context hook is present in settings JSON.
  * Accepts either a JSON string or a parsed Settings object.
  */

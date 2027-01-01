@@ -31,7 +31,8 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:golden:update": "npx tsx scripts/update-golden.ts",
     "audit:tokens": "tsx scripts/token-audit/index.ts",
-    "budget:context": "tsx scripts/context-budget.ts"
+    "budget:context": "tsx scripts/context-budget.ts",
+    "bench:hooks": "tsx scripts/bench-hooks.ts"
   },
   "keywords": [
     "claude",
@@ -60,7 +61,7 @@
   },
   "homepage": "https://dean0x.github.io/x/devflow/",
   "engines": {
-    "node": "^22.15.0 || >=24"
+    "node": "^22.22.0 || >=24"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",

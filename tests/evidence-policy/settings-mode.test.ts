@@ -28,7 +28,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { COMPLIANCE_FRAMEWORKS, normalizeComplianceFeature, normalizeFrameworks } from '../../src/core/compliance.js';
-import { isMachineFeatureOn, type MachineFeature } from '../../src/core/feature-switch.js';
+import { isMachineFeatureOn } from '../../src/core/feature-switch.js';
 import { machineGateLevel } from '../../src/core/gate-level.js';
 import { normalizeTrackerFeature } from '../../src/core/tracker.js';
 import { GATE_LEVEL_TABLE, MALFORMED_MACHINE_VALUES, MALFORMED_PERSONAL_VALUES } from '../fixtures/gate-level-table.js';
@@ -69,7 +69,7 @@ interface Settings {
   readonly key: string | null;
   readonly reviewPublication: 'off' | 'auto' | 'full';
   readonly compliance: { readonly enabled: boolean; readonly frameworks: readonly string[] };
-  readonly switches: { readonly curation: SwitchState; readonly knowledge: SwitchState };
+  readonly switches: { readonly knowledge: SwitchState };
   readonly gateLevel: 'full' | 'standard' | 'lean';
   readonly gateLevelSource: 'personal' | 'machine' | 'default' | null;
   readonly gateLevelInvalid: boolean;
@@ -115,17 +115,11 @@ const LIB = NODE_REQUIRE(PROJECT_CONFIG_LIB) as LibModule;
 
 const FAIL_CLOSED =
   'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=invalid SITE=none KEY=none '
-  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic CURATION=off KNOWLEDGE=off GATE_LEVEL=full';
-
-/**
- * What an unreadable repository file resolves to on a machine with both switches on: the
- * fail-closed fields, with CURATION as the machine set it.
- */
-const UNREADABLE_LINE = FAIL_CLOSED.replace('CURATION=off', 'CURATION=on');
+  + 'REVIEW_PUBLICATION=off COMPLIANCE=generic KNOWLEDGE=off GATE_LEVEL=full';
 
 const DEFAULT_LINE =
   'TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=none SITE=none KEY=none '
-  + 'REVIEW_PUBLICATION=auto COMPLIANCE=off CURATION=on KNOWLEDGE=on GATE_LEVEL=standard';
+  + 'REVIEW_PUBLICATION=auto COMPLIANCE=off KNOWLEDGE=on GATE_LEVEL=standard';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -252,11 +246,6 @@ function withoutCompliance(line: string): string {
   return line.replace(/ COMPLIANCE=[^ ]*/, ' COMPLIANCE=*');
 }
 
-/** A settings line with its CURATION field blanked. */
-function withoutSwitches(line: string): string {
-  return line.replace(/ CURATION=\w+/, ' CURATION=*');
-}
-
 // ---------------------------------------------------------------------------
 // Module surface and the grammar (D-SETTINGS-LINE)
 // ---------------------------------------------------------------------------
@@ -280,14 +269,14 @@ describe('module surface and SETTINGS_LINE_RE', () => {
       + ' SITE=(?<site>none|https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9-]+)+)'
       + ' KEY=(?<key>none|[A-Z][A-Z0-9_]{1,9}) REVIEW_PUBLICATION=(?<publication>off|auto|full)'
       + ` COMPLIANCE=(?<compliance>off|generic|(?:${IDS})(?:,(?:${IDS})){0,5})`
-      + ' CURATION=(?<curation>on|off) KNOWLEDGE=(?<knowledge>on|off)'
+      + ' KNOWLEDGE=(?<knowledge>on|off)'
       + ' GATE_LEVEL=(?<gateLevel>full|standard|lean)$',
     );
     expect(SETTINGS.SETTINGS_LINE_RE.flags).toBe('');
   });
 
   const GOOD = 'TRACKER=jira TRACKER_SOURCE=project TRACKER_WARN=none SITE=https://acme.atlassian.net KEY=ACME '
-    + 'REVIEW_PUBLICATION=full COMPLIANCE=gdpr,hipaa CURATION=off KNOWLEDGE=on GATE_LEVEL=lean';
+    + 'REVIEW_PUBLICATION=full COMPLIANCE=gdpr,hipaa KNOWLEDGE=on GATE_LEVEL=lean';
 
   it('accepts a full line, every compliance id alone and each of the three levels', () => {
     expect(GOOD).toMatch(SETTINGS.SETTINGS_LINE_RE);
@@ -311,9 +300,9 @@ describe('module surface and SETTINGS_LINE_RE', () => {
     ['an unknown compliance id', GOOD.replace('gdpr,hipaa', 'gdpr,nist')],
     ['an empty compliance', GOOD.replace('COMPLIANCE=gdpr,hipaa', 'COMPLIANCE=')],
     ['publication stub', GOOD.replace('REVIEW_PUBLICATION=full', 'REVIEW_PUBLICATION=stub')],
-    ['a switch spelled true', GOOD.replace('CURATION=off', 'CURATION=true')],
-    ['reordered fields', GOOD.replace('CURATION=off KNOWLEDGE=on', 'KNOWLEDGE=on CURATION=off')],
-    ['a retired field', GOOD.replace(' CURATION=', ' MEMORY=on CURATION=')],
+    ['a switch spelled true', GOOD.replace('KNOWLEDGE=on', 'KNOWLEDGE=true')],
+    ['reordered fields', GOOD.replace('COMPLIANCE=gdpr,hipaa KNOWLEDGE=on', 'KNOWLEDGE=on COMPLIANCE=gdpr,hipaa')],
+    ['a retired field', GOOD.replace(' KNOWLEDGE=', ' CURATION=on KNOWLEDGE=')],
     ['a missing field', GOOD.replace(' KNOWLEDGE=on', '')],
     ['a missing level', GOOD.replace(' GATE_LEVEL=lean', '')],
     ['a capitalised level', GOOD.replace('GATE_LEVEL=lean', 'GATE_LEVEL=Lean')],
@@ -321,7 +310,7 @@ describe('module surface and SETTINGS_LINE_RE', () => {
     ['an empty level', GOOD.replace('GATE_LEVEL=lean', 'GATE_LEVEL=')],
     ['a level with a trailing run', GOOD.replace('GATE_LEVEL=lean', 'GATE_LEVEL=lean2')],
     ['a level with a trailing field', `${GOOD} EXTRA=1`],
-    ['the level before the switches', GOOD.replace('CURATION=off KNOWLEDGE=on GATE_LEVEL=lean', 'GATE_LEVEL=lean CURATION=off KNOWLEDGE=on')],
+    ['the level before the switch', GOOD.replace('KNOWLEDGE=on GATE_LEVEL=lean', 'GATE_LEVEL=lean KNOWLEDGE=on')],
     ['a level group left open', GOOD.replace('GATE_LEVEL=lean', 'GATE_LEVEL=lean full')],
   ])('rejects %s', (_label, line) => {
     expect(line).not.toMatch(SETTINGS.SETTINGS_LINE_RE);
@@ -434,7 +423,7 @@ describe('TP-32 (AC-28): settings mode is local — one grammar line, local git 
     }));
     const r = run([TOPLEVEL(root), ORIGIN_HEAD_UNSET]);
     expect(r.stdout).toBe('TRACKER=jira TRACKER_SOURCE=project TRACKER_WARN=none SITE=https://acme.atlassian.net KEY=ACME '
-      + 'REVIEW_PUBLICATION=off COMPLIANCE=hipaa CURATION=off KNOWLEDGE=on GATE_LEVEL=standard\n');
+      + 'REVIEW_PUBLICATION=off COMPLIANCE=hipaa KNOWLEDGE=on GATE_LEVEL=standard\n');
   });
 
   it('TP-37 (AC-32): a github machine whose project.json selects jira resolves jira from the project', () => {
@@ -455,7 +444,7 @@ describe('TP-32 (AC-28): settings mode is local — one grammar line, local git 
     }));
     const r = run([TOPLEVEL(root), ORIGIN_HEAD_UNSET]);
     expect(r.stdout).toBe('TRACKER=linear TRACKER_SOURCE=machine TRACKER_WARN=none SITE=none KEY=none '
-      + 'REVIEW_PUBLICATION=auto COMPLIANCE=soc2 CURATION=on KNOWLEDGE=on GATE_LEVEL=standard\n');
+      + 'REVIEW_PUBLICATION=auto COMPLIANCE=soc2 KNOWLEDGE=on GATE_LEVEL=standard\n');
   });
 
   it('exit arms: usage, an unusable dir and an unanswering git print the fail-closed line', () => {
@@ -988,37 +977,46 @@ describe('D-PERSONAL-UNTRACKED: a tracked .devflow/config.json is ignored, with 
       expectPersonalIgnored(repo);
     });
   });
+
+  it('the real script ignores a committed config.json whatever GIT_INDEX_FILE names, and reads an untracked one', () => {
+    const repo = fs.mkdtempSync(path.join(tmp, 'tracked-real-'));
+    realGit(repo, home, ['init', '-q', '-b', 'main']);
+    writeRepoFile('config.json', '{"features":{"knowledge":false}}\n', repo);
+    const own = runResolver({ home, args: [repo], cwd: repo, script: SETTINGS_SCRIPT });
+    expect(own.stdout).toContain(' KNOWLEDGE=off ');
+    realGit(repo, home, ['add', '-f', '--', '.']);
+
+    const committed = runResolver({
+      home, args: [repo], cwd: repo, script: SETTINGS_SCRIPT,
+      extraEnv: { GIT_INDEX_FILE: path.join(tmp, 'no-such-index') },
+    });
+    expect(committed.stdout).toContain(' KNOWLEDGE=on ');
+    expect(committed.stderr).toContain('Git tracks an entry at or under .devflow/config.json');
+  }, 20_000);
 });
 
 // ---------------------------------------------------------------------------
 // TP-33 / TP-49 — the switch AND table (D-FEATURES-NARROW-ONLY)
 // ---------------------------------------------------------------------------
 
-describe('TP-33: feature switches = machine AND project AND personal (only a literal false narrows)', () => {
-  /** The switches the settings line carries: tdd is a machine switch with no repository layer, so it has no row here. */
-  type SettingsFeature = Exclude<MachineFeature, 'tdd' | 'memory'>;
-  const FEATURES: readonly SettingsFeature[] = ['curation', 'knowledge'];
+describe('TP-33: the knowledge switch = machine AND project AND personal (only a literal false narrows)', () => {
   type Layer = 'absent' | 'true' | 'false' | 'malformed';
   const LAYERS: readonly Layer[] = ['absent', 'true', 'false', 'malformed'];
-  const fileFor = (feature: SettingsFeature, v: Layer): string | undefined => (v === 'absent'
+  const fileFor = (v: Layer): string | undefined => (v === 'absent'
     ? undefined
-    : `{"features":{"${feature}":${v === 'malformed' ? '"false"' : v}}}`);
+    : `{"features":{"knowledge":${v === 'malformed' ? '"false"' : v}}}`);
 
-  for (const feature of FEATURES) {
-    const rows: Array<readonly [boolean, Layer, Layer]> = [];
-    for (const machine of [true, false]) for (const p of LAYERS) for (const q of LAYERS) rows.push([machine, p, q]);
+  const rows: Array<readonly [boolean, Layer, Layer]> = [];
+  for (const machine of [true, false]) for (const p of LAYERS) for (const q of LAYERS) rows.push([machine, p, q]);
 
-    it.each(rows)(`${feature}: machine %s × project %s × personal %s`, (machine, p, q) => {
-      const manifest = { features: { ...MANIFEST_ON.features, [feature]: machine } };
-      const s = settingsFor({ project: fileFor(feature, p), personal: fileFor(feature, q) }, manifest);
-      const expectOn = machine && p !== 'false' && q !== 'false';
-      expect(s.switches[feature].on).toBe(expectOn);
-      const expectSource: SwitchSource = !machine ? 'machine' : p === 'false' ? 'project' : q === 'false' ? 'personal' : 'machine';
-      expect(s.switches[feature].source).toBe(expectSource);
-      // The other switch is unchanged.
-      for (const other of FEATURES.filter(f => f !== feature)) expect(s.switches[other].on).toBe(true);
-    });
-  }
+  it.each(rows)('machine %s × project %s × personal %s', (machine, p, q) => {
+    const manifest = { features: { ...MANIFEST_ON.features, knowledge: machine } };
+    const s = settingsFor({ project: fileFor(p), personal: fileFor(q) }, manifest);
+    const expectOn = machine && p !== 'false' && q !== 'false';
+    expect(s.switches.knowledge.on).toBe(expectOn);
+    const expectSource: SwitchSource = !machine ? 'machine' : p === 'false' ? 'project' : q === 'false' ? 'personal' : 'machine';
+    expect(s.switches.knowledge.source).toBe(expectSource);
+  });
 });
 
 describe('readRepoLayers: the seam the hooks\' one parser fork reads through (D-FEATURES-NARROW-ONLY)', () => {
@@ -1028,20 +1026,15 @@ describe('readRepoLayers: the seam the hooks\' one parser fork reads through (D-
       if (row.project !== null) writeRepoFile('project.json', row.project, dir);
       if (row.personal !== null) writeRepoFile('config.json', row.personal, dir);
       const viaLayers = SETTINGS.foldSettings({ ...SETTINGS.readRepoLayers(dir), manifest: row.manifest, retiredPolicyFile: false });
-      expect({
-        curation: viaLayers.switches.curation.on,
-        knowledge: viaLayers.switches.knowledge.on,
-      }, row.name).toEqual(row.expect);
+      expect({ knowledge: viaLayers.switches.knowledge.on }, row.name).toEqual(row.expect);
       const viaResolve = settingsFor({}, row.manifest, dir);
-      // An unreadable file narrows nothing in the fold the hooks run, while
-      // resolveSettings fails its fields closed (whole-file rule) — all but the
-      // compliance lens, which is whatever the readable layers fold to.
+      // An unreadable file narrows nothing in the fold, while resolveSettings fails
+      // its fields closed (whole-file rule) — all but the compliance lens, which is
+      // whatever the readable layers fold to.
       if (row.unreadable === undefined) expect(viaLayers.switches, row.name).toEqual(viaResolve.switches);
       else {
-        expect(withoutSwitches(withoutCompliance(SETTINGS.formatSettingsLine(viaResolve))), row.name)
-          .toBe(withoutSwitches(withoutCompliance(FAIL_CLOSED)));
-        // Curation stays as the machine set it; knowledge fails closed.
-        expect(viaResolve.switches.curation.on, row.name).toBe(isMachineFeatureOn(row.manifest, 'curation'));
+        expect(withoutCompliance(SETTINGS.formatSettingsLine(viaResolve)), row.name)
+          .toBe(withoutCompliance(FAIL_CLOSED));
       }
     }
   });
@@ -1053,28 +1046,28 @@ describe('readRepoLayers: the seam the hooks\' one parser fork reads through (D-
   });
 
   it('D-PERSONAL-UNTRACKED: a config.json git tracks is absent to the hooks\' fold too', () => {
-    writeRepoFile('config.json', '{"features":{"curation":false}}');
+    writeRepoFile('config.json', '{"features":{"knowledge":false}}');
     const tracked = SETTINGS.readRepoLayers(root, { exec: scriptedExec([TRACKED]).exec });
     expect(tracked).toEqual({ project: { kind: 'absent' }, personal: { kind: 'absent' }, personalTracked: true });
     const folded = SETTINGS.foldSettings({ ...tracked, manifest: MANIFEST_ON, retiredPolicyFile: false });
-    expect(folded.switches.curation).toEqual({ on: true, source: 'machine' });
+    expect(folded.switches.knowledge).toEqual({ on: true, source: 'machine' });
 
     const untracked = SETTINGS.readRepoLayers(root, { exec: scriptedExec([UNTRACKED]).exec });
     expect(untracked.personalTracked).toBe(false);
-    expect(SETTINGS.foldSettings({ ...untracked, manifest: MANIFEST_ON, retiredPolicyFile: false }).switches.curation)
+    expect(SETTINGS.foldSettings({ ...untracked, manifest: MANIFEST_ON, retiredPolicyFile: false }).switches.knowledge)
       .toEqual({ on: false, source: 'personal' });
   });
 
   it('makes no git call at all when there is no config.json', () => {
     const { exec, recorded } = scriptedExec([]);
-    writeRepoFile('project.json', '{"features":{"curation":false}}');
+    writeRepoFile('project.json', '{"features":{"knowledge":false}}');
     SETTINGS.readRepoLayers(root, { exec });
     expect(recorded).toEqual([]);
   });
 
   it('refuses a symlinked project.json unopened (invalid, never followed)', () => {
     const target = path.join(tmp, 'elsewhere.json');
-    fs.writeFileSync(target, '{"features":{"curation":false}}');
+    fs.writeFileSync(target, '{"features":{"knowledge":false}}');
     fs.mkdirSync(path.join(root, '.devflow'), { recursive: true });
     fs.symlinkSync(target, path.join(root, '.devflow', 'project.json'));
     expect(SETTINGS.readRepoLayers(root).project).toEqual({ kind: 'invalid' });
@@ -1089,16 +1082,10 @@ describe('TP-49: the shared switch fixture table (tests/fixtures/settings-switch
 
   it.each(SETTINGS_SWITCH_TABLE.map(r => [r.name, r] as const))('%s', (_name, row) => {
     const s = settingsFor({ project: row.project ?? undefined, personal: row.personal ?? undefined }, row.manifest);
-    // An unreadable row resolves to the fail-closed knowledge switch (whole-file rule) and
-    // the machine's curation switch; its `expect` is the fold's answer,
-    // which the readRepoLayers test holds.
-    expect({
-      curation: s.switches.curation.on,
-      knowledge: s.switches.knowledge.on,
-    }).toEqual(row.unreadable === undefined ? row.expect : {
-      curation: isMachineFeatureOn(row.manifest, 'curation'),
-      knowledge: false,
-    });
+    // An unreadable row resolves to the fail-closed knowledge switch (whole-file rule);
+    // its `expect` is the fold's answer, which the readRepoLayers test holds.
+    expect({ knowledge: s.switches.knowledge.on })
+      .toEqual(row.unreadable === undefined ? row.expect : { knowledge: false });
     expect(s.unreadable).toBe(row.unreadable ?? null);
   });
 });
@@ -1544,7 +1531,7 @@ describe('TP-30 (AC-26): a malformed evidence leaves tracker and features in the
       project: '{"evidence":"required","evidence":"standard","tracker":{"provider":"jira","key":"ACME"},"features":{"learning":false}}',
     });
     expect(line).toBe('TRACKER=jira TRACKER_SOURCE=project TRACKER_WARN=none SITE=none KEY=ACME '
-      + 'REVIEW_PUBLICATION=auto COMPLIANCE=off CURATION=off KNOWLEDGE=on GATE_LEVEL=standard');
+      + 'REVIEW_PUBLICATION=auto COMPLIANCE=off KNOWLEDGE=on GATE_LEVEL=standard');
   });
 });
 
@@ -1558,7 +1545,7 @@ describe('TP-30 (AC-26): a malformed evidence leaves tracker and features in the
 
 describe('whole-file rule: an unreadable project.json or config.json fails its own fields closed, never the lens', () => {
   /** The unreadable-file line carrying another compliance lens instead of generic. */
-  const failClosedWith = (compliance: string): string => UNREADABLE_LINE.replace('COMPLIANCE=generic', `COMPLIANCE=${compliance}`);
+  const failClosedWith = (compliance: string): string => FAIL_CLOSED.replace('COMPLIANCE=generic', `COMPLIANCE=${compliance}`);
   const MACHINE_WITH = (frameworks: string[]) => ({ features: { ...MANIFEST_ON.features, compliance: { enabled: true, frameworks } } });
   const PADDED = `{"compliance":["hipaa"],"pad":"${'x'.repeat(4097)}"}`;
   const UNREADABLE: ReadonlyArray<readonly [string, string | Buffer]> = [
@@ -1581,7 +1568,7 @@ describe('whole-file rule: an unreadable project.json or config.json fails its o
     const s = settingsFor({}, COMPLIANCE_OFF_MACHINE, repo);
     expect(s.ok).toBe(false);
     expect(s.unreadable).toBe('project');
-    expect(SETTINGS.formatSettingsLine(s)).toBe(UNREADABLE_LINE);
+    expect(SETTINGS.formatSettingsLine(s)).toBe(FAIL_CLOSED);
   });
 
   it.each(UNREADABLE)('config.json with %s ⇒ its fields fail closed; the lens is the readable layers\' (off here)', (_label, body) => {
@@ -1664,7 +1651,7 @@ describe('whole-file rule: an unreadable project.json or config.json fails its o
     expect(s.ok).toBe(true);
     expect(s.unreadable).toBeNull();
     expect(SETTINGS.formatSettingsLine(s)).toBe('TRACKER=github TRACKER_SOURCE=default TRACKER_WARN=invalid SITE=none '
-      + 'KEY=none REVIEW_PUBLICATION=off COMPLIANCE=generic CURATION=on KNOWLEDGE=on GATE_LEVEL=standard');
+      + 'KEY=none REVIEW_PUBLICATION=off COMPLIANCE=generic KNOWLEDGE=on GATE_LEVEL=standard');
     expect(settingsFor({}).unreadable).toBeNull();
   });
 
@@ -1703,10 +1690,10 @@ describe('whole-file rule: an unreadable project.json or config.json fails its o
     }
 
     it.each([
-      ['no manifest ⇒ the fail-closed fields, the machine switches', null, UNREADABLE_LINE],
-      ['machine compliance off ⇒ the fail-closed fields, the machine switches', JSON.stringify(COMPLIANCE_OFF_MACHINE), UNREADABLE_LINE],
+      ['no manifest ⇒ the fail-closed fields', null, FAIL_CLOSED],
+      ['machine compliance off ⇒ the fail-closed fields', JSON.stringify(COMPLIANCE_OFF_MACHINE), FAIL_CLOSED],
       ['a hipaa machine keeps its lens', JSON.stringify(MACHINE_WITH(['hipaa'])), 'hipaa'],
-      ['an unreadable manifest ⇒ the fail-closed fields, the machine switches', '{ "features": { "compliance": ', UNREADABLE_LINE],
+      ['an unreadable manifest ⇒ the fail-closed fields', '{ "features": { "compliance": ', FAIL_CLOSED],
     ] as const)('%s', (_label, manifest, expected) => {
       const r = runBroken(manifest);
       expect(r.status, r.stderr).toBe(0);
@@ -1728,7 +1715,7 @@ describe('repository files are never followed or opened when not regular', () =>
     const s = settingsFor({}, MANIFEST_ON, root);
     expect(s.ok).toBe(false);
     expect(s.unreadable).toBe('project');
-    expect(SETTINGS.formatSettingsLine(s)).toBe(UNREADABLE_LINE);
+    expect(SETTINGS.formatSettingsLine(s)).toBe(FAIL_CLOSED);
   });
 
   it('flags a legacy policy.json in the worktree for the CLI\'s migration hint', () => {
@@ -1752,15 +1739,9 @@ describe('parity: the machine layer reads the manifest exactly as the CLI does',
     ['all on', MANIFEST_ON],
     ['memory false', { features: { memory: false } }],
     ['memory "false"', { features: { memory: 'false' } }],
-    ['legacy decisions false', { features: { decisions: false } }],
-    ['legacy learning key true beats legacy decisions key false', { features: { learning: true, decisions: false } }],
-    ['legacy learning key null falls to legacy decisions key false', { features: { learning: null, decisions: false } }],
-    ['curation false', { features: { curation: false } }],
-    ['curation true, legacy learning key false resolves off', { features: { curation: true, learning: false } }],
-    ['curation false, legacy learning key true resolves off', { features: { curation: false, learning: true } }],
-    ['curation true beats legacy decisions false', { features: { curation: true, decisions: false } }],
-    ['curation "false" falls to legacy decisions false', { features: { curation: 'false', decisions: false } }],
-    ['curation "false" alone is ignored', { features: { curation: 'false' } }],
+    ['knowledge true beats legacy kb false', { features: { knowledge: true, kb: false } }],
+    ['knowledge "false" falls to legacy kb false', { features: { knowledge: 'false', kb: false } }],
+    ['knowledge "false" alone is ignored', { features: { knowledge: 'false' } }],
     ['legacy kb false', { features: { kb: false } }],
     ['knowledge false', { features: { knowledge: false } }],
     ['tracker jira', { features: { tracker: { provider: 'jira' } } }],
@@ -1779,7 +1760,6 @@ describe('parity: the machine layer reads the manifest exactly as the CLI does',
 
   it.each(MANIFESTS)('%s', (_label, manifest) => {
     const s = machineOnly(manifest);
-    expect(s.switches.curation.on, 'curation').toBe(isMachineFeatureOn(manifest, 'curation'));
     expect(s.switches.knowledge.on, 'knowledge').toBe(isMachineFeatureOn(manifest, 'knowledge'));
     const features = (manifest as { features?: { tracker?: unknown; compliance?: unknown } } | null)?.features;
     const rawTracker = typeof features === 'object' && features !== null ? features.tracker : undefined;

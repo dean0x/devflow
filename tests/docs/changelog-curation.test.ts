@@ -206,24 +206,17 @@ describe('CHANGELOG curation rename entry', () => {
     expect(entry).toContain(`.devflow/${LEGACY_NAMES.backupPrefix}<stamp>-<8 hex>`);
   });
 
-  it('quotes the messages the built CLI and HUD print', () => {
-    const initMove = readFileSync(path.join(ROOT, 'src/cli/commands/curation-move-step.ts'), 'utf8');
-    const curation = readFileSync(path.join(ROOT, 'src/cli/commands/curation.ts'), 'utf8');
-    const notice = readFileSync(path.join(ROOT, 'src/core/curation-move-notice.ts'), 'utf8');
-    for (const quoted of ['Ledger move skipped for', 'Ledger move refused for', 'Ledger move failed for']) {
-      expect(entry).toContain(quoted);
-      expect(initMove).toContain(quoted);
-    }
-    expect(entry).toContain("Another run is moving this project's curation data.");
-    expect(curation).toContain("Another run is moving this project's curation data.");
-    expect(entry).toContain("A Curate run holds this project's curation queue, and the move waits for it.");
-    expect(curation).toContain("A Curate run holds this project's curation queue, and the move waits for it.");
+  it('quotes the messages that release prints', () => {
     for (const quoted of [
+      'Ledger move skipped for',
+      'Ledger move refused for',
+      'Ledger move failed for',
+      "Another run is moving this project's curation data.",
+      "A Curate run holds this project's curation queue, and the move waits for it.",
       'Curation: move refused, see the hook log',
       'Curation: run devflow init, or open Claude Code in this project after it',
     ]) {
       expect(entry).toContain(quoted);
-      expect(notice).toContain(quoted.replace(/^Curation: /, ''));
     }
   });
 
@@ -257,11 +250,6 @@ describe('CHANGELOG curation rename entry: the points a reader acts on', () => {
     expect(block).toContain('To keep a value that you set on 3.7, delete `curation.json` first.')
   })
 
-  it('the global tuning file rule it states is the one init applies', () => {
-    const step = readFileSync(path.join(ROOT, 'src/cli/commands/curation-move-step.ts'), 'utf8')
-    expect(step).toContain('is used, and ${LEGACY_NAMES.tuningFile} was left in place')
-  })
-
   it('puts the main-checkout condition on the linked-worktree note and on the delete step', () => {
     const behind = blockOf(entry, '**What stays behind:**')
     const todo = blockOf(entry, '**What you must do:**')
@@ -272,12 +260,6 @@ describe('CHANGELOG curation rename entry: the points a reader acts on', () => {
     expect(todo).toContain('keeps a live ledger')
     expect(behind).toContain('moves like any project')
     expect(todo).toContain('moves like any project')
-  })
-
-  it('the condition it states is the one the ledger root applies', () => {
-    const root = readFileSync(path.join(ROOT, 'src/core/ledger-root.ts'), 'utf8')
-    expect(root).toContain("path.join(main, '.devflow')")
-    expect(root).toContain('mainReal !== homeReal')
   })
 
   it('states the two-branch rule for a project with both folders', () => {

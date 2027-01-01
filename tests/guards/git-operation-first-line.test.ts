@@ -59,7 +59,7 @@ describe('compiled Git spawns place a known OPERATION on prompt line 1', () => {
       .flatMap(({ label, text }) => collectGitSpawns(label, text)))
     expect([...new Set(sites.map(site => site.file))]).toEqual(expect.arrayContaining([
       'bug-analysis (on)', 'code-review (on)', 'implement (on)', 'release (on)', 'resolve (on)',
-      'release (curation-off)', 'release (compliance-off)', 'release (both-off)',
+      'release (compliance-off)',
     ]))
     expect(collectGitOperationDefects(sites)).toEqual([])
   })

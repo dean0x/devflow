@@ -4,8 +4,8 @@
  *
  * A workflow skill folder is one core host that becomes `SKILL.md` beside reference
  * hosts. The build compiles it as a UNIT, because its build id is made from all of its
- * files: every variant key that keeps tdd on (on, curation-off, compliance-off, both-off)
- * gets a COMPLETE folder for its own file list, the other four keys get none, the same
+ * files: every variant key that keeps tdd on (on, compliance-off)
+ * gets a COMPLETE folder for its own file list, the other keys get none, the same
  * id is stamped into the first heading of every
  * file outside references/, and the reference files stay byte-equal.
  *
@@ -147,13 +147,9 @@ const ALL_FILES = ['SKILL.md', 'base-note.md', 'ci-fix.md', 'references/evidence
 const COMPLIANCE_OFF_FILES = ALL_FILES.filter(file => file !== 'references/evidence-asks.md');
 const EXPECTED_FILES: Readonly<Record<VariantKey, readonly string[]>> = {
   on: ALL_FILES,
-  'curation-off': ALL_FILES,
   'compliance-off': COMPLIANCE_OFF_FILES,
-  'both-off': COMPLIANCE_OFF_FILES,
   'tdd-off': ALL_FILES,
-  'curation-tdd-off': ALL_FILES,
   'compliance-tdd-off': COMPLIANCE_OFF_FILES,
-  'curation-compliance-tdd-off': COMPLIANCE_OFF_FILES,
 };
 
 // ---------------------------------------------------------------------------
@@ -184,14 +180,13 @@ describe('the five-host fixture build', () => {
     }
   });
 
-  it('the folders are built under the four keys that keep tdd and design on', () => {
+  it('the folders are built under the two keys that keep tdd and design on', () => {
     const unsupportedKeys = VARIANT_KEYS.filter(key => !FOLDER_VARIANT_KEYS.includes(key));
-    expect([...FOLDER_VARIANT_KEYS].sort()).toEqual(['both-off', 'compliance-off', 'curation-off', 'on']);
+    expect([...FOLDER_VARIANT_KEYS].sort()).toEqual(['compliance-off', 'on']);
     expect([...unsupportedKeys].sort()).toEqual(
       [
-        'compliance-tdd-off', 'curation-compliance-tdd-off', 'curation-tdd-off', 'tdd-off',
-        'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
-        'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
+        'compliance-tdd-off', 'tdd-off',
+        'design-off', 'compliance-design-off', 'tdd-design-off', 'compliance-tdd-design-off',
       ].sort(),
     );
     for (const key of unsupportedKeys) {
@@ -203,7 +198,7 @@ describe('the five-host fixture build', () => {
 
   it('the compliance-gated reference is in the compliance-on folders only', () => {
     for (const key of FOLDER_VARIANT_KEYS) {
-      const onlyOn = key === 'on' || key === 'curation-off';
+      const onlyOn = key === 'on';
       expect(readFolder(built.root, key).has('references/evidence-asks.md'), `variant key '${key}'`).toBe(onlyOn);
     }
   });
@@ -233,21 +228,14 @@ describe('the five-host fixture build', () => {
     const core = (key: VariantKey): string => readFolder(built.root, key).get('SKILL.md') ?? '';
     const ci = (key: VariantKey): string => readFolder(built.root, key).get('ci-fix.md') ?? '';
 
-    expect(core('on')).toContain('write the learned entry');
     expect(core('on')).toContain('read references/evidence-asks.md');
-    expect(core('curation-off')).toContain('skip the entry');
-    expect(core('curation-off')).not.toContain('learned entry');
-    expect(core('curation-off')).toContain('read references/evidence-asks.md');
-    expect(core('compliance-off')).toContain('write the learned entry');
+    expect(core('on')).not.toContain('inline the evidence asks here');
     expect(core('compliance-off')).toContain('inline the evidence asks here');
     expect(core('compliance-off')).not.toContain('references/evidence-asks.md');
-    expect(core('both-off')).toContain('skip the entry');
-    expect(core('both-off')).toContain('inline the evidence asks here');
 
     expect(ci('on')).toContain('Post the CI result as a comment.');
     expect(ci('compliance-off')).toContain('Keep the CI result in the local file.');
     expect(ci('compliance-off')).not.toContain('Post the CI result');
-    expect(ci('both-off')).toContain('Keep the CI result in the local file.');
   });
 
   it('a file with no arm is a byte copy of the on text under every key that holds it', () => {
@@ -256,8 +244,6 @@ describe('the five-host fixture build', () => {
     for (const key of FOLDER_VARIANT_KEYS) {
       expect(readFolder(built.root, key).get('references/levels.md'), `variant key '${key}'`).toBe(onLevels);
     }
-    expect(readFolder(built.root, 'curation-off').get('references/evidence-asks.md'))
-      .toBe(readFolder(built.root, 'on').get('references/evidence-asks.md'));
   });
 
   it('TP-41: every stamped file of one folder and key carries the same build id, in its first heading', () => {
@@ -302,9 +288,9 @@ describe('the five-host fixture build', () => {
     }
   });
 
-  it('TP-41: the four keys have four ids, because their folders differ', () => {
+  it('TP-41: the two keys have two ids, because their folders differ', () => {
     const ids = FOLDER_VARIANT_KEYS.map(key => idOf(readFolder(built.root, key)));
-    expect(new Set(ids).size, ids.join(', ')).toBe(4);
+    expect(new Set(ids).size, ids.join(', ')).toBe(2);
   });
 
   it('TP-41: a folder that mixes build ids stops the check, and names every file with its id', () => {
@@ -406,9 +392,7 @@ describe('a variant key that lacks a file of its own list fails the build (TP-18
     const { root, run } = await buildFixture({ [`${FIXTURE_DIR}/references/evidence-asks.mds`]: null });
     expect(run.status, run.combined).toBe(1);
     expect(run.combined).toContain("variant key 'on' lacks 'references/evidence-asks.md'");
-    expect(run.combined).toContain("variant key 'curation-off' lacks 'references/evidence-asks.md'");
     expect(run.combined).not.toContain("variant key 'compliance-off'");
-    expect(run.combined).not.toContain("variant key 'both-off'");
     expect(run.combined).toContain(`${FIXTURE_DIR}/references/evidence-asks.mds`);
     await expect(fs.stat(path.join(root, ...WORKFLOW_FOLDERS_OUTPUT_DIR.split('/')))).rejects.toThrow();
     // All or nothing: the keys that omit the host are complete and must stay unwritten too.

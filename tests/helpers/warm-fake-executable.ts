@@ -2,8 +2,7 @@
  * tests/helpers/warm-fake-executable.ts
  *
  * Shared fake-executable helper for hook integration tests that put a stand-in for a
- * command (claude, node, jq, rm, mv) first on PATH. Extracted from
- * the hook test suites so queue-append.test.ts and shell-hooks.test.ts build
+ * command (claude, node, jq, rm, mv) first on PATH, so the hook test suites build
  * their stand-ins the same way, instead of writing a new executable for each test.
  *
  * Every fake is a symlink to ONE dispatcher script that sources the plain data file

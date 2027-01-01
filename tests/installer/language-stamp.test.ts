@@ -1,7 +1,7 @@
 /**
  * D-LANGUAGE-FOCUS-STAMP (#428): the installer stamps the language focuses an install selection makes
  * available into the installed /code-review command, and re-stamps them on every install, on a partial
- * install, on `uninstall --plugin` and through a curation-variant converge.
+ * install, on `uninstall --plugin` and through a prompt-variant converge.
  *
  * This file holds the pure function (registry + effective selection -> list), the line rewrite, the
  * installed-file rewrite, and the installer / uninstall / converge wiring against injected temp
@@ -71,11 +71,11 @@ async function install(opts: {
   plugins: PluginDefinition[];
   effectivePlugins?: PluginDefinition[];
   isPartialInstall: boolean;
-  curation?: boolean;
+  compliance?: boolean;
 }): Promise<void> {
   const effective = opts.effectivePlugins ?? opts.plugins;
   await installViaFileCopy({
-    switches: { ...ALL_SWITCHES_ON, curation: opts.curation ?? true },
+    switches: { ...ALL_SWITCHES_ON, compliance: opts.compliance ?? true },
     plugins: opts.plugins,
     effectivePlugins: effective,
     claudeDir,
@@ -372,17 +372,17 @@ describe('installViaFileCopy stamps the installed code-review from the effective
 });
 
 // ---------------------------------------------------------------------------
-// The curation converge keeps the stamp (the composition D-LANGUAGE-FOCUS-STAMP pins)
+// The variant converge keeps the stamp (the composition D-LANGUAGE-FOCUS-STAMP pins)
 // ---------------------------------------------------------------------------
 
-describe('a curation-variant converge keeps the installed stamp', () => {
-  const converge = (curation: boolean): ReturnType<typeof convergePromptVariants> =>
+describe('a prompt-variant converge keeps the installed stamp', () => {
+  const converge = (compliance: boolean): ReturnType<typeof convergePromptVariants> =>
     convergePromptVariants({
-      claudeDir, switches: { ...ALL_SWITCHES_ON, curation }, plugins: [CORE, REVIEW, TYPESCRIPT, GO], warn: m => warnings.push(m),
+      claudeDir, switches: { ...ALL_SWITCHES_ON, compliance }, plugins: [CORE, REVIEW, TYPESCRIPT, GO], warn: m => warnings.push(m),
     });
 
   it('switching the variant rewrites the file but carries the stamp across', async () => {
-    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, curation: true });
+    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, compliance: true });
     const onVariant = await readInstalledReview();
     expect(stampOf(onVariant)).toBe('Installed language focuses: typescript, go');
 
@@ -398,7 +398,7 @@ describe('a curation-variant converge keeps the installed stamp', () => {
   });
 
   it('a copy with no stamp to carry is stamped from the selection, not given the shipped (none)', async () => {
-    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, curation: true });
+    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, compliance: true });
     // A copy an earlier version installed, before the stamp line existed: nothing to carry. A
     // `--plugin` init right after an upgrade reaches it through the converge, never the copy.
     const stampless = (await readInstalledReview())
@@ -415,7 +415,7 @@ describe('a curation-variant converge keeps the installed stamp', () => {
   });
 
   it('a converge that finds the right variant and the right stamp rewrites nothing', async () => {
-    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, curation: false });
+    await install({ plugins: [CORE, REVIEW, TYPESCRIPT, GO], isPartialInstall: false, compliance: false });
     const before = await fs.stat(installedReview());
     const result = await converge(false);
     expect(result.commandsRewritten).not.toContain('code-review.md');

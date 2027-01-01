@@ -13,22 +13,15 @@
  *   - tests/build-mds.test.ts
  *       "MDS host discovery"            — hosts and partials on disk, both directions
  *       "expected-command-set guard"    — the dist/commands/*.md output set
- *       "variant manifest"              — the hosts dist/variant-axes.json reports with a curation arm
- *                                         (CURATION_VARIANT_HOSTS) and with a compliance arm
+ *       "variant manifest"              — the hosts dist/variant-axes.json reports with a compliance arm
  *                                         (COMPLIANCE_VARIANT_HOSTS), both directions
  *   - tests/build-mds-generator-hosts.test.ts
  *       "printed host/partial counts…"  — the counts the build itself prints
  *       "14 command outputs byte-…"     — the dist/-vs-src/ byte compare is non-vacuous
  *   - tests/packaging.test.ts
  *       Guard 6                         — the same output set, the generator hosts' compiled
- *                                         agents, the curation-off, compliance-off and both-off
- *                                         variants, the variant manifest and the shipped
- *                                         .mds sources, inside the tarball
- *   - tests/curation/curation-variants-build.test.ts
- *       CURATION_VARIANT_HOSTS          — the curation-off files on disk, both directions
- *   - tests/curation/curation-variants-arms.test.ts
- *       CURATION_VARIANT_HOSTS          — the hosts whose compiled body carries an arm, both directions
- *       SETTINGS_BLOCK_HOSTS_CURATION_OFF — the commands that keep the settings block with curation off
+ *                                         agents, the off variants, the variant manifest and the
+ *                                         shipped .mds sources, inside the tarball
  *   - tests/mds-variants.test.ts
  *       "validateOutputName"            — every basename the build owns is accepted by the name rule
  *   - tests/commands/settings-partial.test.ts
@@ -60,15 +53,6 @@ export const KNOWLEDGE_COMMAND_HOSTS = [
 /** The release command host (src/assets/commands/release.mds). */
 export const RELEASE_COMMAND_HOSTS = ['release'] as const;
 
-/**
- * The command hosts that load decisions behind the CURATION gate: every command host.
- * Each carries a curation arm.
- */
-export const DECISIONS_COMMAND_HOSTS: readonly string[] = [
-  ...KNOWLEDGE_COMMAND_HOSTS,
-  ...RELEASE_COMMAND_HOSTS,
-];
-
 /** All 10 command hosts compiled into dist/commands/. */
 export const MDS_COMMAND_HOSTS = [
   ...KNOWLEDGE_COMMAND_HOSTS,
@@ -76,7 +60,7 @@ export const MDS_COMMAND_HOSTS = [
 ] as const;
 
 /**
- * The 11 partials in src/assets/commands/_partials/, by BASENAME. A partial
+ * The 10 partials in src/assets/commands/_partials/, by BASENAME. A partial
  * declares no `output-dir:`, so the build skips it — it is imported by hosts
  * instead. The `_` prefix is the partial convention (and is refused by
  * validateOutputName, so a partial can never become an output filename by
@@ -87,7 +71,6 @@ export const MDS_COMMAND_HOSTS = [
  */
 export const MDS_PARTIALS = [
   '_compliance',
-  '_decisions',
   '_docs_root',
   '_evidence_policy',
   '_knowledge',
@@ -113,7 +96,7 @@ export const MDS_PARTIALS = [
  * took much longer to compile modules with more defines. That cost led to a
  * separate `_steps.mds` and a split of the Git partials by importer.
  * `agents/_partials/_code.mds` holds the text the
- * two Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
+ * two Code variants share (D-CODE-VARIANTS), imported by the `code` and `fix` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
  * variants share (D-DESIGN-VARIANTS), imported by the `design` and `architect` agent
  * hosts. `agents/_partials/_completion.mds` owns the shared completion rules and takes
  * each agent's report form and refusals as arguments. These partials declare no
@@ -182,39 +165,18 @@ export const EVIDENCE_POLICY_PARTIAL_ADOPTERS = [
 
 /**
  * The hosts whose compiled text carries the `_partials/_settings.mds` block (#392,
- * D-SETTINGS-LINE): every command host (10), each expanding
- * `settings_resolve()` exactly once, before the earliest of its consumers. The hosts import the partial themselves,
- * as alias imports; no partial does. Named as a set for the same reason as the rosters
- * above: the provider-scope guard allowlists the block's closed provider set in exactly
- * these files, and tests/commands/settings-partial.test.ts holds the set to the build.
+ * D-SETTINGS-LINE): the command hosts with a consumer of the line (a compliance lens,
+ * a publication gate or a knowledge write-back), each expanding `settings_resolve()`
+ * exactly once, before the earliest of its consumers. The hosts import the partial
+ * themselves, as alias imports; no partial does. Named as a set for the same reason as
+ * the rosters above: the provider-scope guard allowlists the block's closed provider
+ * set in exactly these files, and tests/commands/settings-partial.test.ts holds the
+ * set to the build.
  *
- * The block count (10) and the curation-off count (7) are test-local constants beside
- * their assertions, not manifest rows: a count held here would be a second place to
- * keep in step with this set.
+ * The block count is a test-local constant beside its assertion, not a manifest row:
+ * a count held here would be a second place to keep in step with this set.
  */
 export const SETTINGS_BLOCK_HOSTS = [
-  'bug-analysis',
-  'code-review',
-  'debug',
-  'explore',
-  'implement',
-  'plan',
-  'release',
-  'research',
-  'resolve',
-  'self-review',
-] as const
-
-/**
- * The hosts whose curation-OFF build still carries the settings block: the ones with
- * a consumer other than curation (a compliance lens, a publication gate or a knowledge
- * write-back). The other three of SETTINGS_BLOCK_HOSTS (bug-analysis, release,
- * research) only read the line for the
- * decisions gate or a Skim spawn, so the block sits inside their curation-on arm.
- * Named as a set; the curation-off count (7) is a test-local constant beside its
- * assertion.
- */
-export const SETTINGS_BLOCK_HOSTS_CURATION_OFF = [
   'code-review',
   'debug',
   'explore',
@@ -228,9 +190,7 @@ export const SETTINGS_BLOCK_HOSTS_CURATION_OFF = [
  * Generator hosts: .mds sources outside src/assets/commands/ that compile to a
  * destination other than dist/commands. All are agents:
  * src/assets/agents/{name}.mds → dist/agents/{name}.md. Evaluate has a design arm.
- * The agents that declare curation input, plus Skim, are hosts so the build can
- * produce their curation-off variants. Code is three hosts
- * (D-CODE-VARIANTS): `code` and `fix`, which share
+ * Code is two hosts (D-CODE-VARIANTS): `code` and `fix`, which share
  * `src/assets/agents/_partials/_code.mds`. Design is two hosts (D-DESIGN-VARIANTS):
  * `design` and `architect`, which share `src/assets/agents/_partials/_design.mds`. The rest of the agents stay hand-authored,
  * and an agent never has both an .md and an .mds source.
@@ -253,47 +213,11 @@ export const MDS_GENERATOR_HOSTS = [
 ] as const;
 
 /**
- * The hosts whose compiled body carries a curation arm, and therefore have a
- * curation-off variant: each is `<kind>/<name>`, the path under
- * `dist/curation-off/` without its `.md`. Named as a set, not a count, for the
- * same reason as every other roster here: a count stays green when one host
- * loses its arm and another gains one in the same commit.
- *
- * Every command host (10; each loads decisions, or hands them on, behind an arm)
- * and the eleven agent hosts that declare `DECISIONS_CONTEXT` (ten, the two Code
- * variants and the two Design variants among them) or take the `CURATION` input (Skim). The Curate agent, `curate.md`, is hand-authored
- * and runs only when curation is on, so it has no variant. The assertions over
- * this set hold at every step: the printed variant count and the files under
- * `dist/curation-off/` both equal it in both directions, the packed tarball
- * carries exactly these files, and an arm added without a row (or a row left
- * after its arm goes) turns one of them red.
- */
-export const CURATION_VARIANT_HOSTS: readonly string[] = [
-  ...DECISIONS_COMMAND_HOSTS.map(h => `commands/${h}`),
-  ...[
-    'architect',
-    'code',
-    'debug',
-    'design',
-    'fix',
-    'harden',
-    'knowledge',
-    'research',
-    'review',
-    'skim',
-    'triage',
-  ].map(h => `agents/${h}`),
-];
-
-/** The `dist/curation-off/`-relative file of every host in CURATION_VARIANT_HOSTS. */
-export const CURATION_OFF_FILES: readonly string[] = CURATION_VARIANT_HOSTS.map(h => `${h}.md`);
-
-/**
  * The hosts whose compiled body carries a compliance arm, and therefore have a
- * compliance-off variant: each is `<kind>/<name>`, the same spelling as
- * CURATION_VARIANT_HOSTS and the key of the host in `dist/variant-axes.json`. Named
- * as a set for the same reason as the curation roster: a count stays green when one
- * host loses its arm and another gains one in the same commit.
+ * compliance-off variant: each is `<kind>/<name>`, the path under its tree without
+ * the `.md` and the key of the host in `dist/variant-axes.json`. Named as a set, not
+ * a count: a count stays green when one host loses its arm and another gains one in
+ * the same commit.
  *
  * The build's variant manifest is asserted against it in both directions
  * (tests/build-mds.test.ts), so an arm added without a row, or a row left after its
@@ -321,8 +245,7 @@ export const COMPLIANCE_OFF_FILES: readonly string[] = COMPLIANCE_VARIANT_HOSTS.
  * Code agent (its preload of the test-driven-development skill and the test-first
  * wording of its steps 3 and 4) and Triage (its Careful tier says the Code agent works
  * test-first only while tdd is on). Fix is not a test-first build and carries
- * no arm. Triage also has a curation and a compliance arm, so it is the one host in all
- * four tdd trees.
+ * no arm. Triage also has a compliance arm, so it is the one host in both tdd trees.
  *
  * The build's variant manifest, its printed count, the tdd trees and the packed tarball
  * are asserted against it, so an arm added without a row, or a row left after its arm
@@ -334,30 +257,18 @@ export const TDD_VARIANT_HOSTS: readonly string[] = ['agents/code', 'agents/tria
 /** The `dist/tdd-off/`-relative file of every host in TDD_VARIANT_HOSTS. */
 export const TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS.map(h => `${h}.md`);
 
-/** The `dist/curation-tdd-off/`-relative file of every tdd host that also has a curation arm. */
-export const CURATION_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
-  .filter(h => CURATION_VARIANT_HOSTS.includes(h))
-  .map(h => `${h}.md`);
-
 /** The `dist/compliance-tdd-off/`-relative file of every tdd host that also has a compliance arm. */
 export const COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
   .filter(h => COMPLIANCE_VARIANT_HOSTS.includes(h))
   .map(h => `${h}.md`);
 
-/** The `dist/curation-compliance-tdd-off/`-relative file of every tdd host that has both other arms. */
-export const CURATION_COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
-  .filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))
-  .map(h => `${h}.md`);
-
 /** Hosts whose prompts add UI design instructions. */
 export const DESIGN_VARIANT_HOSTS: readonly string[] = ['agents/evaluate', 'commands/implement'];
 
-/** Prompt paths in the four design-off trees. */
+/** Prompt paths in the two design-off trees. */
 export const DESIGN_OFF_TREES = [
   ['dist/design-off', DESIGN_VARIANT_HOSTS],
-  ['dist/curation-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h))],
   ['dist/compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => COMPLIANCE_VARIANT_HOSTS.includes(h))],
-  ['dist/curation-compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))],
 ] as const;
 
 /**
@@ -393,9 +304,8 @@ export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
  * The eight Git operations that post to GitHub or a tracker: a compliance-off install
  * carries no row, loading line or text that names one of them in a command or agent
  * prompt (tests/guards/posting-absence.test.ts). The scan covers the compliance-off
- * build of every host in COMPLIANCE_VARIANT_HOSTS, the curation-on and curation-off
- * build of every command and compiled agent host outside it, and the hand-authored
- * agents. The reference files under `dist/skills/` are outside that scan. A named set,
+ * build of every host in COMPLIANCE_VARIANT_HOSTS, the build of every command and
+ * compiled agent host outside it, and the hand-authored agents. The reference files under `dist/skills/` are outside that scan. A named set,
  * never a count, so an op that moves in or out is a visible edit in POSTING_OPS.
  *
  * The roster has one owner, POSTING_OPS in src/core/mds-variants.ts: it also decides

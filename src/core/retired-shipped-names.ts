@@ -73,6 +73,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'code-review',
     'coder',
     'commit',
+    'curate',
     'diagnose',
     'get-issue',
     'learning',
@@ -152,6 +153,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'devflow:agent-teams',
     'devflow:ambient-router',
     'devflow:apply-feature-kb',
+    'devflow:apply-decisions',
     'devflow:apply-knowledge',
     'devflow:architecture-patterns',
     'devflow:complexity-patterns',
@@ -288,6 +290,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
   ]),
   skillFiles: Object.freeze({
     'devflow:agent-references': names([
+      'references/curate/maintain.md',
       'references/learning/maintain.md',
     ]),
     'devflow:git': names([
@@ -325,3 +328,46 @@ export function retiredPathSet(): RetiredSet {
   }
   return createPathSet(paths);
 }
+
+/**
+ * The hook scripts of turn capture and curation, their libraries, and the old name of
+ * dir-lock, under scripts/hooks/. The package does not ship them, and an install removes
+ * the copies of an earlier one. The three capture hooks come first: a session that is
+ * still open may run one while the removal goes on, and each of them loads the scripts
+ * after it.
+ */
+export const RETIRED_HOOK_SCRIPTS: readonly string[] = [
+  'capture-prompt',
+  'capture-turn',
+  'capture-question',
+  'queue-append',
+  'ensure-devflow-init',
+  'curation-move',
+  'curation-lock',
+  'lib/curation-move.cjs',
+  'lib/curation-store.cjs',
+  'lib/decisions-format.cjs',
+  'lib/render-decisions.cjs',
+  'lib/safe-path.cjs',
+  'lib/project-paths.cjs',
+];
+
+/**
+ * Modules that an earlier release copied beside the HUD, below `~/.devflow/scripts/`. The
+ * script copy only adds files, so init removes each of them by name.
+ */
+export const RETIRED_HUD_MODULES: readonly string[] = [
+  'hud/codex-usage.js',
+  'hud/components/curation-counts.js',
+  'hud/components/learning-counts.js',
+  'core/assets.js',
+  'core/curation-move-notice.js',
+  'core/curation-move-skip.js',
+  'core/curation-variants.js',
+  'core/evidence-policy.js',
+  'core/ledger-root.js',
+  'core/mds-variants.js',
+  'core/observations.js',
+  'core/project-paths.js',
+  'core/tracked-areas.js',
+];

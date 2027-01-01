@@ -26,6 +26,30 @@ import { readFileBytes } from './read-file-bytes.js';
 export type SecurityMode = 'managed' | 'user' | 'none';
 
 /**
+ * The stored choices of removed features. Each write carries them as stored, an absent key
+ * included, so a return to devflow 3 finds them.
+ */
+const CARRIED_CHOICE_KEYS = ['memory', 'curation', 'learning', 'decisions'] as const;
+
+/** The choices `features` holds, as stored. Pure. */
+export function carriedChoices(features: object): Partial<Record<(typeof CARRIED_CHOICE_KEYS)[number], unknown>> {
+  const stored = features as Record<string, unknown>;
+  return Object.fromEntries(CARRIED_CHOICE_KEYS.filter(key => Object.hasOwn(stored, key)).map(key => [key, stored[key]]));
+}
+
+/**
+ * Whether the stored choices say that devflow 3 ran curation: a key says true and no
+ * current key says false. Pure.
+ */
+export function storedCurationOn(features: object): boolean {
+  const { curation, learning, decisions } = features as Record<string, unknown>;
+  return curation !== false && learning !== false && [curation, learning, decisions].includes(true);
+}
+
+/** What a new install and a reset record for them: each removed feature off. */
+export const NEW_INSTALL_CHOICES = { memory: false, curation: false, learning: false } as const;
+
+/**
  * Manifest data tracked for each Devflow installation.
  */
 export interface ManifestData {
@@ -56,14 +80,10 @@ export interface ManifestData {
     hud: boolean;
     /** Absent (with no legacy `kb`) reads as true — D-FEATURES-ABSENT-ON in readManifest */
     knowledge: boolean;
-    /**
-     * The curation switch, renamed from learning (and, before that, decisions).
-     * Absent (with no legacy key) reads as true — D-FEATURES-ABSENT-ON. On disk it is
-     * stored under TWO keys, `curation` and its pre-rename copy `learning`; a false in
-     * either reads off, and {@link writeManifest} writes both equal. The data model
-     * carries the one resolved value.
-     */
-    curation: boolean;
+    /** Raw, like `memory`. No command sets the three keys below. */
+    curation?: unknown;
+    learning?: unknown;
+    decisions?: unknown;
     rules: boolean;
     /**
      * Typed flag state record (keyed by flag id).
@@ -95,7 +115,7 @@ export interface ManifestData {
      * Behavior rule switch (D-BEHAVIOR-OPT-IN): OPT-IN, default off. The feature-owned
      * rule `rules/devflow/behavior.md` is installed only while this is true AND `rules`
      * is true. Absent or malformed (anything but a boolean) in the manifest reads as
-     * false — unlike knowledge and curation, whose absent key reads as on.
+     * false — unlike knowledge, whose absent key reads as on.
      *
      * NEVER add `behavior` to the hard-null validation set below: every existing install
      * lacks the key, and a manifest that fails validation reads as "no prior install".
@@ -139,8 +159,8 @@ export interface ManifestData {
     gateLevel?: unknown;
   };
   /**
-   * The variant of each axis the installed prompts hold, one boolean per axis (`curation`,
-   * `compliance`, `tdd`, and `design`), written
+   * The variant of each axis the installed prompts hold, one boolean per axis
+   * (`compliance`, `tdd`, and `design`), written
    * only after a converge that finished clean (AC-29). Typed `unknown` on purpose, like
    * `features.gateLevel`: this reader carries the key raw when the stored file has it and
    * never narrows it, so a hand-edited or newer-version value stays on disk. Only
@@ -235,13 +255,8 @@ interface ManifestReadOptions {
  * Read and parse the manifest file. Returns null if missing or corrupt.
  *
  * Self-heals the following on-disk inconsistencies:
- * - features.memory passes through as stored for downgrade compatibility
+ * - features.memory, curation, learning and decisions pass through as stored (no heal)
  * - features.kb → features.knowledge rename (both absent → true, D-FEATURES-ABSENT-ON)
- * - the curation switch (features.curation beside its pre-rename copy features.learning,
- *   and the oldest features.decisions) resolves by the machine rule — false in either
- *   current key wins, both absent → true (D-FEATURES-ABSENT-ON) — and the heal writes
- *   both current keys to the resolved value and drops `decisions`; a second read writes
- *   nothing
  * - features.flags as string[] → FlagsRecord (via migrateLegacyFlagsToRecord)
  * - features.viewMode folded into flags['view-mode'] and stripped from result
  * - features.knownFlags stripped from result (folded into FlagsRecord key-presence)
@@ -316,16 +331,6 @@ async function readManifestSnapshot(
     const knowledge = typeof features.knowledge === 'boolean' ? features.knowledge
       : typeof features.kb === 'boolean' ? features.kb as boolean
       : true;
-    // Self-heal: the curation switch is stored under two current keys, `curation`
-    // and its pre-rename copy `learning` (#529). A boolean false in either is off, a
-    // boolean true in either is on when neither is false, and the pre-rename
-    // features.decisions decides only when neither current key is a boolean;
-    // default ON. isMachineFeatureOn IS that rule (D-LEARNING-LEGACY-DECISIONS),
-    // and queue_read_gates and resolve-settings.cjs mirror it, so the legacy key
-    // is honoured before the heal lands and a disagreeing pair reads off. The heal
-    // (needsHeal below) writes the resolved value to both current keys once.
-    const curation = isMachineFeatureOn(data, 'curation');
-
     // Self-heal: non-string-array or absent knownFlags/knownPlugins → undefined (never partial/garbage)
     const asStringArray = (val: unknown): string[] | undefined =>
       Array.isArray(val) && (val as unknown[]).every(e => typeof e === 'string')
@@ -344,15 +349,9 @@ async function readManifestSnapshot(
     // D39: sanitize all values; block prototype pollution keys.
     const sanitizedFlags = sanitizeFlagsRecord(parsedFlags);
 
-    // needsHeal when any legacy artifact is present on disk. The curation pair is a
-    // defect unless BOTH current keys are present and equal to the resolved value
-    // (a disagreeing pair, one key alone and neither key all heal); once healed,
-    // the pair holds and a second read writes nothing.
+    // needsHeal when any legacy artifact is present on disk.
     const needsHeal =
       features.kb !== undefined ||
-      features.decisions !== undefined ||
-      features.curation !== curation ||
-      features.learning !== curation ||
       flagsWereLegacy ||
       features.knownFlags !== undefined ||
       features.viewMode !== undefined ||
@@ -373,10 +372,9 @@ async function readManifestSnapshot(
       knownPlugins,
       features: {
         ambient: features.ambient === true,
-        ...(Object.hasOwn(features, 'memory') ? { memory: features.memory } : {}),
+        ...carriedChoices(features),
         hud: typeof features.hud === 'boolean' ? features.hud : recoverChoices,
         knowledge,
-        curation,
         rules: typeof features.rules === 'boolean' ? features.rules : true,
         flags: sanitizedFlags,
         // knownFlags and viewMode are NOT carried into the result.
@@ -392,7 +390,7 @@ async function readManifestSnapshot(
         proxy: typeof features.proxy === 'boolean' ? features.proxy : false,
         // Self-heal: absent/malformed compliance → {enabled:false, frameworks:[]}
         compliance: normalizeComplianceFeature(features.compliance),
-        // D-BEHAVIOR-OPT-IN: absent/malformed → false (opt-in; the inverse of knowledge/curation).
+        // D-BEHAVIOR-OPT-IN: absent/malformed → false (opt-in; the inverse of knowledge).
         behavior: features.behavior === true,
         // D-FEATURES-ABSENT-ON: absent/malformed → true. Not in needsHeal: no write is owed.
         tdd: isMachineFeatureOn(data, 'tdd'),
@@ -450,9 +448,7 @@ export async function writeManifest(devflowDir: string, data: ManifestData): Pro
   await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   const manifestPath = path.join(devflowDir, 'manifest.json');
   // D-MANIFEST-SCOPE-PINNED: every write records 'user', whatever the caller holds.
-  // The manifest mirror (#529): the pre-rename key `learning` is written equal to
-  // `curation`, right after it, so every typed writer keeps the copy a 3.7.0 CLI reads.
-  const pinned = { ...data, scope: 'user' as const, features: withCurationMirror(data.features) };
+  const pinned = { ...data, scope: 'user' as const };
   // A reset needs a readable manifest. Restore owner access on the replacement, not the old file.
   const prior = await fs.stat(manifestPath).catch(() => undefined);
   const replacementMode = prior !== undefined && (prior.mode & 0o400) === 0
@@ -462,24 +458,10 @@ export async function writeManifest(devflowDir: string, data: ManifestData): Pro
 }
 
 /**
- * `features` with the pre-rename key `learning` set equal to `curation`, placed right
- * after it. Pure. Any `learning` the input carried is replaced, never kept.
- */
-function withCurationMirror(features: ManifestData['features']): Record<string, unknown> {
-  const mirrored: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(features)) {
-    if (key === 'learning') continue;
-    mirrored[key] = value;
-    if (key === 'curation') mirrored.learning = value;
-  }
-  return mirrored;
-}
-
-/**
  * Update a single feature field in the manifest. No-op when no manifest exists.
  * Reads, mutates, and writes atomically. The `updatedAt` timestamp is always refreshed.
  *
- * Use this in toggle commands (hud, curation, security) instead of
+ * Use this in toggle commands (hud, security) instead of
  * the repeated read → if-exists → mutate → write pattern.
  */
 export async function syncManifestFeature<K extends keyof ManifestData['features']>(

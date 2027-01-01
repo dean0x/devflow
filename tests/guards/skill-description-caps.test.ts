@@ -29,7 +29,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'fs'
 import * as path from 'path'
-import { parseFrontmatterSkills, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { parseFrontmatterSkills, resolveAgentSource } from '../helpers.js'
 import { DEVFLOW_PLUGINS, getAllAgentNames, type PluginDefinition } from '../../src/core/plugins.js'
 import { WORKFLOW_FOLDERS, WORKFLOW_FOLDERS_OUTPUT_DIR, WORKFLOW_SKILL_FILE } from '../../src/core/mds-variants.js'
 
@@ -41,7 +41,7 @@ export const USER_TRIGGER_CAP = 200
 
 /** Skills loaded by name, never matched against a user's request. */
 export const AGENT_INTERNAL: readonly string[] = [
-  'agent-references', 'apply-decisions', 'apply-feature-knowledge', 'architecture', 'complexity', 'compliance',
+  'agent-references', 'apply-feature-knowledge', 'architecture', 'complexity', 'compliance',
   'consistency', 'database', 'dependencies', 'design-review', 'docs-framework', 'documentation',
   'feature-knowledge', 'gap-analysis', 'performance', 'qa', 'quality-gates', 'regression',
   'reliability', 'research-codebase', 'research-competitor', 'research-external', 'research-market',
@@ -221,9 +221,7 @@ export function collectPreloadDefects(
 /** Every agent the registry declares, as installed: the compiled or source body, and each curation-off variant. */
 const liveAgents = (): Array<readonly [string, string]> =>
   getAllAgentNames().flatMap(name => {
-    const off = resolveCurationOffSource('agents', name)
     const rows: Array<readonly [string, string]> = [[name, resolveAgentSource(name).content]]
-    if (off !== null) rows.push([`${name} (curation off)`, off])
     return rows
   })
 
@@ -242,8 +240,8 @@ const liveWorkflowSkills = (): Array<readonly [string, string]> =>
 const skillWith = (descriptionLines: string): string => `---\nname: x\n${descriptionLines}\nuser-invocable: false\n---\n# X\n`
 
 describe('skill descriptions stay within their audience cap (D-SKILL-DESCRIPTION-CAP)', () => {
-  it('names 27 agent-internal and 15 user-trigger skills, with no skill in both', () => {
-    expect(AGENT_INTERNAL).toHaveLength(27)
+  it('names 26 agent-internal and 15 user-trigger skills, with no skill in both', () => {
+    expect(AGENT_INTERNAL).toHaveLength(26)
     expect(USER_TRIGGER).toHaveLength(15)
     expect(AGENT_INTERNAL.filter(n => USER_TRIGGER.includes(n))).toEqual([])
   })

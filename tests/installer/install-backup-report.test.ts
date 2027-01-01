@@ -4,7 +4,7 @@
  * before it returns, rethrows or exits. Every test works in a temp home, with the clock and the
  * random bytes injected, and nothing here reads or writes the real home.
  *
- * The toggle of the curation and compliance converge is replaced by a stand-in that moves a file
+ * The toggle of the compliance converge is replaced by a stand-in that moves a file
  * through the real session and then throws or answers `skipped`. Everything else is the real code.
  */
 import { promises as fs, readFileSync } from 'fs';
@@ -50,7 +50,6 @@ vi.mock('../../src/targets/claude-code/installer.js', async importOriginal => {
 
 import { openBackupSession, openBackupSessionOrFail, runWithBackupReport, runWithLateBackupReport } from '../../src/cli/commands/backup-session.js';
 import { applyComplianceChange } from '../../src/cli/commands/compliance.js';
-import { convergeInstalledVariants } from '../../src/cli/commands/curation.js';
 import { formatSweepSummary, initCommand } from '../../src/cli/commands/init.js';
 import { sweepLegacyDevflowFiles } from '../../src/targets/claude-code/legacy-sweep.js';
 import { formatBackupSummary, formatKeptLegacySkills, type SummaryLine } from '../../src/cli/commands/install-report.js';
@@ -443,36 +442,6 @@ describe('init prints the record ahead of its exit', () => {
     expect(printed).toBeGreaterThan(-1);
     expect(sweepSummary).toBeGreaterThan(-1);
     expect(printed).toBeLessThan(sweepSummary);
-  });
-});
-
-describe('the curation toggle', () => {
-  it('names a file moved before a throw ahead of the warning, once, and answers not-converged', async () => {
-    const session = await open();
-    recorded.toggle = async opts => {
-      await put('commands/devflow/mine.md');
-      await opts.backups.prepass([at('commands/devflow')]);
-      throw new Error('converge failed');
-    };
-
-    const outcome = await convergeInstalledVariants(true, session);
-
-    expect(outcome).toBe('not-converged');
-    const moved = movedLines(recorded.events);
-    expect(moved).toHaveLength(1);
-    expect(moved[0]).toContain('mine.md');
-    const warning = recorded.events.findIndex(e => e.startsWith('warn: Could not update the installed prompts'));
-    expect(warning).toBeGreaterThan(recorded.events.indexOf(moved[0]));
-  });
-
-  it('prints nothing when the toggle moves nothing', async () => {
-    const session = await open();
-    recorded.toggle = async () => ({ kind: 'skipped', message: 'the installed version differs' });
-
-    await convergeInstalledVariants(true, session);
-
-    expect(movedLines(recorded.events)).toEqual([]);
-    expect(recorded.events).toEqual(['warn: the installed version differs']);
   });
 });
 

@@ -6,14 +6,13 @@
  *
  * The check answers whether git tracks any entry under one of devflow's data folders at
  * a root, one area at a time: the curation area or legacy project data at uninstall.
- * The one-time ledger move and the backup sweep ask it before they change anything, and so
- * does the drain of a switched-off curation (src/core/curation-queue-cleanup.ts). The
- * module is loaded with the evidence-policy seam's `loadScript` from the package's own
- * scripts directory and shape-checked against TRACKED_AREAS_SURFACE; the interface below
- * is TRANSCRIBED from the module's JSDoc and is this side's only shape authority (as for
- * the move, see curation-move.ts).
+ * `devflow init` uses its git environment to look for project languages
+ * (project-languages.ts) and old project data (old-project-data.ts, with its judge). The module is
+ * loaded with the evidence-policy seam's `loadScript` from the package's own scripts
+ * directory and shape-checked against TRACKED_AREAS_SURFACE; the interface below is
+ * TRANSCRIBED from the module's JSDoc and is this side's only shape authority.
  *
- * `probeTrackedArea` is the asynchronous runner for the HUD, the CLI and uninstall: it
+ * `probeTrackedArea` is the asynchronous runner for uninstall: it
  * takes the call the leaf describes (`trackedAreaCall`), runs it with a time bound that
  * cannot be outlived, and hands the result to the leaf's judge (`judgeTrackedAreas`), so
  * it answers as the leaf's own synchronous check does.
@@ -87,7 +86,7 @@ export type TrackedAreasLoad = Result<TrackedAreasModule, EvidencePolicyLoadErro
 
 /**
  * The scripts directory that holds the check module for this copy of the code. A copy
- * installed under ~/.devflow/scripts/ (the HUD's) sits in `core/` beside `hooks/`, so the
+ * installed under ~/.devflow/scripts/ sits in `core/` beside `hooks/`, so the
  * directory above it is the scripts directory; any other copy (the package's dist/ or
  * src/) reads the package's own scripts directory. Throws only when neither exists, so
  * the callers below call it inside their own guard.
@@ -139,7 +138,7 @@ export interface ProbeTrackedAreaOptions {
 /**
  * Whether git tracks any entry under the folders of `area` at `root`, with the reason
  * for an `unknown` answer. The three-state answer of the leaf's own check, for a caller
- * that must not block: the HUD (which bounds it at one second), the CLI and uninstall.
+ * that must not block: uninstall.
  *
  * It asks the leaf whether a call is due (`trackedAreaCall`: no `.git` entry at the root
  * answers `untracked` with no git process), runs the call it describes, and has the leaf

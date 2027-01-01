@@ -168,7 +168,7 @@ function sharedNames(shipped: ShippedSet, retired: RetiredSet, retiredSkills: re
 const shippedAgain = (name: string): string =>
   `${name} is shipped again: remove it from RETIRED_SHIPPED and the legacy list in the PR that ships it`;
 
-/** The files of a registered folder that the shipped set lacks, over all four variant keys. */
+/** The files of a registered folder that the shipped set lacks, over every variant key. */
 function missingFolderFiles(shipped: ShippedSet, folders: readonly WorkflowFolder[]): string[] {
   const missing: string[] = [];
   for (const folder of folders) {
@@ -471,7 +471,7 @@ describe('shipped set', () => {
     expect(missing).toEqual([]);
   });
 
-  it('holds the files of every registry skill in the package, curation-gated skills included', async () => {
+  it('holds the files of every registry skill in the package', async () => {
     const shipped = await load();
     const missing: string[] = [];
     for (const skill of getAllSkillNames(new Set())) {
@@ -481,7 +481,6 @@ describe('shipped set', () => {
       }
     }
     expect(missing).toEqual([]);
-    expect(shipped.files.has('skills/devflow:apply-decisions/SKILL.md')).toBe(true);
   });
 
   it('holds every generated reference of the compliance-on manifest and the files compliance off removes', async () => {
@@ -660,13 +659,13 @@ describe('workflow folders in the shipped set', () => {
     workflowFolders,
   });
 
-  it('holds every file of a registered folder under all four variant keys', () => {
+  it('holds every file of a registered folder under every variant key', () => {
     const shipped = buildShippedSet(emptyInputs([FIXTURE_FOLDER]));
 
     expect(missingFolderFiles(shipped, [FIXTURE_FOLDER])).toEqual([]);
-    const both = workflowFolderFiles(FIXTURE_FOLDER, 'both-off');
+    const off = workflowFolderFiles(FIXTURE_FOLDER, 'compliance-off');
     const on = workflowFolderFiles(FIXTURE_FOLDER, 'on');
-    expect(both.length).toBeLessThan(on.length);
+    expect(off.length).toBeLessThan(on.length);
     expect(shipped.files.has('skills/devflow:flow/references/evidence-asks.md')).toBe(true);
   });
 
@@ -677,7 +676,7 @@ describe('workflow folders in the shipped set', () => {
 
     expect(missing).toContain('skills/devflow:flow/SKILL.md (key on)');
     expect(missing).toContain('skills/devflow:flow/references/evidence-asks.md (key on)');
-    expect(missing.some(entry => entry.endsWith('(key both-off)'))).toBe(true);
+    expect(missing.some(entry => entry.endsWith('(key compliance-off)'))).toBe(true);
   });
 
   it('passes for the registry the build ships, whatever it holds', async () => {

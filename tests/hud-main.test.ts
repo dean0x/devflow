@@ -6,7 +6,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { LEDGER_ROOT_TIMEOUT_MS } from '../src/core/ledger-root.js';
 import { GIT_BUDGET_MS } from '../src/hud/git.js';
 import { PART_LIMIT_MS } from '../src/hud/part-limit.js';
 import type { GatherContext } from '../src/hud/types.js';
@@ -15,9 +14,8 @@ const OVERALL_TIMEOUT_MS = 2000;
 const EXIT_GRACE_MS = 300;
 const NOT_READY_LINE = 'Devflow: status line not ready';
 
-it('gives git less time than a part, and a part less than the curation lookup (D-HUD-PART-LIMIT)', () => {
+it('gives git less time than a part (D-HUD-PART-LIMIT)', () => {
   expect(GIT_BUDGET_MS).toBeLessThan(PART_LIMIT_MS);
-  expect(PART_LIMIT_MS).toBeLessThan(LEDGER_ROOT_TIMEOUT_MS);
 });
 
 describe('statusline entry point', () => {
@@ -36,9 +34,6 @@ describe('statusline entry point', () => {
     vi.doMock('../src/hud/stdin.js', () => ({ readStdin: async () => ({}) }));
     vi.doMock('../src/hud/git.js', () => ({ gatherGitStatus: async () => null }));
     vi.doMock('../src/core/proxy-state.js', () => ({ isProxyEnabled: async () => false }));
-    vi.doMock('../src/hud/components/curation-counts.js', () => ({
-      gatherLedgerCurationCounts: async () => null,
-    }));
   });
 
   afterEach(() => {

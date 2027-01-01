@@ -16,33 +16,14 @@ import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
-import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
-import type { CaptureCleanupResult } from './capture.js';
+import type { OldProjectData } from '../../core/old-project-data.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
+import type { ArchiveStanding } from './archive.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
   level: 'success' | 'info' | 'warn';
   message: string;
-}
-
-/** Report moved defaults from the feature snapshot the run saved. */
-export function formatDefaultSwitchLines(input: {
-  readonly priorReadable: boolean;
-  readonly reset: boolean;
-  readonly manifestWritten: boolean;
-  readonly saved: ManifestData['features'];
-}): SummaryLine[] {
-  if (input.reset || !input.manifestWritten) return [];
-
-  const lines: SummaryLine[] = [];
-  if (input.priorReadable) {
-    for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
-      if (input.saved[key]) {
-        lines.push({ level: 'info', message: `${label} is on. New installs now start with it off. To turn it off: ${disable}` });
-      }
-    }
-  }
-  return lines;
 }
 
 const shortPluginName = (name: string): string => name.replace('devflow-', '');
@@ -88,7 +69,6 @@ export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
 const UNSAVED_SWITCH_LABELS = {
   hud: 'HUD',
   knowledge: 'Knowledge',
-  curation: 'Curation',
   rules: 'Rules',
   behavior: 'Behavior',
   tdd: 'TDD',
@@ -103,20 +83,12 @@ export type ManifestSwitchSnapshot = Readonly<Pick<ManifestData['features'], Uns
 
 /** Report only fixed switch labels and prior on or off values. */
 export function unsavedManifestLines(input: {
-  readonly priorReadable: boolean;
   readonly persisted: boolean;
-  readonly cleanup: CaptureCleanupResult | null;
-  readonly captureMayBeOn: boolean;
   readonly prior: ManifestSwitchSnapshot | null;
   readonly intended: ManifestSwitchSnapshot;
 }): SummaryLine[] {
-  if (input.persisted) return [];
-
-  const { prior, intended, cleanup } = input;
-  if (!input.priorReadable || prior === null) {
-    if (!input.captureMayBeOn && cleanup !== 'read-failed' && cleanup !== 'write-failed') return [];
-    return [{ level: 'warn', message: 'Settings were not saved. Session capture stays on until devflow init succeeds.' }];
-  }
+  const { prior, intended } = input;
+  if (input.persisted || prior === null) return [];
 
   const changes: string[] = [];
   const nameChange = (label: string, before: boolean, after: boolean): void => {
@@ -130,8 +102,7 @@ export function unsavedManifestLines(input: {
   const message = changes.length === 0
     ? 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.'
     : `Settings were not saved, so these keep their old values until devflow init succeeds: ${changes.join(', ')}.`;
-  const capture = prior.curation ? ' Session capture stays on.' : '';
-  return [{ level: 'warn', message: message + capture }];
+  return [{ level: 'warn', message }];
 }
 
 /**
@@ -502,4 +473,39 @@ export function formatBackupSummary(snapshot: BackupSnapshot): SummaryLine[] {
   }
 
   return lines;
+}
+
+const MAX_PATH_TEXT = 4096;
+const pathText = (value: string): string => describeEchoedValue(value, MAX_PATH_TEXT);
+const RAW_TURN_NOTE = 'This file holds raw text of old sessions. Devflow no longer uses it. You can delete it.';
+
+/**
+ * One block on the old entries of a project. The archive command goes with the one folder the
+ * archive reads, and only when a command can turn the archive on.
+ */
+export function formatOldEntries(
+  data: Pick<OldProjectData, 'entryFolders' | 'archiveFolder'>,
+  standing: ArchiveStanding,
+): SummaryLine[] {
+  const stay = (folders: readonly string[], also = ''): string =>
+    `Your old entries ${also}stay in ${folders.map(pathText).join(', ')}. Devflow no longer reads them.`;
+  const { entryFolders, archiveFolder } = data;
+  if (entryFolders.length === 0) return [];
+  if (standing === 'forbidden') {
+    return [{ level: 'info', message: `${stay(entryFolders)} The settings of this project do not permit the archive.` }];
+  }
+  if (standing === 'unknown' || archiveFolder === null) return [{ level: 'info', message: stay(entryFolders) }];
+
+  const others = entryFolders.filter(folder => folder !== archiveFolder);
+  if (standing === 'on') return others.length === 0 ? [] : [{ level: 'info', message: stay(others) }];
+
+  const command = standing === 'no' ? 'devflow archive --enable --project' : 'devflow archive --enable';
+  const offer = `${stay([archiveFolder])} To use them again, run ${command}. The search finds them after that command succeeds.`;
+  return [{ level: 'info', message: others.length === 0 ? offer : `${offer}\n${stay(others, 'also ')}` }];
+}
+
+/** One block that names each file with raw turns. It prints paths only. */
+export function formatRawTurns(files: readonly string[]): SummaryLine[] {
+  if (files.length === 0) return [];
+  return [{ level: 'info', message: files.map(file => `${pathText(file)}\n${RAW_TURN_NOTE}`).join('\n') }];
 }

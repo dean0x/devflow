@@ -1,6 +1,6 @@
 /**
  * `devflow init` passes the settled machine switches to the installer. A staged package
- * without a variant manifest permits an install only when all four axes are on.
+ * without a variant manifest permits an install only when every axis is on.
  * Every CLI subprocess uses a separate temporary home through `sandboxEnv`.
  */
 
@@ -94,7 +94,7 @@ describe('init passes the settled prompt switches to the installer', () => {
     expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'no install manifest was written').toBe(false);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('installs without a variant manifest when all four axes are on', async () => {
+  it('installs without a variant manifest when every axis is on', async () => {
     await seedDesignOn();
     const run = runStagedInit('--curation', '--compliance', 'gdpr');
 
@@ -103,6 +103,6 @@ describe('init passes the settled prompt switches to the installer', () => {
     const command = await fs.readFile(path.join(home, '.claude', 'commands', 'devflow', 'implement.md'), 'utf8');
     expect(command).toContain('UI design attached');
     const manifest: unknown = JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf8'));
-    expect(manifest).toMatchObject({ installedVariants: { curation: true, compliance: true, tdd: true, design: true } });
+    expect(manifest).toMatchObject({ installedVariants: { compliance: true, tdd: true, design: true } });
   }, SUBPROCESS_TIMEOUT_MS);
 });

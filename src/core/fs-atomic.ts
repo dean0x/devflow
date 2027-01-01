@@ -7,9 +7,6 @@ import { promises as fs } from 'fs';
  *
  * Call sites: used by the CLI's exclusive-write call sites (migrations, init, post-install,
  * uninstall, security, HUD).
- * The CJS counterpart (`writeExclusive` in `src/assets/scripts/hooks/lib/curation-store.cjs`)
- * intentionally remains a separate implementation — same semantics, different module
- * system. Any change to the retry logic here MUST be mirrored there.
  */
 
 /** The sibling `filePath` is written to before the rename: `<file>.tmp.<pid>`. */
@@ -27,8 +24,7 @@ export function atomicTempPath(filePath: string): string {
  * On EEXIST (stale `.tmp` from a prior crash, or adversarially-placed file) we
  * unlink and retry once. The unlink is wrapped in its own try/catch so that a
  * concurrent writer that already removed the stale file between our EEXIST
- * check and our unlink does not cause an unexpected throw — this matches the
- * race-tolerant pattern in the CJS `writeExclusive` implementations.
+ * check and our unlink does not cause an unexpected throw.
  *
  * The final `fs.rename` is a single POSIX atomic operation — readers either see
  * the old content or the new content, never a partial write.

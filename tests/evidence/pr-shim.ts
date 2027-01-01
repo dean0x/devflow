@@ -375,7 +375,7 @@ export function createGhShim(root: string, scenario: ShimScenario = {}): GhShim 
 
 const SCRIPTS_COPIED = [
   'verify-evidence.cjs', 'pr-evidence.cjs', 'ci-wait.cjs', 'plan-files.cjs', 'resolve-settings.cjs',
-  'lib/project-config.cjs', 'hooks/lib/tracked-areas.cjs', 'hooks/lib/project-paths.cjs',
+  'lib/project-config.cjs', 'hooks/lib/tracked-areas.cjs',
 ] as const
 const SCRIPTS_SOURCE = path.dirname(VERIFY_EVIDENCE_SCRIPT)
 

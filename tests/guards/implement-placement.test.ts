@@ -2,13 +2,12 @@
  * Never-cut presence guard for `/implement` (#675).
  *
  * `docs/reference/lean-prompts.md` lists the never-cut items of the command: text that a cut may move, never drop
- * or reword. This file holds the claim that each item of that list, from Principle 1 to the decisions context, is
+ * or reword. This file holds the claim that each item of that list, from Principle 1 on, is
  * in the compiled command, in the section that holds it today. The text is read from the compiled files, never
  * from the source, because the compiled file is what a user installs.
  *
- * The compiled command exists in four builds, one per curation and compliance switch. Each build reads
+ * The compiled command exists in four builds, one per design and compliance switch. Each build reads
  * its own set of items, and the sets are data in this file (`ABSENT`):
- *   - A curation-off build has no decisions load, so it has no item that passes the decisions context (rows 11 and 16).
  *   - A compliance-off build has no evidence publish call, so it has no publish item (row 2b).
  * An item that a build has no arm for must be absent from that build, so a set that drifts from the text fails in
  * both directions.
@@ -51,14 +50,14 @@ import { ROOT, countOf } from '../helpers.js'
 // The compiled builds
 // ---------------------------------------------------------------------------
 
-type VariantKey = 'on' | 'curation-off' | 'compliance-off' | 'both-off'
+type VariantKey = 'on' | 'design-off' | 'compliance-off' | 'compliance-design-off'
 
 /** The four compiled files of the command, by the build that writes them. */
 const BUILDS: ReadonlyArray<{ readonly key: VariantKey; readonly file: string }> = [
   { key: 'on', file: 'dist/commands/implement.md' },
-  { key: 'curation-off', file: 'dist/curation-off/commands/implement.md' },
+  { key: 'design-off', file: 'dist/design-off/commands/implement.md' },
   { key: 'compliance-off', file: 'dist/compliance-off/commands/implement.md' },
-  { key: 'both-off', file: 'dist/curation-compliance-off/commands/implement.md' },
+  { key: 'compliance-design-off', file: 'dist/compliance-design-off/commands/implement.md' },
 ]
 
 /** A compiled file. An absent file means the build step did not run, and that is an error, never a skip. */
@@ -89,7 +88,6 @@ interface Row {
 const PRINCIPLES = '## Principles'
 const ERROR_HANDLING = '## Error Handling'
 const PHASE_1 = '### Phase 1: Setup'
-const DECISIONS_LOAD = '### Load DECISIONS_CONTEXT'
 const FEATURE_KNOWLEDGE_LOAD = '### Load Feature Knowledge'
 const PHASE_2 = '### Phase 2: Implement'
 const PHASE_5 = '### Phase 5: Alignment Check'
@@ -182,12 +180,6 @@ const ROWS: readonly Row[] = [
     section: PHASE_5,
   },
   {
-    no: '11',
-    item: 'DECISIONS_CONTEXT on the ci-fix spawn',
-    anchor: '`CI_FAILURES`, `DECISIONS_CONTEXT` and `PUSH: false`',
-    section: PHASE_10,
-  },
-  {
     no: '12a',
     item: 'Fresh base: unreadable resolver output counts as a stop',
     anchor: 'else use `NOTE=stop`, `REASON=resolver-unavailable`',
@@ -242,12 +234,6 @@ const ROWS: readonly Row[] = [
     section: PHASE_1,
   },
   {
-    no: '16',
-    item: 'Decisions context passed to the Code and Harden agents',
-    anchor: 'Pass `DECISIONS_CONTEXT` to Code agent (Phase 2) and Harden agent (Phase 4).',
-    section: DECISIONS_LOAD,
-  },
-  {
     no: '18a',
     item: 'Phase 9 capture of PR_NUMBER, the uncommitted list and the DEGRADED lines',
     anchor:
@@ -294,14 +280,13 @@ const REWORDED: Readonly<Record<string, string>> = {
 
 /**
  * The rows that a build has no arm for. Every other row is expected in the build. Derived from the compiled text:
- * a curation-off build drops the decisions load and the field on the ci-fix spawn, and a compliance-off build
- * replaces the evidence publish call with a verify call.
+ * a compliance-off build replaces the evidence publish call with a verify call.
  */
 const ABSENT: Readonly<Record<VariantKey, readonly string[]>> = {
   on: [],
-  'curation-off': ['11', '16'],
+  'design-off': [],
   'compliance-off': ['2b'],
-  'both-off': ['11', '16', '2b'],
+  'compliance-design-off': ['2b'],
 }
 
 const expectedRows = (key: VariantKey): Row[] => ROWS.filter(r => !ABSENT[key].includes(r.no))
@@ -469,7 +454,7 @@ describe('the never-cut items of /implement are in every compiled build, under t
     expect(on, 'the on build is listed').toBeDefined()
     if (on === undefined) return
     const text = readBuild(on.file)
-    for (const key of ['curation-off', 'compliance-off', 'both-off'] as const) {
+    for (const key of ['compliance-off', 'compliance-design-off'] as const) {
       const rows = absentRows(key)
       expect(rows.length, `${key} has an absent set`).toBeGreaterThan(0)
       expect(collectAbsenceDefects(on.file, text, rows)).toEqual(rows.map(r => `${where(on.file, r)}: anchor present in a build that has no such item`))

@@ -6,7 +6,7 @@
  *
  *   - The CLI reference documents each switch that the command has, and each fact of FACTS.
  *   - The privacy page and the CHANGELOG entry state the facts that a user needs before a yes.
- *   - The CLI reference keeps curation and points to archive search in version 4.
+ *   - The CLI reference points to archive search and has no section for a removed feature.
  *
  * The CHANGELOG entry is found by its title, never by the Unreleased label, so the guard keeps passing
  * after a release renames that heading. A missing section fails the test, and the fact collector is
@@ -120,14 +120,11 @@ describe('session archive docs', () => {
     expect(missing(text, facts)).toEqual([]);
   });
 
-  it('keeps the curation reference and points to archive search', () => {
+  it('points to archive search and has no section for a removed feature', () => {
     expect(ARCHIVE_SECTION).toContain('The archive can search past decisions and pitfalls.');
     expect(PRIVACY_ARCHIVE).toContain('To search lessons, turn on the session archive.');
-    expect(cliSection('Curation')).toContain('curation --enable');
-    expect(cliSection('Curation')).not.toMatch(/4\.0\.0 removes/i);
-    expect(CLI_REFERENCE).not.toMatch(/^## (Working Memory|Ambient Mode)$/m);
+    expect(CLI_REFERENCE).not.toMatch(/^## (Curation|Working Memory|Ambient Mode)$/m);
   });
-
   it('the uninstall section says what stays', () => {
     expect(cliSection('Uninstall')).toMatch(/\*\*Session archive\.\*\*[^\n]*keeps each store[^\n]*Deletion of a clone deletes its store/);
   });

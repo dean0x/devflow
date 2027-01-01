@@ -11,7 +11,7 @@
  * report the status and its cause, and never read as PASS. A skipped Harden (the harden-scope bullet of the levels
  * reference) has no status to route, so the arm holds only for a Harden that ran.
  *
- * Every build of the command is read: curation on, curation off, compliance off, and both off. Each guard has a named
+ * Every build of the command is read: design on, design off, compliance off, and compliance and design off. Each guard has a named
  * collector, a non-empty-corpus assertion and known-bad probes run through the same collector.
  */
 
@@ -19,7 +19,7 @@ import { describe, it, expect } from 'vitest'
 
 import { readAgentReference, requireDistFile, resolveVariantOffSource, sectionBetween } from '../helpers.js'
 
-type OffKey = 'curation-off' | 'compliance-off' | 'both-off'
+type OffKey = 'design-off' | 'compliance-off' | 'compliance-design-off'
 
 const PHASE5 = '### Phase 5: Alignment Check'
 const PHASE6 = '### Phase 6: Validate'
@@ -96,10 +96,10 @@ const BUILDS: ReadonlyArray<readonly [label: string, body: string]> = (() => {
     return text
   }
   return [
-    ['curation on', requireDistFile('implement.md')],
-    ['curation off', off('curation-off')],
+    ['design on', requireDistFile('implement.md')],
+    ['design off', off('design-off')],
     ['compliance off', off('compliance-off')],
-    ['curation and compliance off', off('both-off')],
+    ['compliance and design off', off('compliance-design-off')],
   ]
 })()
 
@@ -191,7 +191,7 @@ export function collectHardenSkipDefects(levels: string): string[] {
 
 describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
   it('reads four builds, each with a Phase 5 section that holds the routed branches', () => {
-    expect(BUILDS.map(([label]) => label)).toEqual(['curation on', 'curation off', 'compliance off', 'curation and compliance off'])
+    expect(BUILDS.map(([label]) => label)).toEqual(['design on', 'design off', 'compliance off', 'compliance and design off'])
     for (const [label, body] of BUILDS) {
       const section = sectionBetween(body, PHASE5, PHASE6)
       expect(section, label).not.toBeNull()

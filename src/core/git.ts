@@ -13,7 +13,7 @@ interface GitRunOptions {
 }
 
 /** The result of one Git call, in the shape of a synchronous spawn. */
-interface GitRunResult {
+export interface GitRunResult {
   readonly error?: { readonly code: string };
   readonly status: number | null;
   readonly signal: string | null;

@@ -12,7 +12,7 @@
  * Scope: the hook scripts, where the spawn lives. Other trees (the integration test
  * helpers, docs on what the platform offers) may spell these words.
  *
- * Non-vacuity: the scan must read a real corpus, including the capture and session-start hooks, and a literal planted in a throwaway copy of a hooks tree is reported by the
+ * Non-vacuity: the scan must read a real corpus, including the proxy and session-start hooks, and a literal planted in a throwaway copy of a hooks tree is reported by the
  * same collector while a clean file beside it is not. No committed file is touched.
  */
 
@@ -56,13 +56,13 @@ describe('no hook script passes a permission-skip, skip-all mode or allow-list f
     }
   });
 
-  it('the scan reads the hooks tree, including the capture and session-start hooks', () => {
+  it('the scan reads the hooks tree, including the proxy and session-start hooks', () => {
     expect(
       scan.filesScanned.length,
       'src/assets/scripts/hooks/ produced too few files — the guard would pass by reading nothing',
-    ).toBeGreaterThan(20);
+    ).toBeGreaterThan(10);
     expect(scan.filesScanned).toContain('session-start-context');
-    expect(scan.filesScanned).toContain('capture-turn');
+    expect(scan.filesScanned).toContain('ensure-proxy');
   });
 
   it('no file under src/assets/scripts/hooks/ spells one', () => {

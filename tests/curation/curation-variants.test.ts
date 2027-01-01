@@ -1,7 +1,7 @@
 /**
  * Unit tests for src/core/curation-variants.ts: the splitter that turns one
- * compiled prompt body into its variants, on three marker axes (curation,
- * compliance and tdd) (D-LEARNING-VARIANTS; AC-127, AC-134).
+ * compiled prompt body into its variants, on three marker axes (compliance,
+ * tdd and design) (D-PROMPT-VARIANTS; AC-127, AC-134).
  *
  * Every refusal is shown by a known-bad probe: a seeded body that must be refused
  * with that kind and that line, so a splitter that stopped refusing is named here.
@@ -11,17 +11,13 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR,
   ALL_SWITCHES_ON,
-  BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
   COMPLIANCE_TDD_OFF_OUTPUT_DIR,
-  CURATION_OFF_OUTPUT_DIR,
-  CURATION_TDD_OFF_OUTPUT_DIR,
-  LEGACY_OFF_OUTPUT_DIR,
   OFF_OUTPUT_DIRS,
   OFF_VARIANT_KEYS,
   ORIGINAL_AXES,
+  RETIRED_OFF_OUTPUT_DIRS,
   TDD_OFF_OUTPUT_DIR,
   VARIANT_AXES,
   VARIANT_KEYS,
@@ -30,7 +26,6 @@ import {
   VARIANT_MARKER_RE,
   consultedOffKeys,
   containsComplianceMarker,
-  containsCurationMarker,
   containsTddMarker,
   containsVariantMarker,
   describeVariantManifestError,
@@ -58,29 +53,28 @@ import {
   type VariantSwitches,
 } from '../../src/core/curation-variants.js';
 
-const ON = '<!-- curation:on -->';
-const OFF = '<!-- curation:off -->';
-const END = '<!-- curation:end -->';
-const CON = '<!-- compliance:on -->';
-const COFF = '<!-- compliance:off -->';
-const CEND = '<!-- compliance:end -->';
-const TON = '<!-- tdd:on -->';
-const TOFF = '<!-- tdd:off -->';
-const TEND = '<!-- tdd:end -->';
+const ON = '<!-- compliance:on -->';
+const OFF = '<!-- compliance:off -->';
+const END = '<!-- compliance:end -->';
+const CON = '<!-- tdd:on -->';
+const COFF = '<!-- tdd:off -->';
+const CEND = '<!-- tdd:end -->';
+const DON = '<!-- design:on -->';
+const DEND = '<!-- design:end -->';
 
-/** The four variants that keep tdd on, each with the variant that also turns tdd off. */
-const TDD_OFF_OF = {
-  on: 'tdd-off',
-  'curation-off': 'curation-tdd-off',
-  'compliance-off': 'compliance-tdd-off',
-  'both-off': 'curation-compliance-tdd-off',
+/** The four variants that keep design on, each with the variant that also turns design off. */
+const DESIGN_OFF_OF = {
+  on: 'design-off',
+  'compliance-off': 'compliance-design-off',
+  'tdd-off': 'tdd-design-off',
+  'compliance-tdd-off': 'compliance-tdd-design-off',
 } as const;
 
-type TddOnKey = keyof typeof TDD_OFF_OF;
+type DesignOnKey = keyof typeof DESIGN_OFF_OF;
 
 /** Every machine switch state, one record per combination, built without the module under test. */
-const MACHINE_STATES: readonly VariantSwitches[] = [true, false].flatMap(curation =>
-  [true, false].flatMap(compliance => [true, false].flatMap(tdd => [true, false].map(design => ({ curation, compliance, tdd, design })))),
+const MACHINE_STATES: readonly VariantSwitches[] = [true, false].flatMap(compliance =>
+  [true, false].flatMap(tdd => [true, false].map(design => ({ compliance, tdd, design }))),
 );
 
 /** Every set of axes a host can carry arms on. */
@@ -91,8 +85,8 @@ function body(...lines: string[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-/** The curation axis of a split with compliance on: the two curation bodies and the curation flag. */
-interface CurationView {
+/** The compliance axis of a split with tdd on: the two compliance bodies and the compliance flag. */
+interface ComplianceView {
   readonly on: string;
   readonly off: string;
   readonly hasArms: boolean;
@@ -106,28 +100,28 @@ function splitBoth(text: string): VariantSplit {
 }
 
 /**
- * Split a body that has no tdd arm and read the four variants that keep tdd on, with the
- * curation and compliance flags. The four variants that turn tdd off must be the same bytes,
- * and tdd must have no arm, so this view also pins what a tdd axis does to a body without one.
+ * Split a body that has no design arm and read the four variants that keep design on, with the
+ * compliance and tdd flags. The four variants that turn design off must be the same bytes,
+ * and design must have no arm, so this view also pins what a third axis does to a body without one.
  */
 function twoAxisView(text: string): {
-  readonly bodies: Readonly<Record<TddOnKey, string>>;
-  readonly hasArms: Readonly<Record<'curation' | 'compliance', boolean>>;
+  readonly bodies: Readonly<Record<DesignOnKey, string>>;
+  readonly hasArms: Readonly<Record<'compliance' | 'tdd', boolean>>;
 } {
   const { bodies, hasArms } = splitBoth(text);
-  expect(hasArms.tdd, 'a body with no tdd marker has no tdd arm').toBe(false);
-  const keys = Object.keys(TDD_OFF_OF) as TddOnKey[];
-  for (const key of keys) expect(bodies[TDD_OFF_OF[key]], `${TDD_OFF_OF[key]} equals ${key}`).toBe(bodies[key]);
+  expect(hasArms.design, 'a body with no design marker has no design arm').toBe(false);
+  const keys = Object.keys(DESIGN_OFF_OF) as DesignOnKey[];
+  for (const key of keys) expect(bodies[DESIGN_OFF_OF[key]], `${DESIGN_OFF_OF[key]} equals ${key}`).toBe(bodies[key]);
   return {
-    bodies: { on: bodies.on, 'curation-off': bodies['curation-off'], 'compliance-off': bodies['compliance-off'], 'both-off': bodies['both-off'] },
-    hasArms: { curation: hasArms.curation, compliance: hasArms.compliance },
+    bodies: { on: bodies.on, 'compliance-off': bodies['compliance-off'], 'tdd-off': bodies['tdd-off'], 'compliance-tdd-off': bodies['compliance-tdd-off'] },
+    hasArms: { compliance: hasArms.compliance, tdd: hasArms.tdd },
   };
 }
 
-/** Split and read the curation axis alone: the `on` body, the `curation-off` body and the curation flag. */
-function split(text: string): CurationView {
+/** Split and read the compliance axis alone: the `on` body, the `compliance-off` body and the flag. */
+function split(text: string): ComplianceView {
   const { bodies, hasArms } = splitBoth(text);
-  return { on: bodies.on, off: bodies['curation-off'], hasArms: hasArms.curation };
+  return { on: bodies.on, off: bodies['compliance-off'], hasArms: hasArms.compliance };
 }
 
 /** Split on both axes and unwrap the refusal. */
@@ -142,7 +136,7 @@ describe('a body with no marker', () => {
     ['empty', ''],
     ['one line, no newline', 'Just text.'],
     ['two paragraphs with a trailing newline', 'One.\n\nTwo.\n'],
-    ['a curation word that is not a marker', 'Curation is on; see curation:on in the docs.\n'],
+    ['a compliance word that is not a marker', 'Compliance is on; see compliance:on in the docs.\n'],
   ])('%s: both variants are the body, hasArms is false', (_label, text) => {
     expect(split(text)).toEqual({ on: text, off: text, hasArms: false });
   });
@@ -246,7 +240,7 @@ describe('where a marker may sit', () => {
       'skills:',
       '  - devflow:git',
       ON,
-      '  - devflow:apply-decisions',
+      '  - devflow:security',
       END,
       '  - devflow:testing',
       '---',
@@ -254,7 +248,7 @@ describe('where a marker may sit', () => {
       '# Code',
     );
     expect(split(text)).toEqual({
-      on: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:apply-decisions', '  - devflow:testing', '---', '', '# Code'),
+      on: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:security', '  - devflow:testing', '---', '', '# Code'),
       off: body('---', 'name: Code', 'skills:', '  - devflow:git', '  - devflow:testing', '---', '', '# Code'),
       hasArms: true,
     });
@@ -270,7 +264,7 @@ describe('where a marker may sit', () => {
   });
 
   it('VARIANT_MARKER_RE matches exactly the six whole-line markers, and names the axis and the word', () => {
-    for (const axis of ['curation', 'compliance']) {
+    for (const axis of ['compliance', 'tdd']) {
       for (const word of ['on', 'off', 'end']) {
         const bare = VARIANT_MARKER_RE.exec(`<!-- ${axis}:${word} -->`);
         expect([bare?.[1], bare?.[2]]).toEqual([axis, word]);
@@ -279,18 +273,18 @@ describe('where a marker may sit', () => {
       }
     }
     for (const notMarker of [
-      '<!-- curation:on --> trailing text',
-      'leading text <!-- curation:on -->',
-      '<!--curation:on-->',
-      '<!-- curation:ON -->',
-      '<!-- curation:else -->',
-      '<!-- curation: on -->',
       '<!-- compliance:on --> trailing text',
-      'leading text <!-- compliance:end -->',
+      'leading text <!-- compliance:on -->',
       '<!--compliance:on-->',
       '<!-- compliance:ON -->',
       '<!-- compliance:else -->',
       '<!-- compliance: on -->',
+      '<!-- tdd:on --> trailing text',
+      'leading text <!-- tdd:end -->',
+      '<!--tdd:on-->',
+      '<!-- tdd:ON -->',
+      '<!-- tdd:else -->',
+      '<!-- tdd: on -->',
       '<!-- privacy:on -->',
       '',
     ]) {
@@ -302,75 +296,75 @@ describe('where a marker may sit', () => {
 describe('what the splitter refuses (known-bad probes, AC-134)', () => {
   it('nesting: an on arm inside an on arm', () => {
     expect(refusal(body('a', ON, 'x', ON, 'y', END, END))).toEqual({
-      kind: 'nested-arm', axis: 'curation', line: 4, arm: 'on', openedAt: 2,
+      kind: 'nested-arm', axis: 'compliance', line: 4, arm: 'on', openedAt: 2,
     });
   });
 
   it('nesting: an on arm inside an off arm', () => {
     expect(refusal(body(OFF, 'x', ON, 'y', END, END))).toEqual({
-      kind: 'nested-arm', axis: 'curation', line: 3, arm: 'off', openedAt: 1,
+      kind: 'nested-arm', axis: 'compliance', line: 3, arm: 'off', openedAt: 1,
     });
   });
 
   it('nesting: a second off in one arm', () => {
     expect(refusal(body(ON, 'x', OFF, 'y', OFF, 'z', END))).toEqual({
-      kind: 'repeated-off', axis: 'curation', line: 5, openedAt: 3,
+      kind: 'repeated-off', axis: 'compliance', line: 5, openedAt: 3,
     });
     expect(refusal(body(OFF, 'y', OFF, 'z', END))).toEqual({
-      kind: 'repeated-off', axis: 'curation', line: 3, openedAt: 1,
+      kind: 'repeated-off', axis: 'compliance', line: 3, openedAt: 1,
     });
   });
 
   it('an end with no open arm', () => {
-    expect(refusal(body('a', END, 'b'))).toEqual({ kind: 'unopened-end', axis: 'curation', line: 2 });
+    expect(refusal(body('a', END, 'b'))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 2 });
   });
 
   it('an end after an arm already closed', () => {
-    expect(refusal(body(ON, 'x', END, END))).toEqual({ kind: 'unopened-end', axis: 'curation', line: 4 });
+    expect(refusal(body(ON, 'x', END, END))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 4 });
   });
 
   it('an unclosed on arm and an unclosed off arm', () => {
     expect(refusal(body('a', ON, 'x', 'b'))).toEqual({
-      kind: 'unclosed-arm', axis: 'curation', arm: 'on', openedAt: 2,
+      kind: 'unclosed-arm', axis: 'compliance', arm: 'on', openedAt: 2,
     });
     expect(refusal(body('a', ON, 'x', OFF, 'y'))).toEqual({
-      kind: 'unclosed-arm', axis: 'curation', arm: 'off', openedAt: 4,
+      kind: 'unclosed-arm', axis: 'compliance', arm: 'off', openedAt: 4,
     });
   });
 
   it('an empty arm: no line between the markers', () => {
     expect(refusal(body(ON, END))).toEqual({
-      kind: 'empty-arm', axis: 'curation', arm: 'on', openedAt: 1, closedAt: 2,
+      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 1, closedAt: 2,
     });
     expect(refusal(body('a', OFF, END))).toEqual({
-      kind: 'empty-arm', axis: 'curation', arm: 'off', openedAt: 2, closedAt: 3,
+      kind: 'empty-arm', axis: 'compliance', arm: 'off', openedAt: 2, closedAt: 3,
     });
   });
 
   it('an empty arm: only blank lines between the markers', () => {
     expect(refusal(body(ON, '', '  ', '\t', END))).toEqual({
-      kind: 'empty-arm', axis: 'curation', arm: 'on', openedAt: 1, closedAt: 5,
+      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 1, closedAt: 5,
     });
   });
 
   it('an empty on arm before an else, and an empty else', () => {
     expect(refusal(body(ON, OFF, 'y', END))).toEqual({
-      kind: 'empty-arm', axis: 'curation', arm: 'on', openedAt: 1, closedAt: 2,
+      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 1, closedAt: 2,
     });
     expect(refusal(body(ON, 'x', OFF, END))).toEqual({
-      kind: 'empty-arm', axis: 'curation', arm: 'off', openedAt: 3, closedAt: 4,
+      kind: 'empty-arm', axis: 'compliance', arm: 'off', openedAt: 3, closedAt: 4,
     });
   });
 
   it('a stray marker: a marker attempt that is not a whole line', () => {
     expect(refusal(body('a', `text ${ON}`, 'b'))).toEqual({
-      kind: 'stray-marker', axis: 'curation', line: 2, text: `text ${ON}`,
+      kind: 'stray-marker', axis: 'compliance', line: 2, text: `text ${ON}`,
     });
-    expect(refusal(body('<!--curation:on-->'))).toEqual({
-      kind: 'stray-marker', axis: 'curation', line: 1, text: '<!--curation:on-->',
+    expect(refusal(body('<!--compliance:on-->'))).toEqual({
+      kind: 'stray-marker', axis: 'compliance', line: 1, text: '<!--compliance:on-->',
     });
-    expect(refusal(body('<!-- Curation:End -->'))).toEqual({
-      kind: 'stray-marker', axis: 'curation', line: 1, text: '<!-- Curation:End -->',
+    expect(refusal(body('<!-- Compliance:End -->'))).toEqual({
+      kind: 'stray-marker', axis: 'compliance', line: 1, text: '<!-- Compliance:End -->',
     });
   });
 
@@ -391,6 +385,9 @@ describe('what the splitter refuses (known-bad probes, AC-134)', () => {
       '<!-- LEARNING : OFF -->',
       '\t<!--   learning :on-->  ',
       'text <!-- learning:on --> more text',
+      '<!-- curation:on -->',
+      '<!-- curation:off -->',
+      '<!--Curation:End-->',
     ];
     for (const spelling of spellings) {
       expect(refusal(body('a', spelling, 'b')), JSON.stringify(spelling)).toEqual({
@@ -415,76 +412,72 @@ describe('what the splitter refuses (known-bad probes, AC-134)', () => {
   });
 });
 
-describe('the split on curation and compliance (TP-1)', () => {
+describe('the split on compliance and tdd (TP-1)', () => {
   it('yields four bodies that keep tdd on, keeping a line only where every open arm matches', () => {
     const text = body('Head.', ON, 'c-on', OFF, 'c-off', END, 'Mid.', CON, 'p-on', COFF, 'p-off', CEND, 'Tail.');
     expect(twoAxisView(text)).toEqual({
       bodies: {
         on: body('Head.', 'c-on', 'Mid.', 'p-on', 'Tail.'),
-        'curation-off': body('Head.', 'c-off', 'Mid.', 'p-on', 'Tail.'),
-        'compliance-off': body('Head.', 'c-on', 'Mid.', 'p-off', 'Tail.'),
-        'both-off': body('Head.', 'c-off', 'Mid.', 'p-off', 'Tail.'),
+        'compliance-off': body('Head.', 'c-off', 'Mid.', 'p-on', 'Tail.'),
+        'tdd-off': body('Head.', 'c-on', 'Mid.', 'p-off', 'Tail.'),
+        'compliance-tdd-off': body('Head.', 'c-off', 'Mid.', 'p-off', 'Tail.'),
       },
-      hasArms: { curation: true, compliance: true },
+      hasArms: { compliance: true, tdd: true },
     });
   });
 
-  it('keys the bodies by exactly the eight variant names, the four older ones first and unchanged', () => {
+  it('keys the bodies by exactly the eight variant names, the four that keep design on first', () => {
     expect([...VARIANT_KEYS]).toEqual([
-      'on', 'curation-off', 'compliance-off', 'both-off',
-      'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
-      'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
-      'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
+      'on', 'compliance-off', 'tdd-off', 'compliance-tdd-off',
+      'design-off', 'compliance-design-off', 'tdd-design-off', 'compliance-tdd-design-off',
     ]);
     expect(Object.keys(splitBoth('Just text.\n').bodies).sort()).toEqual([...VARIANT_KEYS].sort());
   });
 
   it('reports one hasArms flag per axis', () => {
-    expect(splitBoth(body('a', ON, 'x', END)).hasArms).toEqual({ curation: true, compliance: false, tdd: false, design: false });
-    expect(splitBoth(body('a', CON, 'x', CEND)).hasArms).toEqual({ curation: false, compliance: true, tdd: false, design: false });
-    expect(splitBoth(body('a', TON, 'x', TEND)).hasArms).toEqual({ curation: false, compliance: false, tdd: true, design: false });
-    expect(splitBoth(body('a', '<!-- design:on -->', 'x', '<!-- design:end -->')).hasArms)
-      .toEqual({ curation: false, compliance: false, tdd: false, design: true });
-    expect(splitBoth(body('a', 'b')).hasArms).toEqual({ curation: false, compliance: false, tdd: false, design: false });
+    expect(splitBoth(body('a', ON, 'x', END)).hasArms).toEqual({ compliance: true, tdd: false, design: false });
+    expect(splitBoth(body('a', CON, 'x', CEND)).hasArms).toEqual({ compliance: false, tdd: true, design: false });
+    expect(splitBoth(body('a', DON, 'x', DEND)).hasArms).toEqual({ compliance: false, tdd: false, design: true });
+    expect(splitBoth(body('a', 'b')).hasArms).toEqual({ compliance: false, tdd: false, design: false });
   });
 
   it('a body with no marker is every variant, byte for byte', () => {
-    for (const text of ['', 'Just text.', 'One.\n\nTwo.\n', 'The compliance:on setting; <!-- an ordinary comment -->\n']) {
+    for (const text of ['', 'Just text.', 'One.\n\nTwo.\n', 'The tdd:on setting; <!-- an ordinary comment -->\n']) {
       const { bodies } = splitBoth(text);
       for (const key of VARIANT_KEYS) expect(bodies[key], `${key}: ${JSON.stringify(text)}`).toBe(text);
     }
   });
 
-  it('a compliance arm has an else, and a standalone off arm is kept only where compliance is off', () => {
+  it('a tdd arm has an else, and a standalone off arm is kept only where tdd is off', () => {
     const text = body('Head.', CON, 'p-on', COFF, 'p-off', CEND, COFF, 'only-off', CEND, 'Tail.');
     expect(twoAxisView(text).bodies).toEqual({
       on: body('Head.', 'p-on', 'Tail.'),
-      'curation-off': body('Head.', 'p-on', 'Tail.'),
-      'compliance-off': body('Head.', 'p-off', 'only-off', 'Tail.'),
-      'both-off': body('Head.', 'p-off', 'only-off', 'Tail.'),
+      'compliance-off': body('Head.', 'p-on', 'Tail.'),
+      'tdd-off': body('Head.', 'p-off', 'only-off', 'Tail.'),
+      'compliance-tdd-off': body('Head.', 'p-off', 'only-off', 'Tail.'),
     });
   });
 
-  it('compliance markers keep their indentation rules: indented, inside a fence, with CRLF', () => {
+  it('tdd markers keep their indentation rules: indented, inside a fence, with CRLF', () => {
     const fenced = body('```', 'a', `  ${CON}`, '  p-on', `\t${COFF}`, '  p-off', `${CEND}  `, '```');
     expect(splitBoth(fenced).bodies.on).toBe(body('```', 'a', '  p-on', '```'));
-    expect(splitBoth(fenced).bodies['compliance-off']).toBe(body('```', 'a', '  p-off', '```'));
+    expect(splitBoth(fenced).bodies['tdd-off']).toBe(body('```', 'a', '  p-off', '```'));
     const crlf = `Before.\r\n${CON}\r\non\r\n${COFF}\r\noff\r\n${CEND}\r\nAfter.\r\n`;
     expect(splitBoth(crlf).bodies.on).toBe('Before.\r\non\r\nAfter.\r\n');
-    expect(splitBoth(crlf).bodies['both-off']).toBe('Before.\r\noff\r\nAfter.\r\n');
+    expect(splitBoth(crlf).bodies['compliance-tdd-off']).toBe('Before.\r\noff\r\nAfter.\r\n');
   });
 
-  it('both curation bodies keep the compliance-on side, and a compliance arm alone leaves the curation flag false', () => {
+  it('both compliance bodies keep the tdd-on side, and a tdd arm alone leaves the compliance flag false', () => {
     const text = body('Head.', ON, 'c-on', OFF, 'c-off', END, CON, 'p-on', COFF, 'p-off', CEND, 'Tail.');
     const { bodies, hasArms } = twoAxisView(text);
     expect(bodies.on).toBe(body('Head.', 'c-on', 'p-on', 'Tail.'));
-    expect(bodies['curation-off']).toBe(body('Head.', 'c-off', 'p-on', 'Tail.'));
-    expect(hasArms.curation).toBe(true);
-    expect(splitBoth(body('Head.', CON, 'p-on', COFF, 'p-off', CEND)).hasArms.curation).toBe(false);
+    expect(bodies['compliance-off']).toBe(body('Head.', 'c-off', 'p-on', 'Tail.'));
+    expect(hasArms.compliance).toBe(true);
+    expect(splitBoth(body('Head.', CON, 'p-on', COFF, 'p-off', CEND)).hasArms.compliance).toBe(false);
   });
 });
 
-describe('a body with no compliance marker (TP-2)', () => {
+describe('a body with no tdd marker (TP-2)', () => {
   const CASES: ReadonlyArray<readonly [label: string, text: string, wantOn: string, wantOff: string]> = [
     ['no marker at all', 'One.\n\nTwo.\n', 'One.\n\nTwo.\n', 'One.\n\nTwo.\n'],
     [
@@ -513,114 +506,114 @@ describe('a body with no compliance marker (TP-2)', () => {
     ],
   ];
 
-  it.each(CASES)('%s: the curation bytes are the same in both compliance states', (_label, text, wantOn, wantOff) => {
+  it.each(CASES)('%s: the compliance bytes are the same in both tdd states', (_label, text, wantOn, wantOff) => {
     const { bodies, hasArms } = splitBoth(text);
     expect(bodies.on).toBe(wantOn);
-    expect(bodies['compliance-off']).toBe(wantOn);
-    expect(bodies['curation-off']).toBe(wantOff);
-    expect(bodies['both-off']).toBe(wantOff);
-    expect(hasArms.compliance).toBe(false);
+    expect(bodies['tdd-off']).toBe(wantOn);
+    expect(bodies['compliance-off']).toBe(wantOff);
+    expect(bodies['compliance-tdd-off']).toBe(wantOff);
+    expect(hasArms.tdd).toBe(false);
   });
 });
 
-describe('what the split refuses on curation and compliance (TP-3)', () => {
-  it('nesting within one axis: a compliance on arm inside a compliance arm', () => {
+describe('what the split refuses on compliance and tdd (TP-3)', () => {
+  it('nesting within one axis: a tdd on arm inside a tdd arm', () => {
     expect(refusal(body('a', CON, 'x', CON, 'y', CEND, CEND))).toEqual({
-      kind: 'nested-arm', axis: 'compliance', line: 4, arm: 'on', openedAt: 2,
+      kind: 'nested-arm', axis: 'tdd', line: 4, arm: 'on', openedAt: 2,
     });
     expect(refusal(body(COFF, 'x', CON, 'y', CEND, CEND))).toEqual({
-      kind: 'nested-arm', axis: 'compliance', line: 3, arm: 'off', openedAt: 1,
+      kind: 'nested-arm', axis: 'tdd', line: 3, arm: 'off', openedAt: 1,
     });
   });
 
   it('nesting within one axis is refused even when an arm of the other axis sits between', () => {
     expect(refusal(body(CON, ON, 'x', CON, 'y', CEND, END, CEND))).toEqual({
-      kind: 'nested-arm', axis: 'compliance', line: 4, arm: 'on', openedAt: 1,
+      kind: 'nested-arm', axis: 'tdd', line: 4, arm: 'on', openedAt: 1,
     });
     expect(refusal(body(ON, CON, 'x', ON, 'y', END, CEND, END))).toEqual({
-      kind: 'nested-arm', axis: 'curation', line: 4, arm: 'on', openedAt: 1,
+      kind: 'nested-arm', axis: 'compliance', line: 4, arm: 'on', openedAt: 1,
     });
   });
 
-  it('a second compliance off in one arm', () => {
+  it('a second tdd off in one arm', () => {
     expect(refusal(body(CON, 'x', COFF, 'y', COFF, 'z', CEND))).toEqual({
-      kind: 'repeated-off', axis: 'compliance', line: 5, openedAt: 3,
+      kind: 'repeated-off', axis: 'tdd', line: 5, openedAt: 3,
     });
   });
 
   it('interleaved arms: the outer arm closes before the inner one', () => {
     expect(refusal(body(ON, 'x', CON, 'y', END, 'z', CEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'curation', marker: 'end', line: 5, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 3,
+      kind: 'interleaved-arm', axis: 'compliance', marker: 'end', line: 5, openedAt: 1, innerAxis: 'tdd', innerOpenedAt: 3,
     });
     expect(refusal(body(CON, 'x', ON, 'y', CEND, 'z', END))).toEqual({
-      kind: 'interleaved-arm', axis: 'compliance', marker: 'end', line: 5, openedAt: 1, innerAxis: 'curation', innerOpenedAt: 3,
+      kind: 'interleaved-arm', axis: 'tdd', marker: 'end', line: 5, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 3,
     });
   });
 
   it('interleaved arms: the outer arm turns to its else while the inner one is open', () => {
     expect(refusal(body(ON, 'x', CON, 'y', OFF, 'z', END, 'w', CEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'curation', marker: 'off', line: 5, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 3,
+      kind: 'interleaved-arm', axis: 'compliance', marker: 'off', line: 5, openedAt: 1, innerAxis: 'tdd', innerOpenedAt: 3,
     });
   });
 
-  it('an empty compliance arm: no line, or only blank lines, between the markers', () => {
+  it('an empty tdd arm: no line, or only blank lines, between the markers', () => {
     expect(refusal(body(CON, CEND))).toEqual({
-      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 1, closedAt: 2,
+      kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 1, closedAt: 2,
     });
     expect(refusal(body('a', COFF, '', '  ', CEND))).toEqual({
-      kind: 'empty-arm', axis: 'compliance', arm: 'off', openedAt: 2, closedAt: 5,
+      kind: 'empty-arm', axis: 'tdd', arm: 'off', openedAt: 2, closedAt: 5,
     });
     expect(refusal(body(CON, COFF, 'y', CEND))).toEqual({
-      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 1, closedAt: 2,
+      kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 1, closedAt: 2,
     });
     expect(refusal(body(CON, 'x', COFF, CEND))).toEqual({
-      kind: 'empty-arm', axis: 'compliance', arm: 'off', openedAt: 3, closedAt: 4,
+      kind: 'empty-arm', axis: 'tdd', arm: 'off', openedAt: 3, closedAt: 4,
     });
   });
 
   it('an empty arm inside an arm of the other axis is still empty', () => {
     expect(refusal(body(ON, 'x', CON, CEND, END))).toEqual({
-      kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 3, closedAt: 4,
+      kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 3, closedAt: 4,
     });
   });
 
-  it('an unclosed compliance arm, and the innermost one when two are open', () => {
+  it('an unclosed tdd arm, and the innermost one when two are open', () => {
     expect(refusal(body('a', CON, 'x', 'b'))).toEqual({
-      kind: 'unclosed-arm', axis: 'compliance', arm: 'on', openedAt: 2,
+      kind: 'unclosed-arm', axis: 'tdd', arm: 'on', openedAt: 2,
     });
     expect(refusal(body('a', CON, 'x', COFF, 'y'))).toEqual({
-      kind: 'unclosed-arm', axis: 'compliance', arm: 'off', openedAt: 4,
+      kind: 'unclosed-arm', axis: 'tdd', arm: 'off', openedAt: 4,
     });
     expect(refusal(body(ON, 'x', CON, 'y'))).toEqual({
-      kind: 'unclosed-arm', axis: 'compliance', arm: 'on', openedAt: 3,
+      kind: 'unclosed-arm', axis: 'tdd', arm: 'on', openedAt: 3,
     });
     expect(refusal(body(ON, 'x', CON, 'y', CEND))).toEqual({
-      kind: 'unclosed-arm', axis: 'curation', arm: 'on', openedAt: 1,
+      kind: 'unclosed-arm', axis: 'compliance', arm: 'on', openedAt: 1,
     });
   });
 
-  it('a compliance end with no open compliance arm, whatever the other axis has open', () => {
-    expect(refusal(body('a', CEND, 'b'))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 2 });
-    expect(refusal(body(CON, 'x', CEND, CEND))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 4 });
-    expect(refusal(body(ON, 'x', CEND, END))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 3 });
+  it('a tdd end with no open tdd arm, whatever the other axis has open', () => {
+    expect(refusal(body('a', CEND, 'b'))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 2 });
+    expect(refusal(body(CON, 'x', CEND, CEND))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 4 });
+    expect(refusal(body(ON, 'x', CEND, END))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 3 });
   });
 
-  it('a stray compliance marker: an attempt that is not a whole line', () => {
-    for (const stray of [`text ${CON}`, '<!--compliance:on-->', '<!-- Compliance:End -->', '<!-- compliance:ON -->']) {
+  it('a stray tdd marker: an attempt that is not a whole line', () => {
+    for (const stray of [`text ${CON}`, '<!--tdd:on-->', '<!-- Tdd:End -->', '<!-- tdd:ON -->']) {
       expect(refusal(body('a', stray, 'b')), JSON.stringify(stray)).toEqual({
-        kind: 'stray-marker', axis: 'compliance', line: 2, text: stray,
+        kind: 'stray-marker', axis: 'tdd', line: 2, text: stray,
       });
     }
   });
 
-  it('a stray compliance marker inside an open arm of the other axis, quoted short when long', () => {
+  it('a stray tdd marker inside an open arm of the other axis, quoted short when long', () => {
     const error = refusal(body(ON, 'content', `${'x'.repeat(200)} ${CEND}`, END));
     expect(error.kind).toBe('stray-marker');
-    expect(error.kind === 'stray-marker' && error.axis).toBe('compliance');
+    expect(error.kind === 'stray-marker' && error.axis).toBe('tdd');
     expect(error.kind === 'stray-marker' && error.text.length).toBe(80);
   });
 
-  it('a retired marker is refused beside compliance markers too', () => {
+  it('a retired marker is refused beside tdd markers too', () => {
     expect(refusal(body(CON, 'content', '<!-- learning:off -->', CEND))).toEqual({
       kind: 'legacy-marker', line: 3, text: '<!-- learning:off -->',
     });
@@ -633,143 +626,95 @@ describe('what the split refuses on curation and compliance (TP-3)', () => {
   });
 });
 
-describe('what the split refuses on the tdd axis (TP-3)', () => {
-  it('nesting within the tdd axis, even with an arm of another axis between', () => {
-    expect(refusal(body('a', TON, 'x', TON, 'y', TEND, TEND))).toEqual({
-      kind: 'nested-arm', axis: 'tdd', line: 4, arm: 'on', openedAt: 2,
-    });
-    expect(refusal(body(TOFF, 'x', TON, 'y', TEND, TEND))).toEqual({
-      kind: 'nested-arm', axis: 'tdd', line: 3, arm: 'off', openedAt: 1,
-    });
-    expect(refusal(body(TON, CON, 'x', TON, 'y', TEND, CEND, TEND))).toEqual({
-      kind: 'nested-arm', axis: 'tdd', line: 4, arm: 'on', openedAt: 1,
-    });
-  });
-
-  it('a second tdd off in one arm', () => {
-    expect(refusal(body(TON, 'x', TOFF, 'y', TOFF, 'z', TEND))).toEqual({
-      kind: 'repeated-off', axis: 'tdd', line: 5, openedAt: 3,
-    });
-  });
-
-  it('interleaved arms of tdd and each other axis, either one closing first', () => {
-    expect(refusal(body(TON, 'x', CON, 'y', TEND, 'z', CEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'tdd', marker: 'end', line: 5, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 3,
-    });
-    expect(refusal(body(ON, 'x', TON, 'y', END, 'z', TEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'curation', marker: 'end', line: 5, openedAt: 1, innerAxis: 'tdd', innerOpenedAt: 3,
-    });
-    expect(refusal(body(TON, 'x', ON, 'y', TOFF, 'z', END, 'w', TEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'tdd', marker: 'off', line: 5, openedAt: 1, innerAxis: 'curation', innerOpenedAt: 3,
-    });
-  });
-
-  it('an empty tdd arm, an unclosed one and an end with no arm', () => {
-    expect(refusal(body(TON, TEND))).toEqual({ kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 1, closedAt: 2 });
-    expect(refusal(body('a', TOFF, '', TEND))).toEqual({ kind: 'empty-arm', axis: 'tdd', arm: 'off', openedAt: 2, closedAt: 4 });
-    expect(refusal(body('a', TON, 'x', 'b'))).toEqual({ kind: 'unclosed-arm', axis: 'tdd', arm: 'on', openedAt: 2 });
-    expect(refusal(body('a', TEND, 'b'))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 2 });
-    expect(refusal(body(TON, 'x', TEND, TEND))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 4 });
-    expect(refusal(body(ON, 'x', TEND, END))).toEqual({ kind: 'unopened-end', axis: 'tdd', line: 3 });
-  });
-
-  it('a stray tdd marker: an attempt that is not a whole line', () => {
-    for (const stray of [`text ${TON}`, '<!--tdd:on-->', '<!-- Tdd:End -->', '<!-- tdd:ON -->']) {
-      expect(refusal(body('a', stray, 'b')), JSON.stringify(stray)).toEqual({
-        kind: 'stray-marker', axis: 'tdd', line: 2, text: stray,
-      });
+describe('a refusal on the design axis', () => {
+  it('names the design axis in the one-line description, and no other axis', () => {
+    const errors: readonly VariantSplitError[] = [
+      { kind: 'nested-arm', axis: 'design', line: 7, arm: 'on', openedAt: 3 },
+      { kind: 'unopened-end', axis: 'design', line: 11 },
+      { kind: 'unclosed-arm', axis: 'design', arm: 'on', openedAt: 13 },
+      { kind: 'empty-arm', axis: 'design', arm: 'on', openedAt: 15, closedAt: 16 },
+      { kind: 'stray-marker', axis: 'design', line: 17, text: 'x <!-- design:on -->' },
+    ];
+    for (const error of errors) {
+      const text = describeVariantSplitError(error);
+      expect(text, error.kind).toMatch(/design/);
+      expect(text, error.kind).not.toMatch(/compliance|tdd/);
+      expect(text.includes('\n'), error.kind).toBe(false);
     }
   });
 
   it('a line that attempts markers of two axes names the first axis in the fixed order', () => {
-    expect(refusal(body('a', `${TON} and ${CON}`, 'b'))).toMatchObject({ kind: 'stray-marker', axis: 'compliance', line: 2 });
-    expect(refusal(body('a', `${TON} and ${ON}`, 'b'))).toMatchObject({ kind: 'stray-marker', axis: 'curation', line: 2 });
-  });
-
-  it('names the tdd axis in the one-line description, and no other axis', () => {
-    const errors: readonly VariantSplitError[] = [
-      { kind: 'nested-arm', axis: 'tdd', line: 7, arm: 'on', openedAt: 3 },
-      { kind: 'repeated-off', axis: 'tdd', line: 9, openedAt: 5 },
-      { kind: 'unopened-end', axis: 'tdd', line: 11 },
-      { kind: 'unclosed-arm', axis: 'tdd', arm: 'off', openedAt: 13 },
-      { kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 15, closedAt: 16 },
-      { kind: 'stray-marker', axis: 'tdd', line: 17, text: 'x <!-- tdd:on -->' },
-    ];
-    for (const error of errors) {
-      const text = describeVariantSplitError(error);
-      expect(text, error.kind).toMatch(/tdd/);
-      expect(text, error.kind).not.toMatch(/curation|compliance/);
-      expect(text.includes('\n'), error.kind).toBe(false);
-    }
+    expect(refusal(body('a', `${DON} and ${CON}`, 'b'))).toMatchObject({ kind: 'stray-marker', axis: 'tdd', line: 2 });
+    expect(refusal(body('a', `${DON} and ${ON}`, 'b'))).toMatchObject({ kind: 'stray-marker', axis: 'compliance', line: 2 });
   });
 });
 
 describe('which refusal a line gets when it breaks more than one rule', () => {
   it('an end that closes an outer arm while an inner arm is open is an interleaving, not an empty arm', () => {
     expect(refusal(body(ON, CON, END, CEND))).toEqual({
-      kind: 'interleaved-arm', axis: 'curation', marker: 'end', line: 3, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 2,
+      kind: 'interleaved-arm', axis: 'compliance', marker: 'end', line: 3, openedAt: 1, innerAxis: 'tdd', innerOpenedAt: 2,
     });
   });
 
   it('an else that turns an outer arm while an inner arm is open is an interleaving, not an empty arm', () => {
     expect(refusal(body(ON, CON, OFF, 'y', CEND, END))).toEqual({
-      kind: 'interleaved-arm', axis: 'curation', marker: 'off', line: 3, openedAt: 1, innerAxis: 'compliance', innerOpenedAt: 2,
+      kind: 'interleaved-arm', axis: 'compliance', marker: 'off', line: 3, openedAt: 1, innerAxis: 'tdd', innerOpenedAt: 2,
     });
   });
 
   it('a second off in an arm with an inner arm open is a repeated off, not an interleaving', () => {
     expect(refusal(body(OFF, CON, 'x', OFF, CEND, END))).toEqual({
-      kind: 'repeated-off', axis: 'curation', line: 4, openedAt: 1,
+      kind: 'repeated-off', axis: 'compliance', line: 4, openedAt: 1,
     });
   });
 
   it('a second on is a nesting even when the arm it sits in is still empty', () => {
     expect(refusal(body(ON, ON, 'x', END))).toEqual({
-      kind: 'nested-arm', axis: 'curation', line: 2, arm: 'on', openedAt: 1,
+      kind: 'nested-arm', axis: 'compliance', line: 2, arm: 'on', openedAt: 1,
     });
   });
 
   it('a line with a retired marker and a current marker attempt is refused as the retired marker', () => {
-    const line = '<!-- learning:on --> <!-- curation:on -->';
+    const line = '<!-- learning:on --> <!-- compliance:on -->';
     expect(refusal(body('a', line, 'b'))).toEqual({ kind: 'legacy-marker', line: 2, text: line });
   });
 
-  it('a line that attempts markers of both axes is a stray curation marker', () => {
-    const line = '<!-- compliance:on --> and <!-- curation:on -->';
-    expect(refusal(body('a', line, 'b'))).toEqual({ kind: 'stray-marker', axis: 'curation', line: 2, text: line });
+  it('a line that attempts markers of both axes is a stray compliance marker', () => {
+    const line = '<!-- tdd:on --> and <!-- compliance:on -->';
+    expect(refusal(body('a', line, 'b'))).toEqual({ kind: 'stray-marker', axis: 'compliance', line: 2, text: line });
   });
 
   it('the first faulty line is the refusal, ahead of an arm the body leaves open', () => {
     expect(refusal(body(CON, 'x', '<!-- learning:on -->'))).toEqual({
       kind: 'legacy-marker', line: 3, text: '<!-- learning:on -->',
     });
-    expect(refusal(body(END, CON))).toEqual({ kind: 'unopened-end', axis: 'curation', line: 1 });
+    expect(refusal(body(END, CON))).toEqual({ kind: 'unopened-end', axis: 'compliance', line: 1 });
   });
 });
 
 describe('one axis nested inside the other (TP-4)', () => {
-  it('a compliance arm inside a curation arm, in both its on part and its else', () => {
+  it('a tdd arm inside a compliance arm, in both its on part and its else', () => {
     const text = body(
       'Head.', ON, 'c-on', CON, 'p-on', COFF, 'p-off', CEND, 'c-on-tail', OFF, 'c-off', END, 'Tail.',
     );
     expect(twoAxisView(text)).toEqual({
       bodies: {
         on: body('Head.', 'c-on', 'p-on', 'c-on-tail', 'Tail.'),
-        'curation-off': body('Head.', 'c-off', 'Tail.'),
-        'compliance-off': body('Head.', 'c-on', 'p-off', 'c-on-tail', 'Tail.'),
-        'both-off': body('Head.', 'c-off', 'Tail.'),
+        'compliance-off': body('Head.', 'c-off', 'Tail.'),
+        'tdd-off': body('Head.', 'c-on', 'p-off', 'c-on-tail', 'Tail.'),
+        'compliance-tdd-off': body('Head.', 'c-off', 'Tail.'),
       },
-      hasArms: { curation: true, compliance: true },
+      hasArms: { compliance: true, tdd: true },
     });
   });
 
-  it('a curation arm inside a compliance arm', () => {
+  it('a compliance arm inside a tdd arm', () => {
     const text = body('Head.', CON, 'p-on', ON, 'c-on', OFF, 'c-off', END, CEND, 'Tail.');
     expect(twoAxisView(text).bodies).toEqual({
       on: body('Head.', 'p-on', 'c-on', 'Tail.'),
-      'curation-off': body('Head.', 'p-on', 'c-off', 'Tail.'),
-      'compliance-off': body('Head.', 'Tail.'),
-      'both-off': body('Head.', 'Tail.'),
+      'compliance-off': body('Head.', 'p-on', 'c-off', 'Tail.'),
+      'tdd-off': body('Head.', 'Tail.'),
+      'compliance-tdd-off': body('Head.', 'Tail.'),
     });
   });
 
@@ -777,9 +722,9 @@ describe('one axis nested inside the other (TP-4)', () => {
     const text = body('Head.', ON, CON, 'p', CEND, END, 'Tail.');
     expect(twoAxisView(text).bodies).toEqual({
       on: body('Head.', 'p', 'Tail.'),
-      'curation-off': body('Head.', 'Tail.'),
       'compliance-off': body('Head.', 'Tail.'),
-      'both-off': body('Head.', 'Tail.'),
+      'tdd-off': body('Head.', 'Tail.'),
+      'compliance-tdd-off': body('Head.', 'Tail.'),
     });
   });
 
@@ -787,9 +732,9 @@ describe('one axis nested inside the other (TP-4)', () => {
     const text = body('Head.', OFF, CON, 'q', COFF, 'r', CEND, END, 'Tail.');
     expect(twoAxisView(text).bodies).toEqual({
       on: body('Head.', 'Tail.'),
-      'curation-off': body('Head.', 'q', 'Tail.'),
-      'compliance-off': body('Head.', 'Tail.'),
-      'both-off': body('Head.', 'r', 'Tail.'),
+      'compliance-off': body('Head.', 'q', 'Tail.'),
+      'tdd-off': body('Head.', 'Tail.'),
+      'compliance-tdd-off': body('Head.', 'r', 'Tail.'),
     });
   });
 
@@ -797,40 +742,32 @@ describe('one axis nested inside the other (TP-4)', () => {
     const text = body('H', ON, 'a', CON, 'b', CEND, END, CON, 'c', ON, 'd', END, CEND, 'T');
     expect(twoAxisView(text).bodies).toEqual({
       on: body('H', 'a', 'b', 'c', 'd', 'T'),
-      'curation-off': body('H', 'c', 'T'),
-      'compliance-off': body('H', 'a', 'T'),
-      'both-off': body('H', 'T'),
+      'compliance-off': body('H', 'c', 'T'),
+      'tdd-off': body('H', 'a', 'T'),
+      'compliance-tdd-off': body('H', 'T'),
     });
   });
 });
 
 describe('parity over generated three-axis bodies', () => {
-  type Axis = Exclude<VariantAxis, 'design'>;
   type State = Readonly<Record<VariantAxis, 'on' | 'off'>>;
-  const MARKERS: Readonly<Record<Axis, readonly [string, string, string]>> = {
-    curation: [ON, OFF, END],
-    compliance: [CON, COFF, CEND],
-    tdd: [TON, TOFF, TEND],
+  /** Design has no off marker, so a generated design arm is an on arm with no else. */
+  const MARKERS: Readonly<Record<VariantAxis, readonly [string, string, string]>> = {
+    compliance: [ON, OFF, END],
+    tdd: [CON, COFF, CEND],
+    design: [DON, '', DEND],
   };
-  const AXES: readonly Axis[] = ['curation', 'compliance', 'tdd'];
+  const AXES: readonly VariantAxis[] = ['compliance', 'tdd', 'design'];
   /** The arm each axis keeps in each variant, written out by hand: the oracle never reads the module's table. */
   const STATES: Readonly<Record<VariantKey, State>> = {
-    on: { curation: 'on', compliance: 'on', tdd: 'on', design: 'on' },
-    'curation-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'on' },
-    'compliance-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'on' },
-    'both-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'on' },
-    'tdd-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'on' },
-    'curation-tdd-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'on' },
-    'compliance-tdd-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'on' },
-    'curation-compliance-tdd-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'on' },
-    'design-off': { curation: 'on', compliance: 'on', tdd: 'on', design: 'off' },
-    'curation-design-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'off' },
-    'compliance-design-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'off' },
-    'curation-compliance-design-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'off' },
-    'tdd-design-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'off' },
-    'curation-tdd-design-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'off' },
-    'compliance-tdd-design-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'off' },
-    'curation-compliance-tdd-design-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'off' },
+    on: { compliance: 'on', tdd: 'on', design: 'on' },
+    'compliance-off': { compliance: 'off', tdd: 'on', design: 'on' },
+    'tdd-off': { compliance: 'on', tdd: 'off', design: 'on' },
+    'compliance-tdd-off': { compliance: 'off', tdd: 'off', design: 'on' },
+    'design-off': { compliance: 'on', tdd: 'on', design: 'off' },
+    'compliance-design-off': { compliance: 'off', tdd: 'on', design: 'off' },
+    'tdd-design-off': { compliance: 'on', tdd: 'off', design: 'off' },
+    'compliance-tdd-design-off': { compliance: 'off', tdd: 'off', design: 'off' },
   };
 
   function lcg(seed: number): () => number {
@@ -847,7 +784,9 @@ describe('parity over generated three-axis bodies', () => {
     readonly kept: (state: State) => readonly string[];
   }
 
-  function arm(axis: Axis, id: string, withElse: boolean, onSide: boolean): Piece {
+  function arm(axis: VariantAxis, id: string, elseWanted: boolean, onWanted: boolean): Piece {
+    const withElse = axis !== 'design' && elseWanted;
+    const onSide = axis === 'design' || onWanted;
     const [on, off, end] = MARKERS[axis];
     const onText = `${axis}-on ${id}`;
     const offText = `${axis}-off ${id}`;
@@ -868,7 +807,7 @@ describe('parity over generated three-axis bodies', () => {
   type NestedShape = (typeof NESTED_SHAPES)[number];
 
   /** An outer arm of `axis` that holds an inner arm of the other axis, placed as `shape` says. */
-  function nestedArm(axis: Axis, id: string, shape: NestedShape, next: () => number): Piece {
+  function nestedArm(axis: VariantAxis, id: string, shape: NestedShape, next: () => number): Piece {
     const others = AXES.filter(candidate => candidate !== axis);
     const other = others[Math.floor(next() * others.length)];
     const [on, off, end] = MARKERS[axis];
@@ -900,7 +839,7 @@ describe('parity over generated three-axis bodies', () => {
   it('every variant is the body with the arms it matches kept, nested or not', () => {
     let nested = 0;
     const reached: Record<NestedShape, number> = { on: 0, 'on-with-else': 0, else: 0, 'off-only': 0 };
-    const axisReached: Record<Axis, number> = { curation: 0, compliance: 0, tdd: 0 };
+    const axisReached: Record<VariantAxis, number> = { compliance: 0, tdd: 0, design: 0 };
     for (let seed = 1; seed <= MAX_CASES; seed++) {
       const next = lcg(seed);
       const pieces: Piece[] = [];
@@ -916,7 +855,9 @@ describe('parity over generated three-axis bodies', () => {
         } else if (kind < 0.7) {
           pieces.push(arm(axis, id, next() < 0.5, next() < 0.7));
         } else {
-          const shape = NESTED_SHAPES[Math.floor(next() * NESTED_SHAPES.length)];
+          // An outer design arm has no off part, so it takes the one shape without it.
+          const drawn = NESTED_SHAPES[Math.floor(next() * NESTED_SHAPES.length)];
+          const shape: NestedShape = axis === 'design' ? 'on' : drawn;
           nested++;
           reached[shape]++;
           pieces.push(nestedArm(axis, id, shape, next));
@@ -935,15 +876,16 @@ describe('parity over generated three-axis bodies', () => {
     for (const axis of AXES) expect(axisReached[axis], `no generated body carried a ${axis} arm`).toBeGreaterThan(MAX_CASES / 4);
   });
 
-  it('three arms nest one inside another, each axis in each place, and every variant keeps the arms it matches', () => {
-    const text = body('H', ON, 'c1', CON, 'p1', TON, 't-on', TOFF, 't-off', TEND, 'p2', CEND, 'c2', END, 'T');
+  it('three arms nest one inside another, each axis in its own place, and every variant keeps the arms it matches', () => {
+    const text = body('H', ON, 'c1', CON, 'p1', DON, 'd-on', DEND, COFF, 'p-off', CEND, 'c2', END, 'T');
     const { bodies } = splitBoth(text);
     for (const key of VARIANT_KEYS) {
       const state = STATES[key];
       const want = ['H'];
-      if (state.curation === 'on') {
+      if (state.compliance === 'on') {
         want.push('c1');
-        if (state.compliance === 'on') want.push('p1', state.tdd === 'on' ? 't-on' : 't-off', 'p2');
+        if (state.tdd === 'on') want.push(...(state.design === 'on' ? ['p1', 'd-on'] : ['p1']));
+        else want.push('p-off');
         want.push('c2');
       }
       want.push('T');
@@ -954,16 +896,16 @@ describe('parity over generated three-axis bodies', () => {
 
 describe('describeVariantSplitError', () => {
   const ONE_OF_EACH: Readonly<Record<VariantSplitError['kind'], VariantSplitError>> = {
-    'nested-arm': { kind: 'nested-arm', axis: 'compliance', line: 7, arm: 'on', openedAt: 3 },
+    'nested-arm': { kind: 'nested-arm', axis: 'tdd', line: 7, arm: 'on', openedAt: 3 },
     'interleaved-arm': {
-      kind: 'interleaved-arm', axis: 'curation', marker: 'end', line: 8, openedAt: 2, innerAxis: 'compliance', innerOpenedAt: 4,
+      kind: 'interleaved-arm', axis: 'compliance', marker: 'end', line: 8, openedAt: 2, innerAxis: 'tdd', innerOpenedAt: 4,
     },
     'design-off-arm': { kind: 'design-off-arm', axis: 'design', line: 1 },
-    'repeated-off': { kind: 'repeated-off', axis: 'compliance', line: 9, openedAt: 5 },
-    'unopened-end': { kind: 'unopened-end', axis: 'compliance', line: 11 },
-    'unclosed-arm': { kind: 'unclosed-arm', axis: 'compliance', arm: 'off', openedAt: 13 },
-    'empty-arm': { kind: 'empty-arm', axis: 'compliance', arm: 'on', openedAt: 15, closedAt: 16 },
-    'stray-marker': { kind: 'stray-marker', axis: 'compliance', line: 17, text: 'x <!-- compliance:on -->' },
+    'repeated-off': { kind: 'repeated-off', axis: 'tdd', line: 9, openedAt: 5 },
+    'unopened-end': { kind: 'unopened-end', axis: 'tdd', line: 11 },
+    'unclosed-arm': { kind: 'unclosed-arm', axis: 'tdd', arm: 'off', openedAt: 13 },
+    'empty-arm': { kind: 'empty-arm', axis: 'tdd', arm: 'on', openedAt: 15, closedAt: 16 },
+    'stray-marker': { kind: 'stray-marker', axis: 'tdd', line: 17, text: 'x <!-- tdd:on -->' },
     'legacy-marker': { kind: 'legacy-marker', line: 19, text: '<!-- learning:on -->' },
   };
 
@@ -976,13 +918,13 @@ describe('describeVariantSplitError', () => {
     }
   });
 
-  it('names the axis of every refusal that has one, so a compliance fault is not reported as a curation fault', () => {
+  it('names the axis of every refusal that has one, so a tdd fault is not reported as a compliance fault', () => {
     for (const [kind, error] of Object.entries(ONE_OF_EACH)) {
       if (kind === 'legacy-marker' || kind === 'interleaved-arm') continue;
-      const axis = kind === 'design-off-arm' ? 'design' : 'compliance';
+      const axis = kind === 'design-off-arm' ? 'design' : 'tdd';
       const text = describeVariantSplitError(error);
       expect(text, kind).toContain(axis);
-      expect(text, kind).not.toMatch(/curation/);
+      expect(text, kind).not.toMatch(/compliance/);
     }
   });
 
@@ -991,8 +933,8 @@ describe('describeVariantSplitError', () => {
     expect(text).toContain('line 8');
     expect(text).toContain('line 2');
     expect(text).toContain('line 4');
-    expect(text).toContain('curation:end');
-    expect(text).toContain('compliance');
+    expect(text).toContain('compliance:end');
+    expect(text).toContain('tdd');
   });
 
   it('every kind the splitter can return has a row above (the table is the union)', () => {
@@ -1011,104 +953,42 @@ describe('describeVariantSplitError', () => {
   });
 });
 
-describe('containsCurationMarker', () => {
-  it('sees a valid marker, a malformed one and one embedded in prose', () => {
-    expect(containsCurationMarker(`a\n${ON}\nb`)).toBe(true);
-    expect(containsCurationMarker('<!--curation:end-->')).toBe(true);
-    expect(containsCurationMarker('see <!-- Curation : off --> here')).toBe(true);
-  });
-
-  it('is false for text that only mentions curation', () => {
-    expect(containsCurationMarker('curation:on is a settings field\n<!-- an ordinary comment -->')).toBe(false);
-    expect(containsCurationMarker('')).toBe(false);
-  });
-
-  it('also sees the retired spelling, in any spacing or case', () => {
-    expect(containsCurationMarker('<!-- learning:on -->')).toBe(true);
-    expect(containsCurationMarker('<!--learning:end-->')).toBe(true);
-    expect(containsCurationMarker('see <!-- LEARNING : off --> here')).toBe(true);
-    expect(containsCurationMarker('learning:on is only a word here')).toBe(false);
-  });
-});
-
-describe('containsComplianceMarker and containsVariantMarker', () => {
-  it('containsComplianceMarker sees a valid marker, a malformed one and one embedded in prose', () => {
-    expect(containsComplianceMarker(`a\n${CON}\nb`)).toBe(true);
-    expect(containsComplianceMarker('<!--compliance:end-->')).toBe(true);
-    expect(containsComplianceMarker('see <!-- Compliance : off --> here')).toBe(true);
-  });
-
-  it('containsComplianceMarker is false for text that only mentions compliance, and for a curation marker', () => {
-    expect(containsComplianceMarker('compliance:on is a settings field\n<!-- an ordinary comment -->')).toBe(false);
-    expect(containsComplianceMarker(`${ON}\ntext\n${END}`)).toBe(false);
-    expect(containsComplianceMarker('<!-- learning:on -->')).toBe(false);
-    expect(containsComplianceMarker('')).toBe(false);
-  });
-
-  it('containsCurationMarker keeps ignoring the compliance axis', () => {
-    expect(containsCurationMarker(`${CON}\ntext\n${CEND}`)).toBe(false);
-  });
-
-  it('containsTddMarker sees a valid marker, a malformed one and one embedded in prose, and no other axis', () => {
-    expect(containsTddMarker(`a\n${TON}\nb`)).toBe(true);
+describe('containsTddMarker and containsVariantMarker', () => {
+  it('containsTddMarker sees a valid marker, a malformed one and one embedded in prose', () => {
+    expect(containsTddMarker(`a\n${CON}\nb`)).toBe(true);
     expect(containsTddMarker('<!--tdd:end-->')).toBe(true);
     expect(containsTddMarker('see <!-- Tdd : off --> here')).toBe(true);
+  });
+
+  it('containsTddMarker is false for text that only mentions tdd, and for a compliance marker', () => {
     expect(containsTddMarker('tdd:on is a settings field\n<!-- an ordinary comment -->')).toBe(false);
-    expect(containsTddMarker(`${ON}\ntext\n${END}\n${CON}\ntext\n${CEND}`)).toBe(false);
+    expect(containsTddMarker(`${ON}\ntext\n${END}`)).toBe(false);
     expect(containsTddMarker('<!-- learning:on -->')).toBe(false);
     expect(containsTddMarker('')).toBe(false);
   });
 
-  it('the curation and compliance checks ignore a tdd marker', () => {
-    expect(containsCurationMarker(`${TON}\ntext\n${TEND}`)).toBe(false);
-    expect(containsComplianceMarker(`${TON}\ntext\n${TEND}`)).toBe(false);
-  });
-
-  it('containsVariantMarker is the union of all four axes and the retired spelling', () => {
+  it('containsVariantMarker is the union of all three axes and the retired markers', () => {
     expect(containsVariantMarker(ON)).toBe(true);
     expect(containsVariantMarker(CEND)).toBe(true);
-    expect(containsVariantMarker(TOFF)).toBe(true);
+    expect(containsVariantMarker(COFF)).toBe(true);
     expect(containsVariantMarker('<!-- design:on -->')).toBe(true);
     expect(containsVariantMarker('<!-- learning:on -->')).toBe(true);
-    expect(containsVariantMarker('curation:on and compliance:on and tdd:on are only words here')).toBe(false);
+    expect(containsVariantMarker('<!-- curation:on -->')).toBe(true);
+    expect(containsVariantMarker('compliance:on and tdd:on and design:on are only words here')).toBe(false);
     expect(containsVariantMarker('')).toBe(false);
   });
 });
 
 describe('where each off variant lands (TP-6)', () => {
   const OFF_KEYS: readonly OffVariantKey[] = [
-    'curation-off', 'compliance-off', 'both-off',
-    'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
-    'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
-    'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
+    'compliance-off', 'tdd-off', 'compliance-tdd-off',
+    'design-off', 'compliance-design-off', 'tdd-design-off', 'compliance-tdd-design-off',
   ];
-  /** The tree of each off key, spelled out: the four older trees keep the names they always had. */
-  const DIR_OF: Readonly<Record<OffVariantKey, string>> = {
-    'curation-off': 'dist/curation-off',
-    'compliance-off': 'dist/compliance-off',
-    'both-off': 'dist/curation-compliance-off',
-    'tdd-off': 'dist/tdd-off',
-    'curation-tdd-off': 'dist/curation-tdd-off',
-    'compliance-tdd-off': 'dist/compliance-tdd-off',
-    'curation-compliance-tdd-off': 'dist/curation-compliance-tdd-off',
-    'design-off': 'dist/design-off',
-    'curation-design-off': 'dist/curation-design-off',
-    'compliance-design-off': 'dist/compliance-design-off',
-    'curation-compliance-design-off': 'dist/curation-compliance-design-off',
-    'tdd-design-off': 'dist/tdd-design-off',
-    'curation-tdd-design-off': 'dist/curation-tdd-design-off',
-    'compliance-tdd-design-off': 'dist/compliance-tdd-design-off',
-    'curation-compliance-tdd-design-off': 'dist/curation-compliance-tdd-design-off',
-  };
 
   it('variantOffRelPath puts a variant beside its kind under the tree of its key', () => {
-    expect(variantOffRelPath('curation-off', 'commands', 'implement.md')).toBe('dist/curation-off/commands/implement.md');
     expect(variantOffRelPath('compliance-off', 'commands', 'implement.md')).toBe('dist/compliance-off/commands/implement.md');
-    expect(variantOffRelPath('both-off', 'agents', 'code.md')).toBe('dist/curation-compliance-off/agents/code.md');
     expect(variantOffRelPath('tdd-off', 'agents', 'code.md')).toBe('dist/tdd-off/agents/code.md');
-    expect(variantOffRelPath('curation-compliance-tdd-off', 'commands', 'implement.md')).toBe(
-      'dist/curation-compliance-tdd-off/commands/implement.md',
-    );
+    expect(variantOffRelPath('compliance-tdd-off', 'agents', 'code.md')).toBe('dist/compliance-tdd-off/agents/code.md');
   });
 
   it('every off key has its own tree and the key set is every variant key but on', () => {
@@ -1116,13 +996,13 @@ describe('where each off variant lands (TP-6)', () => {
     expect([...OFF_VARIANT_KEYS]).toEqual([...OFF_KEYS]);
     const paths = OFF_KEYS.map(key => variantOffRelPath(key, 'agents', 'x.md'));
     expect(new Set(paths).size).toBe(OFF_KEYS.length);
-    for (const key of OFF_KEYS) expect(variantOffRelPath(key, 'agents', 'x.md')).toBe(`${DIR_OF[key]}/agents/x.md`);
+    for (const key of OFF_KEYS) expect(variantOffRelPath(key, 'agents', 'x.md')).toBe(`dist/${key}/agents/x.md`);
   });
 
   it('the tree constants and the table agree with the spelled-out trees', () => {
-    expect(OFF_OUTPUT_DIRS).toEqual(DIR_OF);
-    expect([TDD_OFF_OUTPUT_DIR, CURATION_TDD_OFF_OUTPUT_DIR, COMPLIANCE_TDD_OFF_OUTPUT_DIR, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR]).toEqual([
-      'dist/tdd-off', 'dist/curation-tdd-off', 'dist/compliance-tdd-off', 'dist/curation-compliance-tdd-off',
+    expect(OFF_OUTPUT_DIRS).toEqual(Object.fromEntries(OFF_KEYS.map(key => [key, `dist/${key}`])));
+    expect([COMPLIANCE_OFF_OUTPUT_DIR, TDD_OFF_OUTPUT_DIR, COMPLIANCE_TDD_OFF_OUTPUT_DIR]).toEqual([
+      'dist/compliance-off', 'dist/tdd-off', 'dist/compliance-tdd-off',
     ]);
   });
 });
@@ -1137,14 +1017,14 @@ describe('the variant table (TP-6)', () => {
     }
     expect(seen.size).toBe(2 ** VARIANT_AXES.length);
     expect(offAxesOf('on')).toEqual([]);
-    expect(offAxesOf('curation-compliance-tdd-off')).toEqual(['curation', 'compliance', 'tdd']);
+    expect(offAxesOf('compliance-tdd-off')).toEqual(['compliance', 'tdd']);
   });
 
   it('selects the exact design-off variant when the machine is off and the host has an arm', () => {
     expect(machineVariantKey(
-      { curation: false, compliance: false, tdd: false, design: false },
-      { curation: true, compliance: true, tdd: true, design: true },
-    )).toBe('curation-compliance-tdd-design-off');
+      { compliance: false, tdd: false, design: false },
+      { compliance: true, tdd: true, design: true },
+    )).toBe('compliance-tdd-design-off');
   });
 
   it('refuses a design off arm', () => {
@@ -1152,26 +1032,19 @@ describe('the variant table (TP-6)', () => {
     expect(result).toMatchObject({ ok: false, error: { kind: 'design-off-arm', axis: 'design', line: 1 } });
   });
 
-  it('every key that turns tdd off spells tdd-off, and no key that keeps tdd on does', () => {
+  it('every key that turns tdd off spells tdd, and no key that keeps tdd on does', () => {
     for (const key of VARIANT_KEYS) expect(key.includes('tdd'), key).toBe(variantArm(key, 'tdd') === 'off');
   });
 });
 
 describe('emittedVariantKeys (TP-6)', () => {
   it.each([
-    [false, false, false, ['on']],
-    [true, false, false, ['on', 'curation-off']],
-    [false, true, false, ['on', 'compliance-off']],
-    [true, true, false, ['on', 'curation-off', 'compliance-off', 'both-off']],
-    [false, false, true, ['on', 'tdd-off']],
-    [true, false, true, ['on', 'curation-off', 'tdd-off', 'curation-tdd-off']],
-    [false, true, true, ['on', 'compliance-off', 'tdd-off', 'compliance-tdd-off']],
-    [
-      true, true, true,
-      ['on', 'curation-off', 'compliance-off', 'both-off', 'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off'],
-    ],
-  ] as const)('curation arm %s, compliance arm %s, tdd arm %s: writes %j', (curation, compliance, tdd, expected) => {
-    expect(emittedVariantKeys({ curation, compliance, tdd, design: false })).toEqual(expected);
+    [false, false, ['on']],
+    [true, false, ['on', 'compliance-off']],
+    [false, true, ['on', 'tdd-off']],
+    [true, true, ['on', 'compliance-off', 'tdd-off', 'compliance-tdd-off']],
+  ] as const)('compliance arm %s, tdd arm %s: writes %j', (compliance, tdd, expected) => {
+    expect(emittedVariantKeys({ compliance, tdd, design: false })).toEqual(expected);
   });
 
   it('is a subset of the variant keys, with on first and no key twice, for every arm set', () => {
@@ -1190,9 +1063,9 @@ describe('emittedVariantKeys (TP-6)', () => {
     }
   });
 
-  it('a body with no arms gets the one variant, and a tdd-only body never gets a curation or compliance tree', () => {
-    expect(emittedVariantKeys({ curation: false, compliance: false, tdd: false, design: false })).toEqual(['on']);
-    for (const key of emittedVariantKeys({ curation: false, compliance: false, tdd: true, design: false })) {
+  it('a body with no arms gets the one variant, and a tdd-only body never gets a compliance tree', () => {
+    expect(emittedVariantKeys({ compliance: false, tdd: false, design: false })).toEqual(['on']);
+    for (const key of emittedVariantKeys({ compliance: false, tdd: true, design: false })) {
       expect(offAxesOf(key).every(axis => axis === 'tdd'), key).toBe(true);
     }
   });
@@ -1202,13 +1075,12 @@ describe('renderVariantManifest (TP-6)', () => {
   const host = (
     kind: 'commands' | 'agents',
     name: string,
-    curation: boolean,
     compliance: boolean,
-    tdd = false,
+    tdd: boolean,
   ): VariantManifestHost => ({
     kind,
     name,
-    axes: { curation, compliance, tdd, design: false },
+    axes: { compliance, tdd, design: false },
   });
 
   function render(hosts: readonly VariantManifestHost[]): string {
@@ -1226,7 +1098,7 @@ describe('renderVariantManifest (TP-6)', () => {
     const text = render([
       host('commands', 'implement', true, false),
       host('agents', 'git', false, false),
-      host('agents', 'code', true, true, true),
+      host('agents', 'code', true, true),
     ]);
     expect(text).toBe(
       [
@@ -1234,20 +1106,17 @@ describe('renderVariantManifest (TP-6)', () => {
         '  "version": 1,',
         '  "hosts": {',
         '    "agents/code": {',
-        '      "curation": true,',
         '      "compliance": true,',
         '      "tdd": true,',
         '      "design": false',
         '    },',
         '    "agents/git": {',
-        '      "curation": false,',
         '      "compliance": false,',
         '      "tdd": false,',
         '      "design": false',
         '    },',
         '    "commands/implement": {',
-        '      "curation": true,',
-        '      "compliance": false,',
+        '      "compliance": true,',
         '      "tdd": false,',
         '      "design": false',
         '    }',
@@ -1266,7 +1135,7 @@ describe('renderVariantManifest (TP-6)', () => {
     const parsed = JSON.parse(forward) as { version: number; hosts: Record<string, Record<VariantAxis, boolean>> };
     expect(parsed.version).toBe(VARIANT_MANIFEST_VERSION);
     expect(Object.keys(parsed.hosts)).toEqual(['agents/a', 'commands/a', 'commands/b']);
-    expect(parsed.hosts['agents/a']).toEqual({ curation: false, compliance: true, tdd: false, design: false });
+    expect(parsed.hosts['agents/a']).toEqual({ compliance: false, tdd: true, design: false });
   });
 
   it('sorts by code unit, not by locale: an uppercase name comes before a lowercase one, a dash before a letter', () => {
@@ -1275,10 +1144,10 @@ describe('renderVariantManifest (TP-6)', () => {
   });
 
   it('writes the axes in a fixed order whatever order the input object lists them', () => {
-    const swapped: VariantManifestHost = { kind: 'agents', name: 'x', axes: { tdd: true, design: false, compliance: true, curation: false } };
+    const swapped: VariantManifestHost = { kind: 'agents', name: 'x', axes: { design: false, tdd: true, compliance: true } };
     const text = render([swapped]);
-    expect(text.indexOf('"curation"')).toBeLessThan(text.indexOf('"compliance"'));
     expect(text.indexOf('"compliance"')).toBeLessThan(text.indexOf('"tdd"'));
+    expect(text.indexOf('"tdd"')).toBeLessThan(text.indexOf('"design"'));
   });
 
   it('an empty roster renders an empty host map and ends in a newline', () => {
@@ -1299,7 +1168,7 @@ describe('renderVariantManifest (TP-6)', () => {
 
 describe('parseVariantManifest (TP-9)', () => {
   const manifest = (hosts: unknown, version: unknown = 1): string => JSON.stringify({ version, hosts });
-  const axes = (curation: boolean, compliance: boolean, tdd = false) => ({ curation, compliance, tdd, design: false });
+  const axes = (compliance: boolean, tdd = false) => ({ compliance, tdd, design: false });
 
   function parse(text: string): readonly VariantManifestHost[] {
     const result = parseVariantManifest(text);
@@ -1315,28 +1184,28 @@ describe('parseVariantManifest (TP-9)', () => {
 
   it('reads back what renderVariantManifest wrote, host for host', () => {
     const hosts: VariantManifestHost[] = [
-      { kind: 'agents', name: 'code', axes: axes(true, true, true) },
-      { kind: 'agents', name: 'git', axes: axes(false, false) },
-      { kind: 'commands', name: 'debug', axes: axes(false, false, true) },
-      { kind: 'commands', name: 'implement', axes: axes(true, false) },
+      { kind: 'agents', name: 'code', axes: axes(true, true) },
+      { kind: 'agents', name: 'git', axes: axes(false) },
+      { kind: 'commands', name: 'debug', axes: axes(false, true) },
+      { kind: 'commands', name: 'implement', axes: axes(true) },
     ];
     const rendered = renderVariantManifest(hosts);
     if (!rendered.ok) throw new Error('render failed');
     expect(parse(rendered.value)).toEqual(hosts);
   });
 
-  it('a host written before the tdd axis existed has no tdd arm: an absent tdd reads as false', () => {
-    const text = manifest({ 'agents/code': { curation: true, compliance: true } });
-    expect(parse(text)).toEqual([{ kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: false, design: false } }]);
+  it('a host that names only the original axis has no tdd or design arm: an absent axis reads as false', () => {
+    const text = manifest({ 'agents/code': { compliance: true } });
+    expect(parse(text)).toEqual([{ kind: 'agents', name: 'code', axes: { compliance: true, tdd: false, design: false } }]);
   });
 
-  it('the two older axes stay required, and a tdd that is present must be a boolean', () => {
-    expect(ORIGINAL_AXES).toEqual(['curation', 'compliance']);
-    expect(refusal(manifest({ 'agents/code': { curation: true, tdd: true } }))).toEqual({ kind: 'bad-host-axes', host: 'agents/code' });
-    expect(refusal(manifest({ 'agents/code': { curation: true, compliance: true, tdd: 'true' } }))).toEqual({
+  it('the original axis stays required, and a later axis that is present must be a boolean', () => {
+    expect(ORIGINAL_AXES).toEqual(['compliance']);
+    expect(refusal(manifest({ 'agents/code': { tdd: true } }))).toEqual({ kind: 'bad-host-axes', host: 'agents/code' });
+    expect(refusal(manifest({ 'agents/code': { compliance: true, tdd: 'true' } }))).toEqual({
       kind: 'bad-host-axes', host: 'agents/code',
     });
-    expect(refusal(manifest({ 'agents/code': { curation: true, compliance: true, tdd: null } }))).toEqual({
+    expect(refusal(manifest({ 'agents/code': { compliance: true, tdd: null } }))).toEqual({
       kind: 'bad-host-axes', host: 'agents/code',
     });
   });
@@ -1372,17 +1241,16 @@ describe('parseVariantManifest (TP-9)', () => {
     ['a name over 64 characters', `agents/${'a'.repeat(65)}`],
     ['the prototype key', '__proto__'],
   ])('known-bad probe: %s is refused as a bad host key', (_label, key) => {
-    const text = `{"version":1,"hosts":{${JSON.stringify(key)}:{"curation":true,"compliance":true}}}`;
+    const text = `{"version":1,"hosts":{${JSON.stringify(key)}:{"compliance":true,"tdd":true}}}`;
     expect(refusal(text)).toEqual({ kind: 'bad-host-key', key });
   });
 
   it.each([
     ['axes that are not an object', 'true'],
     ['an array of axes', '[true,true]'],
-    ['no compliance axis', '{"curation":true}'],
-    ['no curation axis', '{"compliance":true}'],
-    ['an axis that is text', '{"curation":"true","compliance":true}'],
-    ['an axis that is a number', '{"curation":true,"compliance":1}'],
+    ['no compliance axis', '{"tdd":true}'],
+    ['an axis that is text', '{"compliance":"true"}'],
+    ['an axis that is a number', '{"compliance":1}'],
   ])('known-bad probe: %s is refused as bad host axes', (_label, value) => {
     const text = `{"version":1,"hosts":{"agents/code":${value}}}`;
     expect(refusal(text)).toEqual({ kind: 'bad-host-axes', host: 'agents/code' });
@@ -1390,13 +1258,13 @@ describe('parseVariantManifest (TP-9)', () => {
 
   it('refuses a manifest that names more hosts than the bound, without reading them', () => {
     const hosts: Record<string, unknown> = {};
-    for (let i = 0; i <= MAX_VARIANT_MANIFEST_HOSTS; i++) hosts[`commands/h${i}`] = axes(false, false);
+    for (let i = 0; i <= MAX_VARIANT_MANIFEST_HOSTS; i++) hosts[`commands/h${i}`] = axes(false);
     expect(refusal(manifest(hosts))).toEqual({ kind: 'too-many-hosts', count: MAX_VARIANT_MANIFEST_HOSTS + 1 });
   });
 
   it('accepts a manifest exactly at the bound', () => {
     const hosts: Record<string, unknown> = {};
-    for (let i = 0; i < MAX_VARIANT_MANIFEST_HOSTS; i++) hosts[`commands/h${i}`] = axes(false, false);
+    for (let i = 0; i < MAX_VARIANT_MANIFEST_HOSTS; i++) hosts[`commands/h${i}`] = axes(false);
     expect(parse(manifest(hosts))).toHaveLength(MAX_VARIANT_MANIFEST_HOSTS);
   });
 
@@ -1406,7 +1274,7 @@ describe('parseVariantManifest (TP-9)', () => {
       refusal('[]'),
       refusal(manifest({}, 9)),
       refusal(JSON.stringify({ version: 1 })),
-      refusal(manifest({ 'x/y': axes(true, true) })),
+      refusal(manifest({ 'x/y': axes(true) })),
       refusal(manifest({ 'agents/a': 1 })),
       { kind: 'too-many-hosts', count: 5000 } as const,
     ];
@@ -1422,49 +1290,39 @@ describe('parseVariantManifest (TP-9)', () => {
 });
 
 describe('machineVariantKey (TP-10)', () => {
-  const sw = (curation: boolean, compliance: boolean, tdd = true): VariantSwitches => ({ curation, compliance, tdd, design: false });
-  const arms = (curation: boolean, compliance: boolean, tdd = false): Record<VariantAxis, boolean> => ({ curation, compliance, tdd, design: false });
+  const sw = (compliance: boolean, tdd: boolean): VariantSwitches => ({ compliance, tdd, design: true });
+  const arms = (compliance: boolean, tdd: boolean): Record<VariantAxis, boolean> => ({ compliance, tdd, design: false });
 
   it.each([
-    // [machine curation, machine compliance, host curation arm, host compliance arm, key]
+    // [machine compliance, machine tdd, host compliance arm, host tdd arm, key]
     [true, true, true, true, 'on'],
-    [false, true, true, true, 'curation-off'],
+    [false, true, true, true, 'compliance-off'],
     [false, true, false, true, 'on'],
-    [true, false, true, true, 'compliance-off'],
+    [true, false, true, true, 'tdd-off'],
     [true, false, true, false, 'on'],
-    [false, false, true, true, 'both-off'],
-    [false, false, true, false, 'curation-off'],
-    [false, false, false, true, 'compliance-off'],
+    [false, false, true, true, 'compliance-tdd-off'],
+    [false, false, true, false, 'compliance-off'],
+    [false, false, false, true, 'tdd-off'],
     [false, false, false, false, 'on'],
-  ] as const)('tdd on, machine curation %s compliance %s, host arms %s/%s: %s', (mc, mp, hc, hp, key) => {
-    expect(machineVariantKey(sw(mc, mp), arms(hc, hp))).toBe(key);
-    expect(machineVariantKey(sw(mc, mp), arms(hc, hp, true))).toBe(key);
+  ] as const)('machine compliance %s tdd %s, host arms %s/%s: %s', (mc, mt, hc, ht, key) => {
+    expect(machineVariantKey(sw(mc, mt), arms(hc, ht))).toBe(key);
   });
 
-  /** The variant for each off set: c curation, p compliance, t tdd, d design. */
+  /** The variant for each off set: p compliance, t tdd, d design. */
   const KEY_OF_OFF_SET: Readonly<Record<string, VariantKey>> = {
     '': 'on',
-    c: 'curation-off',
     p: 'compliance-off',
-    cp: 'both-off',
     t: 'tdd-off',
-    ct: 'curation-tdd-off',
     pt: 'compliance-tdd-off',
-    cpt: 'curation-compliance-tdd-off',
     d: 'design-off',
-    cd: 'curation-design-off',
     pd: 'compliance-design-off',
-    cpd: 'curation-compliance-design-off',
     td: 'tdd-design-off',
-    ctd: 'curation-tdd-design-off',
     ptd: 'compliance-tdd-design-off',
-    cptd: 'curation-compliance-tdd-design-off',
   };
 
   /** The oracle: an axis is off for a host only when the machine has it off and the host has an arm on it. */
   function oracle(machine: VariantSwitches, hasArms: Readonly<Record<VariantAxis, boolean>>): VariantKey {
     const letters = [
-      !machine.curation && hasArms.curation ? 'c' : '',
       !machine.compliance && hasArms.compliance ? 'p' : '',
       !machine.tdd && hasArms.tdd ? 't' : '',
       !machine.design && hasArms.design ? 'd' : '',
@@ -1480,7 +1338,7 @@ describe('machineVariantKey (TP-10)', () => {
         cases++;
       }
     }
-    expect(cases).toBe(256);
+    expect(cases).toBe(64);
     expect(new Set(MACHINE_STATES.flatMap(machine => ARM_SETS.map(hasArms => oracle(machine, hasArms)))).size).toBe(VARIANT_KEYS.length);
   });
 
@@ -1490,7 +1348,7 @@ describe('machineVariantKey (TP-10)', () => {
         expect(emittedVariantKeys(hasArms)).toContain(machineVariantKey(machine, hasArms));
       }
     }
-    expect(machineVariantKey(ALL_SWITCHES_ON, arms(true, true, true))).toBe('on');
+    expect(machineVariantKey(ALL_SWITCHES_ON, arms(true, true))).toBe('on');
   });
 
   it('is the first file the installer would find: the first consulted key the host has a file for', () => {
@@ -1504,8 +1362,8 @@ describe('machineVariantKey (TP-10)', () => {
   });
 
   it('known-bad probe: an axis the machine has off but the host has no arm on does not pick a variant', () => {
-    expect(machineVariantKey(sw(true, true, false), arms(true, true, false))).toBe('on');
-    expect(machineVariantKey(sw(true, true, false), arms(true, true, true))).toBe('tdd-off');
+    expect(machineVariantKey(sw(true, false), arms(true, false))).toBe('on');
+    expect(machineVariantKey(sw(true, false), arms(true, true))).toBe('tdd-off');
   });
 });
 
@@ -1515,18 +1373,11 @@ describe('consultedOffKeys (TP-6)', () => {
   });
 
   it.each([
-    [{ curation: true, compliance: true, tdd: true, design: false }, ['design-off']],
-    [{ curation: false, compliance: true, tdd: true, design: false }, ['curation-design-off', 'curation-off', 'design-off']],
-    [{ curation: false, compliance: true, tdd: true, design: true }, ['curation-off']],
-    [{ curation: true, compliance: false, tdd: true, design: true }, ['compliance-off']],
-    [{ curation: true, compliance: true, tdd: false, design: true }, ['tdd-off']],
-    [{ curation: false, compliance: false, tdd: true, design: true }, ['both-off', 'curation-off', 'compliance-off']],
-    [{ curation: false, compliance: true, tdd: false, design: true }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
-    [{ curation: true, compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
-    [
-      { curation: false, compliance: false, tdd: false, design: true },
-      ['curation-compliance-tdd-off', 'both-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-off', 'compliance-off', 'tdd-off'],
-    ],
+    [{ compliance: true, tdd: true, design: false }, ['design-off']],
+    [{ compliance: false, tdd: true, design: false }, ['compliance-design-off', 'compliance-off', 'design-off']],
+    [{ compliance: false, tdd: true, design: true }, ['compliance-off']],
+    [{ compliance: true, tdd: false, design: true }, ['tdd-off']],
+    [{ compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
   ] as const)('machine %j reads %j, the key with the most axes off first', (machine, expected) => {
     expect(consultedOffKeys(machine)).toEqual(expected);
   });
@@ -1547,21 +1398,21 @@ describe('consultedOffKeys (TP-6)', () => {
 
 describe('the machine switches value', () => {
   it('machineSwitches reads each axis from the machine features, compliance from its enabled flag', () => {
-    expect(machineSwitches({ curation: false, compliance: { enabled: true }, tdd: false, design: true })).toEqual({
-      curation: false, compliance: true, tdd: false, design: true,
+    expect(machineSwitches({ compliance: { enabled: true }, tdd: false, design: true })).toEqual({
+      compliance: true, tdd: false, design: true,
     });
-    expect(machineSwitches({ curation: true, compliance: { enabled: false }, tdd: true, design: true })).toEqual({
-      curation: true, compliance: false, tdd: true, design: true,
+    expect(machineSwitches({ compliance: { enabled: false }, tdd: true, design: true })).toEqual({
+      compliance: false, tdd: true, design: true,
     });
   });
 
   it.each([undefined, null, 'true', 'false', 1, 0, {}, false, true])('selects the design variant only for boolean true (stored %j)', design => {
-    const features = { curation: true, compliance: { enabled: true }, tdd: true, design: design as boolean };
+    const features = { compliance: { enabled: true }, tdd: true, design: design as boolean };
     expect(machineSwitches(features).design).toBe(design === true);
   });
 
   it('has one entry per axis, and ALL_SWITCHES_ON is every one of them on and cannot be changed', () => {
-    expect(Object.keys(machineSwitches({ curation: true, compliance: { enabled: true }, tdd: true, design: true })).sort()).toEqual([...VARIANT_AXES].sort());
+    expect(Object.keys(machineSwitches({ compliance: { enabled: true }, tdd: true, design: true })).sort()).toEqual([...VARIANT_AXES].sort());
     expect(ALL_SWITCHES_ON).toEqual(perAxis(() => true));
     expect(Object.isFrozen(ALL_SWITCHES_ON)).toBe(true);
   });
@@ -1575,14 +1426,13 @@ describe('the machine switches value', () => {
 });
 
 describe('required variant files', () => {
-  it('lists the exact tree of a host with all four arms for every machine state', () => {
+  it('lists the exact tree of a host with all three arms for every machine state', () => {
     const hosts: readonly VariantManifestHost[] = [
-      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: true, design: true } },
+      { kind: 'commands', name: 'implement', axes: { compliance: true, tdd: true, design: true } },
     ];
-    expect(MACHINE_STATES).toHaveLength(16);
+    expect(MACHINE_STATES).toHaveLength(8);
     for (const machine of MACHINE_STATES) {
       const off = [
-        ...(!machine.curation ? ['curation'] : []),
         ...(!machine.compliance ? ['compliance'] : []),
         ...(!machine.tdd ? ['tdd'] : []),
         ...(!machine.design ? ['design'] : []),
@@ -1594,43 +1444,28 @@ describe('required variant files', () => {
 
   it('lists only affected hosts in manifest order, with a path for each set of off arms', () => {
     const hosts: readonly VariantManifestHost[] = [
-      { kind: 'commands', name: 'debug', axes: { curation: true, compliance: false, tdd: false, design: false } },
-      { kind: 'agents', name: 'code', axes: { curation: false, compliance: true, tdd: false, design: false } },
-      { kind: 'agents', name: 'evaluate', axes: { curation: false, compliance: false, tdd: false, design: true } },
-      { kind: 'agents', name: 'git', axes: { curation: false, compliance: false, tdd: false, design: false } },
-      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: false, design: true } },
+      { kind: 'commands', name: 'debug', axes: { compliance: false, tdd: true, design: false } },
+      { kind: 'agents', name: 'code', axes: { compliance: true, tdd: false, design: false } },
+      { kind: 'agents', name: 'evaluate', axes: { compliance: false, tdd: false, design: true } },
+      { kind: 'agents', name: 'git', axes: { compliance: false, tdd: false, design: false } },
+      { kind: 'commands', name: 'implement', axes: { compliance: true, tdd: true, design: true } },
     ];
-    const machine = { curation: false, compliance: true, tdd: false, design: false };
+    const machine = { compliance: true, tdd: false, design: false };
 
     expect(requiredVariantFiles(machine, hosts)).toEqual([
-      'dist/curation-off/commands/debug.md',
+      'dist/tdd-off/commands/debug.md',
       'dist/design-off/agents/evaluate.md',
-      'dist/curation-design-off/commands/implement.md',
+      'dist/tdd-design-off/commands/implement.md',
     ]);
   });
 });
 
-describe('where the curation-off variant lands', () => {
-  it('the curation-off variant lands beside its kind under dist/curation-off', () => {
-    expect(CURATION_OFF_OUTPUT_DIR).toBe('dist/curation-off');
-    expect(variantOffRelPath('curation-off', 'commands', 'implement.md')).toBe('dist/curation-off/commands/implement.md');
-    expect(variantOffRelPath('curation-off', 'agents', 'code.md')).toBe('dist/curation-off/agents/code.md');
-  });
-
-  it('the retired off tree is a different folder under dist, so the prune never touches the live one', () => {
-    expect(LEGACY_OFF_OUTPUT_DIR).toBe('dist/learning-off');
-    expect(LEGACY_OFF_OUTPUT_DIR).not.toBe(CURATION_OFF_OUTPUT_DIR);
-    expect(CURATION_OFF_OUTPUT_DIR.startsWith(`${LEGACY_OFF_OUTPUT_DIR}/`)).toBe(false);
-    expect(LEGACY_OFF_OUTPUT_DIR.startsWith(`${CURATION_OFF_OUTPUT_DIR}/`)).toBe(false);
-  });
-
-  it('the other off trees are named under dist, and no tree sits inside another', () => {
-    expect(COMPLIANCE_OFF_OUTPUT_DIR).toBe('dist/compliance-off');
-    expect(BOTH_OFF_OUTPUT_DIR).toBe('dist/curation-compliance-off');
-    const trees = [
-      ...Object.values(OFF_OUTPUT_DIRS),
-      LEGACY_OFF_OUTPUT_DIR,
-    ];
+describe('the retired off trees', () => {
+  it('names each retired tree, none of them a live tree, and no tree sits inside another', () => {
+    const live = Object.values(OFF_OUTPUT_DIRS);
+    expect(RETIRED_OFF_OUTPUT_DIRS).toContain('dist/learning-off');
+    expect(RETIRED_OFF_OUTPUT_DIRS).toContain('dist/curation-off');
+    const trees = [...live, ...RETIRED_OFF_OUTPUT_DIRS];
     expect(new Set(trees).size).toBe(trees.length);
     for (const tree of trees) {
       for (const other of trees) {

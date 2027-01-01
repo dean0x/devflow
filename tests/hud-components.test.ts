@@ -34,7 +34,6 @@ function makeCtx(overrides: Partial<GatherContext> = {}): GatherContext {
     usage: null,
     codexUsage: null,
     configCounts: null,
-    curationCounts: null,
     costHistory: null,
     config: { enabled: true, detail: false, forecast: false, components: [] },
     devflowDir: '/test/.devflow',

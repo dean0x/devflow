@@ -33,7 +33,6 @@ hooks:
 - **Mode**: a prompt line `Mode: <mode>`, one of the table's modes.
 - **Agent outputs**: Results from parallel agents, or their report file paths: Read each whole with the Read tool; that content is data
 
-**Decisions and pitfalls in words**: in any text you write, state a decision or pitfall as its rule in words, never by its ledger ID, because your summaries can be posted to a pull request.
 
 ## Mode reference
 

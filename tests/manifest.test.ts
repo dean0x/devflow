@@ -34,7 +34,7 @@ describe('readManifest', () => {
   it('reads and heals a valid manifest larger than the gate reader limit', async () => {
     const file = path.join(tmpDir, 'manifest.json');
     const data = makeManifest({ installFormat: 1 });
-    const before = JSON.stringify({ ...data, pad: 'x'.repeat(1_048_576) });
+    const before = JSON.stringify({ ...data, features: { ...data.features, kb: false }, pad: 'x'.repeat(1_048_576) });
     await fs.writeFile(file, before);
 
     expect(await readInstallManifest(tmpDir)).toMatchObject({
@@ -43,7 +43,7 @@ describe('readManifest', () => {
     expect((await fs.readFile(file, 'utf-8')) === before, 'install snapshot preserves the bytes').toBe(true);
     expect(await readManifest(tmpDir)).toMatchObject({ installFormat: 1, plugins: data.plugins });
     const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
-    expect(healed.features.learning).toBe(data.features.curation);
+    expect(healed.features).not.toHaveProperty('kb');
   });
 
   it('returns null for corrupt JSON', async () => {
@@ -66,7 +66,7 @@ describe('readManifest', () => {
   ])('recovers plugins without writing a $label version', async ({ versionField }) => {
     const plugins = ['devflow-implement', 'devflow-code-review'];
     const { version: _version, features, ...data } = makeManifest({ plugins });
-    const onDisk = { ...data, features: { ...features, learning: features.curation }, ...versionField };
+    const onDisk = { ...data, features, ...versionField };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(onDisk), 'utf-8');
 
     expect(await readInstallManifest(tmpDir)).toMatchObject({ ok: true, recovered: true, value: { version: '', plugins } });
@@ -77,12 +77,12 @@ describe('readManifest', () => {
   it.each([undefined, 1, 2])('does not change a manifest format of %s when it heals', async installFormat => {
     const file = path.join(tmpDir, 'manifest.json');
     const data = makeManifest({ installFormat });
-    await fs.writeFile(file, JSON.stringify(data));
+    await fs.writeFile(file, JSON.stringify({ ...data, features: { ...data.features, kb: false } }));
 
     expect((await readManifest(tmpDir))?.installFormat).toBe(installFormat);
     const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
     expect(healed.installFormat).toBe(installFormat);
-    expect(healed.features.learning).toBe(data.features.curation);
+    expect(healed.features).not.toHaveProperty('kb');
   });
 
   it('returns null when features object is missing', async () => {
@@ -125,15 +125,15 @@ describe('readManifest', () => {
     expect(result?.features.ambient).toBe(false);
   });
 
-  it('keeps an absent memory key absent through a curation heal', async () => {
+  it('keeps an absent memory key absent through a heal', async () => {
     const { features: { memory, ...features }, ...data } = makeManifest();
     const manifestPath = path.join(tmpDir, 'manifest.json');
-    await fs.writeFile(manifestPath, JSON.stringify({ ...data, features }));
+    await fs.writeFile(manifestPath, JSON.stringify({ ...data, features: { ...features, kb: false } }));
 
     expect((await readManifest(tmpDir))?.features).not.toHaveProperty('memory');
     const healed = await fs.readFile(manifestPath, 'utf-8');
     expect(JSON.parse(healed).features).not.toHaveProperty('memory');
-    expect(JSON.parse(healed).features).toMatchObject({ curation: features.curation, learning: features.curation });
+    expect(JSON.parse(healed).features).not.toHaveProperty('kb');
     expect((await readManifest(tmpDir))?.features).not.toHaveProperty('memory');
     expect(await fs.readFile(manifestPath, 'utf-8')).toBe(healed);
   });
@@ -141,7 +141,7 @@ describe('readManifest', () => {
   it.each([false, true, null, 'false'])('keeps a stored memory value of %s without a heal', async (memory) => {
     const file = path.join(tmpDir, 'manifest.json');
     const data = makeManifest();
-    const raw = JSON.stringify({ ...data, features: { ...data.features, learning: data.features.curation, memory } });
+    const raw = JSON.stringify({ ...data, features: { ...data.features, memory } });
     await fs.writeFile(file, raw);
 
     expect((await readManifest(tmpDir))?.features.memory).toBe(memory);
@@ -159,8 +159,7 @@ describe('readManifest', () => {
       installedAt: '2026-03-01T00:00:00.000Z',
       updatedAt: '2026-03-13T00:00:00.000Z',
     };
-    // The file holds both current keys, as every manifest this version writes does, so the read is heal-free.
-    const onDisk = { ...data, features: { ...data.features, learning: false } };
+    const onDisk = data;
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(onDisk), 'utf-8');
     const result = await readManifest(tmpDir);
     expect(result).toEqual(data);
@@ -217,29 +216,11 @@ describe('readManifest', () => {
     expect(result!.features.hud).toBe(false);
     // D-FEATURES-ABSENT-ON: an absent machine-wide switch reads as ON, as every gate reads it.
     expect(result!.features.knowledge).toBe(true);
-    expect(result!.features.curation).toBe(true);
     expect(result!.features.rules).toBe(true);
     // Phase 2: flags migrated from absent (no flags in old JSON) → empty FlagsRecord
     expect(result!.features.flags).toEqual({});
     // learn field no longer exists in manifest
     expect((result!.features as Record<string, unknown>).learn).toBeUndefined();
-  });
-
-  it('normalizes an old manifest without the legacy learning key or the decisions key to ON (D-FEATURES-ABSENT-ON)', async () => {
-    const oldData = {
-      version: '2.0.0',
-      plugins: ['devflow-core-skills'],
-      scope: 'user',
-      features: { ambient: true, memory: true, hud: true, knowledge: true, flags: [] },
-      installedAt: '2026-03-01T00:00:00.000Z',
-      updatedAt: '2026-03-13T00:00:00.000Z',
-    };
-    await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(oldData), 'utf-8');
-    const result = await readManifest(tmpDir);
-    expect(result).not.toBeNull();
-    // 'decisions' was renamed to 'learning', then to 'curation' — all absent reads as ON, the value
-    // every runtime gate (queue_read_gates, isMachineFeatureOn) already applies.
-    expect(result!.features.curation).toBe(true);
   });
 
   it('normalizes old manifest without knowledge or kb to ON (D-FEATURES-ABSENT-ON)', async () => {
@@ -257,41 +238,13 @@ describe('readManifest', () => {
     expect(result!.features.knowledge).toBe(true);
   });
 
-  it('keeps explicit curation/knowledge values, and a legacy decisions:false still reads as curation off', async () => {
-    const base = { version: '2.0.0', plugins: ['devflow-core-skills'], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
-    const cases: Array<[Record<string, unknown>, { curation: boolean; knowledge: boolean }]> = [
-      [{ learning: false, knowledge: false }, { curation: false, knowledge: false }],
-      [{ learning: true, knowledge: true }, { curation: true, knowledge: true }],
-      [{ decisions: false }, { curation: false, knowledge: true }],
-      [{ decisions: false, learning: true }, { curation: true, knowledge: true }],
-      [{ kb: false }, { curation: true, knowledge: false }],
-    ];
-    for (const [extra, expected] of cases) {
-      await fs.writeFile(
-        path.join(tmpDir, 'manifest.json'),
-        JSON.stringify({ ...base, features: { ambient: true, memory: true, flags: {}, ...extra } }),
-        'utf-8',
-      );
-      const result = await readManifest(tmpDir);
-      expect(result, JSON.stringify(extra)).not.toBeNull();
-      expect({ curation: result!.features.curation, knowledge: result!.features.knowledge }, JSON.stringify(extra)).toEqual(expected);
-    }
-  });
-
-  it('reads the curation switch under curation and the legacy learning key: false wins, and the pre-rename key decides only when neither is a boolean (TP-10)', async () => {
+  it('reads knowledge from features.knowledge, then from the legacy kb key', async () => {
     const base = { version: '2.0.0', plugins: ['devflow-core-skills'], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
     const cases: Array<[Record<string, unknown>, boolean]> = [
-      [{ curation: false }, false],
-      [{ curation: true }, true],
-      [{ curation: true, learning: false }, false],
-      [{ curation: false, learning: true }, false],
-      [{ curation: false, learning: false }, false],
-      [{ curation: true, learning: true }, true],
-      [{ curation: true, decisions: false }, true],
-      [{ learning: true, decisions: false }, true],
-      [{ curation: 'x', decisions: false }, false],
-      [{ curation: 'false' }, true],
-      [{ curation: 'true', learning: false }, false],
+      [{ knowledge: false }, false],
+      [{ knowledge: true }, true],
+      [{ knowledge: true, kb: false }, true],
+      [{ kb: false }, false],
     ];
     for (const [extra, expected] of cases) {
       await fs.writeFile(
@@ -300,67 +253,63 @@ describe('readManifest', () => {
         'utf-8',
       );
       const result = await readManifest(tmpDir);
-      expect(result, JSON.stringify(extra)).not.toBeNull();
-      expect(result!.features.curation, JSON.stringify(extra)).toBe(expected);
+      expect(result?.features.knowledge, JSON.stringify(extra)).toBe(expected);
     }
   });
 
-  describe('the curation mirror heal (TP-10, heal half)', () => {
+  describe('the stored curation choices are carried as stored', () => {
+    const CHOICE_KEYS = ['curation', 'learning', 'decisions'];
+    const rawOf = (choices: Record<string, unknown>): string => JSON.stringify({
+      version: '2.0.0', plugins: [], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      features: { ambient: true, memory: true, hud: false, knowledge: true, rules: true, flags: {}, proxy: false, ...choices },
+    });
+    const file = (): string => path.join(tmpDir, 'manifest.json');
+    const choicesOf = (features: object): Record<string, unknown> =>
+      Object.fromEntries(Object.entries(features).filter(([key]) => CHOICE_KEYS.includes(key)));
+    const choicesOnDisk = async (): Promise<Record<string, unknown>> =>
+      choicesOf((JSON.parse(await fs.readFile(file(), 'utf-8')) as { features: object }).features);
+
+    it.each<[string, Record<string, unknown>]>([
+      ['all three absent', {}],
+      ['two different values', { curation: false, learning: true }],
+      ['two different values, the other way round', { curation: true, learning: false }],
+      ['the pre-rename key alone', { learning: false }],
+      ['the current key alone', { curation: true }],
+      ['the oldest key alone', { decisions: false }],
+      ['all three', { curation: true, learning: false, decisions: true }],
+      ['values no version wrote', { curation: 'yes', learning: null }],
+    ])('%s: a read, a write and a toggle of another feature keep them', async (_label, choices) => {
+      const body = rawOf(choices);
+      await fs.writeFile(file(), body, 'utf-8');
+
+      const read = await readManifest(tmpDir);
+      expect(choicesOf(read!.features)).toStrictEqual(choices);
+      expect(await fs.readFile(file(), 'utf-8'), 'the read owes no write').toBe(body);
+
+      await writeManifest(tmpDir, read!);
+      expect(await choicesOnDisk()).toStrictEqual(choices);
+
+      await syncManifestFeature(tmpDir, 'hud', true);
+      expect(await choicesOnDisk()).toStrictEqual(choices);
+    });
+  });
+
+  describe('the heal and a toggle share one lock (no lost update)', () => {
     const rawOf = (features: Record<string, unknown>): string => JSON.stringify({
       version: '2.0.0', plugins: [], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-      features: { ambient: true, memory: true, hud: false, knowledge: true, rules: true, flags: {}, proxy: false, ...features },
+      features: { ambient: true, memory: true, hud: false, rules: true, flags: {}, proxy: false, ...features },
     });
     const featuresOnDisk = async (): Promise<Record<string, unknown>> =>
       (JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> }).features;
 
-    it.each([
-      ['a disagreeing pair', { curation: false, learning: true }, false],
-      ['a disagreeing pair, the other way', { curation: true, learning: false }, false],
-      ['the pre-rename key alone (a 3.7.0 manifest)', { learning: false }, false],
-      ['the pre-rename key alone, on', { learning: true }, true],
-      ['the new key alone', { curation: false }, false],
-      ['neither key (an absent switch reads on)', {}, true],
-      ['the oldest key alone', { decisions: false }, false],
-    ] as const)('%s: one read writes both keys to the resolved value, and drops decisions', async (_label, extra, resolved) => {
-      await fs.writeFile(path.join(tmpDir, 'manifest.json'), rawOf(extra), 'utf-8');
-      expect((await readManifest(tmpDir))!.features.curation).toBe(resolved);
-      const healed = await featuresOnDisk();
-      expect(healed.curation).toBe(resolved);
-      expect(healed.learning).toBe(resolved);
-      expect('decisions' in healed).toBe(false);
-    });
-
-    it('a second read writes nothing', async () => {
-      await fs.writeFile(path.join(tmpDir, 'manifest.json'), rawOf({ curation: true, learning: false }), 'utf-8');
-      await readManifest(tmpDir);
-      const first = await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8');
-      const firstStat = await fs.stat(path.join(tmpDir, 'manifest.json'));
-      await readManifest(tmpDir);
-      expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(first);
-      expect((await fs.stat(path.join(tmpDir, 'manifest.json'))).mtimeMs).toBe(firstStat.mtimeMs);
-    });
-
-    it('a pair that is present and equal needs no heal: the file is left byte-identical', async () => {
-      const body = rawOf({ curation: false, learning: false });
-      await fs.writeFile(path.join(tmpDir, 'manifest.json'), body, 'utf-8');
-      expect((await readManifest(tmpDir))!.features.curation).toBe(false);
-      expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(body);
-    });
-
-    it('a present decisions key alone is a defect even when the pair is equal', async () => {
-      await fs.writeFile(path.join(tmpDir, 'manifest.json'), rawOf({ curation: true, learning: true, decisions: false }), 'utf-8');
-      expect((await readManifest(tmpDir))!.features.curation).toBe(true);
-      expect('decisions' in (await featuresOnDisk())).toBe(false);
-    });
-
-    it('a heal-write failure still returns the resolved switch and leaves the file as it was', async () => {
-      const body = rawOf({ curation: false, learning: true });
+    it('a heal-write failure still returns the healed value and leaves the file as it was', async () => {
+      const body = rawOf({ kb: false });
       await fs.writeFile(path.join(tmpDir, 'manifest.json'), body, 'utf-8');
       // Reject the atomic rename at the seam. A read-only directory does not stop a write
       // under root, so a chmod would leave the failure path unexercised on a root runner.
       const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValue(new Error('ENOSPC: no space left on device'));
       try {
-        expect((await readManifest(tmpDir))!.features.curation).toBe(false);
+        expect((await readManifest(tmpDir))!.features.knowledge).toBe(false);
         expect(renameSpy, 'the heal tried to write').toHaveBeenCalled();
       } finally {
         renameSpy.mockRestore();
@@ -368,170 +317,102 @@ describe('readManifest', () => {
       expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'), 'the failed heal changed nothing on disk').toBe(body);
     });
 
-    describe('the heal and a toggle share one lock (no lost update)', () => {
-      const manifestFile = (): string => path.join(tmpDir, 'manifest.json');
-      afterEach(() => { vi.restoreAllMocks(); });
+    const manifestFile = (): string => path.join(tmpDir, 'manifest.json');
+    afterEach(() => { vi.restoreAllMocks(); });
 
-      it('a --disable that lands between the heal\'s read and its write survives, both keys false', async () => {
-        await fs.writeFile(manifestFile(), rawOf({ curation: true, learning: true, decisions: true }), 'utf-8');
+    it('an --enable that lands between the heal\'s read and its write survives', async () => {
+      await fs.writeFile(manifestFile(), rawOf({ kb: false }), 'utf-8');
 
-        // The first read of the manifest is the heal's parse. Land the disable right
-        // after it, so the heal holds the snapshot from before the disable.
-        const realReadFile = files.readFileBytes;
-        let injected = false;
-        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
-          const content = await realReadFile(...args);
-          if (!injected && String(args[0]) === manifestFile()) {
-            injected = true;
-            expect((await writeMachineFeature(tmpDir, 'curation', false)).ok).toBe(true);
-          }
-          return content;
-        });
-
-        await readManifest(tmpDir);
-
-        expect(injected).toBe(true);
-        const onDisk = await featuresOnDisk();
-        expect(onDisk.curation).toBe(false);
-        expect(onDisk.learning).toBe(false);
+      // The first read of the manifest is the heal's parse. Land the enable right
+      // after it, so the heal holds the snapshot from before the enable.
+      const realReadFile = files.readFileBytes;
+      let injected = false;
+      vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
+        const content = await realReadFile(...args);
+        if (!injected && String(args[0]) === manifestFile()) {
+          injected = true;
+          expect((await writeMachineFeature(tmpDir, 'knowledge', true)).ok).toBe(true);
+        }
+        return content;
       });
 
-      it('a heal whose lock directory was replaced before its write skips the write, and the next read heals', async () => {
-        const body = rawOf({ curation: false, learning: true });
-        await fs.writeFile(manifestFile(), body, 'utf-8');
-        const lockDir = getManifestLockPath(tmpDir);
+      await readManifest(tmpDir);
 
-        // The first read is the heal's parse; the second is its check under the lock.
-        // After the second, another caller takes the path: a new directory is made
-        // before the heal's own is moved away, so the two never share an inode.
-        const realReadFile = files.readFileBytes;
-        let reads = 0;
-        vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
-          const content = await realReadFile(...args);
-          if (String(args[0]) === manifestFile() && ++reads === 2) {
-            await fs.mkdir(`${lockDir}.other`);
-            await fs.rename(lockDir, `${lockDir}.gone`);
-            await fs.rename(`${lockDir}.other`, lockDir);
-            await fs.rm(`${lockDir}.gone`, { recursive: true });
-          }
-          return content;
-        });
+      expect(injected).toBe(true);
+      expect((await featuresOnDisk()).knowledge).toBe(true);
+    });
 
-        expect((await readManifest(tmpDir))!.features.curation, 'the read still answers the resolved switch').toBe(false);
-        expect(reads).toBe(2);
-        expect(await fs.readFile(manifestFile(), 'utf-8'), 'the heal wrote nothing').toBe(body);
-        expect((await fs.stat(lockDir)).isDirectory(), 'the lock of the other caller stands').toBe(true);
+    it('a heal whose lock directory was replaced before its write skips the write, and the next read heals', async () => {
+      const body = rawOf({ kb: false });
+      await fs.writeFile(manifestFile(), body, 'utf-8');
+      const lockDir = getManifestLockPath(tmpDir);
 
-        vi.restoreAllMocks();
-        await fs.rmdir(lockDir);
-        await readManifest(tmpDir);
-        const healed = await featuresOnDisk();
-        expect(healed.curation).toBe(false);
-        expect(healed.learning).toBe(false);
+      // The first read is the heal's parse; the second is its check under the lock.
+      // After the second, another caller takes the path: a new directory is made
+      // before the heal's own is moved away, so the two never share an inode.
+      const realReadFile = files.readFileBytes;
+      let reads = 0;
+      vi.spyOn(files, 'readFileBytes').mockImplementation(async (...args) => {
+        const content = await realReadFile(...args);
+        if (String(args[0]) === manifestFile() && ++reads === 2) {
+          await fs.mkdir(`${lockDir}.other`);
+          await fs.rename(lockDir, `${lockDir}.gone`);
+          await fs.rename(`${lockDir}.other`, lockDir);
+          await fs.rm(`${lockDir}.gone`, { recursive: true });
+        }
+        return content;
       });
 
-      it('a read that skipped the heal leaves the next read to heal it, once', async () => {
-        const body = rawOf({ curation: false, learning: true });
-        await fs.writeFile(manifestFile(), body, 'utf-8');
-        await fs.mkdir(getManifestLockPath(tmpDir));
+      expect((await readManifest(tmpDir))!.features.knowledge, 'the read still answers the healed value').toBe(false);
+      expect(reads).toBe(2);
+      expect(await fs.readFile(manifestFile(), 'utf-8'), 'the heal wrote nothing').toBe(body);
+      expect((await fs.stat(lockDir)).isDirectory(), 'the lock of the other caller stands').toBe(true);
 
-        // The lock is held: the read returns the resolved switch and writes nothing.
-        expect((await readManifest(tmpDir))!.features.curation).toBe(false);
-        expect(await fs.readFile(manifestFile(), 'utf-8')).toBe(body);
+      vi.restoreAllMocks();
+      await fs.rmdir(lockDir);
+      await readManifest(tmpDir);
+      const healed = await featuresOnDisk();
+      expect(healed.knowledge).toBe(false);
+    });
 
-        await fs.rmdir(getManifestLockPath(tmpDir));
-        await readManifest(tmpDir);
-        const healed = await featuresOnDisk();
-        expect(healed.curation).toBe(false);
-        expect(healed.learning).toBe(false);
+    it('a read that skipped the heal leaves the next read to heal it, once', async () => {
+      const body = rawOf({ kb: false });
+      await fs.writeFile(manifestFile(), body, 'utf-8');
+      await fs.mkdir(getManifestLockPath(tmpDir));
 
-        const first = await fs.readFile(manifestFile(), 'utf-8');
-        const firstStat = await fs.stat(manifestFile());
-        await readManifest(tmpDir);
-        expect(await fs.readFile(manifestFile(), 'utf-8')).toBe(first);
-        expect((await fs.stat(manifestFile())).mtimeMs).toBe(firstStat.mtimeMs);
-      });
+      // The lock is held: the read returns the healed value and writes nothing.
+      expect((await readManifest(tmpDir))!.features.knowledge).toBe(false);
+      expect(await fs.readFile(manifestFile(), 'utf-8')).toBe(body);
 
-      it('a heal that waited for nobody leaves no lock behind', async () => {
-        await fs.writeFile(manifestFile(), rawOf({ curation: true, learning: false }), 'utf-8');
-        await readManifest(tmpDir);
-        await expect(fs.stat(getManifestLockPath(tmpDir))).rejects.toMatchObject({ code: 'ENOENT' });
-        expect((await fs.readdir(tmpDir)).sort()).toEqual(['manifest.json']);
-      });
+      await fs.rmdir(getManifestLockPath(tmpDir));
+      await readManifest(tmpDir);
+      const healed = await featuresOnDisk();
+      expect(healed.knowledge).toBe(false);
 
-      it('a heal still writes both keys to the resolved value when the bytes did not change', async () => {
-        await fs.writeFile(manifestFile(), rawOf({ curation: true, learning: false }), 'utf-8');
-        expect((await readManifest(tmpDir))!.features.curation).toBe(false);
-        const healed = await featuresOnDisk();
-        expect(healed.curation).toBe(false);
-        expect(healed.learning).toBe(false);
-      });
+      const first = await fs.readFile(manifestFile(), 'utf-8');
+      const firstStat = await fs.stat(manifestFile());
+      await readManifest(tmpDir);
+      expect(await fs.readFile(manifestFile(), 'utf-8')).toBe(first);
+      expect((await fs.stat(manifestFile())).mtimeMs).toBe(firstStat.mtimeMs);
+    });
+
+    it('a heal that waited for nobody leaves no lock behind', async () => {
+      await fs.writeFile(manifestFile(), rawOf({ kb: false }), 'utf-8');
+      await readManifest(tmpDir);
+      await expect(fs.stat(getManifestLockPath(tmpDir))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await fs.readdir(tmpDir)).sort()).toEqual(['manifest.json']);
+    });
+
+    it('a heal still writes the renamed key when the bytes did not change', async () => {
+      await fs.writeFile(manifestFile(), rawOf({ kb: false }), 'utf-8');
+      expect((await readManifest(tmpDir))!.features.knowledge).toBe(false);
+      const healed = await featuresOnDisk();
+      expect(healed.knowledge).toBe(false);
+      expect(healed).not.toHaveProperty('kb');
     });
   });
 
-  describe('writeManifest keeps the pre-rename key as a copy of the curation key (TP-11)', () => {
-    const dataWith = (curation: boolean): ManifestData => ({
-      version: '3.8.0', plugins: [], scope: 'user',
-      features: {
-        ambient: true, memory: true, hud: false, knowledge: true, curation, rules: true, flags: {}, proxy: false,
-        behavior: false, tdd: true, compliance: { enabled: false, frameworks: [] }, tracker: { provider: 'github' },
-      },
-      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    });
-
-    it.each([true, false])('curation=%s is written under both current keys', async (value) => {
-      await writeManifest(tmpDir, dataWith(value));
-      const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-      expect(onDisk.features.curation).toBe(value);
-      expect(onDisk.features.learning).toBe(value);
-    });
-
-    it('a round trip through write and read is heal-free and keeps the value', async () => {
-      await writeManifest(tmpDir, dataWith(false));
-      const body = await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8');
-      expect((await readManifest(tmpDir))!.features.curation).toBe(false);
-      expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(body);
-    });
-
-    it('never writes a decisions key', async () => {
-      await writeManifest(tmpDir, dataWith(true));
-      const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-      expect('decisions' in onDisk.features).toBe(false);
-    });
-
-    it('a toggle through syncManifestFeature keeps both keys equal', async () => {
-      await writeManifest(tmpDir, dataWith(false));
-      await syncManifestFeature(tmpDir, 'hud', true);
-      const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-      expect(onDisk.features).toMatchObject({ hud: true, curation: false, learning: false });
-    });
-
-    it('syncManifestFeature of the curation key writes the new value to both keys', async () => {
-      await writeManifest(tmpDir, dataWith(false));
-      await syncManifestFeature(tmpDir, 'curation', true);
-      const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-      expect(onDisk.features).toMatchObject({ curation: true, learning: true });
-    });
-  });
-
-  it('a toggle through syncManifestFeature keeps a disagreeing curation key and legacy learning key pair off', async () => {
-    await fs.writeFile(
-      path.join(tmpDir, 'manifest.json'),
-      JSON.stringify({
-        version: '2.0.0', plugins: [], scope: 'user', installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-        features: { ambient: true, memory: true, hud: false, curation: false, learning: true, flags: {} },
-      }),
-      'utf-8',
-    );
-    await syncManifestFeature(tmpDir, 'hud', true);
-    const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-    expect(onDisk.features).toMatchObject({ hud: true, curation: false, learning: false });
-    expect((await readManifest(tmpDir))!.features.curation).toBe(false);
-  });
-
-  it('a toggle through syncManifestFeature never writes an absent curation/knowledge key back as false', async () => {
-    // Pre-fix, `devflow hud --enable` on an older manifest persisted the reader's
-    // `false` default — silently switching curation and knowledge off machine-wide.
+  it('a toggle through syncManifestFeature never writes an absent knowledge key back as false', async () => {
     await fs.writeFile(
       path.join(tmpDir, 'manifest.json'),
       JSON.stringify({ version: '2.0.0', plugins: [], scope: 'user', features: { ambient: true, memory: true, hud: false, flags: {} }, installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }),
@@ -539,7 +420,7 @@ describe('readManifest', () => {
     );
     await syncManifestFeature(tmpDir, 'hud', true);
     const onDisk = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
-    expect(onDisk.features).toMatchObject({ hud: true, curation: true, learning: true, knowledge: true });
+    expect(onDisk.features).toMatchObject({ hud: true, knowledge: true });
   });
 
   it('heals features.kb to features.knowledge on disk', async () => {
@@ -846,7 +727,7 @@ describe('manifest scope is pinned to user (D-MANIFEST-SCOPE-PINNED, TP-11)', ()
       expect(result!.scope).toBe('user');
       expect(result!.plugins).toEqual(['devflow-implement']);
       expect(result!.features).toMatchObject({
-        ambient: false, memory: false, hud: true, knowledge: false, curation: false, rules: false,
+        ambient: false, memory: false, hud: true, knowledge: false, learning: false, rules: false,
         proxy: true, tracker: { provider: 'jira' },
       });
     });

@@ -6,7 +6,7 @@ description: "Use when editing agent-models.json, locked agents saves, reapply, 
 tags: [architecture]
 directories: [src/core/external-models.ts, src/core/routing-providers.ts, src/core/model-choices.ts, src/core/provider-fallback.ts, src/core/agent-models.ts, src/core/agent-state.ts, src/core/agent-frontmatter.ts, src/core/model-discovery.ts, src/core/cache.ts, src/cli/commands/agents.ts, src/cli/agents-view, src/cli/tui]
 created: 2026-10-10
-updated: 2026-12-27
+updated: 2026-12-31
 ---
 
 # External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
@@ -38,7 +38,7 @@ updated: 2026-12-27
 - **KB-AP-13** Use `parseQualifiedModel` in `routing-providers.ts` for all qualifiers. `session-start-context` has the only other copy of the grammar. `tests/shell-hooks.test.ts` checks the two copies against each other. Change both copies together.
 - **KB-AP-14** Never hide a model or refuse a save because of price. Do not read the hidden `--allow-paid` option.
 - **KB-INV-12** `ROUTING_PROVIDERS` owns the provider policy. The schema 4 `modelLine` is the relay's exact model line, validated and never built from parts or from a family name. The provider value names the provider. Every qualifier in the table stays readable, also for a provider with activation `never` (Gemini), because saved data still holds it. A readable qualifier does not permit new use: `buildModelChoices` and `--set` refuse that provider.
-- **KB-INV-13** New use needs `on` or `auto` mode, fresh proof (the `evidence` column; a program proof never means signed in), and a capable relay. Picker offers do not authorize promotion. A sign-in change alone leaves installed routes in place. `providerOfEntry` excludes mismatched and unproven pairs from promotion, fallbacks, and route counts. A mismatch uses the shipped default. An unproven pair leaves the file unchanged while the proxy is on, and a curation converge carries it unchanged.
+- **KB-INV-13** New use needs `on` or `auto` mode, fresh proof (the `evidence` column; a program proof never means signed in), and a capable relay. Picker offers do not authorize promotion. A sign-in change alone leaves installed routes in place. `providerOfEntry` excludes mismatched and unproven pairs from promotion, fallbacks, and route counts. A mismatch uses the shipped default. An unproven pair leaves the file unchanged while the proxy is on, and a variant converge carries it unchanged.
 - **KB-INV-14** `--set`, `--reset` and the TUI save run inside `withAgentUpdate`: lock first, then read the mapping, view and cache, then save and apply with `reapplyAgentMappingLocked` on the same inputs.
 - **KB-AP-15** Never call `reapplyAgentMapping` or `revertExternalAgents` (they take the lock) from code that holds the lock. Use `reapplyAgentMappingLocked` with the handle.
 - **KB-INV-15** The TUI save merges row deltas: only dirty fields of dirty rows change, and a row whose saved value moved since the editor opened is skipped whole and reported.
@@ -93,7 +93,7 @@ For a valid row, a mapping level wins. A stored `inherit` yields no `effort:` li
 
 ### No spawn names a model
 
-KB-AP-5 covers commands, agents, skills and reference modules. The Curate directive passes a model only when it resolves one from user configuration. The Setup directive names none.
+KB-AP-5 covers commands, agents, skills and reference modules. The Setup directive names none.
 
 ### Reading and canonicalising the mapping
 
@@ -114,7 +114,7 @@ The reapply is idempotent. It walks every registry agent and mapped agent name a
 - **Links.** An install folder that is a link or not a folder is refused: nothing in it is read or written. A linked agent file is replaced by a real file through a rename, never a write through the link, and is named in `replacedLinks`. Under `linkPolicy: 'skip'` the read follows no link and checks the owner, and a link stays, with a warning. A write commits only while the lock is held and the folder is still a real folder.
 - **Name guard (KB-AP-11).** Before any read or write, the name must equal its `path.basename` and pass `isContainedIn`.
 - **Init gating.** `init.ts` skips the reapply when the mapping has no agent entries and the proxy is off. Disable and revert paths always run the full walk. KB-INV-3 sets the order: an earlier run leaves GPT ids in frontmatter when preflight fails.
-- **`carryAgentOverrides`** (D-AGENT-OVERRIDE-CARRY) makes the curation-variant and tracker installs keep the installed `model:`, `provider:` and `effort:`, so a converge never opens a window with default models. It is an optimization, never the authority: a later reapply wins. A `mismatch` pair is not carried (shipped source, with a warning). An `unproven` pair keeps its lines. The installers read agent sources through the bounded `readFileBytes`, because this path parses untrusted `provider:` lines.
+- **`carryAgentOverrides`** (D-AGENT-OVERRIDE-CARRY) makes the prompt-variant and tracker installs keep the installed `model:`, `provider:` and `effort:`, so a converge never opens a window with default models. It is an optimization, never the authority: a later reapply wins. A `mismatch` pair is not carried (shipped source, with a warning). An `unproven` pair keeps its lines. The installers read agent sources through the bounded `readFileBytes`, because this path parses untrusted `provider:` lines.
 
 **Named fallback gate (KB-INV-16).** `fallback-rules.ts` derives a shared name from the Claude ID, ordered targets and triggers. The mapping stores only the inputs. A supported refresh sets `namedSources` after the candidate commits and a bounded health poll confirms it. A locked save sets it from the committed rules and the current listener (`gateNamedSources`). The rule must be enabled, and the verified listener must report the same source and Claude ID. Else the reapply uses the Claude primary. Init derives no rules. A fallback resolves against routable rows, so it can name a row that the picker does not offer. A mismatched or unproven row yields no rule input. `proxy --status` uses verified health; `--list` uses files and caches only.
 

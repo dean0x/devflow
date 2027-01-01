@@ -52,10 +52,6 @@ All generated documentation lives under `.devflow/docs/` at the checkout's tople
 │   └── {topic-slug}.{timestamp}.md             # /plan, no issue
 ├── handoff-{branch-slug}.md            # Code agent phase handoff; deleted once the PR exists
 └── evidence-{branch-slug}.md           # /implement test plan and claims; stays after the PR
-
-.devflow/curation/
-├── decisions.md                        # Architectural decisions (ADR-NNN format)
-└── pitfalls.md                         # Known pitfalls (PF-NNN format)
 ```
 
 Track returns the file-safe `{ISSUE_ID}` as `- **Issue ID**:` under `### Handoff Values`. A batch fetch returns none; use `multi-` for that variant. Example: `42-jwt-auth.2026-04-07_1430.md`.
@@ -101,7 +97,6 @@ Make a run directory, or the `design/` folder, only with `node "$HOME/.devflow/s
 - **Research**: `/research` saves `{type}.md` and `research-summary.md` in `research/{topic-slug}/{timestamp}/`.
 - **Design**: `/plan` writes the design document. Its Skim and Design agents write `plan/{timestamp}/{agent}-{k}.md`.
 - **Handoff and evidence**: `/implement` writes `evidence-{branch-slug}.md`, which stays after the PR, and the handoff file, to which each Code agent appends one phase section and which is deleted once the PR exists.
-- **Curation**: `decisions.md` and `pitfalls.md` come from `decisions-ledger.jsonl` (full active entries; Inactive table).
 
 ### Agents That Don't Persist
 

@@ -49,7 +49,7 @@ const BUILDS = compiledBuilds('commands', 'code-review')
 
 describe('review summary file contract', () => {
   it.each(BUILDS)('$label gates consumers on the save results', ({ key, text }) => {
-    expect(collectCheckDefects(text, key === 'on' || key === 'curation-off')).toEqual([])
+    expect(collectCheckDefects(text, key === 'on')).toEqual([])
   })
 
   it.each([

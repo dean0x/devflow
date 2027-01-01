@@ -22,7 +22,6 @@ import limitQuota from './components/limit-quota.js';
 import providers from './components/providers.js';
 import todoProgress from './components/todo-progress.js';
 import configCounts from './components/config-counts.js';
-import curationCounts from './components/curation-counts.js';
 import sessionCost from './components/session-cost.js';
 import releaseInfo from './components/release-info.js';
 import worktreeCount from './components/worktree-count.js';
@@ -43,7 +42,6 @@ const COMPONENT_MAP: Record<ComponentId, ComponentFn> = {
   todoProgress,
   providers,
   configCounts,
-  curationCounts,
   sessionCost,
   releaseInfo,
   worktreeCount,
@@ -58,7 +56,6 @@ const LINE_GROUPS: ComponentId[][] = [
   ['contextUsage', 'usageQuota', 'weekForecast', 'codexQuota', 'todoProgress', 'providers'],
   ['limitQuota'],
   ['model', 'configCounts', 'sessionCost'],
-  ['curationCounts'],
   ['versionBadge'],
 ];
 

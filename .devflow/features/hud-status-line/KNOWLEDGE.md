@@ -6,7 +6,7 @@ description: "Use for HUD components, hud.json config, the week forecast, provid
 tags: [architecture]
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
-updated: 2026-12-27
+updated: 2026-12-31
 ---
 
 # HUD status line
@@ -53,7 +53,7 @@ Two components are outside the default list:
 
 `detail` is saved by `devflow hud --detail` and shown by `--status`. No file in `src/hud` reads it today.
 
-`LINE_GROUPS` in `render.ts` sets the layout. The first group holds directory and git parts. The capacity group holds `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`, and `providers`. The next group is `limitQuota`, which can add more than one row. The model group holds `model`, `configCounts`, and `sessionCost`. `curationCounts` and `versionBadge` each get their own group.
+`LINE_GROUPS` in `render.ts` sets the layout. The first group holds directory and git parts. The capacity group holds `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`, and `providers`. The next group is `limitQuota`, which can add more than one row. The model group holds `model`, `configCounts`, and `sessionCost`. `versionBadge` gets its own group.
 
 The renderer skips empty groups. A result with a newline starts on a separate line. Single-line parts in the same group join with a dim dot separator.
 

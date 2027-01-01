@@ -8,50 +8,42 @@ import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
  * repository may only narrow.
  *
  * D-FEATURES-NARROW-ONLY (#392, superseding the machine-only rule of #378):
- * `features.curation` and `features.knowledge` in
- * `~/.devflow/manifest.json` are the MACHINE switch — `devflow init` and
- * `devflow curation|knowledge --enable/--disable` write that one value,
- * and {@link readMachineFeature} reads it. The curation switch is stored under
- * TWO current keys, `features.curation` and its pre-rename copy `features.learning`
- * (a 3.7.0 CLI still reads only the copy): every write sets both to the same value,
- * and a false in either key turns the switch off (see {@link isMachineFeatureOn}).
- * A repository adds two layers that can only turn a feature OFF, never on:
+ * `features.knowledge` in `~/.devflow/manifest.json` is the MACHINE switch of
+ * knowledge. `devflow init` and `devflow knowledge --enable/--disable` write it.
+ * A repository adds two layers that can only turn it OFF, never on:
  *
- *   effective = machine AND project.json `features.<name>` AND config.json `features.<name>`
+ *   effective = machine AND project.json `features.knowledge` AND config.json `features.knowledge`
  *
  * where only a literal `false` narrows — absent, malformed and unreadable values
- * leave the machine switch deciding. A repository file narrows the curation
- * switch through `features.curation` or `features.learning`: a literal `false`
- * in either key turns it off, and each key is parsed on its own. (An unreadable
- * repository file also fails the settings line closed, so commands read
- * `KNOWLEDGE=off` from it; the hooks never read that line, and for them it
- * narrows nothing.) The team-committed `.devflow/project.json` and the
- * personal `.devflow/config.json` are both parsed by the shared
- * lib/project-config.cjs, and the fold lives in
- * resolve-settings.cjs (`CURATION=` and `KNOWLEDGE=` on its settings
- * line); the CLI's `--status` prints the effective state only when a repo layer
- * narrows it, or an unreadable repo file closes it. No repo layer can
- * re-enable what the machine turned off, so the #378 split — a repo that kept a
- * feature running after the user switched it off — cannot come back.
+ * leave the machine switch deciding. (An unreadable repository file also fails the
+ * settings line closed, so commands read `KNOWLEDGE=off` from it; the hooks never
+ * read that line, and for them it narrows nothing.) The team-committed
+ * `.devflow/project.json` and the personal `.devflow/config.json` are both parsed
+ * by the shared lib/project-config.cjs, and the fold lives in resolve-settings.cjs
+ * (`KNOWLEDGE=` on its settings line); the CLI's `--status` prints the effective
+ * state only when a repo layer narrows it, or an unreadable repo file closes it.
+ * No repo layer can re-enable what the machine turned off, so the #378 split — a
+ * repo that kept a feature running after the user switched it off — cannot come
+ * back.
  *
  * `features` is a NEW namespace. The per-repo top-level keys of the
  * per-repo-install era (`memory`, `learning`, `knowledge`, `decisions`) stay
  * retired (RETIRED_CONFIG_KEYS in feature-config.ts): no reader consults them,
- * so a stale `learning: false` left in an old config.json never comes back to
+ * so a stale `knowledge: false` left in an old config.json never comes back to
  * life as a switch.
  *
  * `tdd` is a machine switch only, with no repository layer: it picks which prompt files
  * and which skill this machine installs, and nothing reads it at run time. It reads an
- * absent key as ON, like the others (every install predates it).
+ * absent key as ON, like knowledge (every install predates it).
  */
-export type MachineFeature = 'curation' | 'knowledge' | 'tdd';
+export type MachineFeature = 'knowledge' | 'tdd';
 
 /**
  * Machine switches that are OPT-IN: off until the user turns them on.
  *
  * D-BEHAVIOR-OPT-IN: `features.behavior` in `~/.devflow/manifest.json` is the machine
  * switch for the behavior rule. It lives beside the {@link MachineFeature} switches and
- * shares their one write point, but it reads the opposite way: the three switches above
+ * shares their one write point, but it reads the opposite way: the two switches above
  * read an absent key as ON (every install predates them, and each gates a running
  * feature), while this one reads an absent key as OFF (no install has the rule until
  * `devflow init --behavior` or `devflow behavior --enable` asks for it). Only an
@@ -74,30 +66,8 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * The keys a RAW manifest may hold a machine feature under, current names first.
- *
- * `curation` is stored under two current keys, `curation` and `learning`: the
- * feature was renamed, and a manifest written before the rename holds only
- * `learning`. No precedence rule exists between the two (see
- * {@link isMachineFeatureOn}); every write sets both. All other switches have
- * one current key.
- */
-const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readonly string[]>> = {
-  curation: ['curation', 'learning'],
-  knowledge: ['knowledge'],
-  tdd: ['tdd'],
-  behavior: ['behavior'],
-  design: ['design'],
-};
-
-/**
- * The pre-rename key each machine feature was stored under, where one exists:
- * `curation` was `decisions` and `knowledge` was `kb`. A manifest no
- * command has rewritten since the rename can still hold only the legacy key.
- */
+/** The pre-rename key a machine feature was stored under, where one exists: `knowledge` was `kb`. */
 const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
-  curation: 'decisions',
   knowledge: 'kb',
 };
 
@@ -106,37 +76,20 @@ const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
  *
  * Only an explicit boolean `false` switches a feature off. A missing key, a
  * non-boolean value, or anything that is not a manifest-shaped object reads as
- * ON — fail-open, and the exact rule `queue_read_gates` applies in the
- * shell hooks, so the CLI's status and the runtime never disagree about the
- * same file.
+ * ON — fail-open.
  *
- * The machine rule (issue #529), identical in every reader —
- * this function, resolve-settings.cjs and the shell gates:
- *   1. off when ANY current key (`curation`, `learning`) is a boolean `false`;
- *   2. else on when any current key is a boolean `true`;
- *   3. else, when neither current key is a boolean, the pre-rename key decides
- *      if it is a boolean (`decisions` for curation, `kb` for knowledge);
- *   4. else ON.
- * A non-boolean value is ignored for that key only. A disagreeing pair
- * therefore resolves to OFF: false wins, so a switch a user turned off never
- * comes back on because the other spelling still says true.
+ * The machine rule, identical here and in resolve-settings.cjs:
+ *   1. a boolean under the feature's own name decides;
+ *   2. else the pre-rename key decides if it is a boolean (`kb` for knowledge);
+ *   3. else ON.
  *
- * D-LEARNING-LEGACY-DECISIONS (a sub-decision of D-FEATURES-NARROW-ONLY):
- * the legacy `features.decisions` is read only when neither current key is a
- * boolean — readManifest's migration precedence exactly. The legacy key is
- * otherwise honoured only once some command happens to run readManifest and
- * heal it, so a `decisions: false` would keep curation running until then.
- * queue_read_gates applies the same precedence.
- *
- * D-KNOWLEDGE-LEGACY-KB (the same sub-decision for the other renamed key):
- * `knowledge` is read as `features.knowledge` when that is a boolean, else the
- * legacy `features.kb` when THAT is a boolean, else ON — again readManifest's
- * precedence exactly, so `devflow knowledge --status` reports a `kb: false`
- * as disabled. queue_read_gates never reads knowledge, so there is no shell
- * mirror. The knowledge write-back prose gate deliberately does not learn the
- * legacy key (no prompt text for a state only an un-upgraded install
- * can hold); readManifest rewrites `kb` to `knowledge` on the next CLI run
- * that loads the manifest, after which that gate reads the healed key.
+ * D-KNOWLEDGE-LEGACY-KB (a sub-decision of D-FEATURES-NARROW-ONLY): the legacy
+ * `features.kb` is read only when `features.knowledge` is not a boolean —
+ * readManifest's migration precedence exactly, so `devflow knowledge --status`
+ * reports a `kb: false` as disabled. The knowledge write-back prose gate
+ * deliberately does not learn the legacy key (no prompt text for a state only an
+ * un-upgraded install can hold); readManifest rewrites `kb` to `knowledge` on the
+ * next CLI run that loads the manifest, after which that gate reads the healed key.
  *
  * Deliberately NOT built on readManifest(): it returns null for a manifest
  * missing any of its required fields — reported as "on" here, as the hooks read
@@ -146,10 +99,8 @@ export function isMachineFeatureOn(rawManifest: unknown, feature: MachineFeature
   if (!isJsonObject(rawManifest)) return true;
   const features = rawManifest.features;
   if (!isJsonObject(features)) return true;
-  const current = CURRENT_KEYS[feature]
-    .map((key) => features[key])
-    .filter((value): value is boolean => typeof value === 'boolean');
-  if (current.length > 0) return !current.includes(false);
+  const current = features[feature];
+  if (typeof current === 'boolean') return current;
   const legacyKey = LEGACY_KEYS[feature];
   return legacyKey === undefined || features[legacyKey] !== false;
 }
@@ -160,11 +111,8 @@ export function isMachineFeatureOn(rawManifest: unknown, feature: MachineFeature
  * is no `features` record to write into).
  *
  * Only `features.<feature>` and `updatedAt` change; every other key is carried
- * verbatim. Writing `curation` sets BOTH current keys (`curation` and its
- * pre-rename copy `learning`) to the one value, so a disagreeing pair is
- * overwritten, never carried. It leaves a legacy `decisions` key in place, and
- * writing `knowledge` a legacy `kb` key, inert: the boolean just written wins
- * over it (D-LEARNING-LEGACY-DECISIONS, D-KNOWLEDGE-LEGACY-KB). Going through
+ * verbatim. Writing `knowledge` leaves a legacy `kb` key in place, inert: the
+ * boolean just written wins over it (D-KNOWLEDGE-LEGACY-KB). Going through
  * readManifest()/writeManifest() instead would refuse a manifest that reader
  * rejects, drop every key ManifestData does not model (one a newer devflow
  * wrote, say), and persist that reader's unrelated heals as a side effect of a
@@ -177,22 +125,17 @@ export function setMachineFeature(
   now: string,
 ): Record<string, unknown> | null {
   if (!isJsonObject(rawManifest) || !isJsonObject(rawManifest.features)) return null;
-  const written: Record<string, boolean> = {};
-  for (const key of CURRENT_KEYS[feature]) written[key] = enabled;
   return {
     ...rawManifest,
-    features: { ...rawManifest.features, ...written },
+    features: { ...rawManifest.features, [feature]: enabled },
     updatedAt: now,
   };
 }
 
 /**
- * Whether a RAW parsed manifest already records `feature` as exactly `enabled`:
- * every key a write sets (`CURRENT_KEYS`) is that boolean. Pure. Stricter than
- * {@link isMachineFeatureOn} on purpose — an absent key, a non-boolean value and
- * a legacy key all read as a state without being recorded as it, and for
- * `curation` a disagreeing pair, or one key alone, is a copy that disagrees or is
- * missing: not recorded, so the write that follows puts both keys right.
+ * Whether a RAW parsed manifest already records `feature` as exactly `enabled`. Pure.
+ * Stricter than {@link isMachineFeatureOn} on purpose — an absent key, a non-boolean
+ * value and a legacy key all read as a state without being recorded as it.
  */
 function isMachineFeatureRecorded(
   rawManifest: unknown,
@@ -200,8 +143,7 @@ function isMachineFeatureRecorded(
   enabled: boolean,
 ): boolean {
   if (!isJsonObject(rawManifest) || !isJsonObject(rawManifest.features)) return false;
-  const features = rawManifest.features;
-  return CURRENT_KEYS[feature].every((key) => features[key] === enabled);
+  return rawManifest.features[feature] === enabled;
 }
 
 async function readRawManifest(devflowDir: string): Promise<unknown> {
@@ -252,7 +194,7 @@ export async function readOptInFeature(devflowDir: string, feature: OptInMachine
  * D-NOOP-TOGGLE: a toggle to the value the manifest already records writes
  * nothing. The only bytes such a write could change are `updatedAt`, and that
  * field means "the manifest's content last changed", so a no-op must not move
- * it. This is the one write point of `devflow curation|knowledge|behavior|tdd|design
+ * it. This is the one write point of `devflow knowledge|behavior|tdd|design
  * --enable/--disable`.
  *
  * The read and the write run under the manifest lock (manifest-lock.ts), so the
