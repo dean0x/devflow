@@ -88,7 +88,7 @@ Per worktree:
 - Scan the 10 newest directories by name under `{worktree}/.devflow/docs/bug-analysis/{branch-slug}/`, newest first.
 - Set TARGET_DIR to the first with a focus report (`security.md`, `functional.md`, `integration.md` or `usability.md`) and no `resolution-summary.md`. Reviews take priority.
 - With `*.md.cut` or `*.md.part` but no focus report or `resolution-summary.md`, name the folder and files: findings can be missing. Skip it.
-- If none match, skip this worktree: "No unresolved review or bug analysis found. Run `/devflow:code-review` or `/devflow:bug-analysis` first." If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/devflow:code-review` again."
+- If none match, skip this worktree: "No open review or bug analysis. If installed, run `/devflow:code-review`." If STAMPS > COUNT, say instead: "A review has no complete summary. If installed, run `/devflow:code-review` again."
 
 <!-- compliance:on -->
 Set `TARGET_DIR_REL` to `TARGET_DIR` relative to the worktree root. Only the relative path may reach a PR comment.
@@ -668,7 +668,7 @@ Show the summary. Omit an empty `No Effect` row.
 It stays local and is not posted.
 <!-- compliance:end -->
 
-For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. Run /devflow:code-review --full --another-round --path {worktree}`. If it stopped before Phase 5, show only this line, the cause and any Merge Readiness.
+For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. If installed, run /devflow:code-review --full --another-round --path {worktree}`. If it stopped before Phase 5, show only this line, the cause and any Merge Readiness.
 
 Under `Not Fixed`, list each row of the `Blocked`, `Fix Separately` and `Deferred to Tech Debt` tables of `resolution-summary.md`, in that order, as data. After 20 rows, write `- +{n} more in {TARGET_DIR}/resolution-summary.md`.
 

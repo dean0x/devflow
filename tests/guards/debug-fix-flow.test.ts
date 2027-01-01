@@ -146,7 +146,7 @@ function collectInProgressDefects(text: string): string[] {
 }
 
 const COMMITS_LINE = '- **Commits**: {`none` if the log did not run; else its lines and `{count} not pushed`; with no `exit=0`, show that in place of the count}'
-const NEXT_STEP_LINE = '- **Next step**: {`none` with no commit or if Code was not COMPLETE; else: To check, push and open a pull request, type `/devflow:implement re-validate this branch{ against START_BRANCH, if step 1 set one that is not empty}` in this session.}'
+const NEXT_STEP_LINE = '- **Next step**: {`none` with no commit or if Code was not COMPLETE; else: If installed, type `/devflow:implement re-validate this branch{ against START_BRANCH, if step 1 set one that is not empty}` to check, push and open a PR.}'
 
 /** Every line of the command that names a push, in order. */
 const PUSH_LINES = [COMMIT_RULE, BRANCH_STEP[2], 'PUSH: false', 'PUSH: false', COMMITS_LINE, NEXT_STEP_LINE]

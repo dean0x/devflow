@@ -105,7 +105,7 @@ const SECURITY_GAP_PARTS: ReadonlyArray<readonly [string, string]> = [
   ['other worktrees rule', 'Other worktrees go on.'],
 ]
 const GAP_SUMMARY_RULE = 'If `SECURITY_GAP` is set, put `**Missing**: complete security review` directly below the title.'
-const GAP_REPORT_RULE = 'For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. Run /devflow:code-review --full --another-round --path {worktree}`.'
+const GAP_REPORT_RULE = 'For each worktree with `SECURITY_GAP`, the report opens, before the template, with `Complete security review missing on {branch}. If installed, run /devflow:code-review --full --another-round --path {worktree}`.'
 
 /** Named collector: how one /resolve build stops for a cut or missing security report, or hides that it is missing. */
 function collectSecurityGapDefects(text: string): string[] {

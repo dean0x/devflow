@@ -281,7 +281,7 @@ Only after YES, but not after a stop in Phase 7 step 1. Repeat the state call. I
 - **Commits**: {`none` if the log did not run; else its lines and `{count} not pushed`; with no `exit=0`, show that in place of the count}
 - **Not committed**: {listed files, or `none`; without git, the files that the agents changed}{; `the test run also used them`, if Validate ran and files are listed}
 - **Tests**: {TESTS}{; `later commits not validated`, if `TESTS` names a HEAD that is not `HEAD=`}
-- **Next step**: {`none` with no commit or if Code was not COMPLETE; else: To check, push and open a pull request, type `/devflow:implement re-validate this branch{ against START_BRANCH, if step 1 set one that is not empty}` in this session.}
+- **Next step**: {`none` with no commit or if Code was not COMPLETE; else: If installed, type `/devflow:implement re-validate this branch{ against START_BRANCH, if step 1 set one that is not empty}` to check, push and open a PR.}
 ```
 
 Only print this command. Never run it.
