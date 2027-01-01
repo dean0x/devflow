@@ -93,6 +93,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Users type these commands in one of these two shells. The home folder is the one of the runner.
+      - name: Install from PowerShell
+        shell: pwsh
+        run: node dist/cli.js init --recommended
+      - name: Uninstall from the Command Prompt
+        shell: cmd
+        run: node dist/cli.js uninstall --yes
       - name: Install, repair and uninstall on Windows
         run: |
           # The first line holds the checks that are written for Windows. The other lines are suites that
