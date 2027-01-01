@@ -1,0 +1,216 @@
+import { spawnSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { skillFolderName } from '../../src/core/plugins.js';
+import { hashBytes, loadPackagedHashes } from '../../src/targets/claude-code/packaged-hashes.js';
+import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from '../helpers.js';
+import { at, exists, makeHome, put, removeHome, treeSnapshot, type TestHome } from './install-backup-harness.js';
+
+const INIT = ['init', '--recommended', '--plugin=devflow-core-skills', '--no-memory', '--no-knowledge'] as const;
+const CASE = { timeout: 120_000 };
+const COMMAND = 'commands/devflow/debug.md';
+const SETUP = 'agents/devflow/setup.md';
+const BYTES = 'My own contents.\n';
+let home: TestHome;
+let backupRoot: string;
+let manifest: string;
+
+beforeEach(async () => {
+  home = await makeHome();
+  backupRoot = path.join(home.home, '.devflow', 'install-backups');
+  manifest = path.join(home.home, '.devflow', 'manifest.json');
+});
+
+afterEach(async () => removeHome(home));
+
+function cli(args: readonly string[], status = 0, preload?: string): string {
+  const result = spawnSync(process.execPath, managedCliArgs([
+    ...(preload === undefined ? [] : ['--require', preload]), requireBuiltCli(), ...args,
+  ]), {
+    cwd: home.home, env: sandboxEnv(home.home, { CLAUDE_CONFIG_DIR: home.claudeDir }), encoding: 'utf8',
+    timeout: 60_000, killSignal: 'SIGKILL',
+  });
+  if (result.error) throw result.error;
+  const out = result.stdout + result.stderr;
+  expect(result.status, out).toBe(status);
+  return out;
+}
+
+async function runFolder(): Promise<string> {
+  const runs = await fs.readdir(backupRoot).catch(() => []);
+  expect(runs).toHaveLength(1);
+  return path.join(backupRoot, runs[0]);
+}
+
+const copyIn = (run: string, rel: string): string => path.join(run, 'copies', ...rel.split('/'));
+
+/** Deny one read in the CLI process without making the result depend on its user ID. */
+async function refuseRead(file: string): Promise<string> {
+  const preload = path.join(home.home, 'refuse-read.cjs');
+  await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const readFile = fs.readFile;
+fs.readFile = async (file, ...args) => {
+  if (file === ${JSON.stringify(file)}) throw Object.assign(new Error('refused'), { code: 'EACCES' });
+  return readFile(file, ...args);
+};`);
+  return preload;
+}
+
+describe('packaged hashes', () => {
+  it('includes deep regular files and the Windows form of packaged prompts', async () => {
+    const root = path.join(home.home, 'package');
+    const assets = path.join(root, 'src', 'assets');
+    const compiled = path.join(root, 'dist', ...Array(8).fill('nested'));
+    await fs.mkdir(assets, { recursive: true });
+    await fs.mkdir(compiled, { recursive: true });
+    const raw = '---\nname: git\n---\nRead skills/devflow:git.\n';
+    const windows = '---\nname: devflow:git\n---\nRead skills/devflow.git.\n';
+    await fs.writeFile(path.join(assets, 'SKILL.md'), raw);
+    await fs.writeFile(path.join(compiled, 'file.bin'), BYTES);
+
+    const posix = await loadPackagedHashes(root, 'linux');
+    const win = await loadPackagedHashes(root, 'win32');
+
+    const expected = new Set([hashBytes(Buffer.from(raw)), hashBytes(Buffer.from(BYTES))]);
+    expect(posix).toEqual({ ok: true, hashes: expected });
+    expect(win).toEqual({ ok: true, hashes: new Set([...expected, hashBytes(Buffer.from(windows))]) });
+  });
+
+  it('rejects the whole package set when a tree exceeds its depth bound', async () => {
+    const root = path.join(home.home, 'package');
+    await fs.mkdir(path.join(root, 'src', 'assets'), { recursive: true });
+    await fs.mkdir(path.join(root, 'dist', ...Array(20).fill('d')), { recursive: true });
+
+    expect(await loadPackagedHashes(root)).toEqual({
+      ok: false, path: expect.stringContaining(path.join(root, 'dist')), code: 'package-depth-limit',
+    });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('init copies listed contents without a plugin record', () => {
+  it('copies skill, rule, Setup and reference files and leaves a non-selected command in place', CASE, async () => {
+    const git = `skills/${skillFolderName('git')}`;
+    const retired = 'commands/devflow/pre-pr.md';
+    const files = [`${git}/SKILL.md`, 'rules/devflow/engineering.md', SETUP, `${git}/references/pr/check-merge-readiness.md`];
+    for (const rel of [...files, retired]) await put(home, rel, BYTES);
+    // The existing converge leaves an installed command over 1 MiB in place.
+    const ownCommand = BYTES.repeat(65_000);
+    await put(home, COMMAND, ownCommand);
+    const moved = await put(home, 'commands/devflow/my-command.md', BYTES);
+
+    const out = cli(INIT);
+
+    const run = await runFolder();
+    for (const rel of [...files, retired]) {
+      expect(await fs.readFile(copyIn(run, rel), 'utf8'), rel).toBe(BYTES);
+      expect(out).toContain(at(home, rel));
+    }
+    for (const rel of files) expect(await fs.readFile(at(home, rel), 'utf8') === BYTES, rel).toBe(false);
+    expect(await exists(at(home, retired))).toBe(false);
+    expect(await fs.readFile(at(home, COMMAND), 'utf8') === ownCommand).toBe(true);
+    expect(await fs.readFile(copyIn(run, COMMAND), 'utf8') === ownCommand).toBe(true);
+    expect(await fs.readFile(path.join(run, 'commands', 'devflow', 'my-command.md'), 'utf8')).toBe(BYTES);
+    expect(await exists(moved)).toBe(false);
+    expect(out.match(/Backup folder: /g)).toHaveLength(1);
+    expect((await fs.stat(path.dirname(copyIn(run, SETUP)))).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(copyIn(run, SETUP))).mode & 0o777).toBe(0o600);
+  });
+
+  it('stops at a refused backup folder and keeps the own file on retry', CASE, async () => {
+    const original = await put(home, SETUP, BYTES);
+    await fs.mkdir(path.dirname(backupRoot), { recursive: true });
+    await fs.writeFile(backupRoot, 'Not a directory.\n');
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1);
+
+    expect(out).toContain('Installation failed');
+    expect(out).toContain(original);
+    expect(out).toContain(backupRoot);
+    expect(out).toContain('not-a-directory');
+    expect(await treeSnapshot(home.home)).toEqual(before);
+    expect(await exists(manifest)).toBe(false);
+    await fs.unlink(backupRoot);
+    cli(INIT);
+    expect(await fs.readFile(copyIn(await runFolder(), SETUP), 'utf8')).toBe(BYTES);
+  });
+
+  it('leaves no empty backup folders if the first copy cannot create its file', CASE, async () => {
+    const original = await put(home, SETUP, BYTES);
+    const separator = `${path.sep}copies${path.sep}`;
+    const preload = path.join(home.home, 'refuse-copy.cjs');
+    await fs.writeFile(preload, `
+const fs = require('node:fs').promises;
+const open = fs.open;
+fs.open = async (file, ...args) => {
+  if (typeof file === 'string' && file.includes(${JSON.stringify(separator)})) {
+    throw Object.assign(new Error('refused'), { code: 'EACCES' });
+  }
+  return open(file, ...args);
+};`);
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1, preload);
+
+    expect(out).toContain(original);
+    expect(out).toContain('(EACCES)');
+    expect(await treeSnapshot(home.home)).toEqual(before);
+  });
+
+  it('does not copy during HUD-only init but copies on init after it', CASE, async () => {
+    await put(home, SETUP, BYTES);
+    cli(['init', '--hud-only']);
+    expect(JSON.parse(await fs.readFile(manifest, 'utf8')).plugins).toEqual([]);
+    expect(await exists(backupRoot)).toBe(false);
+
+    cli(INIT);
+
+    expect(await fs.readFile(copyIn(await runFolder(), SETUP), 'utf8')).toBe(BYTES);
+  });
+
+  it('does not build the package hashes when init refuses an existing manifest', CASE, async () => {
+    await put(home, SETUP, BYTES);
+    await fs.mkdir(path.dirname(manifest), { recursive: true });
+    await fs.writeFile(manifest, '{');
+    const preload = await refuseRead(path.join(ROOT, 'src', 'assets', 'commands', 'implement.mds'));
+
+    cli(INIT, 0, preload);
+
+    expect(await exists(backupRoot)).toBe(false);
+    expect(await fs.readFile(at(home, SETUP), 'utf8')).not.toBe(BYTES);
+  });
+
+  it('stops before the first change when an asset outside the install cannot be read', CASE, async () => {
+    await put(home, SETUP, BYTES);
+    const unreadable = path.join(ROOT, 'src', 'assets', 'commands', 'implement.mds');
+    const preload = await refuseRead(unreadable);
+    const before = await treeSnapshot(home.home);
+
+    const out = cli(INIT, 1, preload);
+
+    expect(out).toContain('Installation failed');
+    expect(out).toContain(`${unreadable} (EACCES)`);
+    expect(await treeSnapshot(home.home)).toEqual(before);
+    expect(await exists(manifest)).toBe(false);
+  });
+
+  it('reports complete copies if a later source cannot be read', CASE, async () => {
+    const first = await put(home, SETUP, BYTES);
+    const refused = await put(home, COMMAND, BYTES);
+    const preload = await refuseRead(refused);
+
+    const out = cli(INIT, 1, preload);
+
+    const run = await runFolder();
+    expect(out).toContain(first);
+    expect(out).toContain(`${refused} (EACCES)`);
+    expect(out).toContain(`Backup folder: ${run}`);
+    expect(await fs.readFile(copyIn(run, SETUP), 'utf8')).toBe(BYTES);
+    expect(await fs.readFile(first, 'utf8')).toBe(BYTES);
+    expect(await fs.readFile(refused, 'utf8')).toBe(BYTES);
+    expect(await exists(manifest)).toBe(false);
+  });
+});

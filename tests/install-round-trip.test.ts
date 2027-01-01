@@ -135,6 +135,40 @@ describe('install, second install and uninstall', () => {
   }, TEST_TIMEOUT_MS);
 });
 
+describe('files with a shipped name', () => {
+  it('copies an own skill file when there is no install record', () => {
+    const parts = ['skills', skillFolderName('git'), 'SKILL.md'];
+    const folder = join(home, '.claude', ...parts.slice(0, -1));
+    const original = join(home, '.claude', ...parts);
+    const own = 'My notes under a Devflow file name.\n';
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(original, own);
+
+    const out = devflowOk('init', '--recommended');
+
+    const runs = list('.devflow', 'install-backups');
+    expect(runs).toHaveLength(1);
+    const run = join(home, '.devflow', 'install-backups', runs[0]);
+    expect(out).toContain(`Backup folder: ${run}`);
+    expect(out).toContain(original);
+    expect(readFileSync(join(run, 'copies', ...parts), 'utf-8')).toBe(own);
+    expect(readFileSync(original, 'utf-8')).not.toBe(own);
+  }, TEST_TIMEOUT_MS);
+
+  it('replaces an edited file without a copy when there is an install record', () => {
+    devflowOk('init', '--recommended');
+    const original = join(home, '.claude', 'commands', 'devflow', 'implement.md');
+    const shipped = readFileSync(original, 'utf-8');
+    writeFileSync(original, 'My edit.\n');
+
+    const out = devflowOk('init', '--recommended');
+
+    expect(readFileSync(original, 'utf-8')).toBe(shipped);
+    expect(list('.devflow', 'install-backups')).toEqual([]);
+    expect(out).not.toContain('Backup folder:');
+  }, TEST_TIMEOUT_MS);
+});
+
 describe('skill shadows', () => {
   it.each(['Rust', 'rust.'])('unshadow refuses %j and leaves both shadows in place', name => {
     const shadows = join(home, '.devflow', 'skills');

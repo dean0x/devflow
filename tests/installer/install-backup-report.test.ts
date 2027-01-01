@@ -106,6 +106,7 @@ const EMPTY: BackupSnapshot = {
   backupRoot: '/home/u/.devflow/install-backups',
   runFolder: null,
   moved: [],
+  copied: [],
   retiredRemoved: [],
   failures: [],
   capHits: [],

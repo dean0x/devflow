@@ -8,6 +8,7 @@
  * replaced by a real file or folder and listed in `replacedLinks`, or - when it cannot be removed -
  * left in place and listed in `refusedFolders`. Nothing reads or writes the real HOME.
  */
+import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -24,7 +25,7 @@ import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { generatedReferenceManifest } from '../../src/core/mds-variants.js';
 import { buildAssetMaps, DEVFLOW_PLUGINS } from '../../src/core/plugins.js';
 import { assertTempHome } from '../setup/home-isolation.js';
-import { testBackups } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, testBackups } from '../helpers.js';
 
 const noopSpinner: Spinner = { start() {}, stop() {}, message() {} };
 
@@ -415,6 +416,40 @@ async function linkFolderWithLegacyFile(folder: string, file: string): Promise<s
   await fs.chmod(path.join(outside, file), 0o600);
   return outside;
 }
+
+describe.skipIf(process.platform === 'win32')('init without an install record', () => {
+  it.each(['commands', 'devflow', 'code-review.md'])('copies through the command parent only: %s', { timeout: 120_000 }, async linked => {
+    const parts = ['commands', 'devflow', 'code-review.md'];
+    const original = path.join(claudeDir, ...parts);
+    const at = parts.indexOf(linked);
+    const entry = path.join(claudeDir, ...parts.slice(0, at + 1));
+    const outside = path.join(tmp, 'outside');
+    const target = at === 2 ? outside : path.join(outside, ...parts.slice(at + 1));
+    await fs.mkdir(path.dirname(entry), { recursive: true });
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, USER_BYTES);
+    await fs.symlink(outside, entry, at === 2 ? 'file' : 'dir');
+
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--recommended']), {
+      cwd: tmp, env: sandboxEnv(tmp, { CLAUDE_CONFIG_DIR: claudeDir }), encoding: 'utf-8',
+      timeout: 60_000, killSignal: 'SIGKILL',
+    });
+
+    const out = result.stdout + result.stderr;
+    expect(result.status, out).toBe(0);
+    expect(await fs.readFile(original, 'utf8')).not.toBe(USER_BYTES);
+    const backupRoot = path.join(tmp, '.devflow', 'install-backups');
+    if (linked === 'commands') {
+      const runs = await fs.readdir(backupRoot).catch(() => []);
+      expect(runs).toHaveLength(1);
+      expect(await fs.readFile(path.join(backupRoot, runs[0], 'copies', ...parts), 'utf8')).toBe(USER_BYTES);
+      expect(out).toContain(original);
+    } else {
+      expect(await exists(backupRoot)).toBe(false);
+      expect(await fs.readFile(target, 'utf8')).toBe(USER_BYTES);
+    }
+  });
+});
 
 describe('the legacy sweep that follows an install skips a devflow folder that is a link', () => {
   const SWEEP_ROWS = [

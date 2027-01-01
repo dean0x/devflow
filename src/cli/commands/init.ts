@@ -24,6 +24,8 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { checkSkillShadowReads, installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { escapeName } from '../../targets/claude-code/install-backup.js';
+import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
+import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
 import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
@@ -1969,6 +1971,31 @@ export const initCommand = new Command('init')
       p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${escapeName(shadowRead.path)} (${shadowRead.code}).`);
       p.log.info(`Repair the shadow or run: npx devflow-kit skills unshadow ${shadowRead.skill}`);
       process.exit(1);
+    }
+
+    const noInstallRecord = existingManifest !== null
+      ? existingManifest.plugins.length === 0
+      : await fs.lstat(path.join(devflowDir, 'manifest.json')).then(
+        () => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+      );
+    if (noInstallRecord) {
+      const packaged = await loadPackagedHashes(rootDir);
+      if (!packaged.ok) {
+        s.stop('Installation failed');
+        p.log.error(`Could not read the devflow package: ${escapeName(packaged.path)} (${escapeName(packaged.code)}).`);
+        process.exit(1);
+      }
+      const saved = await saveChangedFiles({
+        claudeDir, files: backups.listedFiles(), hashes: packaged.hashes, save: backups.copyChanged,
+      });
+      if (!saved.ok) {
+        s.stop('Installation failed');
+        const where = saved.source === undefined ? escapeName(saved.path)
+          : `${escapeName(saved.source)} to ${escapeName(saved.path)}`;
+        p.log.error(`Could not back up ${where} (${escapeName(saved.code)}).`);
+        backupReport.print();
+        process.exit(1);
+      }
     }
 
     // D32/D35: Apply one-time migrations (global + per-project) tracked at ~/.devflow/migrations.json.
