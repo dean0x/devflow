@@ -99,11 +99,13 @@ describe('the helper scripts in the order of the commands', () => {
     expect(seeded).toMatch(/^SEEDED tp:1 sha256:[0-9a-f]{64}$/);
     expect(ok(`node "$HOME/.devflow/scripts/verify-evidence.cjs" render --plan "${file}"`)).toContain('TP-1');
     expect(ok(`F="$(mktemp -d)/name" && printf 'main\\n' > "$F" && cd "${root}" && node "$HOME/.devflow/scripts/resolve-base.cjs" local --name-stdin < "$F"`)).toMatch(/\S/);
+    const digest = seeded.split('sha256:')[1];
+    ok(evidence(`claim --evidence '${file}' --head ${head} --tp-sha256 ${digest} TP-1=PASS:0`));
     for (const claim of ['gate', 'TP-1=PASS:0']) {
       ok(evidence(`claim --evidence ".devflow/docs/evidence-feat-names.md" --head ${head} ${claim}`));
     }
     expect(readFileSync(file, 'utf-8')).toContain(`TP-1 PASS sha:${head}`);
-    ok(evidence(`check tp '${file}' --sha256 '${seeded.split('sha256:')[1]}'`));
+    ok(evidence(`check tp '${file}' --sha256 '${digest}'`));
   }, TIMEOUT_MS);
 
   it('/devflow:code-review claims a review and saves a report, and /devflow:resolve finds it', () => {

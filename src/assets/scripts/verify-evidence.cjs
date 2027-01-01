@@ -695,7 +695,8 @@ function parseClaimArgs(tail) {
   const f = parseFlags(tail.slice(0, flagCount), {
     '--evidence': 'value', '--head': 'value', '--plan': 'value', '--tp-sha256': 'value',
   });
-  const evidence = f === null ? null : flagValue(f, '--evidence');
+  const typed = f === null ? null : flagValue(f, '--evidence');
+  const evidence = typed === null ? null : gitSpelling(typed);
   const head = f === null ? null : flagValue(f, '--head');
   const plan = f === null ? null : flagValue(f, '--plan');
   const digest = f === null ? null : flagValue(f, '--tp-sha256');
