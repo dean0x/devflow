@@ -86,7 +86,7 @@ These parts do not work on Windows, or only in part:
 | [Working memory](#working-memory) | The background update does not run. Keep it off. |
 | Codex usage in the [HUD](#hud-status-line) | Not shown. |
 
-Before 3.39.1, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
+In 3.39.0 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
 
 ## Plugin Management
 
