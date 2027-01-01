@@ -246,9 +246,22 @@ fs.open = async (source, ...args) => {
     await expectUnchangedHome(before);
   });
 
-  it('copies a shadow link when a partial install leaves the target skill alone', OPTIONS, async () => {
+  it('stops a partial install when a shadow uses a listed file in an unselected skill', OPTIONS, async () => {
     runCli(INIT_ARGS, 0);
     const target = await put(home, 'skills/devflow:rust/SKILL.md', 'my Rust skill\n');
+    const file = path.join(await makeShadow('git'), 'references', 'linked.md');
+    await fs.symlink(target, file);
+    const before = await treeSnapshot(home.home);
+
+    const output = runCli([...INIT_ARGS, '--plugin=devflow-core-skills'], 1);
+
+    expect(output).toContain(`uses a file this install changes (${file})`);
+    await expectUnchangedHome(before);
+  });
+
+  it('copies a shadow link to a user skill in a partial install', OPTIONS, async () => {
+    runCli(INIT_ARGS, 0);
+    const target = await put(home, 'skills/my-rust/SKILL.md', 'my Rust skill\n');
     const file = path.join(await makeShadow('git'), 'references', 'linked.md');
     await fs.symlink(target, file);
 

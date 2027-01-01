@@ -69,7 +69,7 @@ If `init` cannot inspect the manifest or the shared `skills` folder, it shows th
 It stops before it changes the install.
 `init` checks the files of a valid skill shadow only if it plans to copy that shadow.
 If a file fails this check, `init` names the file and stops before it changes the install.
-This includes a shadow file that uses an installed file that `init` plans to remove or replace.
+Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
 
 **Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 

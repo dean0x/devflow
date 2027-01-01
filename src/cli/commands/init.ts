@@ -1965,13 +1965,8 @@ export const initCommand = new Command('init')
       tdd: tddEnabled,
       design: seed.features.design,
     });
-    const installedVersion = existingManifest?.version ?? null;
-    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
-      installedVersionMatches(installedVersion, runningVersion);
-    const versionCheck = { installedVersion, runningVersion, matches: versionsMatch };
     const shadowRead = await checkSkillShadowReads({
-      claudeDir, devflowDir, skillsMap, agentsMap, rulesMap, plugins: pluginsToInstall, effectivePlugins,
-      switches, versionCheck, isPartialInstall: !!options.plugin, backups,
+      claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin, backups,
     });
     if (!shadowRead.ok) {
       s.stop('Installation failed');
@@ -2063,6 +2058,10 @@ export const initCommand = new Command('init')
       hadComplianceRule = true;
     } catch { /* absent — no legacy artifact */ }
 
+    const installedVersion = existingManifest?.version ?? null;
+    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
+      installedVersionMatches(installedVersion, runningVersion);
+
     // Install via file copy
     let installReport: InstallReport;
     const installWarnings: string[] = [];
@@ -2076,7 +2075,7 @@ export const initCommand = new Command('init')
         agentsMap,
         rulesMap,
         isPartialInstall: !!options.plugin,
-        versionCheck,
+        versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.
