@@ -99,6 +99,11 @@ export function formatUnaskedPlugins(
   return lines;
 }
 
+export function formatInitSettingsSkip(file: string, skipped: readonly string[], denyEffect = ''): string {
+  const parts = skipped.length === 0 ? '' : ` Not applied: ${skipped.join(', ')}.`;
+  return `Init cannot check ${escapeName(file)}.${parts}${denyEffect ? ` ${denyEffect}` : ''}`;
+}
+
 export function formatInitDenyList(
   mode: SecurityMode, notice: 'both' | 'kept' | 'removed' | undefined, recommended: boolean, isNew: boolean,
 ): SummaryLine[] {

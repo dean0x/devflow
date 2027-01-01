@@ -753,14 +753,14 @@ function textList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(entry => typeof entry === 'string');
 }
 
-function parseDenySettings(json: string): Result<ManagedSettings, 'invalid-json' | 'invalid-settings'> {
+function parseDenySettings(json: string): Result<ManagedSettings, 'invalid-json' | 'invalid-root' | 'invalid-settings'> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
   } catch {
     return { ok: false, error: 'invalid-json' };
   }
-  if (!managedRecord(parsed)) return { ok: false, error: 'invalid-settings' };
+  if (!managedRecord(parsed)) return { ok: false, error: 'invalid-root' };
   const { permissions } = parsed;
   if (permissions === undefined) return { ok: true, value: parsed };
   if (!managedRecord(permissions)) return { ok: false, error: 'invalid-settings' };
@@ -842,7 +842,7 @@ export async function readManagedSettings(target?: string): Promise<ManagedSetti
     const parsed = parseDenySettings(json);
     return parsed.ok
       ? { ok: true, value: { kind: 'present', path: managedPath, stat, settings: parsed.value } }
-      : { ok: false, error: { kind: parsed.error, path: managedPath } };
+      : { ok: false, error: { kind: parsed.error === 'invalid-root' ? 'invalid-settings' : parsed.error, path: managedPath } };
   } catch {
     return readFailed;
   }
@@ -1205,11 +1205,11 @@ export async function installSettings(
     const settingsTemplate = await fs.readFile(sourceSettingsPath, 'utf-8');
     const settingsContent = substituteSettingsTemplate(settingsTemplate, devflowDir);
 
-    let settingsExists = false;
+    let settingsExists = true;
     try {
       await fs.access(settingsPath);
-      settingsExists = true;
-    } catch {
+    } catch (error) {
+      if (!isCode(error, 'ENOENT')) throw error;
       settingsExists = false;
     }
 

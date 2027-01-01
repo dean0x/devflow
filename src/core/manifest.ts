@@ -109,6 +109,8 @@ export interface ManifestData {
      * Absent in pre-proxy manifests — readManifest self-heals to false.
      */
     proxy: boolean;
+    /** Init could not apply the requested routing because it could not use user settings. */
+    proxyPending?: true;
     /**
      * Compliance feature — enabled flag and selected framework IDs.
      * Absent in pre-compliance manifests — readManifest self-heals to
@@ -398,6 +400,7 @@ export async function readManifest(
           : undefined,
         // Self-heal: absent proxy field defaults to false
         proxy: typeof features.proxy === 'boolean' ? features.proxy : false,
+        ...(features.proxy === true && features.proxyPending === true ? { proxyPending: true } as const : {}),
         // Self-heal: absent/malformed compliance → {enabled:false, frameworks:[]}
         compliance: normalizeComplianceFeature(features.compliance),
         // D-BEHAVIOR-OPT-IN: absent/malformed → false (opt-in; the inverse of knowledge/curation).

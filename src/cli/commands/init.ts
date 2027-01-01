@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -1145,25 +1145,27 @@ export const initCommand = new Command('init')
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
     if (options.hudOnly) {
-      // Save HUD config
-      const existingHud = loadHudConfig();
-      saveHudConfig({ ...existingHud, enabled: true });
-
-      // Update statusLine in settings.json
       const { settingsPath } = target;
+      const checked = await readUserDenySettings(settingsPath);
+      let content: string;
+      if (checked.ok) {
+        content = checked.value?.json ?? '{}';
+      } else if (checked.error.kind === 'invalid-settings') {
+        content = checked.error.json;
+      } else {
+        p.log.error(formatInitSettingsSkip(settingsPath, [INIT_SETTINGS.hud.label]));
+        process.exit(1);
+      }
       try {
-        let content: string;
-        try {
-          content = await fs.readFile(settingsPath, 'utf-8');
-        } catch {
-          content = '{}';
-        }
         const updated = addHudStatusLine(content, devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
       }
+
+      const existingHud = loadHudConfig();
+      saveHudConfig({ ...existingHud, enabled: true });
 
       // Read the existing manifest: over a prior install, --hud-only touches only
       // the HUD (D-HUD-ONLY-PRESERVE in buildHudOnlyManifest). Read before the scripts are
@@ -1276,18 +1278,19 @@ export const initCommand = new Command('init')
       : null;
     const userSettings = await readUserDenySettings(target.settingsPath);
     const managedSettings = await readManagedSettings();
-    const uncheckedDenyFiles = [
-      ...(!userSettings.ok ? [target.settingsPath] : []),
-      ...(!managedSettings.ok && managedSettings.error.kind !== 'unsupported' ? [managedSettings.error.path] : []),
-    ];
-    const denyFilesChecked = uncheckedDenyFiles.length === 0;
+    const uncheckedManagedPath = !managedSettings.ok && managedSettings.error.kind !== 'unsupported'
+      ? managedSettings.error.path : undefined;
+    const denyFilesChecked = userSettings.ok && uncheckedManagedPath === undefined;
     const partialUserDenyFlag = !denyFilesChecked && userSettings.ok &&
       (options.security === 'user' || options.security === 'none') ? options.security : undefined;
-    if (!denyFilesChecked) {
-      const effect = partialUserDenyFlag === undefined
-        ? 'The deny list stays unchanged.'
-        : 'Init can change the deny list only in user settings.';
-      p.log.warn(`Init cannot check ${uncheckedDenyFiles.join(' or ')}. ${effect}`);
+    const denyEffect = partialUserDenyFlag === undefined
+      ? 'The deny list stays unchanged.'
+      : 'Init can change the deny list only in user settings.';
+    if (uncheckedManagedPath !== undefined) {
+      p.log.warn(formatInitSettingsSkip(uncheckedManagedPath, [], denyEffect));
+    }
+    if (!userSettings.ok && userSettings.error.kind === 'invalid-settings') {
+      p.log.warn(formatInitSettingsSkip(target.settingsPath, [], uncheckedManagedPath === undefined ? denyEffect : ''));
     }
     const checkedUserSettings = userSettings.ok ? userSettings.value : null;
     const uncheckedUserJson = !userSettings.ok && userSettings.error.kind === 'invalid-settings'
@@ -1519,8 +1522,10 @@ export const initCommand = new Command('init')
     }
 
     if (ask === 'all') {
-      const activeCount = countActiveFlags(enabledFlags);
-      p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
+      if (canConfigureUserSettings) {
+        const activeCount = countActiveFlags(enabledFlags);
+        p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
+      }
 
       // .claudeignore prompt
       if (gitRoot) {
@@ -1576,6 +1581,19 @@ export const initCommand = new Command('init')
       ...questions.answers, ...display.value, rules: rules.value, safeDelete: safeDelete.value, plugins: pluginSelection,
     };
 
+    if (!canConfigureUserSettings) {
+      const skipped = [
+        'Devflow hooks',
+        ...(ambientEnabled ? [INIT_SETTINGS.ambient.label] : []),
+        ...(memoryEnabled ? [INIT_SETTINGS.memory.label] : []),
+        ...(answers.hud ? [INIT_SETTINGS.hud.label] : []),
+        ...(answers.routing.enabled ? [INIT_SETTINGS.proxy.label] : []),
+        ...(readViewMode(enabledFlags) !== 'default' ? ['View mode'] : []),
+        ...(countActiveFlags(enabledFlags) > 0 ? ['Claude Code flags'] : []),
+      ];
+      p.log.warn(formatInitSettingsSkip(target.settingsPath, skipped, uncheckedManagedPath === undefined ? denyEffect : ''));
+    }
+
     if (ask === 'none') {
       // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
       // .claudeignore row comes from what each project the install targets holds.
@@ -1588,13 +1606,13 @@ export const initCommand = new Command('init')
       const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
       const complianceSummary = formatComplianceSummary(answers.compliance.enabled, answers.compliance.frameworks);
       const summaryLines = [
-        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
+        canConfigureUserSettings && `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
+        canConfigureUserSettings && `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${answers.rules ? 'enabled' : 'disabled'}`,
-        `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
+        canConfigureUserSettings && `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
         `Knowledge bases: ${answers.knowledge ? 'enabled' : 'disabled'}`,
-        `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
+        canConfigureUserSettings && `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
         `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
         `Compliance:      ${complianceSummary}`,
         // Recommended emits no per-step outcome lines, so this summary row is the
@@ -1604,11 +1622,11 @@ export const initCommand = new Command('init')
         // The level this run will record, or the stored one it keeps; the summary after the
         // install reports what the run really recorded.
         `Gate level:      ${formatGateLevelRow(answers.gateLevel.level, answers.gateLevel.origin)}`,
-        `View mode:       ${readViewMode(enabledFlags)}`,
-        `Claude Code flags: ${defaultFlagCount} configured`,
+        canConfigureUserSettings && `View mode:       ${readViewMode(enabledFlags)}`,
+        canConfigureUserSettings && `Claude Code flags: ${defaultFlagCount} configured`,
         `.claudeignore:   ${resolveClaudeignoreOutcome(claudeignorePresent)}`,
         SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
-      ].filter(l => l.trim()).join('\n');
+      ].filter(l => typeof l === 'string' && l.trim()).join('\n');
 
       p.note(summaryLines + `\n\nCustomize later: ${color.cyan('npx devflow-kit init --customize')}`, 'Recommended settings applied');
     }
@@ -2145,8 +2163,10 @@ export const initCommand = new Command('init')
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
       const currentManifest = await readManifest(devflowDir, { heal: false }) ?? savedChoices;
-      proxyEnabled = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
-        prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
+      const routingRequested = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
+        prior.ok && (prior.value.enabled || currentManifest.features.proxyPending === true || !(await proxyJsonExists(devflowDir))));
+      const proxyPending = !canConfigureUserSettings && routingRequested;
+      proxyEnabled = canConfigureUserSettings && routingRequested;
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
       // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read, so routing does not start.
@@ -2206,7 +2226,7 @@ export const initCommand = new Command('init')
       }
 
       // A refused config or failed preflight must not leave a saved enabled flag behind.
-      if (!proxyEnabled && prior.ok && prior.value.enabled) {
+      if (canConfigureUserSettings && !proxyEnabled && prior.ok && prior.value.enabled) {
         if (!handle.stillHeld()) return null;
         const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false, nodePath: null, cliPath: null }));
         if (!disableResult.ok) p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
@@ -2221,9 +2241,7 @@ export const initCommand = new Command('init')
       let reportedFlagKeys: readonly string[] = [];
       let settingsSucceeded = false;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
-      if (!canConfigureUserSettings) {
-        enabledFlags = seedManifest?.features.flags ?? {};
-      } else try {
+      if (canConfigureUserSettings) try {
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
 
@@ -2355,8 +2373,9 @@ export const initCommand = new Command('init')
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
           security: denyFilesChecked ? securityMode : currentManifest?.features.security,
-          // Final resolved value — may be forced off by preflight failure.
-          proxy: proxyEnabled,
+          // Keep the choice if settings blocked the run. A failed preflight still forces it off.
+          proxy: proxyEnabled || proxyPending,
+          ...(proxyPending ? { proxyPending: true as const } : {}),
           ...additionalFeatures,
           // Resolved tracker selection. Already a validated TrackerProvider — it came
           // through parseTrackerId (CLI), the typed wizard select, or the seed, which
@@ -2620,7 +2639,7 @@ export const initCommand = new Command('init')
       priorReadable: installSource.kind === 'saved',
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
-      saved: savedFeatures,
+      saved: { ...savedFeatures, ambient: canConfigureUserSettings && savedFeatures.ambient },
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on

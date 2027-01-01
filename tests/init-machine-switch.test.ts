@@ -425,7 +425,7 @@ describe('init checks before it changes managed settings', () => {
     const decision = src.indexOf('resolveSecurityAction({');
     expect(read).toBeGreaterThan(-1);
     expect(decision).toBeGreaterThan(read);
-    expect(src.slice(read, decision)).toContain('Init cannot check');
+    expect(src.slice(read, decision)).toContain('formatInitSettingsSkip(uncheckedManagedPath, [], denyEffect)');
   });
 });
 

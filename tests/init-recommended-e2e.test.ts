@@ -260,25 +260,62 @@ describe('init --recommended in a terminal', () => {
 
   it.each(['{', '{"permissions":{"deny":1}}', 'read-user'] as const)(
     'installs without a saved deny mode if user settings fail the %s check', body => {
-      const settings = body === 'read-user' ? '{}' : body;
+      const settings = body === 'read-user' ? '{ "model": "sonnet" }\n' : body;
       writeFileSync(userSettingsPath(), settings);
       const fault = body === 'read-user' ? body : undefined;
+      const memory = process.platform !== 'win32';
 
-      const result = runNode(['-r', terminal, '-r', faultPreload, CLI, 'init', '--recommended'], repo, fault);
+      const result = runNode([
+        '-r', terminal, '-r', faultPreload, CLI, 'init', '--recommended', '--ambient', ...(memory ? ['--memory'] : []),
+      ], repo, fault);
 
       expectSkippedDenyCheck(result, userSettingsPath());
       expect(installed()).toContain('devflow-plan');
       expect(readManifest().features).not.toHaveProperty('security');
       expect(readManifest().knownSettings).not.toHaveProperty('security');
       if (body === '{"permissions":{"deny":1}}') {
+        expect(result.out).toContain(`Init cannot check ${userSettingsPath()}. The deny list stays unchanged.`);
         expect(userDenyList()).toBe(1);
         expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('session-start');
       } else {
+        const parts = ['Devflow hooks', 'Ambient mode', ...(memory ? ['Working memory'] : []), 'Status line', 'Claude Code flags'];
+        expect(result.out).toContain(`Init cannot check ${userSettingsPath()}. Not applied: ${parts.join(', ')}. The deny list stays unchanged.`);
+        expect(result.out).not.toMatch(/(?:Ambient mode|Working memory|HUD):\s+enabled|Claude Code flags:\s+\d+ configured/);
         expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+        expect(readManifest().features).toMatchObject({ hud: true, memory, ambient: true });
+
+        writeFileSync(userSettingsPath(), '{ "model": "sonnet" }\n');
+        initInTerminal('--recommended');
+        const repaired = readFileSync(userSettingsPath(), 'utf-8');
+        expect(repaired).toContain('session-start-context');
+        expect(repaired).toContain('hud.sh');
+        expect(repaired).toContain('run-hook preamble');
+        if (memory) expect(repaired).toContain('memory-worker');
+        expect(repaired).toContain('"tui": "fullscreen"');
+        expect(repaired).toContain('"model": "sonnet"');
       }
       expect(existsSync(managedSettings)).toBe(false);
     }, TEST_MS,
   );
+
+  it.each(['{', 'read-user'] as const)('keeps the settings file when --hud-only fails the %s check', body => {
+    const settings = body === 'read-user' ? '{ "model": "sonnet" }\n' : body;
+    writeFileSync(userSettingsPath(), settings);
+
+    const result = runNode(['-r', faultPreload, CLI, 'init', '--hud-only'], repo, body === 'read-user' ? body : undefined);
+
+    expect(result.status).toBe(1);
+    expect(result.out.match(/Init cannot check[^\r\n]*/g)).toEqual([
+      `Init cannot check ${userSettingsPath()}. Not applied: Status line.`,
+    ]);
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+    expect(existsSync(manifestPath())).toBe(false);
+    expect(result.out).not.toContain('HUD installed');
+
+    writeFileSync(userSettingsPath(), '{ "model": "sonnet" }\n');
+    initWithNoTerminal('--hud-only');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('hud.sh');
+  }, TEST_MS);
 
   it.skipIf(!hasManagedSettings).each(['{', '{"permissions":{"deny":1}}', 'read'] as const)(
     'continues a reinstall and keeps the saved deny mode if managed settings fail the %s check', body => {
