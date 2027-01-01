@@ -568,7 +568,7 @@ d sub/
     "ambient": false,
     "memory": false,
     "hud": true,
-    "knowledge": true,
+    "knowledge": false,
     "curation": false,
     "learning": false,
     "rules": true,
