@@ -1381,6 +1381,11 @@ function serializeProjectSuggestion(input) {
 // main — returns {code, line}; never calls process.exit
 // ---------------------------------------------------------------------------
 
+/** @param {string} text */
+function isWindowsNetworkPath(text) {
+  return process.platform === 'win32' && /^[\\/]{2}/.test(text);
+}
+
 /**
  * @param {readonly string[]} argv  process.argv
  * @returns {{ kind: 'resolve', dir: string } | { kind: 'usage', usage: string }}
@@ -1391,7 +1396,7 @@ function parseArgs(argv) {
   /** @type {string[]} */
   const positionals = [];
   for (const arg of rest) {
-    if (typeof arg !== 'string' || arg.startsWith('-')) {
+    if (typeof arg !== 'string' || arg.startsWith('-') || isWindowsNetworkPath(arg)) {
       return {
         kind: 'usage',
         usage: 'resolve-settings: unrecognised argument ' + JSON.stringify(String(arg)).slice(0, 80) + '\n' + USAGE,
@@ -1498,6 +1503,7 @@ module.exports = Object.freeze({
   EXIT_CODES,
   SETTINGS_LINE_RE,
   SETTINGS_FAIL_CLOSED_LINE,
+  isWindowsNetworkPath,
   parseArgs,
   machineGateLevel,
   foldGateLevel,

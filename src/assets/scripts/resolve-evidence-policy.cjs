@@ -232,7 +232,7 @@ function parseArgs(argv) {
   /** @type {string[]} */
   const positionals = [];
   for (const arg of rest) {
-    if (typeof arg !== 'string' || arg.startsWith('-')) {
+    if (typeof arg !== 'string' || arg.startsWith('-') || (process.platform === 'win32' && /^[\\/]{2}/.test(arg))) {
       return {
         kind: 'usage',
         usage: 'resolve-evidence-policy: unrecognised argument ' + JSON.stringify(String(arg)).slice(0, 80) + '\n' + USAGE,

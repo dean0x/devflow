@@ -73,7 +73,7 @@ function parseArgs(argv) {
   /** @type {string[]} */
   const positionals = [];
   for (const arg of rest) {
-    if (typeof arg !== 'string' || arg.startsWith('-')) {
+    if (typeof arg !== 'string' || arg.startsWith('-') || settings.isWindowsNetworkPath(arg)) {
       return {
         kind: 'usage',
         usage: 'resolve-root: unrecognised argument ' + JSON.stringify(String(arg)).slice(0, 80) + '\n' + USAGE,

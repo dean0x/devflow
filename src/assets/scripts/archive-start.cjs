@@ -7,6 +7,7 @@ const path = require('node:path');
 const consent = require('./lib/archive-consent.cjs');
 const runtime = require('./lib/archive-runtime.cjs');
 const setup = require('./lib/archive-setup.cjs');
+const { isWindowsNetworkPath } = require('./hooks/lib/safe-path.cjs');
 
 const CODE = /^[A-Z_]{1,40}(?![\s\S])/u;
 const IF_ABSENT = { throwIfNoEntry: false };
@@ -133,7 +134,8 @@ function start(devflowDir, cwd, key) {
 
 // Anchor the machine directory to the same physical HOME as the installed entry.
 const [devflowDir, cwd, key] = process.argv.slice(2);
-if (devflowDir !== undefined && cwd !== undefined && key !== undefined) {
+if (devflowDir !== undefined && cwd !== undefined && key !== undefined
+  && !isWindowsNetworkPath(devflowDir) && !isWindowsNetworkPath(cwd)) {
   let home;
   try { home = fs.realpathSync.native(homedir()); } catch { /* HOME is not usable. */ }
   if (home !== undefined && path.resolve(devflowDir) === path.resolve(homedir(), '.devflow')) {

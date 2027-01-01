@@ -742,6 +742,9 @@ function parseArgs(argv) {
     const name = rest[i];
     const value = rest[i + 1];
     if (!allowed.includes(name) || typeof value !== 'string' || flags.has(name)) return { kind: 'usage' };
+    if ((name === '--file' || name === '--traced-file') && process.platform === 'win32' && /^[\\/]{2}/.test(value)) {
+      return { kind: 'usage' };
+    }
     flags.set(name, value);
   }
   const from = flags.get('--from');

@@ -10,9 +10,30 @@ import * as path from 'path';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const require = createRequire(import.meta.url);
 
-const { safePath } = require(path.join(ROOT, 'src/assets/scripts/hooks/lib/safe-path.cjs')) as {
+const { isWindowsNetworkPath, safePath } = require(path.join(ROOT, 'src/assets/scripts/hooks/lib/safe-path.cjs')) as {
+  isWindowsNetworkPath: (filePath: string, platform?: NodeJS.Platform) => boolean;
   safePath: (filePath: string, allowedRoot?: string) => string;
 };
+
+it('on Windows, a network path is refused before any file call', () => {
+  const file = String.raw`/\host.invalid\share\x`;
+  expect(isWindowsNetworkPath(file, 'win32')).toBe(true);
+  expect(isWindowsNetworkPath(file, 'darwin')).toBe(false);
+  expect(isWindowsNetworkPath(file, 'linux')).toBe(false);
+  expect(isWindowsNetworkPath(String.raw`C:\local`, 'win32')).toBe(false);
+  expect(isWindowsNetworkPath('/local', 'win32')).toBe(false);
+
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  expect(platform).toBeDefined();
+  if (platform === undefined) return;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    expect(isWindowsNetworkPath(file)).toBe(true);
+    expect(() => safePath(file)).toThrow('Invalid path: network path');
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
 
 describe('safePath', () => {
   describe('null-byte rejection (security boundary)', () => {
