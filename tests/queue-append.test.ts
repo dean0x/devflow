@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import assert from 'node:assert/strict';
 import { execFileSync, execSync, spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import * as fs from 'fs';
@@ -22,9 +23,11 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import {
   FIFO_RUN_BOUND_MS,
   FIFO_TEST_TIMEOUT_MS,
+  HOOK_BASH,
   HOOK_RUN_ALLOWANCE_MS,
   NODE_EXEC_STALL_MS,
   makeFifo,
+  onRunPath,
   releaseFifo,
   resolveOnPath,
   spawnWithStdin,
@@ -441,6 +444,105 @@ describe('queue_append_both', () => {
     runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "false" "false" "user" "hi" "1"`);
     expect(fs.existsSync(mem)).toBe(false);
     expect(fs.existsSync(curation)).toBe(false);
+  });
+});
+
+describe('queue row transport by Bash machine type', { timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS }, () => {
+  const writeFakeExecutable = useWarmFakeExecutables();
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-transport-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function runPrompt(machine: string, parsers: 'both' | 'jq' | 'node', prompt: string, setup = '') {
+    const farm = path.join(tmpDir, 'bin');
+    fs.mkdirSync(farm);
+    for (const tool of ['dirname', 'mkdir', 'wc']) fs.symlinkSync(onRunPath(tool), path.join(farm, tool));
+    const argvLog = path.join(tmpDir, 'argv');
+    const env = sandboxEnv(tmpDir, { PATH: farm, QUEUE_TEST_ARGV: argvLog });
+    for (const name of ['jq', 'node'] as const) {
+      const bin = path.join(farm, name);
+      if (parsers === 'both' || parsers === name) {
+        const target = `QUEUE_TEST_${name.toUpperCase()}`;
+        env[target] = name === 'node' ? process.execPath : onRunPath(name);
+        writeFakeExecutable(bin, `#!/bin/bash\nprintf '%s\\0' '${name}' "$@" >> "$QUEUE_TEST_ARGV"\nexec "$${target}" "$@"\n`);
+        expect(resolveOnPath(name, farm)).toBe(bin);
+      } else {
+        expect(resolveOnPath(name, farm)).toBeUndefined();
+      }
+    }
+
+    for (const name of ['get-mtime', 'curation-lock', 'curation-move', 'git-marker', 'queue-append']) {
+      fs.copyFileSync(path.join(HOOKS_DIR, name), path.join(tmpDir, name));
+    }
+    // Bash owns BASH_VERSINFO. Substitute only its machine text in the copy.
+    const jsonParse = fs.readFileSync(path.join(HOOKS_DIR, 'json-parse'), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'json-parse'), jsonParse.replace('${BASH_VERSINFO[5]}', machine));
+    const input = path.join(tmpDir, 'prompt');
+    const script = path.join(tmpDir, 'append');
+    const queue = path.join(tmpDir, '.devflow', 'curation', 'queue.jsonl');
+    fs.writeFileSync(input, prompt, 'utf8');
+    fs.writeFileSync(script, withQueueAppend(`
+      IFS= read -r -d '' content < "$2" || :
+      ${setup}
+      queue_append_both "$1" "$1/.devflow/memory/queue.jsonl" "$1" "$3" false true user "$content" 5 session-1
+    `, tmpDir));
+    const run = spawnSync(HOOK_BASH, [script, tmpDir, input, queue], {
+      encoding: 'utf8', env, timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    const argv = fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf8').split('\0') : [];
+    return { argv, queue };
+  }
+
+  describe.each(['both', 'node'] as const)('Windows with %s', (parsers) => {
+    it.each([
+      ['200,000 characters with accents and an emoji', `café 🚀${'x'.repeat(199_994)}`],
+      ['a leading slash', '/review my work'],
+      ['carriage returns and a trailing newline', 'line one\rline two\r\n'],
+    ])('queues %s without an external prompt argument', (_name, prompt) => {
+      const { argv, queue } = runPrompt('x86_64-pc-msys', parsers, prompt);
+
+      const rows = readJsonl(queue);
+      expect(rows).toHaveLength(1);
+      assert.ok(rows[0]?.content === prompt, 'The queue did not keep the whole prompt.');
+      expect(argv.includes(prompt), 'The prompt must not be an argument.').toBe(false);
+      expect(argv.filter((arg) => arg === 'jq' || arg === 'node')).toEqual(['node']);
+    });
+  });
+
+  it('does not append a row after a failed stdin write on Windows', () => {
+    const { queue } = runPrompt('x86_64-pc-msys', 'node', '/review my work', `
+      printf() {
+        if [ "$1" = '%s' ] && [ "$2" = "$content" ]; then
+          builtin printf '%s' 'partial prompt'
+          return 1
+        fi
+        builtin printf "$@"
+      }
+    `);
+
+    expect(fs.existsSync(queue)).toBe(false);
+  });
+
+  it.each([
+    ['x86_64-pc-msys', 'jq', 'jq'],
+    ['x86_64-pc-linux-gnu', 'both', 'jq'],
+    ['x86_64-pc-linux-gnu', 'node', 'node'],
+    ['arm64-apple-darwin', 'both', 'jq'],
+    ['arm64-apple-darwin', 'node', 'node'],
+  ] as const)('keeps the argument transport on %s with %s', (machine, parsers, builder) => {
+    const prompt = '/review café 🚀\r\n';
+    const { argv, queue } = runPrompt(machine, parsers, prompt);
+
+    expect(fs.readFileSync(queue, 'utf8')).toBe(`${JSON.stringify({ role: 'user', content: prompt, ts: 5 })}\n`);
+    expect(argv.includes(prompt)).toBe(true);
+    expect(argv.filter((arg) => arg === 'jq' || arg === 'node')).toEqual([builder]);
   });
 });
 

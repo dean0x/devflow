@@ -153,10 +153,13 @@ queue_session_id_valid() {
 # sole row or the curation row. When both is true, set _QAR_MEMORY_ROW too.
 # Use one jq or node call. Refuse incomplete output before either queue can use it.
 _qar_build_row() {
-  local _sid="${4:-}" _both="${5:-false}" _out=""
+  local _sid="${4:-}" _both="${5:-false}" _out="" _stdin=false
   _QAR_ROW=""
+  if [ "${_DF_WINDOWS:-}" = "true" ] && [ "${_HAS_NODE:-}" = "true" ]; then
+    _stdin=true
+  fi
   # Keep the final newline until the row count check can see extra empty lines.
-  if [ "$_HAS_JQ" = "true" ]; then
+  if [ "$_HAS_JQ" = "true" ] && [ "$_stdin" = "false" ]; then
     _out=$(jq -n -c --arg role "$1" --arg content "$2" --argjson ts "$3" \
       --arg sid "$_sid" --argjson both "$_both" '
       {role: $role, content: $content, ts: $ts} |
@@ -164,12 +167,20 @@ _qar_build_row() {
       elif $both then ., (. + {session_id: $sid})
       else . + {session_id: $sid} end' && printf x) || _out=""
   else
-    _out=$(node -e '
-      const [role, content, ts, sid, both] = process.argv.slice(1);
+    local _js='
+      const [role, ts, sid, both, argContent] = process.argv.slice(1);
+      const content = argContent === undefined ? require("node:fs").readFileSync(0, "utf8") : argContent;
       const row = {role, content, ts: parseInt(ts)};
       if (both === "true") console.log(JSON.stringify(row));
       console.log(JSON.stringify(sid === "" ? row : {...row, session_id: sid}));
-    ' -- "$1" "$2" "$3" "$_sid" "$_both" && printf x) || _out=""
+    '
+    if [ "$_stdin" = "true" ]; then
+      # Keep the prompt off the Windows command line. Use Node to read the UTF-8 bytes.
+      _out=$(set -o pipefail
+        printf '%s' "$2" | node -e "$_js" -- "$1" "$3" "$_sid" "$_both" && printf x) || _out=""
+    else
+      _out=$(node -e "$_js" -- "$1" "$3" "$_sid" "$_both" "$2" && printf x) || _out=""
+    fi
   fi
   _out=${_out%x}
   _out=${_out%$'\n'}
