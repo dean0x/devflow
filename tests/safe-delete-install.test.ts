@@ -235,7 +235,40 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     const file = path.join(dir, 'rc');
     await fs.writeFile(file, 'return\n\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
     expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
-    expect(await fs.readFile(file, 'utf-8')).toBe(`${generateSafeDeleteBlock(shell, process.platform, 'trash')}\n\nreturn\n`);
+    expect(await fs.readFile(file, 'utf-8')).toBe(`${generateSafeDeleteBlock(shell, process.platform, 'trash')}\nreturn\n\n`);
+  });
+
+  it('keeps every user byte, the mode, and a relative link through upgrade and removal', async () => {
+    const real = path.join(dir, 'dotfiles-rc');
+    const link = path.join(dir, 'rc');
+    const before = Buffer.from([35, 32, 233, 13, 10, 13, 10]);
+    const after = Buffer.from(' \t\r\n# user setting  ');
+    const old = Buffer.from('# >>> Devflow safe-delete >>>\r\n# v2\r\nrm() { :; }\r\n# <<< Devflow safe-delete <<<\r\n');
+    await fs.writeFile(real, Buffer.concat([before, old, after]), { mode: 0o640 });
+    await fs.symlink('dotfiles-rc', link);
+
+    expect(await setUpSafeDelete([target('zsh', link)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
+    expect((await fs.stat(real)).mode & 0o777).toBe(0o640);
+    expect(await removeSafeDelete([link])).toMatchObject([{ kind: 'removed' }]);
+    expect(await fs.readlink(link)).toBe('dotfiles-rc');
+    expect((await fs.stat(real)).mode & 0o777).toBe(0o640);
+    expect(await fs.readFile(real)).toEqual(Buffer.concat([before, after]));
+  });
+
+  it.each(['upgrade', 'remove'] as const)('keeps the original when the atomic %s fails', async action => {
+    const file = path.join(dir, 'rc');
+    const original = Buffer.from('# user bytes\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    await fs.writeFile(file, original, { mode: 0o600 });
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('rename failed'));
+    try {
+      const result = action === 'upgrade' ? await setUpSafeDelete([target('bash', file)], 'trash') : await removeSafeDelete([file]);
+      expect(await fs.readFile(file)).toEqual(original);
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      expect(result).toMatchObject([{ kind: 'failed', reason: 'rename failed' }]);
+      expect(await fs.readdir(dir)).toEqual(['rc']);
+    } finally {
+      rename.mockRestore();
+    }
   });
 
   it('creates a file that does not exist, and a removal deletes it', async () => {
@@ -356,12 +389,12 @@ describe('removeFromProfile', () => {
       const blank = ` \t${eol}`;
       const cases = [
         [installed + after, after],
-        [installed + blank.repeat(3) + after, after],
+        [installed + blank.repeat(3) + after, blank.repeat(3) + after],
         [before + installed + after, before + after],
-        [before + blank + installed + blank + after, before + after],
-        [before + blank.repeat(3) + installed + blank.repeat(2) + after, before + after],
-        [before + blank.repeat(2) + installed + blank, before],
-        [before + blank + installed.slice(0, -eol.length), before],
+        [before + blank + installed + blank + after, before + blank.repeat(2) + after],
+        [before + blank.repeat(3) + installed + blank.repeat(2) + after, before + blank.repeat(5) + after],
+        [before + blank.repeat(2) + installed + blank, before + blank.repeat(3)],
+        [before + blank + installed.slice(0, -eol.length), before + blank],
       ];
       for (const [input, expected] of cases) {
         await fs.writeFile(filePath, input);
@@ -417,7 +450,7 @@ describe('removeFromProfile', () => {
     await expect(fs.access(filePath)).rejects.toThrow();
   });
 
-  it('cleans up surrounding newlines', async () => {
+  it('keeps blank user lines next to the block', async () => {
     const filePath = path.join(tmpDir, '.zshrc');
     await fs.writeFile(filePath, [
       'content above',
@@ -432,7 +465,6 @@ describe('removeFromProfile', () => {
 
     await removeFromProfile(filePath);
     const content = await fs.readFile(filePath, 'utf-8');
-    // Should not have excessive blank lines
-    expect(content).toBe('content above\n');
+    expect(content).toBe('content above\n\n\n\n');
   });
 });

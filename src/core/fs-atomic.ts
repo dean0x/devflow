@@ -34,20 +34,20 @@ export function atomicTempPath(filePath: string): string {
  * the old content or the new content, never a partial write.
  *
  * @param filePath - Absolute path to the target file.
- * @param data - UTF-8 encoded content to write.
+ * @param data - Bytes or a string to encode as UTF-8.
  * @param mode - A number sets the temp file's initial mode, subject to umask.
  *   An existing target's mode wins unless `{ exactMode }` sets the mode before rename.
  * @param canCommit - Optional synchronous guard. False discards the temp file and leaves the target unchanged.
  */
 export function writeFileAtomicExclusive(
-  filePath: string, data: string, mode?: number | { readonly exactMode: number },
+  filePath: string, data: string | Uint8Array, mode?: number | { readonly exactMode: number },
 ): Promise<void>;
 export function writeFileAtomicExclusive(
-  filePath: string, data: string, mode: number | { readonly exactMode: number } | undefined, canCommit: () => boolean,
+  filePath: string, data: string | Uint8Array, mode: number | { readonly exactMode: number } | undefined, canCommit: () => boolean,
 ): Promise<boolean>;
 export async function writeFileAtomicExclusive(
   filePath: string,
-  data: string,
+  data: string | Uint8Array,
   mode?: number | { readonly exactMode: number },
   canCommit?: () => boolean,
 ): Promise<boolean | void> {
