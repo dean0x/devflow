@@ -155,7 +155,6 @@ const UNKNOWN_STARTS = [
   { path: 'tests/feature-status-narrow.test.ts', call: "spawnSync(process.execPath, [CLI, feature, '--status'], {", reason: 'Feature is a union of feature switches.' },
   { path: 'tests/feature-toggle-config.test.ts', call: 'spawnSync(process.execPath, [CLI, feature, flag], {', reason: 'The cases pass feature switches only.' },
   { path: 'tests/gates-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test gates and help.' },
-  { path: 'tests/provider-picker-pty-e2e.test.ts', call: "await import('./dist/cli.js');", reason: 'The terminal launcher passes agents to this script.' },
   { path: 'tests/provider-session-start.test.ts', call: "spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) })", reason: 'The provider refresh callback supplies the proxy command.' },
   { path: 'tests/tdd-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test tdd only.' },
 ] as const;
