@@ -47,7 +47,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
   ...reviewed('src/cli/commands/init.ts', [
     ['initCommand.action', 'agents path', 2, 'target', 'Checks for a retired tracker agent and reapplies the Setup model.'],
     ['initCommand.action', 'resolver call', 1, 'resolver', 'Checks HOME and selects the user and machine roots for init.'],
-    ['initCommand.action', 'settings path', 1, 'user only', 'Applies the deny list to user settings.'],
     ['reapplyAgentMappingForInit', 'agents path', 1, 'target', 'Reapplies saved model assignments to the installed agents.'],
   ]),
   ...reviewed('src/cli/commands/memory.ts', [
