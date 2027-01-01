@@ -42,7 +42,8 @@ export function createInitSandbox() {
       symlinkSync(target, join(bin, tool));
     }
     const env = sandboxEnv(home, {
-      PATH: bin, TERM: 'xterm-256color', SHELL: '/bin/bash', XDG_CONFIG_HOME: join(home, '.config'),
+      PATH: bin, TERM: 'xterm-256color', SHELL: '/bin/bash', ZDOTDIR: home, XDG_CONFIG_HOME: join(home, '.config'),
+      BASH_ENV: join(home, 'bash-env'), ENV: join(home, 'shell-env'),
       GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), DEVFLOW_TEST_CLAUDE_CALLS: claudeCalls,
     });
     const git = spawnSync(join(bin, 'git'), ['init', '-q', '-b', 'main'], {

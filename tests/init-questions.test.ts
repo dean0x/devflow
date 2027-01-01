@@ -283,26 +283,30 @@ it.each([true, false, undefined])('forces knowledge off at its platform limit wi
 });
 
 describe('init safe-delete choice', () => {
-  const input = { ask: true, installByDefault: false, paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
+  const input = { ask: true, installByDefault: false, newInstall: true, paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
 
   it.each([true, false])('uses the answer %s when the block is missing', async value => {
     const io = confirmPrompts(value);
     expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toEqual({ kind: 'resolved', value: value ? 'install' : 'skip' });
-    expect(io.confirm).toHaveBeenCalledWith({ message: 'Install safe-delete to /home/u/.bashrc? (uses trash)', initialValue: true });
+    expect(io.confirm).toHaveBeenCalledWith({ message: 'Turn on safe-delete?', initialValue: true });
   });
 
   it.each([
-    ['missing', 'install'], ['current', 'skip'], ['outdated', 'upgrade'], [null, 'skip'],
-  ] as const)('does not ask on Recommended when the block is %s', async (state, action) => {
+    ['missing', true, 'install'], ['missing', false, 'skip'], ['current', false, 'skip'],
+    ['outdated', false, 'upgrade'], [null, true, 'skip'], ['unreadable', true, 'skip'],
+  ] as const)('does not ask when the block is %s and automatic install is %s', async (state, installByDefault, action) => {
     const io = confirmPrompts(false);
-    expect(await askSafeDeleteQuestion({ ...input, ask: false, installByDefault: true, state }, io)).toEqual({ kind: 'resolved', value: action });
+    expect(await askSafeDeleteQuestion({ ...input, ask: false, installByDefault, state }, io)).toEqual({ kind: 'resolved', value: action });
     expect(io.confirm).not.toHaveBeenCalled();
   });
 
-  it('keeps the prior acceptance when the block needs an upgrade', async () => {
+  it.each(['current', 'outdated', 'missing'] as const)('starts at the saved disk state when it is %s', async state => {
     const io = confirmPrompts(false);
-    expect(await askSafeDeleteQuestion({ ...input, state: 'outdated' }, io)).toEqual({ kind: 'resolved', value: 'upgrade' });
-    expect(io.confirm).not.toHaveBeenCalled();
+    expect(await askSafeDeleteQuestion({ ...input, newInstall: false, state }, io)).toEqual({
+      kind: 'resolved', value: state === 'missing' ? 'skip' : 'remove',
+    });
+    expect(io.confirm).toHaveBeenCalledWith({ message: 'Turn on safe-delete?', initialValue: state !== 'missing' });
+    expect(io.note).toHaveBeenCalledWith(expect.stringContaining('/home/u/.bashrc'), 'Safe-delete');
   });
 
   it('cancels init at safe-delete', async () => {

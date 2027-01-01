@@ -5,7 +5,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
 import { managedCliArgs, requireBuiltCli } from './helpers.js';
-import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal, trash } from './init-pty-helpers.js';
+import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal } from './init-pty-helpers.js';
 
 const WORKFLOWS = 'Which commands?';
 const LANGUAGES = 'Which languages?';
@@ -22,7 +22,7 @@ const RULES = 'Enable rules? (Recommended)';
 const DENY = 'Turn on the deny list?';
 const MANAGED = 'Write the system file?';
 const REMOVE_MANAGED = 'Change the system file?';
-const SAFE_DELETE = 'Install safe-delete';
+const SAFE_DELETE = 'Turn on safe-delete?';
 const COMMON = [COMPLIANCE, TRACKER, GATE];
 const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON, 'Create .claudeignore? (Recommended)'];
 const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
@@ -40,16 +40,8 @@ function sandboxForTest(): Sandbox {
   return sandbox;
 }
 
-function questionKey(sandbox: Sandbox, question: string): string {
-  // Clack can wrap within the absolute path; keep the rest of the text fixed.
-  const safeDelete = `Install safe-delete to ${join(sandbox.home, '.bashrc')}? (uses ${trash})`;
-  if (question.replaceAll(' ', '') === safeDelete.replaceAll(' ', '')) return SAFE_DELETE;
-  return question;
-}
-
-function answers(sandbox: Sandbox, mode: Mode, cancelAt?: string) {
-  return (text: string) => {
-    const question = questionKey(sandbox, text);
+function answers(mode: Mode, cancelAt?: string) {
+  return (question: string) => {
     if (question === cancelAt) return CANCEL;
     if (!BASELINE[mode].includes(question)) return undefined;
     if (question === DENY || question === MANAGED || question === SAFE_DELETE) return NEXT + ENTER;
@@ -77,16 +69,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   it.each(['Recommended', 'Advanced', 'Second'] as const)('records the %s questions in order', async mode => {
     const sandbox = sandboxForTest();
     if (mode === 'Second') {
-      const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+      const first = await runInitTerminal(sandbox, answers('Recommended'));
       expect(first.status, first.output.slice(-3000)).toBe(0);
       expect(first.questions).toEqual(BASELINE.Recommended);
     }
     const path = join(sandbox.home, '.devflow', 'manifest.json');
     const previous = mode === 'Second' ? JSON.parse(readFileSync(path, 'utf8')).features : null;
-    const result = await runInitTerminal(sandbox, answers(sandbox, mode));
+    const result = await runInitTerminal(sandbox, answers(mode));
     if (mode === 'Second') expect(JSON.parse(readFileSync(path, 'utf8')).features).toEqual(previous);
     expect(result.status, result.output.slice(-3000)).toBe(0);
-    expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE[mode]);
+    expect(result.questions).toEqual(BASELINE[mode]);
     expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
@@ -108,11 +100,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     };
     expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
     for (const mode of ['Second', 'Advanced'] as const) {
-      const result = await runInitTerminal(sandbox, question => question === DENY ? ENTER : answers(sandbox, mode)(question),
-        mode === 'Advanced' ? ['--customize'] : []);
+      const result = await runInitTerminal(sandbox, question =>
+        question === DENY || question === SAFE_DELETE ? ENTER : answers(mode)(question),
+      mode === 'Advanced' ? ['--customize'] : []);
       expect(result.status, result.output.slice(-3000)).toBe(0);
-      expect(result.questions.map(text => questionKey(sandbox, text)))
-        .toEqual(BASELINE[mode].filter(question => question !== SETUP && question !== SAFE_DELETE && question !== MANAGED));
+      expect(result.questions).toEqual(BASELINE[mode].filter(question => question !== SETUP && question !== MANAGED));
       expect(JSON.parse(readFileSync(path, 'utf8')).features).toMatchObject(saved);
     }
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
@@ -121,7 +113,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const sandbox = sandboxForTest();
     writeFileSync(join(sandbox.repo, 'sample.ts'), 'export const value = 1;');
     writeFileSync(join(sandbox.repo, 'main.go'), 'package main\n');
-    const result = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    const result = await runInitTerminal(sandbox, answers('Recommended'));
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(manifest.plugins).toEqual([
@@ -140,6 +132,28 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(box?.split('\n').every(line => line.length <= 80)).toBe(true);
   }, TIMEOUT);
 
+  it('removes the saved safe-delete block only after No', async () => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended']);
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+    const profile = join(sandbox.home, '.bashrc');
+    const userBytes = '\n# user setting  \n';
+    const installed = readFileSync(profile, 'utf8');
+    expect(installed).toContain('# >>> Devflow safe-delete >>>');
+    writeFileSync(profile, installed + userBytes);
+
+    const result = await runInitTerminal(sandbox, question => {
+      if (question === 'Turn on safe-delete?') return NEXT + ENTER;
+      if (question === DENY) return ENTER;
+      return answers('Advanced')(question);
+    }, ['--customize']);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toContain('Turn on safe-delete?');
+    expect(result.output).toContain('Current setting: on');
+    expect(result.output).toContain(profile);
+    expect(readFileSync(profile, 'utf8')).toBe(userBytes);
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
   it('leaves safe-delete off without a terminal or mode flag', () => {
     const sandbox = sandboxForTest();
     const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), {
@@ -156,7 +170,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['gate-level', GATE, ['--gate-level', 'full']],
   ] as const)('asks only the missing %s setting after a partial install unless a flag supplies it', async (id, prompt, flags) => {
     const sandbox = sandboxForTest();
-    const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    const first = await runInitTerminal(sandbox, answers('Recommended'));
     expect(first.status).toBe(0);
     const path = join(sandbox.home, '.devflow', 'manifest.json');
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
@@ -194,7 +208,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each([true, false])('defers a new switch and records the new flag answer %s once', async enable => {
     const sandbox = sandboxForTest();
-    const first = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'));
+    const first = await runInitTerminal(sandbox, answers('Recommended'));
     expect(first.status).toBe(0);
     const manifestPath = join(sandbox.home, '.devflow', 'manifest.json');
     const settingsPath = join(sandbox.home, '.claude', 'settings.json');
@@ -247,7 +261,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['the next level', NEXT + ENTER, 'lean'],
   ])('writes the gate level after %s in a real terminal', async (_choice, keys, level) => {
     const sandbox = sandboxForTest();
-    const answer = answers(sandbox, 'Advanced');
+    const answer = answers('Advanced');
     const result = await runInitTerminal(sandbox, question => question === GATE ? keys : answer(question));
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const boxes = [...result.output.matchAll(/◇ {2}Quality gate level ─[^╯]+╯[^◆]*◆ {2}Which level\?\n(?:│[^\n]*\n)+└/gu)];
@@ -267,7 +281,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       '--recommended', '--compliance', frameworks.join(','), '--tracker', 'linear',
     ]);
     expect(first.status, first.output.slice(-3000)).toBe(0);
-    const answer = answers(sandbox, 'Advanced');
+    const answer = answers('Advanced');
     const result = await runInitTerminal(sandbox, question => question === STANDARDS ? ENTER : answer(question), ['--customize']);
     expect(result.status, result.output.slice(-3000)).toBe(0);
 
@@ -289,14 +303,14 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each(['--customize', '--advanced'])('asks the setting questions directly with %s', async flag => {
     const sandbox = sandboxForTest();
-    const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'), [flag]);
+    const result = await runInitTerminal(sandbox, answers('Advanced'), [flag]);
     expect(result.status, result.output.slice(-3000)).toBe(0);
-    expect(result.questions.map(text => questionKey(sandbox, text))).toEqual(BASELINE.Advanced.filter(question => question !== SETUP));
+    expect(result.questions).toEqual(BASELINE.Advanced.filter(question => question !== SETUP));
   }, TIMEOUT);
 
   it('starts with knowledge off and the deny list in user settings after No', async () => {
     const sandbox = sandboxForTest();
-    const answer = answers(sandbox, 'Advanced');
+    const answer = answers('Advanced');
     const result = await runInitTerminal(sandbox, question => question === DENY ? ENTER : answer(question));
     expect(result.status, result.output.slice(-3000)).toBe(0);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
@@ -342,7 +356,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const managed = join(sandbox.home, 'managed-settings.json');
     writeFileSync(managed, '{');
 
-    const first = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'));
+    const first = await runInitTerminal(sandbox, answers('Advanced'));
     expect(first.status, first.output.slice(-3000)).toBe(0);
     expect(first.questions).not.toContain(DENY);
     expect(first.questions).not.toContain(MANAGED);
@@ -350,7 +364,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(readFileSync(managed, 'utf8')).toBe('{');
 
     writeFileSync(managed, '{}');
-    const second = await runInitTerminal(sandbox, answers(sandbox, 'Advanced'));
+    const second = await runInitTerminal(sandbox, answers('Advanced'));
     expect(second.status, second.output.slice(-3000)).toBe(0);
     expect(second.questions).toContain(DENY);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
@@ -384,7 +398,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', '--no-knowledge', '--no-hud']);
     expect(first.status, first.output.slice(-3000)).toBe(0);
 
-    const result = await runInitTerminal(sandbox, answers(sandbox, 'Recommended'), ['--reset']);
+    const result = await runInitTerminal(sandbox, answers('Recommended'), ['--reset']);
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual(BASELINE.Recommended);
     const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
@@ -427,7 +441,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const sandbox = sandboxForTest();
     const path = join(sandbox.home, '.claude', 'settings.json');
     if (!addHandValue) writeFileSync(path, '{"showTurnDuration":false}');
-    const answer = answers(sandbox, 'Recommended');
+    const answer = answers('Recommended');
     const result = await runInitTerminal(sandbox, question => {
       if (question === SETUP) writeFileSync(path, addHandValue ? '{"showTurnDuration":false}' : '{}');
       return answer(question);
@@ -444,7 +458,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     mkdirSync(devflow);
     writeFileSync(join(devflow, 'manifest.json'), '{"features":{"gateLevel":"lean"}}');
 
-    const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced', WORKFLOWS));
+    const result = await runInitTerminal(sandbox, answers('Advanced', WORKFLOWS));
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual([WORKFLOWS]);
     const warning = result.output.indexOf('Could not read the saved settings');
@@ -456,9 +470,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     'cancels at "%s" without a file change', async question => {
       const sandbox = sandboxForTest();
       const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
-      const result = await runInitTerminal(sandbox, answers(sandbox, 'Advanced', question));
+      const result = await runInitTerminal(sandbox, answers('Advanced', question));
       expect(result.status, result.output.slice(-3000)).toBe(0);
-      expect(questionKey(sandbox, result.questions.at(-1) ?? '')).toBe(question);
+      expect(result.questions.at(-1)).toBe(question);
       expect(result.output).toContain('Installation cancelled.');
       expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
       expect(existsSync(sandbox.claudeCalls)).toBe(false);

@@ -6,8 +6,8 @@ import type { GateLevel } from '../../core/gate-level.js';
 import type { ManifestData, SecurityMode } from '../../core/manifest.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, partitionSelectablePlugins, resolveFeatureRedirect, type PluginDefinition } from '../../core/plugins.js';
 import { detectLanguagePlugins } from '../../core/project-languages.js';
-import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo, type SafeDeleteTarget } from '../../core/safe-delete.js';
-import { combineSafeDeleteStates, readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
+import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteTarget } from '../../core/safe-delete.js';
+import { readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
 import type { DenyPlacement } from '../../targets/claude-code/post-install.js';
@@ -115,7 +115,7 @@ interface PluginSelection {
 }
 
 /** What this run does to the safe-delete block: decided before the install, carried out after it. */
-export type SafeDeleteAction = 'install' | 'upgrade' | 'skip';
+export type SafeDeleteAction = 'install' | 'upgrade' | 'remove' | 'skip';
 
 export interface InitAnswers extends SetupAnswers, DisplayAnswers {
   readonly plugins: PluginSelection;
@@ -436,41 +436,53 @@ export async function readSafeDeleteSetup(
   const info = getSafeDeleteInfo(platform);
   // The function cannot reach a Claude Code session on Windows.
   const available = platform !== 'windows' && io.hasSafeDelete(platform);
-  const files = io.targets();
+  const files = platform === 'windows' ? [] : io.targets();
   const paths = files.map(target => target.profilePath);
-  const state = available && paths.length > 0
-    ? combineSafeDeleteStates(await Promise.all(paths.map(file => io.readState(file))))
-    : null;
-  return { info, available, files, paths, state };
+  const states = available ? await Promise.all(paths.map(file => io.readState(file))) : [];
+  const state = summarizeSafeDeleteState(states);
+  return { info, available, files, paths, state, states };
+}
+
+function summarizeSafeDeleteState(states: readonly SafeDeleteState[]): SafeDeleteState | null {
+  if (states.length === 0) return null;
+  if (states.includes('outdated')) return 'outdated';
+  if (states.includes('current')) return 'current';
+  return states.includes('unreadable') ? 'unreadable' : 'missing';
+}
+
+export function hasPartialSafeDelete(states: readonly SafeDeleteState[]): boolean {
+  return states.includes('missing') && (states.includes('current') || states.includes('outdated'));
 }
 
 interface SafeDeleteQuestionInput {
   readonly ask: boolean;
   readonly installByDefault: boolean;
+  readonly newInstall: boolean;
   readonly paths: readonly string[];
-  readonly info: Pick<SafeDeleteInfo, 'command'>;
   readonly state: SafeDeleteState | null;
 }
 
 export async function askSafeDeleteQuestion(
-  { ask, installByDefault, paths, info, state }: SafeDeleteQuestionInput,
+  { ask, installByDefault, newInstall, paths, state }: SafeDeleteQuestionInput,
   prompts = confirmPrompts,
 ): Promise<QuestionOutcome<SafeDeleteAction>> {
-  // An existing block shows that the user accepted it.
-  if (state === 'outdated') return resolved('upgrade');
-  if (state !== 'missing') return resolved('skip');
-  if (!ask) return resolved(installByDefault ? 'install' : 'skip');
-  prompts.note(
-    'Overrides rm to use your system trash CLI instead of permanent\n' +
-    'deletion. Prevents accidental data loss from rm -rf.',
-    'Safe Delete',
-  );
+  if (state === null || state === 'unreadable') return resolved('skip');
+  if (!ask) {
+    if (installByDefault) return resolved('install');
+    return resolved(state === 'outdated' ? 'upgrade' : 'skip');
+  }
+  const installed = state === 'current' || state === 'outdated';
+  prompts.note(formatQuestionBox({
+    text: `Makes rm move files to the trash.\nAdds a function to:\n${paths.join('\n')}`,
+    current: installed ? 'on' : newInstall ? 'not set' : 'off',
+  }), 'Safe-delete');
   const answer = await prompts.confirm({
-    message: `Install safe-delete to ${paths.join(' and ')}? (uses ${info.command ?? 'recycle bin'})`,
-    initialValue: INIT_SETTINGS.safeDelete.start,
+    message: 'Turn on safe-delete?',
+    initialValue: newInstall ? INIT_SETTINGS.safeDelete.start : installed,
   });
   if (answer.kind === 'cancel') return { kind: 'cancelled' };
-  return resolved(answer.value ? 'install' : 'skip');
+  if (answer.value) return resolved('install');
+  return resolved(installed ? 'remove' : 'skip');
 }
 
 async function askRoutingQuestion(

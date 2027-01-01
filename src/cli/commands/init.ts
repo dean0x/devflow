@@ -11,7 +11,7 @@ import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext }
 import { archiveSessionMessage } from './archive-prompts.js';
 import {
   askArchiveQuestion, askDenyListQuestion, askManagedDenyChange, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
-  askRecommendedQuestion, askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
+  askRecommendedQuestion, askSafeDeleteQuestion, hasPartialSafeDelete, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
   type AskInitSetting, type InitAnswers, type SafeDeleteAction,
 } from './init-questions.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
@@ -24,7 +24,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatUnaskedPlugins, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -50,8 +50,7 @@ import {
 } from '../../targets/claude-code/post-install.js';
 import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import type { SafeDeleteInfo } from '../../core/safe-delete.js';
-import { setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
+import { readSafeDeleteState, removeSafeDelete, setUpSafeDelete, type ProfileChange, type ProfileRemoval } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
@@ -322,68 +321,9 @@ export function formatClaudeignoreStatus(results: readonly { readonly root: stri
 const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
   install: 'Safe delete:     will be installed',
   upgrade: 'Safe delete:     will be upgraded',
+  remove: 'Safe delete:     will be removed',
   skip: '',
 };
-
-/**
- * What init says about safe-delete once the install has run (D-INIT-REAL-OUTCOME).
- *
- * The outcome comes first: each file this run changed or could not change, or the
- * current blocks it found in place. Failing an outcome, the one step left to the
- * user is installing the platform's trash command, which init cannot do for
- * them. Report the action that applies, even when init asks no questions.
- *
- * Pure function — returns lines, logs nothing.
- *
- * @param state - The blocks before this run, or null when no profile was checked
- *   (the trash command is missing, or no shell has a profile init writes).
- * @param changes - What this run did to each profile; empty when it left them alone.
- */
-export function formatSafeDeleteStatus(input: {
-  readonly interactive: boolean;
-  readonly changes: readonly ProfileChange[];
-  readonly state: SafeDeleteState | null;
-  readonly available: boolean;
-  readonly profilePaths: readonly string[];
-  readonly info: SafeDeleteInfo;
-}): SummaryLine[] {
-  const { profilePaths, info } = input;
-  if (profilePaths.length > 0) {
-    const outcomes = input.changes.flatMap((change): SummaryLine[] => {
-      const file = color.dim(change.profilePath);
-      switch (change.kind) {
-        case 'installed': return [{ level: 'success', message: `Safe-delete installed to ${file}` }];
-        case 'upgraded': return [{ level: 'success', message: `Safe-delete upgraded in ${file}` }];
-        case 'failed': return [{ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }];
-        case 'current': return [];
-        default: {
-          const _exhaustive: never = change;
-          return _exhaustive;
-        }
-      }
-    });
-    if (outcomes.every(line => line.level === 'warn') && outcomes.length > 0) return outcomes;
-    if (outcomes.length > 0) {
-      return [
-        ...outcomes,
-        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
-        { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' },
-        { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
-        { level: 'info', message: 'Open shells keep the function until you restart them.' },
-      ];
-    }
-    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePaths.join(' and '))}` }];
-  }
-  if (input.available || info.installHint === null) return [];
-  if (!input.interactive) {
-    return [{ level: 'info', message: `Protect against accidental ${color.red('rm -rf')}: ${color.cyan(info.installHint)}` }];
-  }
-  if (profilePaths.length === 0) return [];
-  return [
-    { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
-    { level: 'info', message: `Then run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` },
-  ];
-}
 
 export { addContextHook, removeContextHook, hasContextHook };
 
@@ -1439,7 +1379,7 @@ export const initCommand = new Command('init')
       ...(knowledgeLimit !== null ? [INIT_SETTINGS.knowledge.id] : []),
       ...(routingLimit !== null ? [INIT_SETTINGS.proxy.id] : []),
       ...(memoryLimit !== null ? [INIT_SETTINGS.memory.id] : []),
-      ...(!safeDeleteSetup.available ? [INIT_SETTINGS.safeDelete.id] : []),
+      ...(safeDeleteSetup.state === null || safeDeleteSetup.state === 'unreadable' ? [INIT_SETTINGS.safeDelete.id] : []),
       ...(!denyFilesChecked ? [INIT_SETTINGS.security.id] : []),
     ]);
     const recommendedFeatures = resolveSeedFeatures(null, 'recommended');
@@ -1624,8 +1564,9 @@ export const initCommand = new Command('init')
 
     const safeDelete = await askSafeDeleteQuestion({
       ...safeDeleteSetup,
-      ask: askSetting('safeDelete', false, safeDeleteSetup.available && safeDeleteSetup.state === 'missing'),
-      installByDefault: installSource.kind === 'new' && (isTTY || profile === 'recommended') && INIT_SETTINGS.safeDelete[profile],
+      ask: askSetting('safeDelete'),
+      newInstall: installSource.kind === 'new',
+      installByDefault: installSource.kind === 'new' && profile === 'recommended' && INIT_SETTINGS.safeDelete.recommended,
     });
     if (safeDelete.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
@@ -2064,13 +2005,21 @@ export const initCommand = new Command('init')
     }
 
     // Safe-delete execution (decision was captured during prompt phase)
-    const safeDeleteChanges = answers.safeDelete === 'skip'
-      ? []
-      : await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command);
+    let safeDeleteChanges: (ProfileChange | ProfileRemoval)[] = [];
+    if (answers.safeDelete === 'remove') {
+      safeDeleteChanges = await removeSafeDelete(safeDeleteSetup.paths);
+    } else if (answers.safeDelete !== 'skip') {
+      safeDeleteChanges = await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command, answers.safeDelete);
+    }
+    const finalSafeDeleteStates = safeDeleteChanges.length === 0
+      ? safeDeleteSetup.states
+      : await Promise.all(safeDeleteSetup.paths.map(readSafeDeleteState));
+    const partialSafeDelete = hasPartialSafeDelete(finalSafeDeleteStates);
     logSummaryLines(formatSafeDeleteStatus({
       interactive: isTTY,
       changes: safeDeleteChanges,
       state: safeDeleteSetup.state,
+      partial: partialSafeDelete,
       available: safeDeleteSetup.available,
       profilePaths: safeDeleteSetup.paths,
       info: safeDeleteSetup.info,
@@ -2448,6 +2397,7 @@ export const initCommand = new Command('init')
       }
       if (seedManifest !== null) {
         for (const setting of newItems.settings) {
+          if (setting.id === INIT_SETTINGS.safeDelete.id && partialSafeDelete) continue;
           if (setting.question && !answeredSettings.has(setting.id) &&
               (setting.id !== INIT_SETTINGS.archive.id || answers.archive.kind !== 'unavailable')) {
             p.log.info(formatNewSettingLine(setting, offIfUnanswered.has(setting.id)));

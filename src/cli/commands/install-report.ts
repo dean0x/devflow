@@ -16,7 +16,9 @@ import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
-import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
+import type { SafeDeleteInfo } from '../../core/safe-delete.js';
+import type { ProfileChange, ProfileRemoval, SafeDeleteState } from '../../core/safe-delete-install.js';
+import { INIT_SETTINGS, MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
@@ -108,6 +110,73 @@ export function formatInitDenyList(
     return [{ level: 'info', message: `Off: deny list\nTo turn on the deny list: ${command}` }];
   }
   return [{ level: 'warn', message: `Deny list: off. To turn it on: ${command}` }];
+}
+
+/**
+ * What init says about safe-delete once the install has run (D-INIT-REAL-OUTCOME).
+ *
+ * The outcome comes first: each file this run changed or could not change, or the
+ * current blocks it found in place. Failing an outcome, the one step left to the
+ * user is installing the platform's trash command, which init cannot do for
+ * them. Report the action that applies, even when init asks no questions.
+ *
+ * Pure function — returns lines, logs nothing.
+ *
+ * @param state - The blocks before this run, or null when no profile was checked
+ *   (the trash command is missing, or no shell has a profile init writes).
+ * @param changes - What this run did to each profile; empty when it left them alone.
+ */
+export function formatSafeDeleteStatus(input: {
+  readonly interactive: boolean;
+  readonly changes: readonly (ProfileChange | ProfileRemoval)[];
+  readonly state: SafeDeleteState | null;
+  readonly partial?: boolean;
+  readonly available: boolean;
+  readonly profilePaths: readonly string[];
+  readonly info: SafeDeleteInfo;
+}): SummaryLine[] {
+  const { profilePaths, info } = input;
+  if (profilePaths.length > 0) {
+    const outcomes = input.changes.flatMap((change): SummaryLine[] => {
+      const file = color.dim(change.profilePath);
+      switch (change.kind) {
+        case 'installed': return [{ level: 'success', message: `Safe-delete installed to ${file}` }];
+        case 'upgraded': return [{ level: 'success', message: `Safe-delete upgraded in ${file}` }];
+        case 'removed': return [{ level: 'success', message: `Safe-delete removed from ${file}` }];
+        case 'failed': return [{ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }];
+        case 'current': return [];
+        default: {
+          const _exhaustive: never = change;
+          return _exhaustive;
+        }
+      }
+    });
+    if (input.changes.some(change => change.kind === 'removed')) {
+      outcomes.push({ level: 'info', message: 'Open shells keep the function until you restart them.' });
+    }
+    if (input.changes.some(change => change.kind === 'installed' || change.kind === 'upgraded')) {
+      outcomes.push(
+        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
+        { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' },
+        { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
+        { level: 'info', message: 'Open shells keep the function until you restart them.' },
+      );
+    }
+    if (input.partial) {
+      outcomes.push({ level: 'info', message: `Safe-delete is in some shell files. To add it to the others, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` });
+    }
+    if (outcomes.length > 0) return outcomes;
+    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePaths.join(' and '))}` }];
+  }
+  if (input.available || info.installHint === null) return [];
+  if (!input.interactive) {
+    return [{ level: 'info', message: `Protect against accidental ${color.red('rm -rf')}: ${color.cyan(info.installHint)}` }];
+  }
+  if (profilePaths.length === 0) return [];
+  return [
+    { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
+    { level: 'info', message: `Then run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` },
+  ];
 }
 
 const UNSAVED_SWITCH_LABELS = {

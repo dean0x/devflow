@@ -55,7 +55,7 @@ function runInit(
   env: NodeJS.ProcessEnv = sandboxEnv(home),
 ): { status: number | null; stdout: string; out: string } {
   const r = spawnSync(process.execPath, managedCliArgs([CLI, ...MINIMAL_INIT, ...extra]), {
-    cwd, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
+    cwd, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
   if (r.error) throw r.error;
   return { status: r.status, stdout: r.stdout ?? '', out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -187,7 +187,11 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     for (const name of ['trash', 'trash-put']) {
       await fs.writeFile(path.join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     }
-    env = sandboxEnv(home, { SHELL: '/bin/bash', PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    env = sandboxEnv(home, {
+      SHELL: '/bin/bash', ZDOTDIR: home, XDG_CONFIG_HOME: path.join(home, '.config'),
+      BASH_ENV: path.join(home, 'bash-env'), ENV: path.join(home, 'shell-env'),
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    });
     const trash = process.platform === 'darwin' ? 'trash' : 'trash-put';
     expect(execFileSync('which', [trash], { env, encoding: 'utf-8' }).trim()).toBe(path.join(bin, trash));
   });
@@ -215,17 +219,27 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     expect(again.out).not.toContain('Run interactively to auto-install');
   }, 2 * SUBPROCESS_TIMEOUT_MS);
 
-  it('reports an older safe-delete block as upgraded, in the summary and after the install', async () => {
+  it('upgrades only the old block and names the enable command once', async () => {
     const profile = path.join(home, '.bashrc');
+    const fish = path.join(home, '.config', 'fish', 'functions', 'rm.fish');
+    const first = runInit(repo, [], env);
+    expect(first.status, first.out).toBe(0);
+    const manifestPath = path.join(home, '.devflow', 'manifest.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+    delete manifest.knownSettings['safe-delete'];
+    await fs.writeFile(manifestPath, JSON.stringify(manifest));
     await fs.writeFile(profile, '# >>> Devflow safe-delete >>>\n# v1\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    await fs.mkdir(path.dirname(fish), { recursive: true });
+    await fs.writeFile(fish, '# user profile\n');
 
-    const run = runInit(repo, [], env);
+    const run = runInit(repo, [], { ...env, SHELL: '/usr/bin/fish', CLAUDE_CODE_SHELL: '/bin/bash' });
     expect(run.status, run.out).toBe(0);
-    // Non-vacuity: the run replaced the older block.
+    expect(await fs.readFile(fish, 'utf-8')).toBe('# user profile\n');
     expect(await fs.readFile(profile, 'utf-8')).not.toContain('# v1\n');
     expect(run.out).toContain('Safe delete:     will be upgraded');
     expect(run.out).toContain(`Safe-delete upgraded in ${profile}`);
-  }, SUBPROCESS_TIMEOUT_MS);
+    expect(run.out.match(/npx devflow-kit safe-delete --enable/g)).toHaveLength(1);
+  }, 2 * SUBPROCESS_TIMEOUT_MS);
 });
 
 describe('D-LOG-DIR-CAP: init caps the hook log folders', () => {
