@@ -16,7 +16,8 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
 
 ### Changed
-- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Parts that do not work on Windows say so** — external model routing, working memory (`devflow memory`), the update of feature knowledge and Unified long-term memory (`devflow archive`) do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Unified long-term memory** is the new name for the session archive. The command stays `devflow archive`.
 
 ---
 

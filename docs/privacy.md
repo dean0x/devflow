@@ -14,7 +14,7 @@
 | `.claudeignore` | A new file in each Git repository of your Claude Code history that has none. Init shows each path. | Delete the files that init listed |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
-Ambient mode, curation, working memory, the session archive, compliance and the model proxy are off until you turn them on.
+Ambient mode, curation, working memory (`devflow memory`), Unified long-term memory (`devflow archive`), compliance and the model proxy are off until you turn them on.
 
 ## Your data
 
@@ -46,13 +46,13 @@ To keep the knowledge bases or conventions local, add `.devflow/features/` or `.
 
 If Git ignores the folder `.devflow` already, Devflow changes no ignore file. This applies to each way: a line such as `.devflow/` in your `.gitignore`, `.git/info/exclude` or a global excludes file. Devflow then adds no `.claudeignore` line. Git also ignores the shared files: the knowledge bases, `conventions.md`, `policy.json` and `project.json`. To share one of them, use `git add -f`. Devflow cannot commit a new knowledge base there. If you remove the ignore line, the next session adds the block.
 
-**Session archive.** If you turn on the archive, it keeps its store outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
+**Unified long-term memory.** Its store is outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
 
-## Session archive
+## Unified long-term memory
 
-**Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Session Archive](cli-reference.md#session-archive).
+**Unified long-term memory, opt-in.** It is off by default. On supported systems, `devflow init` asks for consent. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. Unified long-term memory needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Unified long-term memory](cli-reference.md#unified-long-term-memory).
 
-**Version 4.0.0 removes working memory, curation and ambient mode.** To keep the lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
+**Version 4.0.0 removes working memory, curation and ambient mode.** The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
 
 ## Network
 
@@ -66,7 +66,7 @@ These parts use the network by default:
 - The Skim agent runs `npx rskim` if `skim` is not installed. This can download the package.
 - `/devflow:research` can use the web. `/devflow:bug-analysis` runs Semgrep and Snyk if you have them.
 
-These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive, working memory and curation.
+These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of Unified long-term memory (`devflow archive`), working memory (`devflow memory`) and curation.
 
 With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 

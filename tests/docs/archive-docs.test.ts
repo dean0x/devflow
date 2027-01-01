@@ -33,12 +33,13 @@ function sectionOf(doc: string, start: string, end: RegExp): string {
 
 const CLI_REFERENCE = read('docs/cli-reference.md');
 const cliSection = (name: string): string => sectionOf(CLI_REFERENCE, `## ${name}`, /^## /);
-const ARCHIVE_SECTION = cliSection('Session Archive');
+const ARCHIVE_SECTION = cliSection('Unified long-term memory');
 const PRIVACY = read('docs/privacy.md');
+const PRIVACY_SECTION = sectionOf(PRIVACY, '## Unified long-term memory', /^## /);
 const PRIVACY_ARCHIVE = [
-  sectionOf(PRIVACY, '**Session archive, opt-in.**', /^$/),
-  sectionOf(PRIVACY, '**Version 4.0.0 removes', /^$/),
-  sectionOf(PRIVACY, '**Session archive.**', /^$/),
+  sectionOf(PRIVACY_SECTION, '**Unified long-term memory, opt-in.**', /^$/),
+  sectionOf(PRIVACY_SECTION, '**Version 4.0.0 removes', /^$/),
+  sectionOf(PRIVACY, '**Unified long-term memory.**', /^$/),
 ].join('\n');
 const CHANGELOG = read('CHANGELOG.md');
 const CHANGELOG_ENTRY = [
@@ -91,6 +92,10 @@ const REFERENCE_FACTS: readonly Fact[] = [
   { name: 'the store path', pattern: /`\.git\/archive-store\/`/ },
   { name: 'secrets can stay', pattern: /Redaction cannot find each secret/ },
   { name: 'no time limit', pattern: /no time limit/ },
+  { name: 'one MCP process and hook time', pattern: /One MCP server process starts per session\. Archive hooks add time/ },
+  { name: 'lesson context and recall guide', pattern: /up to 4,400 characters of lesson context and a short recall guide/ },
+  { name: 'call limit', pattern: /at most one call in 30 minutes and ten calls in 24 hours/ },
+  { name: 'token limit', pattern: /150,000 input and output tokens for each project and UTC day/ },
   { name: 'the next session in this project', pattern: /If setup succeeds where you say Yes, the archive stores the next session in that project/ },
   { name: 'the first session in other projects', pattern: /In each other project, the first session sets it up\. The archive stores the next session, not the first/ },
   { name: 'the first start after failed setup', pattern: /the next session start can record a code but shows no archive notice/ },
@@ -115,18 +120,18 @@ describe('session archive docs', () => {
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
     ['privacy page', PRIVACY_ARCHIVE, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
-    ['init reference', sectionOf(read('docs/reference/init.md'), '**Session archive wizard step.**', /^\*\*/u), [CLAUDE_REQUIREMENT]],
+    ['init reference', sectionOf(read('docs/reference/init.md'), '**Unified long-term memory wizard step.**', /^\*\*/u), [CLAUDE_REQUIREMENT]],
     ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
     expect(missing(text, facts)).toEqual([]);
   });
 
   it.each(['Working Memory', 'Curation', 'Ambient Mode'])('the %s section says that 4.0.0 removes it', name => {
-    expect(cliSection(name)).toMatch(/Version 4\.0\.0 removes [^\n]*\[Session Archive\]\(#session-archive\)/);
+    expect(cliSection(name)).toMatch(/Version 4\.0\.0 removes [^\n]*\[Unified long-term memory\]\(#unified-long-term-memory\)/);
   });
 
   it('the uninstall section says what stays', () => {
-    expect(cliSection('Uninstall')).toMatch(/\*\*Session archive\.\*\*[^\n]*keeps each store[^\n]*Deletion of a clone deletes its store/);
+    expect(cliSection('Uninstall')).toMatch(/\*\*Unified long-term memory\.\*\*[^\n]*keeps each store[^\n]*Deletion of a clone deletes its store/);
   });
 
   it('a missing fact and a missing section fail', () => {

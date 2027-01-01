@@ -11,7 +11,7 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 - **Built for the audit.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. Turn on the ones you answer to, and a compliance reviewer joins every code review.
 - **Proof on the pull request.** With compliance on, test results land there, tied to the exact commit. Set your evidence bar once, and no feature branch can lower it.
 - **One teammate learns it, everyone has it.** What Devflow learns about your code goes into git, so the next plan starts from it, on every machine.
-- **It learns from its mistakes.** Turn on the archive, and a correction you repeat becomes a lesson that later sessions start with.
+- **It learns from its mistakes.** With Unified long-term memory, later sessions start with lessons from your corrections.
 
 **More than 600 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
 
@@ -120,7 +120,7 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 ## A factory that learns your code
 
 - **Feature knowledge.** Devflow writes down how the parts of your code work and shares it with your team through git. The next plan starts from it.
-- **Session archive, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
+- **Unified long-term memory, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#unified-long-term-memory)
 - **More than 40 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
 ## Start the factory
