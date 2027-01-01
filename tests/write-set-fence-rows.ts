@@ -89,10 +89,9 @@ function rewriteHomeJson(sb: Sandbox, rel: string, edit: (json: Record<string, u
   writeFileSync(abs, `${JSON.stringify(json, null, 2)}\n`)
 }
 
-/** The stored machine gate level a repeat `gates --set lean` finds, so the row does not depend on the row before it. */
-const seedGateLevelLean = (sb: Sandbox): void => {
+const seedGateLevel = (level: 'full' | 'lean') => (sb: Sandbox): void => {
   rewriteHomeJson(sb, '.devflow/manifest.json', manifest => {
-    (manifest.features as Record<string, unknown>).gateLevel = 'lean'
+    (manifest.features as Record<string, unknown>).gateLevel = level
   })
 }
 
@@ -254,9 +253,9 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['proxy', '--status'], allow: NONE, mustWrite: false },
   { args: ['safe-delete', '--status'], allow: NONE, mustWrite: false },
 
-  // Recommended init seeds lean. Set a different level to prove that only the manifest changes.
-  { args: ['gates', '--set', 'full'], allow: [MANIFEST], mustWrite: true },
-  { args: ['gates', '--set', 'lean'], allow: NONE, mustWrite: false, seed: seedGateLevelLean, label: 'repeat' },
+  // Recommended init seeds lean. Start at full to prove that only the manifest changes.
+  { args: ['gates', '--set', 'lean'], allow: [MANIFEST], mustWrite: true, seed: seedGateLevel('full') },
+  { args: ['gates', '--set', 'lean'], allow: NONE, mustWrite: false, seed: seedGateLevel('lean'), label: 'repeat' },
   // A rejected level writes nothing and exits 1.
   { args: ['gates', '--set', 'Lean'], allow: NONE, mustWrite: false, exitCode: 1, label: 'wrong case' },
   { args: ['gates', '--set', 'lean '], allow: NONE, mustWrite: false, exitCode: 1, label: 'trailing space' },
