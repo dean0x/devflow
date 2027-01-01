@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   process.exitCode = previousExitCode;
   rmSync(home, { recursive: true, force: true });
@@ -65,6 +66,59 @@ async function statusInfo(providers: Record<string, unknown> | null): Promise<st
   await proxyCommand.parseAsync(['--status'], { from: 'user' });
   return vi.mocked(p.log.info).mock.calls.map(([message]) => String(message));
 }
+
+it.each(['win32', 'linux'] as const)('reports proxy status on %s with the saved switches on', async platform => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+  const manifest = makeManifest();
+  seedFile('.devflow/manifest.json', JSON.stringify({ ...manifest, features: { ...manifest.features, proxy: true } }));
+  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"kimi":"off"}}');
+  seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(),
+    checkStatus: 'pending', pendingSince: Date.now(), providers: [] }));
+  seedFile('.devflow/agent-models.json', '{"version":1,"agents":{}}');
+  const identity = await import('../src/core/relay-identity.js');
+  vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
+
+  const lines = (await statusInfo({})).map(stripVTControlCharacters);
+  const notes = vi.mocked(p.note).mock.calls.flat().map(String);
+  const warnings = vi.mocked(p.log.warn).mock.calls.flat().map(String);
+  expect(lines[0]).toBe(platform === 'win32'
+    ? 'External model routing does not work on Windows. Routing stays off.'
+    : 'Feature: enabled (port 49200)');
+  expect(lines).toContain('Provider check: pending.');
+  expect(lines).toContain('Process: down');
+  const output = [...lines, ...notes, ...warnings].join('\n');
+  if (platform === 'win32') {
+    expect(output).not.toMatch(/\benabled\b|--enable|--on|use devflow agents to configure/);
+    expect(lines).toContain('External-mapped agents: none');
+  } else {
+    expect(output).toContain('Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.');
+    expect(output).toContain('devflow proxy --enable');
+    expect(lines).toContain('External-mapped agents: none — use devflow agents to configure');
+  }
+  expect(process.exitCode).toBe(0);
+});
+
+it.each([true, false])('reports a live relay on Windows without advice to enable (PID file: %s)', async recorded => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  const identity = await import('../src/core/relay-identity.js');
+  vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
+    value: { relayClass: 'capable', version: '0.15.0', pid: process.pid, nonce: 'a'.repeat(32),
+      health: { providers: [{ id: 'agy', state: 'on' }] } } });
+  if (recorded) seedFile('.devflow/proxy.pid', String(process.pid));
+  seedFile('.devflow/proxy-providers.json', '{"version":1,"providers":{"agy":"off"}}');
+  seedFile('.devflow/proxy-relay-upgrade.json', JSON.stringify({ pair: { running: '0.15.0', installed: '0.16.0' },
+    state: 'failed', at: Date.now(), reason: 'config-invalid' }));
+
+  const lines = await statusInfo(null);
+  const warnings = vi.mocked(p.log.warn).mock.calls.flat().map(String);
+  const notes = vi.mocked(p.note).mock.calls.flat().map(String);
+  const output = stripVTControlCharacters([...lines, ...warnings, ...notes].join('\n'));
+  expect(output).toContain(recorded ? `Process: running (pid ${process.pid})` : 'A relay answers on port 49200.');
+  expect(warnings).toContain('The relay update failed: the relay config is not valid.');
+  expect(output).toContain('Antigravity is saved as off, but it is still on in the relay.');
+  expect(output).toContain('devflow proxy --disable');
+  expect(output).not.toMatch(/Feature state drift|\benabled\b|--enable|--provider agy --off/);
+});
 
 it('warns when the listener accepts a connection but sends no health reply', async () => {
   const net = await vi.importActual<typeof import('node:net')>('net');

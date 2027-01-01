@@ -1243,18 +1243,19 @@ async function runStatus(): Promise<void> {
   const manifestEnabled = manifest.kind === 'object' && manifestProxy;
   const stateEnabled = proxyState?.enabled ?? false;
 
-  if (manifestEnabled !== stateEnabled) {
-    p.log.warn(
-      `Feature state drift: manifest says ${manifestEnabled ? color.green('enabled') : color.dim('disabled')}, ` +
-      `proxy.json says ${stateEnabled ? color.green('enabled') : color.dim('disabled')} — run devflow proxy --enable or --disable to repair`,
+  const featureEnabled = manifestEnabled && stateEnabled;
+  if (limit === null) {
+    if (manifestEnabled !== stateEnabled) {
+      p.log.warn(
+        `Feature state drift: manifest says ${manifestEnabled ? color.green('enabled') : color.dim('disabled')}, ` +
+        `proxy.json says ${stateEnabled ? color.green('enabled') : color.dim('disabled')} — run devflow proxy --enable or --disable to repair`,
+      );
+    }
+    p.log.info(
+      `Feature: ${featureEnabled ? color.green('enabled') : color.dim('disabled')}` +
+      (proxyState?.port ? ` (port ${proxyState.port})` : ''),
     );
   }
-
-  const featureEnabled = manifestEnabled && stateEnabled;
-  p.log.info(
-    `Feature: ${featureEnabled ? color.green('enabled') : color.dim('disabled')}` +
-    (proxyState?.port ? ` (port ${proxyState.port})` : ''),
-  );
 
   // Process state — always probe regardless of featureEnabled so that the
   // divergence case (feature disabled but relay still running) is visible.
@@ -1269,10 +1270,10 @@ async function runStatus(): Promise<void> {
   if (unownedNotice !== null) {
     p.log.warn(`Process: ${unownedNotice}`);
   } else if (unrecorded?.startedPid === null) {
-    p.log.warn(`Process: ${unrecordedRelayNotice(port, unrecorded, '--enable', stateEnabled)}`);
+    p.log.warn(`Process: ${unrecordedRelayNotice(port, unrecorded, '--enable', stateEnabled && limit === null)}`);
   } else if (unrecorded !== undefined && stateEnabled) {
-    p.log.warn(`Process: ${color.green('running')} (pid ${unrecorded.startedPid}). Its PID record is missing. ` +
-      'To restore the record: devflow proxy --enable');
+    p.log.warn(`Process: ${color.green('running')} (pid ${unrecorded.startedPid}). Its PID record is missing.` +
+      (limit === null ? ' To restore the record: devflow proxy --enable' : ''));
   } else {
     if (!stateEnabled && processState === 'running-ours') {
       p.log.warn(
@@ -1289,7 +1290,7 @@ async function runStatus(): Promise<void> {
     const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
     if (processLine !== null) p.log[processLine.level](processLine.msg);
   }
-  reportRelayUpgrade(devflowDir, identity, unrecorded?.startedPid !== null);
+  reportRelayUpgrade(devflowDir, identity, limit === null && unrecorded?.startedPid !== null);
 
   // Env state
   const env = await readSettingsEnv(settingsPath);
@@ -1312,7 +1313,7 @@ async function runStatus(): Promise<void> {
   const relayVersion = identity.ok ? identity.value.version : undefined;
   const catalog = getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true });
   const view = await readProviderView(devflowDir);
-  const rows = await withLiveRoutes(devflowDir, view.providers, identity, stateEnabled);
+  const rows = await withLiveRoutes(devflowDir, view.providers, identity, stateEnabled, limit === null);
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
     const count = countExternalMappedAgents(mappingResult.value, (_, provider) =>
@@ -1320,7 +1321,7 @@ async function runStatus(): Promise<void> {
     if (count > 0) {
       p.log.info(`External-mapped agents: ${color.cyan(String(count))}`);
     } else {
-      p.log.info('External-mapped agents: none — use devflow agents to configure');
+      p.log.info('External-mapped agents: none' + (limit === null ? ' — use devflow agents to configure' : ''));
     }
   }
 
@@ -1344,15 +1345,25 @@ async function runStatus(): Promise<void> {
     if (featureEnabled && id === 'codex' && on) {
       p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
     }
+    if (limit !== null && row.relayOn) p.log.warn(stillOnInRelayLine(id, row.relayOn));
   }
-  const setupLines = providerSetupLines(view.configured, rows);
-  if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
+  if (limit === null) {
+    const setupLines = providerSetupLines(view.configured, rows);
+    if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
+  }
   if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
   p.log.info(`Proxy log: ${color.dim(logPath)}\n  How Devflow runs the relay: checks, starts and updates, and errors of sign-in and model checks.`);
   p.log.info(`Relay log: ${color.dim(relayLogPath(port))}\n  What the relay does: at log level info, one line for each request with its model, route, status and time.`);
 
-  if (featureEnabled && processState === 'running-ours') {
+  if (limit !== null && (manifestEnabled || stateEnabled || processState === 'running-ours' ||
+      envState === 'ours' || envState === 'ours-other-port')) {
+    p.note(
+      `${color.cyan('devflow proxy --disable')}  Clear saved routing settings\n` +
+      `${color.cyan('devflow proxy --status')}   Refresh status`,
+      'Management',
+    );
+  } else if (featureEnabled && processState === 'running-ours') {
     p.note(
       `${color.cyan('devflow proxy --disable')}  Disable external model routing\n` +
       `${color.cyan('devflow proxy --status')}   Refresh status`,
@@ -1440,6 +1451,11 @@ async function presentState(devflowDir: string, id: OverrideProvider, port: numb
 
 /** @D-PROVIDER-OVERRIDE Save the chosen mode before any routing or agent effect. */
 async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
+  const limit = limitHere('routing');
+  if (limit !== null) {
+    if (mode !== undefined) return proxyUpdateError(limit);
+    p.log.info(limit);
+  }
   const devflowDir = getDevFlowDirectory();
   const { claudeDir } = getInstallTarget();
   const { label, offKey, step } = ROUTING_PROVIDERS[id];
@@ -1450,13 +1466,13 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
       const proxy = await readProxyState(devflowDir);
       if (proxy.ok) {
         const listener = await verifyRelayIdentity(proxy.value.port);
-        row = (await withLiveRoutes(devflowDir, view.providers, listener, proxy.value.enabled))[id];
+        row = (await withLiveRoutes(devflowDir, view.providers, listener, proxy.value.enabled, limit === null))[id];
       }
     }
     p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(id, row)}`);
     if (row.relayOn) p.log.warn(stillOnInRelayLine(id, row.relayOn));
     // D-PROVIDER-PROOF: A program proves no sign-in, so the step is only what to do after a failed request.
-    else if (step !== null && row.mode !== 'off' && row.evidence.ageMs !== null && row.evidence.state === 'installed') {
+    else if (limit === null && step !== null && row.mode !== 'off' && row.evidence.ageMs !== null && row.evidence.state === 'installed') {
       p.log.info(`If a request fails: ${step}`);
     }
     return;
@@ -1546,7 +1562,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
 
 /** @D-PROVIDER-OFF-PROOF A relay that reports a provider as on wins over each file that says off. */
 async function withLiveRoutes(
-  devflowDir: string, rows: ProviderView['providers'], listener: RelayProbe, proxyOn: boolean,
+  devflowDir: string, rows: ProviderView['providers'], listener: RelayProbe, proxyOn: boolean, routingSupported: boolean,
 ): Promise<ProviderView['providers']> {
   const health = listener.ok ? listener.value.health : undefined;
   const on = Object.keys(rows).filter(isRoutingProviderId)
@@ -1558,8 +1574,9 @@ async function withLiveRoutes(
   const relayOn = (id: RoutingProviderId): RelayOn => {
     if (absent) {
       return { advice: `The relay keeps its last config, because ${config} does not exist. ` +
-        `Run devflow proxy ${proxyOn ? '--enable' : '--disable'}.` };
+        `Run devflow proxy ${proxyOn && routingSupported ? '--enable' : '--disable'}.` };
     }
+    if (!routingSupported) return { advice: 'Run devflow proxy --disable to clear saved routing settings.' };
     if (!turnedOff.has(id)) return true;
     return { advice: `The relay did not take ${config}. Repair that file, then run devflow proxy --provider ${id} --off again.` };
   };
