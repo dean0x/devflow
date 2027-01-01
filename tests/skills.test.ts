@@ -112,7 +112,7 @@ describe('devflow skills CLI, end to end under a scratch HOME', () => {
       await fs.writeFile(skillFile(name), name);
     }
 
-    it.each(['', 'devflow:', '.', '..', 'rust/.', 'devflow:devflow:rust', 'no-such-skill'])(
+    it.each(['', 'devflow:', '.', '..', 'rust/.', ['devflow', 'devflow', 'rust'].join(':'), 'no-such-skill'])(
       'refuses %j and keeps every shadow', async name => {
         await seedShadow('rust');
         await seedShadow('testing');

@@ -13,7 +13,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
-- **A stopped install reports the problem.** Correct the problem before you run `devflow init` again.
+- **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
 - **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.**
 - **`init` names an unreadable shadow file for a selected skill and stops before it changes the install.**
 - **`skills unshadow` removes only the shadow you name.** If the name matches neither a shadow nor a known skill, the command exits with code 1.
