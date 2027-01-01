@@ -18,7 +18,7 @@ import {
   readDebugStatus,
   type DebugSettingsEdit,
 } from '../src/cli/commands/debug.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 
@@ -159,7 +159,7 @@ describe('devflow debug — the built CLI', () => {
   let settingsPath: string;
 
   function runDebug(flag: string): { status: number | null; out: string } {
-    const r = spawnSync(process.execPath, [cli, 'debug', flag], {
+    const r = spawnSync(process.execPath, managedCliArgs([cli, 'debug', flag]), {
       cwd: home, env: sandboxEnv(home), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
     });
     if (r.error) throw r.error;

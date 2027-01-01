@@ -14,7 +14,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -69,7 +69,7 @@ function readManifest(): Record<string, unknown> & { features: Record<string, un
 }
 
 function runToggle(feature: string, flag: string): { status: number | null; out: string } {
-  const result = spawnSync(process.execPath, [CLI, feature, flag], {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, feature, flag]), {
     encoding: 'utf-8',
     timeout: 60_000,
     cwd: tmpRepo,

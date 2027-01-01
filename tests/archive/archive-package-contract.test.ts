@@ -37,7 +37,7 @@ describe.skipIf(!existsSync(installed) || unsupported)('installed archive packag
   function spawnArchive(args: readonly string[], opts: {
     cwd?: string; input?: string; nodeArgs?: readonly string[]; noSqlite?: boolean;
   } = {}) {
-    return spawnSync(process.execPath, [...(opts.nodeArgs ?? []), requireBuiltCli(), 'archive', ...args], {
+    return spawnSync(process.execPath, managedCliArgs([...(opts.nodeArgs ?? []), requireBuiltCli(), 'archive', ...args]), {
       cwd: opts.cwd ?? repo, input: opts.input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
       env: sandboxEnv(home, {
         PATH: `${root}:/usr/bin:/bin`,

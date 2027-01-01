@@ -35,7 +35,7 @@ import { readdirSync } from 'fs'
 import * as path from 'path'
 import { homedir } from 'os'
 import type { Command } from 'commander'
-import { requireBuiltCli, ROOT, sandboxEnv } from './helpers.js'
+import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from './helpers.js'
 import {
   SUBPROCESS_TIMEOUT_MS, createSandbox, diffTree, excludeGit, readTree, removeSandbox, resolveOnPath, runCli,
   runCliOk, sandboxChildEnv, type Sandbox,
@@ -331,7 +331,7 @@ describe('write-set fence: the prompt-variant allowlist', () => {
 
 describe('write-set fence coverage', () => {
   it('fences every command the CLI registers, or says why not', () => {
-    const r = spawnSync(process.execPath, [CLI, '--help'], {
+    const r = spawnSync(process.execPath, managedCliArgs([CLI, '--help']), {
       env: sandboxEnv(homedir()), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
     })
     if (r.error) throw r.error

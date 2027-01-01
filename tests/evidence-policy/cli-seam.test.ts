@@ -49,7 +49,7 @@ import {
   type SettingsLoad,
   type SettingsModule,
 } from '../../src/core/evidence-policy.js';
-import { ROOT, makeManifest, requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
+import { ROOT, makeManifest, managedCliArgs, requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import {
   ARGV,
   PROJECT_CONFIG_LIB,
@@ -1047,7 +1047,7 @@ describe('devflow compliance — the built CLI (AC-9, AC-10)', () => {
       SCRIPTED_SHIM_TABLE: o.shim.env.SCRIPTED_SHIM_TABLE,
       PATH: `${o.shim.dir}${path.delimiter}${process.env.PATH ?? ''}`,
     };
-    const r = spawnSync(process.execPath, [cli, ...o.args], {
+    const r = spawnSync(process.execPath, managedCliArgs([cli, ...o.args]), {
       cwd: o.cwd,
       env: sandboxEnv(o.home, { XDG_CONFIG_HOME: path.join(o.home, '.config'), ...shimEnv }),
       encoding: 'utf8',

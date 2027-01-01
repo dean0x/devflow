@@ -9,8 +9,7 @@
  * a root run, or a machine whose managed file or directory is writable, a test
  * spawning either would silently rewrite or delete that machine's real file.
  *
- * Check each subprocess argument vector that names the built CLI for sandboxEnv.
- * Init, uninstall and security must also use the preload at the launch site.
+ * Each built CLI start must use sandboxEnv and the shared preload at the launch site.
  * The separate in-process check still looks for the removal flags and the skip guard.
  */
 
@@ -47,8 +46,6 @@ const ISOLATION_PROBE = {
   path: 'tests/setup/isolate-env.test.ts',
   call: 'spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_ARGS]), {',
 };
-
-const MANAGED_COMMANDS: ReadonlySet<string> = new Set(['init', 'uninstall', 'security']);
 
 interface CliStart {
   line: number;
@@ -276,17 +273,6 @@ function collectCliStarts(entry: CorpusEntry): CliStart[] {
   return found;
 }
 
-// These starts get their command from a parameter or a product callback.
-// Match only the named start. A literal managed command never qualifies.
-const UNKNOWN_STARTS = [
-  { path: 'tests/evidence-policy/cli-seam.test.ts', call: 'spawnSync(process.execPath, [cli, ...o.args], {', reason: 'The cases test compliance, gates and help.' },
-  { path: 'tests/feature-status-narrow.test.ts', call: "spawnSync(process.execPath, [CLI, feature, '--status'], {", reason: 'Feature is a union of feature switches.' },
-  { path: 'tests/feature-toggle-config.test.ts', call: 'spawnSync(process.execPath, [CLI, feature, flag], {', reason: 'The cases pass feature switches only.' },
-  { path: 'tests/gates-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test gates and help.' },
-  { path: 'tests/provider-session-start.test.ts', call: "spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) })", reason: 'The provider refresh callback supplies the proxy command.' },
-  { path: 'tests/tdd-cli.test.ts', call: "spawnSync('node', [CLI, ...args], {", reason: 'The cases test tdd only.' },
-] as const;
-
 interface UnguardedSpawn {
   path: string;
   line: number;
@@ -311,11 +297,8 @@ function findUnguardedManagedSpawns(corpus: readonly CorpusEntry[]): UnguardedSp
     const hasSkip = GUARD_SKIP.test(entry.content);
     const starts = collectCliStarts(entry);
     for (const start of starts) {
-      const needsPreload = start.command === undefined
-        ? !UNKNOWN_STARTS.some(known => known.path === entry.path && known.call === start.call)
-        : MANAGED_COMMANDS.has(start.command);
       const isProbe = entry.path === ISOLATION_PROBE.path && start.call === ISOLATION_PROBE.call;
-      const missing = needsPreload && !start.preloaded ? 'preload' : !start.sandboxed && !isProbe ? 'sandboxEnv' : undefined;
+      const missing = !start.preloaded ? 'preload' : !start.sandboxed && !isProbe ? 'sandboxEnv' : undefined;
       if (missing) found.push({ path: entry.path, line: start.line, arg: start.command ?? `unknown command in ${start.call}`, missing });
     }
     // A preload inside a spread must not exempt other tokens in the file.
@@ -367,19 +350,12 @@ describe('no test spawns the managed-settings removal unguarded (D-TESTS-NO-SYST
     expect(findManagedSpawners(corpus)).toContain('tests/installer/charter-render-wiring.test.ts');
   });
 
-  it('names only unknown starts that still exist', () => {
-    for (const { path, call, reason } of UNKNOWN_STARTS) {
-      const starts = corpus.filter(entry => entry.path === path).flatMap(collectCliStarts);
-      expect(starts.filter(start => start.call === call && start.command === undefined), reason).toHaveLength(1);
-    }
-  });
-
   it('keeps the worker isolation probe as the only explicit env exception', () => {
     const starts = corpus.filter(entry => entry.path === ISOLATION_PROBE.path).flatMap(collectCliStarts);
     expect(starts.filter(start => start.call === ISOLATION_PROBE.call && start.preloaded)).toHaveLength(1);
   });
 
-  it('requires a sandbox for CLI starts and a preload or skip guard for managed settings', () => {
+  it('requires a sandbox and a preload for each CLI start', () => {
     const offenders = findUnguardedManagedSpawns(corpus);
     expect(offenders.map(o => `${o.path}:${o.line}: \`${o.arg}\` needs ${o.missing}`)).toEqual([]);
   });
@@ -408,25 +384,15 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
     ]);
   });
 
-  it('requires sandboxEnv for a literal command that needs no preload', () => {
+  it('requires the shared preload even for a sandboxed --version start', () => {
     const content = [
-      "import { sandboxEnv } from './helpers.js';",
+      "import { managedCliArgs, sandboxEnv } from './helpers.js';",
+      "spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), '--version']), { env: sandboxEnv(home) });",
       "spawnSync(process.execPath, [requireBuiltCli(), '--version'], { env: sandboxEnv(home) });",
-      "spawnSync(process.execPath, [requireBuiltCli(), '--version'], { env: process.env });",
     ].join('\n');
     expect(findUnguardedManagedSpawns([{ path: FILE, content }])).toEqual([
-      { path: FILE, line: 3, arg: '--version', missing: 'sandboxEnv' },
+      { path: FILE, line: 3, arg: '--version', missing: 'preload' },
     ]);
-  });
-
-  it.each(UNKNOWN_STARTS)('requires sandboxEnv at $path despite the preload exception', ({ path, call }) => {
-    const entry = corpus.find(entry => entry.path === path);
-    const start = entry && collectCliStarts(entry).find(start => start.call === call);
-    expect(start).toBeDefined();
-    const content = entry?.content.replace(SANDBOX_IMPORT, match => match.replace('sandboxEnv', 'unscopedEnv')) ?? '';
-    const missing = findUnguardedManagedSpawns([{ path, content }]).filter(item => item.line === start?.line);
-    expect(missing.map(item => item.missing)).toEqual(['sandboxEnv']);
-    expect(start?.sandboxed).toBe(true);
   });
 
   it.each([
@@ -537,7 +503,7 @@ describe('no-system-managed-spawn guard: seeded probes', () => {
     expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.missing)).toEqual(['preload']);
   });
 
-  it('refuses a start with an unknown command', () => {
+  it('requires the preload when the command comes from a parameter', () => {
     const content = "spawnSync(process.execPath, ['dist/cli.js', ...args]);";
     expect(findUnguardedManagedSpawns([{ path: FILE, content }]).map(f => f.missing)).toEqual(['preload']);
   });
