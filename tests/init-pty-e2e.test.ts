@@ -11,14 +11,14 @@ const WORKFLOWS = 'Which commands?';
 const LANGUAGES = 'Which languages?';
 const SETUP = 'Use the recommended settings?';
 const ARCHIVE = 'Turn on Unified long-term memory?';
-const PROXY = 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?';
+const PROXY = 'Turn on external models?';
 const COMPLIANCE = 'Turn on compliance?';
 const STANDARDS = 'Which standards?';
 const TRACKER = 'Which issue tracker?';
 const GATE = 'Which level?';
-const HUD = 'Enable HUD? (Recommended)';
-const KNOWLEDGE = 'Enable feature knowledge bases? (Recommended)';
-const RULES = 'Enable rules? (Recommended)';
+const HUD = 'Turn on the status line?';
+const KNOWLEDGE = 'Turn on feature knowledge?';
+const RULES = 'Turn on rules?';
 const DENY = 'Turn on the deny list?';
 const MANAGED = 'Write the system file?';
 const REMOVE_MANAGED = 'Change the system file?';
@@ -259,6 +259,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(final.questions).toEqual([]);
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
+  it('shows no saved rules choice when the manifest did not store one', async () => {
+    const sandbox = sandboxForTest();
+    const first = await runInitTerminal(sandbox, () => undefined, ['--recommended']);
+    expect(first.status, first.output.slice(-3000)).toBe(0);
+    const path = join(sandbox.home, '.devflow', 'manifest.json');
+    const saved = JSON.parse(readFileSync(path, 'utf8'));
+    delete saved.features.rules;
+    delete saved.knownSettings.rules;
+    writeFileSync(path, JSON.stringify(saved));
+
+    const result = await runInitTerminal(sandbox, question => question === RULES ? ENTER : undefined);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const box = /◇ {2}Rules ─[^╯]+╯/u.exec(result.output)?.[0];
+    expect(box).toContain('Current setting: not set');
+    expect(JSON.parse(readFileSync(path, 'utf8')).features.rules).toBe(false);
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
   it.each([
     ['Enter', ENTER, 'standard'],
     ['the next level', NEXT + ENTER, 'lean'],
@@ -277,31 +294,57 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(features.gateLevel).toBe(level);
   }, TIMEOUT);
 
-  it('shows saved compliance and tracker choices in 80 columns and keeps them on Enter', async () => {
+  it('shows the saved settings in 80 columns and keeps the manifest and files on Enter', async () => {
     const sandbox = sandboxForTest();
     const frameworks = ['gdpr', 'hipaa', 'pci-dss', 'soc2', 'iso-27001', 'sox'];
     const first = await runInitTerminal(sandbox, () => undefined, [
-      '--recommended', '--compliance', frameworks.join(','), '--tracker', 'linear',
+      '--recommended', '--no-hud', '--knowledge', '--no-rules', '--no-proxy', '--security', 'user',
+      '--compliance', frameworks.join(','), '--tracker', 'linear', '--gate-level', 'full',
     ]);
     expect(first.status, first.output.slice(-3000)).toBe(0);
-    const answer = answers('Advanced');
-    const result = await runInitTerminal(sandbox, question => question === STANDARDS ? ENTER : answer(question), ['--customize']);
+    const manifestPath = '.devflow/manifest.json';
+    const saved = JSON.parse(readFileSync(join(sandbox.home, manifestPath), 'utf8'));
+    const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
+    const questions = BASELINE.Advanced.filter(question => question !== SETUP && question !== MANAGED);
+    const result = await runInitTerminal(sandbox, question =>
+      question === STANDARDS || questions.includes(question) ? ENTER : undefined, ['--customize']);
     expect(result.status, result.output.slice(-3000)).toBe(0);
 
-    for (const [title, question, current] of [
-      ['Compliance', COMPLIANCE, 'On (GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001, SOX)'],
-      ['Issue tracker', TRACKER, 'Linear'],
+    const commands: readonly string[] = Object.values(INIT_SETTINGS).map(setting => setting.command);
+    for (const [title, question, current, copy] of [
+      ['Status line', HUD, 'off', 'Shows Git state, context use and cost'],
+      ['Feature knowledge', KNOWLEDGE, 'on', 'They commit the notes to your branch'],
+      ['Rules', RULES, 'off', 'Gives Claude short engineering rules'],
+      ['External models', PROXY, 'off', 'such as GPT or Kimi'],
+      ['Compliance', COMPLIANCE, 'On (GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001, SOX)', 'GDPR'],
+      ['Issue tracker', TRACKER, 'Linear', 'Pull requests stay on GitHub.'],
+      ['Quality gate level', GATE, 'full', 'Sets how much the commands check.'],
+      ['Safe-delete', SAFE_DELETE, 'on', 'in your terminal and in Claude Code.'],
+      ['Deny list', DENY, 'user settings', 'sudo and eval'],
+      ...ARCHIVE_QUESTIONS.map(question => ['Unified long-term memory', question, 'not set', 'Keeps private copies']),
     ]) {
-      const boxes = [...result.output.matchAll(new RegExp(`◇ {2}${title} ─[^╯]+╯[^◆]*◆ {2}([^\\n]+)`, 'gu'))];
-      expect(boxes).toHaveLength(1);
-      expect(boxes[0]?.[1]).toBe(question);
-      expect(boxes[0]?.[0]).toContain(`Current setting: ${current}`);
+      const boxes = [...result.output.matchAll(new RegExp(`◇ {2}${title} ─([^╯]+╯)[^◆]*◆ {2}([^\\n]+)`, 'gu'))];
+      expect(boxes, title).toHaveLength(1);
+      const body = boxes[0]?.[1] ?? '';
+      expect(boxes[0]?.[2]).toBe(question);
+      expect(body).toContain(`Current setting: ${current}`);
+      expect(body).toContain(copy);
       expect(boxes[0]?.[0].split('\n').every(line => line.length <= 80)).toBe(true);
+      for (const command of body.matchAll(/\b(?:npx devflow-kit|devflow) [a-z][a-z-]*(?: --[a-z-]+(?: [a-z-]+)?)?/gu)) {
+        expect(commands).toContain(command[0]);
+      }
     }
     expect(result.questions.slice(result.questions.indexOf(COMPLIANCE), result.questions.indexOf(TRACKER) + 1))
       .toEqual([COMPLIANCE, STANDARDS, TRACKER]);
-    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
-    expect(manifest.features).toMatchObject({ compliance: { enabled: true, frameworks }, tracker: { provider: 'linear' } });
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, manifestPath), 'utf8'));
+    expect({ ...manifest, updatedAt: undefined }).toEqual({ ...saved, updatedAt: undefined });
+    const after = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
+    expect(after.map(files => [...files.keys()].sort())).toEqual(before.map(files => [...files.keys()].sort()));
+    for (const [index, files] of before.entries()) {
+      const changed = [...files.keys()].filter(path =>
+        (index !== 0 || path !== manifestPath) && after[index]?.get(path) !== files.get(path));
+      expect(changed).toEqual([]);
+    }
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it.skipIf(ARCHIVE_QUESTIONS.length === 0)('shows the archive box and short choices in 80 columns', async () => {
@@ -336,6 +379,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await runInitTerminal(sandbox, question => question === MANAGED ? CANCEL : undefined, ['--security', 'managed', '--plugin', 'plan']);
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual([MANAGED]);
+    const box = /◇ {2}Managed settings ─[^╯]+╯/u.exec(result.output)?.[0];
+    expect(box).toContain('If init needs sudo, the system may ask for your password.');
+    expect(box?.split('\n').every(line => line.length <= 80)).toBe(true);
     expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
   }, TIMEOUT);
 

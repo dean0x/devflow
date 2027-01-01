@@ -10,6 +10,7 @@ import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, ty
 import { readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
+import { escapeName } from '../../targets/claude-code/install-backup.js';
 import type { DenyPlacement } from '../../targets/claude-code/post-install.js';
 import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
@@ -26,8 +27,8 @@ export function askDenyListQuestion(disk: DenyPlacement, saved: SecurityMode | u
   const current = disk === 'none' && saved === undefined ? 'not set' : denyPlacementLabel[disk];
   const mismatch = saved !== undefined && saved !== disk
     ? `\n\nSaved: ${denyPlacementLabel[saved]}. Found: ${denyPlacementLabel[disk]}.` : '';
-  const text = 'Claude Code can refuse commands and prevent reads of private files.' +
-    (managedAvailable ? '\nUser settings cannot override the system file.' : '') + mismatch;
+  const text = 'Claude Code refuses commands such as sudo and eval.\nIt blocks reads of files such as .env files and private keys.' +
+    (managedAvailable ? '\nManaged settings: a system file. User settings cannot override it.' : '') + mismatch;
   clackNote(formatQuestionBox({ text, current }), 'Deny list');
   let initialValue: SecurityMode = disk === 'both' ? 'managed' : disk;
   if (disk === 'none' && saved === undefined) initialValue = INIT_SETTINGS.security.start;
@@ -44,7 +45,7 @@ export function askDenyListQuestion(disk: DenyPlacement, saved: SecurityMode | u
 
 export function askManagedDenyChange(target: string, disk: DenyPlacement, write: boolean): Promise<PromptOutcome<boolean>> {
   const effect = write ? 'Writes the deny list to this system file.' : 'Removes the Devflow entries from this system file.';
-  const text = `${effect}\n${target}\nThe system may ask for your password.`;
+  const text = `${effect}\n${escapeName(target)}\nIf init needs sudo, the system may ask for your password.`;
   clackNote(formatQuestionBox({ text, current: denyPlacementLabel[disk] }), 'Managed settings');
   return clackSelect<boolean>({
     message: write ? 'Write the system file?' : 'Change the system file?',
@@ -125,6 +126,7 @@ interface InitQuestionInput {
   readonly recommendedGateLevel?: GateLevel;
   readonly emitMessages: boolean;
   readonly routingAvailable: boolean;
+  readonly routingCurrent?: boolean;
   readonly archive: ArchiveInitChoice;
   readonly seed: Readonly<Pick<FeatureSeed, 'proxy' | 'compliance' | 'tracker' | 'gateLevel'>>;
   readonly manifest: ManifestData | null;
@@ -138,13 +140,8 @@ interface InitQuestionInput {
   };
 }
 
-interface ConfirmPromptIO {
-  note(message: string, title: string): void;
-  confirm(options: { message: string; initialValue: boolean }): Promise<PromptOutcome<boolean>>;
-}
-
 export interface InitQuestionPrompts {
-  readonly routing: ConfirmPromptIO;
+  readonly routing: WizardPromptIO;
   readonly compliance: CompliancePromptIO;
   readonly tracker: TrackerPromptIO;
   readonly gateLevel: GateLevelPromptIO;
@@ -340,25 +337,24 @@ export function resolveKnowledgeOverride(
   return knowledgeLimit === null ? override : false;
 }
 
-const confirmPrompts: ConfirmPromptIO = {
-  note: clackNote,
-  confirm: async options => {
-    const answer = await p.confirm(options);
-    return p.isCancel(answer) ? { kind: 'cancel' } : { kind: 'value', value: answer };
-  },
-};
+const booleanPrompts: WizardPromptIO = { note: clackNote, select: clackSelect };
 
 function resolved<T>(value: T): QuestionOutcome<T> {
   return { kind: 'resolved', value };
 }
 
-async function confirmFeature(
-  ask: boolean, seed: boolean, override: boolean | undefined,
-  note: string, title: string, message: string, prompts: ConfirmPromptIO,
-): Promise<QuestionOutcome<boolean>> {
-  if (override !== undefined || !ask) return resolved(override ?? seed);
-  prompts.note(note, title);
-  const answer = await prompts.confirm({ message, initialValue: seed });
+async function askBooleanSetting({ title, text, message, current, initialValue }: {
+  title: string;
+  text: string;
+  message: string;
+  current: boolean | undefined;
+  initialValue: boolean;
+}, prompts: WizardPromptIO): Promise<QuestionOutcome<boolean>> {
+  const currentLabel = current === undefined ? 'not set' : current ? 'on' : 'off';
+  prompts.note(formatQuestionBox({ text, current: currentLabel }), title);
+  const answer = await prompts.select({
+    message, initialValue, options: [{ value: true, label: 'Yes' }, { value: false, label: 'No' }],
+  });
   return answer.kind === 'cancel' ? { kind: 'cancelled' } : resolved(answer.value);
 }
 
@@ -367,35 +363,39 @@ export async function askDisplayQuestions(
   ask: Readonly<DisplayAnswers>,
   seed: DisplayAnswers,
   overrides: Readonly<Partial<DisplayAnswers>>,
-  prompts = confirmPrompts,
+  current: Readonly<Partial<DisplayAnswers>>,
+  prompts = booleanPrompts,
 ): Promise<QuestionOutcome<DisplayAnswers>> {
-  const hud = await confirmFeature(ask.hud, seed.hud, overrides.hud,
-    'The HUD displays git branch, context usage, and session stats\n' +
-    'in the Claude Code status bar. Configurable via devflow hud.',
-    'HUD', 'Enable HUD? (Recommended)', prompts,
-  );
+  const hud = ask.hud && overrides.hud === undefined ? await askBooleanSetting({
+    title: INIT_SETTINGS.hud.label,
+    text: 'Shows Git state, context use and cost at the bottom of Claude Code.\n' +
+      'It checks npm for a new Devflow version.\n' +
+      'It waits a day after a successful check and an hour after a failure.',
+    message: 'Turn on the status line?', current: current.hud, initialValue: seed.hud,
+  }, prompts) : resolved(overrides.hud ?? seed.hud);
   if (hud.kind === 'cancelled') return hud;
-  const knowledge = await confirmFeature(ask.knowledge, seed.knowledge, overrides.knowledge,
-    'Per-feature knowledge bases capture cross-cutting patterns,\n' +
-    'conventions, and gotchas. /devflow:implement can create the first base\n' +
-    'from durable knowledge. Workflows update bases in documented areas.\n' +
-    'Applies to every project.',
-    'Feature Knowledge Bases', 'Enable feature knowledge bases? (Recommended)', prompts,
-  );
+  const knowledge = ask.knowledge && overrides.knowledge === undefined ? await askBooleanSetting({
+    title: INIT_SETTINGS.knowledge.label,
+    text: 'Agents write notes on parts of your code and read them in later work.\n' +
+      'They commit the notes to your branch, in .devflow/features/.\n' +
+      'Cost: one more agent when a command writes notes.',
+    message: 'Turn on feature knowledge?', current: current.knowledge, initialValue: seed.knowledge,
+  }, prompts) : resolved(overrides.knowledge ?? seed.knowledge);
   if (knowledge.kind === 'cancelled') return knowledge;
   return resolved({ hud: hud.value, knowledge: knowledge.value });
 }
 
-export function askRulesQuestion(
-  ask: boolean, seed: boolean, override: boolean | undefined, prompts = confirmPrompts,
+export async function askRulesQuestion(
+  ask: boolean, seed: boolean, override: boolean | undefined, current: boolean | undefined, prompts = booleanPrompts,
 ): Promise<QuestionOutcome<boolean>> {
-  return confirmFeature(ask, seed, override,
-    'Rules are ultra-condensed engineering principles (~10-15 lines each).\n' +
-    'Language rules only load for matching files (e.g., TypeScript rules\n' +
-    'activate for .ts files) — minimal token cost. The compliance rule is\n' +
-    'always available via `devflow compliance`.',
-    'Rules', 'Enable rules? (Recommended)', prompts,
-  );
+  if (override !== undefined || !ask) return resolved(override ?? seed);
+  return askBooleanSetting({
+    title: INIT_SETTINGS.rules.label,
+    text: 'Gives Claude short engineering rules in each project.\n' +
+      'The rules of a language load only for files of that language.\n' +
+      'Cost: depends on the rules that load.',
+    message: 'Turn on rules?', current, initialValue: seed,
+  }, prompts);
 }
 
 interface SafeDeleteSetupIO {
@@ -439,7 +439,7 @@ interface SafeDeleteQuestionInput {
 
 export async function askSafeDeleteQuestion(
   { ask, installByDefault, newInstall, paths, state }: SafeDeleteQuestionInput,
-  prompts = confirmPrompts,
+  prompts = booleanPrompts,
 ): Promise<QuestionOutcome<SafeDeleteAction>> {
   if (state === null || state === 'unreadable') return resolved('skip');
   if (!ask) {
@@ -447,41 +447,32 @@ export async function askSafeDeleteQuestion(
     return resolved(state === 'outdated' ? 'upgrade' : 'skip');
   }
   const installed = state === 'current' || state === 'outdated';
-  prompts.note(formatQuestionBox({
-    text: `Makes rm move files to the trash.\nAdds a function to:\n${paths.join('\n')}`,
-    current: installed ? 'on' : newInstall ? 'not set' : 'off',
-  }), 'Safe-delete');
-  const answer = await prompts.confirm({
+  const answer = await askBooleanSetting({
+    title: INIT_SETTINGS.safeDelete.label,
+    text: 'Makes rm move files to the trash in your terminal and in Claude Code.\n' +
+      `It adds a function to these files:\n${paths.map(escapeName).join('\n')}`,
     message: 'Turn on safe-delete?',
+    current: newInstall && !installed ? undefined : installed,
     initialValue: newInstall ? INIT_SETTINGS.safeDelete.start : installed,
-  });
-  if (answer.kind === 'cancel') return { kind: 'cancelled' };
+  }, prompts);
+  if (answer.kind === 'cancelled') return answer;
   if (answer.value) return resolved('install');
   return resolved(installed ? 'remove' : 'skip');
 }
 
 async function askRoutingQuestion(
-  ask: boolean, seed: boolean, override: boolean | undefined, prompts: ConfirmPromptIO,
+  ask: boolean, seed: boolean, override: boolean | undefined, current: boolean | undefined, prompts: WizardPromptIO,
 ): Promise<QuestionOutcome<RoutingAnswer>> {
-  if (!ask) {
-    return { kind: 'resolved', value: { choice: override, enabled: override ?? seed } };
-  }
-
-  prompts.note(
-    'Routes compatible agents through a local relay that forwards requests to\n' +
-    'GPT models via your OpenAI/Codex subscription.\n\n' +
-    'Sign in to each provider that you want to use (for example `codex login`). ' +
-    'Takes effect in new\nClaude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
-    'GPT model assignments are preserved (dormant) while routing is off and\n' +
-    're-activate when you re-enable routing. Use `devflow agents` to configure.',
-    'External Model Routing',
-  );
-  const answer = await prompts.confirm({
-    message: 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?',
-    initialValue: seed,
-  });
-  if (answer.kind === 'cancel') return { kind: 'cancelled' };
-  return { kind: 'resolved', value: { choice: answer.value, enabled: answer.value } };
+  if (!ask) return resolved({ choice: override, enabled: override ?? seed });
+  const answer = await askBooleanSetting({
+    title: INIT_SETTINGS.proxy.label,
+    text: 'Lets Devflow agents use models of other providers, such as GPT or Kimi.\n' +
+      'The work of these agents goes to that provider, through a local program.\n' +
+      'Cost: depends on your provider plan. Sign in to each provider you use.',
+    message: 'Turn on external models?', current, initialValue: seed,
+  }, prompts);
+  if (answer.kind === 'cancelled') return answer;
+  return resolved({ choice: answer.value, enabled: answer.value });
 }
 
 function emitStepMessages(messages: readonly TrackerStepMessage[], prompts: InitQuestionPrompts): void {
@@ -521,7 +512,7 @@ async function runTrackerStepAt(
 
 function buildClackInitQuestionPrompts(): InitQuestionPrompts {
   return {
-    routing: confirmPrompts,
+    routing: booleanPrompts,
     compliance: buildClackCompliancePrompts(),
     tracker: buildClackTrackerPrompts(),
     gateLevel: buildClackGateLevelPrompts(),
@@ -532,7 +523,7 @@ function buildClackInitQuestionPrompts(): InitQuestionPrompts {
 
 /** Ask in screen order. Recommended uses its summary instead of per-step lines. */
 export async function askInitQuestions(
-  { archive, seed, manifest, reset, storedGate, overrides, askSetting, recommendedGateLevel, emitMessages, routingAvailable }: InitQuestionInput,
+  { archive, seed, manifest, reset, storedGate, overrides, askSetting, recommendedGateLevel, emitMessages, routingAvailable, routingCurrent }: InitQuestionInput,
   prompts = buildClackInitQuestionPrompts(),
 ): Promise<InitQuestionOutcome> {
   const carriedGate = carriedGateLevel({
@@ -543,7 +534,8 @@ export async function askInitQuestions(
   });
 
   const routing = await askRoutingQuestion(
-    askSetting('proxy', overrides.routing !== undefined, routingAvailable), seed.proxy, overrides.routing, prompts.routing,
+    askSetting('proxy', overrides.routing !== undefined, routingAvailable),
+    seed.proxy, overrides.routing, routingCurrent, prompts.routing,
   );
   if (routing.kind === 'cancelled') return routing;
 

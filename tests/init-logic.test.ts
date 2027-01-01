@@ -226,7 +226,8 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
     const select = vi.mocked(p.select).mockImplementation(async ({ message }) => {
       if (message === 'Which issue tracker?') return 'linear';
       if (message === 'Turn on the new settings?') return false;
-      if (message === 'How should Devflow install the deny list?') return 'user';
+      if (message === 'Turn on safe-delete?') return false;
+      if (message === 'Turn on the deny list?') return 'user';
       throw new Error(`Unexpected init prompt: ${message}`);
     });
     const multiselect = vi.mocked(p.multiselect).mockImplementation(async ({ message }) => {

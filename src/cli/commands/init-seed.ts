@@ -303,7 +303,8 @@ export interface InitSeed {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /** A normalized feature value does not prove that the manifest stored it. */
-function hasStoredSwitch(features: Readonly<Record<string, unknown>>, id: string): boolean {
+export function hasStoredSwitch(features: Readonly<Record<string, unknown>> | undefined, id: string): boolean {
+  if (features === undefined) return false;
   if (id === 'knowledge' || id === 'curation') return readStoredMachineFeature(features, id) !== undefined;
   return Object.hasOwn(features, id) && typeof features[id] === 'boolean';
 }

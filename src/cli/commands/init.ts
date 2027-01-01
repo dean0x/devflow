@@ -82,7 +82,7 @@ import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureCo
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
 import { resolveAsk, shouldAsk } from './prompt-io.js';
-import { ARCHIVE_LESSONS_VERSION, INIT_SETTINGS, isHudOnlyManifest, resolveArchiveRecommendation, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveInitCommandRecord, resolveSeedFeatures, resolveSeedFlags, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { ARCHIVE_LESSONS_VERSION, INIT_SETTINGS, hasStoredSwitch, isHudOnlyManifest, resolveArchiveRecommendation, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveInitCommandRecord, resolveSeedFeatures, resolveSeedFlags, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { formatComplianceSummary } from './compliance-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
@@ -1538,8 +1538,10 @@ export const initCommand = new Command('init')
     }
     let claudeignoreEnabled = !!gitRoot;
     const discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
+    const savedSwitches = seedManifest === null ? undefined : storedFeatures;
     const questionInput = {
       archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
+      routingCurrent: hasStoredSwitch(savedSwitches, 'proxy') ? seed.proxy : undefined,
       recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
       seed, manifest: seedManifest, reset: !!options.reset, storedGate,
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
@@ -1549,13 +1551,19 @@ export const initCommand = new Command('init')
       knowledge: askSetting('knowledge', options.knowledge !== undefined, knowledgeLimit === null),
     };
 
-    const display = await askDisplayQuestions(askDisplay, seed, displayOverrides);
+    const display = await askDisplayQuestions(askDisplay, seed, displayOverrides, {
+      hud: hasStoredSwitch(savedSwitches, 'hud') || hudOnly !== null ? seed.hud : undefined,
+      knowledge: hasStoredSwitch(savedSwitches, 'knowledge') ? seed.knowledge : undefined,
+    });
     if (display.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);
     }
 
-    const rules = await askRulesQuestion(askSetting('rules', options.rules !== undefined), seed.rules, options.rules);
+    const rules = await askRulesQuestion(
+      askSetting('rules', options.rules !== undefined), seed.rules, options.rules,
+      hasStoredSwitch(savedSwitches, 'rules') ? seed.rules : undefined,
+    );
     if (rules.kind === 'cancelled') {
       p.cancel('Installation cancelled.');
       process.exit(0);

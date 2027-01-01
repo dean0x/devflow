@@ -27,7 +27,7 @@ function fakePrompts() {
     compliance: { note, select, multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: [] })) },
     tracker: { note, selectProvider: vi.fn(async () => ({ kind: 'value', value: 'linear' }) as const) },
     gateLevel: { note, selectLevel: vi.fn(async () => ({ kind: 'value', value: 'lean' }) as const) },
-    routing: { note, confirm: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value: false })) },
+    routing: { note: vi.fn(), select: vi.fn(async (): Promise<PromptOutcome<boolean>> => ({ kind: 'value', value: false })) },
     info: vi.fn(), success: vi.fn(),
   } satisfies InitQuestionPrompts;
 }
@@ -105,7 +105,7 @@ describe('init question precedence', () => {
     const prompts = fakePrompts();
     expect((await answerFor({ seed: { ...seed, proxy: false }, overrides: { routing: true } }, prompts)).routing)
       .toEqual({ enabled: true, choice: true });
-    expect(prompts.routing.confirm).not.toHaveBeenCalled();
+    expect(prompts.routing.select).not.toHaveBeenCalled();
   });
 
   it('uses the routing answer instead of the saved choice', async () => {
@@ -115,7 +115,7 @@ describe('init question precedence', () => {
   it('keeps the saved routing choice when init asks nothing', async () => {
     const prompts = fakePrompts();
     expect((await answerFor({ askSetting: () => false, emitMessages: false }, prompts)).routing).toEqual({ enabled: true, choice: undefined });
-    expect(prompts.routing.confirm).not.toHaveBeenCalled();
+    expect(prompts.routing.select).not.toHaveBeenCalled();
   });
 
   it('forces routing off at the platform limit and warns once for an on flag', async () => {
@@ -123,8 +123,16 @@ describe('init question precedence', () => {
     const warn = vi.fn();
     const routing = resolveRoutingOverride(true, warn, 'Routing cannot run here.');
     expect((await answerFor({ overrides: { routing } }, prompts)).routing).toEqual({ enabled: false, choice: false });
-    expect(prompts.routing.confirm).not.toHaveBeenCalled();
+    expect(prompts.routing.select).not.toHaveBeenCalled();
+    expect(prompts.routing.note).not.toHaveBeenCalled();
     expect(warn.mock.calls).toEqual([['Routing cannot run here.']]);
+  });
+
+  it('does not open the external models box where routing cannot run', async () => {
+    const prompts = fakePrompts();
+    await answerFor({ routingAvailable: false }, prompts);
+    expect(prompts.routing.select).not.toHaveBeenCalled();
+    expect(prompts.routing.note).not.toHaveBeenCalled();
   });
 
   it('prints the compliance and tracker outcomes only on the Advanced path', async () => {
@@ -224,59 +232,60 @@ describe('init plugin choice', () => {
   });
 });
 
-const confirmPrompts = (value = false) => ({
-  note: vi.fn(),
-  confirm: vi.fn<(options: { message: string; initialValue: boolean }) => Promise<PromptOutcome<boolean>>>()
+const booleanPrompts = (value = false) => ({
+  note: vi.fn<(message: string, title: string) => void>(),
+  select: vi.fn<(options: { message: string; initialValue: boolean }) => Promise<PromptOutcome<boolean>>>()
     .mockResolvedValue({ kind: 'value', value }),
 });
 
 const displaySeed = { hud: true, knowledge: true };
 const askToggle = {
-  hud: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
-    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: override, knowledge: true }, prompts);
+  hud: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof booleanPrompts>) => {
+    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: override, knowledge: true }, displaySeed, prompts);
     return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.hud } : step;
   },
-  knowledge: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) => {
-    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: true, knowledge: override }, prompts);
+  knowledge: async (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof booleanPrompts>) => {
+    const step = await askDisplayQuestions({ hud: ask, knowledge: ask }, displaySeed, { hud: true, knowledge: override }, displaySeed, prompts);
     return step.kind === 'resolved' ? { kind: 'resolved', value: step.value.knowledge } : step;
   },
-  rules: (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof confirmPrompts>) =>
-    askRulesQuestion(ask, true, override, prompts),
+  rules: (ask: boolean, override: boolean | undefined, prompts: ReturnType<typeof booleanPrompts>) =>
+    askRulesQuestion(ask, true, override, true, prompts),
 };
 
 describe.each(['hud', 'knowledge', 'rules'] as const)('init %s choice', setting => {
   it('uses the flag instead of the answer or saved value', async () => {
-    const io = confirmPrompts(true);
+    const io = booleanPrompts(true);
     expect(await askToggle[setting](true, false, io)).toEqual({ kind: 'resolved', value: false });
-    expect(io.confirm).not.toHaveBeenCalled();
+    expect(io.select).not.toHaveBeenCalled();
   });
 
   it('uses the answer instead of the saved value', async () => {
-    const io = confirmPrompts(false);
+    const io = booleanPrompts(false);
     expect(await askToggle[setting](true, undefined, io)).toEqual({ kind: 'resolved', value: false });
-    expect(io.confirm).toHaveBeenCalledWith(expect.objectContaining({ initialValue: true }));
+    expect(io.select).toHaveBeenCalledWith(expect.objectContaining({ initialValue: true }));
   });
 
   it('keeps the saved value when init asks nothing', async () => {
-    const io = confirmPrompts();
+    const io = booleanPrompts();
     expect(await askToggle[setting](false, undefined, io)).toEqual({ kind: 'resolved', value: true });
-    expect(io.confirm).not.toHaveBeenCalled();
+    expect(io.select).not.toHaveBeenCalled();
   });
 
   it('returns Cancel', async () => {
-    const io = confirmPrompts();
-    io.confirm.mockResolvedValue({ kind: 'cancel' });
+    const io = booleanPrompts();
+    io.select.mockResolvedValue({ kind: 'cancel' });
     expect(await askToggle[setting](true, undefined, io)).toEqual({ kind: 'cancelled' });
   });
 });
 
 it.each([true, false, undefined])('forces knowledge off at its platform limit with flag %s', async flag => {
   const warn = vi.fn();
-  const io = confirmPrompts(true);
+  const io = booleanPrompts(true);
   const knowledge = resolveKnowledgeOverride(flag, warn, 'Knowledge cannot run here.');
-  expect(await askDisplayQuestions({ hud: true, knowledge: true }, displaySeed, { hud: true, knowledge }, io))
+  expect(await askDisplayQuestions({ hud: true, knowledge: true }, displaySeed, { hud: true, knowledge }, displaySeed, io))
     .toEqual({ kind: 'resolved', value: { hud: true, knowledge: false } });
-  expect(io.confirm).not.toHaveBeenCalled();
+  expect(io.select).not.toHaveBeenCalled();
+  expect(io.note).not.toHaveBeenCalled();
   expect(warn.mock.calls).toEqual(flag === true ? [['Knowledge cannot run here.']] : []);
 });
 
@@ -284,32 +293,32 @@ describe('init safe-delete choice', () => {
   const input = { ask: true, installByDefault: false, newInstall: true, paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
 
   it.each([true, false])('uses the answer %s when the block is missing', async value => {
-    const io = confirmPrompts(value);
+    const io = booleanPrompts(value);
     expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toEqual({ kind: 'resolved', value: value ? 'install' : 'skip' });
-    expect(io.confirm).toHaveBeenCalledWith({ message: 'Turn on safe-delete?', initialValue: true });
+    expect(io.select).toHaveBeenCalledWith(expect.objectContaining({ message: 'Turn on safe-delete?', initialValue: true }));
   });
 
   it.each([
     ['missing', true, 'install'], ['missing', false, 'skip'], ['current', false, 'skip'],
     ['outdated', false, 'upgrade'], [null, true, 'skip'], ['unreadable', true, 'skip'],
   ] as const)('does not ask when the block is %s and automatic install is %s', async (state, installByDefault, action) => {
-    const io = confirmPrompts(false);
+    const io = booleanPrompts(false);
     expect(await askSafeDeleteQuestion({ ...input, ask: false, installByDefault, state }, io)).toEqual({ kind: 'resolved', value: action });
-    expect(io.confirm).not.toHaveBeenCalled();
+    expect(io.select).not.toHaveBeenCalled();
   });
 
   it.each(['current', 'outdated', 'missing'] as const)('starts at the saved disk state when it is %s', async state => {
-    const io = confirmPrompts(false);
+    const io = booleanPrompts(false);
     expect(await askSafeDeleteQuestion({ ...input, newInstall: false, state }, io)).toEqual({
       kind: 'resolved', value: state === 'missing' ? 'skip' : 'remove',
     });
-    expect(io.confirm).toHaveBeenCalledWith({ message: 'Turn on safe-delete?', initialValue: state !== 'missing' });
+    expect(io.select).toHaveBeenCalledWith(expect.objectContaining({ message: 'Turn on safe-delete?', initialValue: state !== 'missing' }));
     expect(io.note).toHaveBeenCalledWith(expect.stringContaining('/home/u/.bashrc'), 'Safe-delete');
   });
 
   it('cancels init at safe-delete', async () => {
-    const io = confirmPrompts();
-    io.confirm.mockResolvedValue({ kind: 'cancel' });
+    const io = booleanPrompts();
+    io.select.mockResolvedValue({ kind: 'cancel' });
     expect(await askSafeDeleteQuestion({ ...input, state: 'missing' }, io)).toEqual({ kind: 'cancelled' });
   });
 
@@ -318,11 +327,24 @@ describe('init safe-delete choice', () => {
     const readState = vi.fn(async (): Promise<SafeDeleteState> => 'missing');
     const targets = () => [{ shell: 'bash', profilePath: '/home/u/.bashrc', terminal: true, claudeCode: true }] as const;
     const setup = await readSafeDeleteSetup('windows', { hasSafeDelete, targets, readState });
-    const io = confirmPrompts(true);
+    const io = booleanPrompts(true);
     expect(await askSafeDeleteQuestion({ ...input, ...setup }, io)).toEqual({ kind: 'resolved', value: 'skip' });
     expect(hasSafeDelete).not.toHaveBeenCalled();
     expect(readState).not.toHaveBeenCalled();
-    expect(io.confirm).not.toHaveBeenCalled();
+    expect(io.select).not.toHaveBeenCalled();
+    expect(io.note).not.toHaveBeenCalled();
+  });
+
+  it('names both profiles in 80 columns even with a long path', async () => {
+    const io = booleanPrompts(true);
+    const longPath = `/home/${'long-directory/'.repeat(18)}.zshrc`;
+    await askSafeDeleteQuestion({ ...input, paths: [...input.paths, longPath], state: 'missing' }, io);
+    const box = io.note.mock.calls[0]?.[0] ?? '';
+    expect(box).toContain('in your terminal and in Claude Code.');
+    expect(box.replaceAll('\n', '')).toContain(longPath);
+    expect(box).toContain(input.paths[0]);
+    expect(box).toContain('Current setting: not set');
+    expect(box.split('\n').every(line => line.length + 6 <= 80)).toBe(true);
   });
 });
 
