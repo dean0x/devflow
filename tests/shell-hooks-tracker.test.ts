@@ -9,11 +9,27 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { TRACKER_ATTEMPTS_MAX } from '../src/core/tracker.js';
+import { sandboxEnv } from './helpers.js';
 import {
   FIFO_RUN_BOUND_MS, FIFO_TEST_TIMEOUT_MS, HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS,
-  makeFifo, runGitForFarm, runHook, seedSetupAgent, spawnWithStdin,
+  makeFifo, probeSessionStartClaudeDir, runGitForFarm, runHook, seedSetupAgent, spawnWithStdin,
 } from './shell-hooks-helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
+
+// These cases use fake Bash system text, not the host's system text.
+describe.each(['arm64-apple-darwin26', 'x86_64-pc-linux-gnu', 'unknown'])('Claude config directory on %s', system => {
+  const fallback = '/test-home/.claude';
+  it.each([
+    ['/custom config', '/custom config'],
+    ['//host/x', '//host/x'],
+    ['C:/custom config', fallback],
+    ['c:\\custom config', fallback],
+    ['custom config', fallback],
+    ['', fallback],
+  ])('resolves %j to %j', (config, expected) => {
+    expect(probeSessionStartClaudeDir(system, config, sandboxEnv(os.homedir()))).toBe(expected);
+  });
+});
 
 // =============================================================================
 // session-start-context Section 3: Tracker setup directive
@@ -384,6 +400,16 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     seedSetupAgent(custom);
     expect(contextOf(run(sessionStart(tmpDir), homeDir, env).stdout)).toContain(BANNER);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
+  });
+
+  it('uses the home Claude directory instead of a drive path on macOS and Linux', () => {
+    seedTracker(homeDir, { provider: 'jira' });
+
+    const { stdout, exitCode } = run(sessionStart(tmpDir), homeDir, { CLAUDE_CONFIG_DIR: 'C:/custom config' });
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(false);
     expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
   });
 

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { sandboxEnv, sandboxInheritedEnv } from './helpers.js';
 import { isolatedEnv } from './setup/home-isolation.js';
+import { probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
@@ -45,6 +46,26 @@ describe('test environment names on Windows', () => {
   it('removes mixed-case redirects and old home values from the worker env', () => {
     const parent = { Claude_Config_Dir: 'parent-claude', claude_config_dir: 'other-claude', Home: 'old', UserProfile: 'old', Path: 'bin' };
     expect(isolatedEnv(parent, 'scratch')).toEqual({ HOME: 'scratch', USERPROFILE: 'scratch', Path: 'bin' });
+  });
+});
+
+describe.each(['x86_64-pc-msys', 'x86_64-pc-cygwin'])('Claude config directory on %s', system => {
+  const fallback = '/test-home/.claude';
+  it.each([
+    ['/c/custom config', '/c/custom config'],
+    ['C:/custom config', 'C:/custom config'],
+    ['z:\\custom config', 'z:\\custom config'],
+    ['//host/x', fallback],
+    ['\\\\host\\x', fallback],
+    ['/\\host/x', fallback],
+    ['\\/host/x', fallback],
+    ['\\custom config', fallback],
+    ['C:custom config', fallback],
+    ['é:/custom config', fallback],
+    ['', fallback],
+  ])('resolves %j to %j', (config, expected) => {
+    const env = sandboxEnv(homedir(), process.platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
+    expect(probeSessionStartClaudeDir(system, config, env)).toBe(expected);
   });
 });
 
