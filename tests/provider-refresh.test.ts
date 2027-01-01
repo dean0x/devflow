@@ -999,6 +999,19 @@ it.each(['old list', 'list of another relay', 'no list', 'other owner', 'proved'
   },
 );
 
+it.each(['known', 'gone'] as const)('applies a saved choice while no relay runs, with the list of the installed relay: %s name', async scenario => {
+  const { claudeDir, path, content } = await agent('sol', 'sol\nprovider: codex');
+  const shipped = content.replace('model: sol\nprovider: codex', 'model: sonnet');
+  if (scenario === 'known') writeFileSync(path, shipped);
+  expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'sol', provider: 'codex' } } })).ok).toBe(true);
+  deps.runDoctor.mockResolvedValue(report({ codex: 'signed_in' }));
+  const discoverCatalog = vi.fn<typeof discoverExternalModels>(async () =>
+    ({ ...modelCatalog([modelRow('codex', scenario === 'known' ? 'sol' : 'terra')]), source: 'live' }));
+  await refreshProviderState(dir, { claudeDir }, { ...hotDeps, discoverCatalog, verifyIdentity: identity(), readCatalog: () => ({ known: false }) });
+  expect(discoverCatalog).toHaveBeenCalledOnce();
+  expect(readFileSync(path, 'utf8')).toBe(scenario === 'known' ? content : shipped);
+});
+
 it('does not add a rule or promote another provider when authority changes during explicit off', async () => {
   const { claudeDir, path, content } = await namedAgent();
   const codePath = join(claudeDir, 'agents', 'devflow', 'code.md');

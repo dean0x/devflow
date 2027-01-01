@@ -993,9 +993,10 @@ describe('reapplyAgentMapping', async () => {
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
         relayVersion: mode === 'changed' ? '0.20.0' : PINNED_RELAY_VERSION }));
     const proved = mode === 'warm' || mode === 'stale';
-    expect(result).toMatchObject({ ok: true, value: { updatedModel: proved ? ['code'] : [] } });
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: proved || mode === 'missing' ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
     if (proved) expect(content).toContain('model: neon\nprovider: kimi\n');
+    else if (mode === 'missing') expect(content).toBe(codeShippedFrontmatter);
     else expect(content).toBe(original);
     await revertExternalAgents(reapplyOpts());
     expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${codeShippedDefault}\n`);

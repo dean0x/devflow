@@ -132,7 +132,7 @@ Devflow ships with explicit model assignments in agent frontmatter (Opus for ana
 
 **External model pair:** For a new external choice, Devflow saves the exact schema 4 `modelLine` and provider ID in the mapping. It writes both values to agent frontmatter, for example `model: grok` with `provider: cursor`. Claude models have no `provider:` line. Claude Code sends the model line as-is and does not use `provider:` to select the route. See [Agent model lines](proxy.md#agent-model-lines).
 
-**Dormancy:** If the proxy or provider is off, agents use their shipped models. Devflow keeps the saved pair. A sign-in change alone leaves an installed route in place. For a mismatch, reapply uses the shipped default. For an unproven pair, reapply leaves the installed file unchanged while the proxy is on.
+**Dormancy:** If the proxy or provider is off, agents use their shipped models. Devflow keeps the saved pair. A sign-in change alone leaves an installed route in place. For a mismatch, reapply uses the shipped default. It does the same for a name that the list of the relay does not have. With no such list, reapply leaves the installed file unchanged while the proxy is on.
 
 **Named fallback rules:** `agent-models.json` keeps the Claude primary choice, ordered `fallback` targets, and any `triggers` override. It does not store the generated `devflow-` name. Agents with the same Claude model ID, ordered targets, and triggers share one rule, its provider choices, and its cooldown.
 

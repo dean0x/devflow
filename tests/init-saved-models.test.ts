@@ -14,8 +14,9 @@ import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 const DAY_MS = 24 * 60 * 60_000;
 const EARLIER_VERSION = '0.18.0';
 const INIT_MS = 60_000;
-const REPAIR = 'These agents do not use their saved model yet: code. Devflow tries again at each session start. To apply it now, run `devflow proxy --enable`.';
+const REPAIR = 'These agents do not use their saved model yet: code. Devflow tries again when a later session starts. To apply it now, run `devflow proxy --enable`.';
 const CHOOSE = 'The saved model of these agents is not available from its provider: code. Run `devflow agents` to choose again.';
+const SIGN_IN = 'These agents wait for a Codex sign-in: code. Run `codex login`.';
 
 describe('init with saved external models', () => {
   let home: string;
@@ -52,6 +53,11 @@ describe('init with saved external models', () => {
     await fs.writeFile(file, JSON.stringify({ ...entry, timestamp: Date.now() - age }), { mode: 0o600 });
   }
 
+  async function saveSignIn(state: 'signed_in' | 'signed_out', resultAt: number): Promise<void> {
+    await fs.writeFile(machine(PROVIDER_STATE_FILE), JSON.stringify({ schema: 1, relayCapable: true, resultAt,
+      checkStatus: 'ok', pendingSince: null, providers: [{ id: 'codex', state, expiresAt: null, renewable: true, active: true }] }), { mode: 0o600 });
+  }
+
   async function startRelay(): Promise<void> {
     relay = spawnPinnedRelay(home, machine('proxy-routing.json'));
     await waitForPinnedRelay(relay, port);
@@ -73,8 +79,7 @@ describe('init with saved external models', () => {
     assertScratchTarget(home, port);
     await fs.writeFile(machine('proxy.json'), JSON.stringify({ version: 1, enabled: true, port, binPath: BIN, configPath: machine('proxy-routing.json') }), { mode: 0o600 });
     await fs.writeFile(machine('proxy-routing.json'), JSON.stringify({ port }), { mode: 0o600 });
-    await fs.writeFile(machine(PROVIDER_STATE_FILE), JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
-      checkStatus: 'ok', pendingSince: null, providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: true, active: true }] }), { mode: 0o600 });
+    await saveSignIn('signed_in', Date.now());
     await save({ model: 'sol', provider: 'codex' });
     await fs.writeFile(codeFile(), routed());
   });
@@ -88,45 +93,62 @@ describe('init with saved external models', () => {
     }
   });
 
-  it.each([['older than 24 hours', VERSION, 2 * DAY_MS], ['of another relay version', EARLIER_VERSION, 0]] as const)(
-    'keeps the saved model with a list %s while the relay gives none', async (_name, version, age) => {
-      await cacheList(version, age);
-      const output = init();
-      expect(await code()).toBe(routed());
-      expect(output).not.toContain('do not use their saved model yet');
-    }, INIT_MS);
+  const lists = [['older than 24 hours', VERSION, 2 * DAY_MS], ['of another relay version', EARLIER_VERSION, 0]] as const;
 
-  it.each([['older than 24 hours', VERSION, 2 * DAY_MS], ['of another relay version', EARLIER_VERSION, 0]] as const)(
-    'repairs a file on the shipped model with a list %s', async (_name, version, age) => {
-      await cacheList(version, age);
-      await fs.writeFile(codeFile(), shipped);
-      await startRelay();
-      const output = init();
-      expect(await code(), output).toBe(routed());
-      expect(output).not.toContain('do not use their saved model yet');
-      expect(run('agents', '--list')).not.toContain('do not use their saved model yet');
-    }, INIT_MS);
-
-  it('names the agents that it cannot put on the saved model, and the repair command', async () => {
-    await cacheList(EARLIER_VERSION, 0);
-    await fs.writeFile(codeFile(), shipped);
-    expect(init()).toContain(REPAIR);
-    expect(await code()).toBe(shipped);
-    expect(run('agents', '--list')).toContain(REPAIR);
+  it.each(lists)('keeps the saved model with a list %s while no relay runs', async (_name, version, age) => {
+    await cacheList(version, age);
+    const output = init();
+    expect(await code()).toBe(routed());
+    expect(output).not.toContain('These agents');
   }, INIT_MS);
 
-  it('keeps a model of another provider off with an old list, and says so', async () => {
-    await cacheList(VERSION, 2 * DAY_MS);
-    await save({ model: 'sol', provider: 'kimi' });
-    await fs.writeFile(codeFile(), routed().replace('provider: codex', 'provider: kimi'));
-    await startRelay();
+  it.each(lists.flatMap(list => [[...list, true], [...list, false]] as const))(
+    'repairs a file on the shipped model with a list %s (%s, %s ms) and a running relay: %s', async (_name, version, age, running) => {
+      await cacheList(version, age);
+      await fs.writeFile(codeFile(), shipped);
+      if (running) await startRelay();
+      const output = init();
+      expect(await code(), output).toBe(routed());
+      expect(output).not.toContain('These agents');
+      const list = run('agents', '--list');
+      expect(list).toMatch(/code \S+ Codex sol .{0,40}? active/);
+      expect(list).not.toContain('These agents');
+    }, INIT_MS);
+
+  it.each([
+    ['of another provider', { model: 'sol', provider: 'kimi' }, true], ['of another provider', { model: 'sol', provider: 'kimi' }, false],
+    ['that the relay no longer has', { model: 'nova-old', provider: 'codex' }, true],
+    ['that the relay no longer has', { model: 'nova-old', provider: 'codex' }, false],
+  ] as const)('does not keep a model %s: %j, running relay: %s', async (_name, choice, running) => {
+    await cacheList(EARLIER_VERSION, 0);
+    await save(choice);
+    await fs.writeFile(codeFile(), routed().replace('model: sol\nprovider: codex', `model: ${choice.model}\nprovider: ${choice.provider}`));
+    if (running) await startRelay();
     expect(init()).toContain(CHOOSE);
     expect(await code()).toBe(shipped);
+    expect(run('agents', '--list')).toContain(CHOOSE);
+  }, INIT_MS);
+
+  it('names the sign-in that an agent waits for, and keeps a file that holds the saved model', async () => {
+    await cacheList(VERSION, 0);
+    await saveSignIn('signed_out', Date.now());
+    expect(init()).not.toContain(SIGN_IN);
+    expect(await code()).toBe(routed());
+    await fs.writeFile(codeFile(), shipped);
+    expect(init()).toContain(SIGN_IN);
   }, INIT_MS);
 
   it('puts the shipped model back when routing is turned off', async () => {
     await cacheList(VERSION, 2 * DAY_MS);
     init('--no-proxy');
     expect(await code()).toBe(shipped);
+  }, INIT_MS);
+
+  // Keep this test last: its init starts a background refresh.
+  it('names the agents that wait for a new sign-in check, and the repair command', async () => {
+    await cacheList(VERSION, 0);
+    await saveSignIn('signed_in', Date.now() - DAY_MS);
+    await fs.writeFile(codeFile(), shipped);
+    expect(init()).toContain(REPAIR);
   }, INIT_MS);
 });

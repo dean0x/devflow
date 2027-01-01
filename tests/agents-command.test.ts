@@ -35,7 +35,7 @@ import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
-import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { parseDoctorJson, PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import * as doctor from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { restartOwnedRelay, RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
@@ -348,6 +348,11 @@ describe('buildListRows', () => {
     const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true, mapping,
       providerUsable: () => true, applied: await findAppliedExternalAgents(installDir, mapping) });
     expect(rows.map(row => row.state)).toEqual(['active', 'saved-inactive']);
+
+    const proved = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true, mapping,
+      providerUsable: () => true, applied: await findAppliedExternalAgents(installDir, mapping),
+      catalog: modelCatalog([modelRow('kimi', 'custom')]), relayVersion: PINNED_RELAY_VERSION });
+    expect(proved.map(row => row.state)).toEqual(['active', 'saved-inactive']);
   });
 
   it('says that the route of each saved Cursor choice is removed', async () => {

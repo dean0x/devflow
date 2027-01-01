@@ -1,4 +1,4 @@
-import { verifyRelayIdentity } from './relay-identity.js';
+import { classifyRelayVersion, verifyRelayIdentity } from './relay-identity.js';
 /**
  * Agent model mapping engine — schema, persistence, and convergence for the
  * per-agent model configuration feature.
@@ -29,10 +29,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { discoverExternalModels, getExternalModelsCached, isCatalogOfRelay, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { asksForCursorRoute, checkModelLinePair, isRoutingProviderId, isSavedCursorChoice, namesCursorRoute, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { ACCESS_WORDS, asksForCursorRoute, checkModelLinePair, isRoutingProviderId, isSavedCursorChoice, namesCursorRoute, parseQualifiedModel, ROUTING_PROVIDERS, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { readOverride, withBlockOff, type OverrideRead } from './proxy-providers-override.js';
-import { isProxyEnabled, readProxyState, readRoutingProviders } from './proxy-state.js';
+import { isProxyEnabled, readProxyState, readRoutingProviders, resolveProxyBin } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
@@ -1020,7 +1020,7 @@ export interface AgentCarryOptions {
 }
 
 export async function readAgentCarryCatalog(devflowDir: string): Promise<AgentCarryOptions> {
-  const relayVersion = (await readAgentRelayProof(devflowDir))?.version;
+  const relayVersion = (await readAgentRelay(devflowDir))?.version;
   if (relayVersion == null) return {};
   return { relayVersion, catalog: getExternalModelsCached(modelCacheDir(devflowDir), relayVersion) };
 }
@@ -1124,9 +1124,11 @@ export interface UnappliedChoices {
   readonly apply: readonly string[];
   /** The choice itself is wrong (the provider or the name): the user must choose again. */
   readonly choose: readonly string[];
+  /** The provider has no sign-in or key. */
+  readonly signIn: ReadonlyMap<RoutingProviderId, readonly string[]>;
 }
 
-/** A provider that is off or has no sign-in is left out: its own notice names the step. */
+/** A provider that the user turned off is left out. */
 export async function findUnappliedChoices({ installDir, mapping, view, catalog, relayVersion }: {
   installDir: string;
   mapping: AgentMappingFile;
@@ -1136,40 +1138,51 @@ export async function findUnappliedChoices({ installDir, mapping, view, catalog,
 }): Promise<UnappliedChoices> {
   const apply: string[] = [];
   const choose: string[] = [];
-  if (view.phase === 'disabled') return { apply, choose };
+  const signIn = new Map<RoutingProviderId, readonly string[]>();
+  if (view.phase === 'disabled') return { apply, choose, signIn };
   for (const [name, entry] of Object.entries(agentOnlyMapping(mapping))) {
     const pair = providerOfEntry(catalog, entry, relayVersion);
     if (pair.kind === 'claude') continue;
     const content = await readInstalledAgentText(installDir, name);
     if (content === undefined) continue;
-    if (pair.kind === 'mismatch') {
+    if (pair.kind === 'mismatch' || (pair.kind === 'unproven' && isCatalogOfRelay(catalog, relayVersion))) {
       choose.push(name);
       continue;
     }
     if (holdsSavedChoice(content, entry)) continue;
     const provider = 'provider' in pair ? pair.provider : entry.provider;
-    const row = typeof provider === 'string' && isRoutingProviderId(provider) ? view.providers[provider] : undefined;
-    if (row?.gate === 'default' || row?.segment === 'problem') continue;
+    if (typeof provider === 'string' && isRoutingProviderId(provider)) {
+      const { gate, segment } = view.providers[provider];
+      if (gate === 'default') continue;
+      if (segment === 'problem') {
+        signIn.set(provider, [...signIn.get(provider) ?? [], name]);
+        continue;
+      }
+    }
     (hasNoProvider(pair) && isCatalogOfRelay(catalog, relayVersion) ? choose : apply).push(name);
   }
-  return { apply, choose };
+  return { apply, choose, signIn };
 }
 
 /** The same answer from the files on disk: the saved mapping, the cached list and the running relay. */
 export async function readUnappliedChoices(installDir: string, devflowDir: string): Promise<UnappliedChoices> {
   const mapping = await readAgentMapping(devflowDir);
-  if (!mapping.ok || !hasAgentMappingEntries(mapping.value)) return { apply: [], choose: [] };
-  const relayVersion = (await readAgentRelayProof(devflowDir))?.version;
+  if (!mapping.ok || !hasAgentMappingEntries(mapping.value)) return { apply: [], choose: [], signIn: new Map() };
+  const relayVersion = (await readAgentRelay(devflowDir))?.version;
   return findUnappliedChoices({ installDir, mapping: mapping.value, view: await readProviderView(devflowDir),
     catalog: getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true }), relayVersion });
 }
 
 /** One line for each repair command, or none. */
-export function formatUnappliedChoices({ apply, choose }: UnappliedChoices): string[] {
+export function formatUnappliedChoices({ apply, choose, signIn }: UnappliedChoices): string[] {
   const names = (agents: readonly string[]) => agents.map(name => /^[a-z][a-z0-9-]{0,49}$/.test(name) ? name : JSON.stringify(name.slice(0, 50))).join(', ');
   return [
-    ...(apply.length > 0 ? [`These agents do not use their saved model yet: ${names(apply)}. Devflow tries again at each session start. To apply it now, run \`devflow proxy --enable\`.`] : []),
+    ...(apply.length > 0 ? [`These agents do not use their saved model yet: ${names(apply)}. Devflow tries again when a later session starts. To apply it now, run \`devflow proxy --enable\`.`] : []),
     ...(choose.length > 0 ? [`The saved model of these agents is not available from its provider: ${names(choose)}. Run \`devflow agents\` to choose again.`] : []),
+    ...[...signIn].map(([id, agents]) => {
+      const { label, access, signIn: command, step } = ROUTING_PROVIDERS[id];
+      return `These agents wait for a ${label} ${ACCESS_WORDS[access].noun}: ${names(agents)}. ${command === null ? step ?? '' : `Run \`${command}\`.`}`.trimEnd();
+    }),
   ];
 }
 
@@ -1286,6 +1299,24 @@ export async function readAgentRelayProof(devflowDir: string) {
   return proof.ok ? proof.value : undefined;
 }
 
+/**
+ * D-SAVED-CHOICE-PROOF: The relay that serves the agents. With no listener on the port it is the installed relay,
+ * because the next session starts that one. Another program on the port, or another saved path, gives undefined.
+ */
+export async function readAgentRelay(devflowDir: string): Promise<{ readonly version: string | null; readonly capable: boolean } | undefined> {
+  const proxy = await readProxyState(devflowDir);
+  if (!proxy.ok || !proxy.value.enabled) return undefined;
+  const { port, binPath } = proxy.value;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  const proof = await verifyRelayIdentity(port, undefined, 2_000);
+  if (proof.ok) return { version: proof.value.version, capable: proof.value.relayClass === 'capable' };
+  if (proof.error !== 'absent') return undefined;
+  const installed = await resolveProxyBin();
+  if (!installed.ok || installed.value.binPath !== binPath) return undefined;
+  const version = installed.value.version ?? null;
+  return { version, capable: classifyRelayVersion(version, true) === 'capable' };
+}
+
 /** @D-AGENT-REAPPLY-LOCK Require a held handle and fresh permission for a CLI restore. */
 export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: LockedReapplyOptions): Promise<ReapplyResult> {
   if (handle.devflowDir !== path.resolve(opts.devflowDir) || !handle.stillHeld()) {
@@ -1295,15 +1326,16 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   const useView = proxyEnabled && opts.agentGate === undefined;
   const reader = useView && opts.view === undefined ? await readProviderView(opts.devflowDir) : undefined;
   const proof = useView && opts.relayVersion === undefined && opts.currentRelayCapable === undefined
-    ? await readAgentRelayProof(opts.devflowDir) : undefined;
+    ? await readAgentRelay(opts.devflowDir) : undefined;
   const relayVersion = opts.relayVersion ?? proof?.version;
-  const currentRelayCapable = opts.currentRelayCapable ?? (proof?.relayClass === 'capable');
+  const currentRelayCapable = opts.currentRelayCapable ?? (proof?.capable === true);
   const view = opts.view ?? reader?.at(Date.now());
   const cachedCatalog = opts.catalog ?? (view === undefined ? unknownCatalog
     : getExternalModelsCached(modelCacheDir(opts.devflowDir), relayVersion ?? undefined, { displayFallback: true }));
   const gate = (agentName: string, model: string, pair: EntryProvider): FrontmatterGate => {
     if (!proxyEnabled || pair.kind === 'mismatch') return 'default';
-    if (pair.kind === 'unproven') return 'keep';
+    // The relay does not know this name and sends it to Anthropic, so the file must not hold it.
+    if (pair.kind === 'unproven') return isCatalogOfRelay(catalog, relayVersion) ? 'default' : 'keep';
     if (opts.agentGate !== undefined) return opts.agentGate(agentName, model);
     if (view === undefined || !('provider' in pair) || pair.provider === null) return 'keep';
     const { gate } = view.providers[pair.provider];
@@ -1400,7 +1432,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       const entry = mapping.agents[agentName] ?? {};
       const pair = providerOfEntry(catalog, entry, relayVersion);
       if (pair.kind === 'mismatch') localWarn(pairWarning(agentName, entry));
-      if (proxyEnabled && pair.kind === 'unproven') return { bucket: 'unchanged', localWarnings };
+      if (proxyEnabled && pair.kind === 'unproven' && !isCatalogOfRelay(catalog, relayVersion)) return { bucket: 'unchanged', localWarnings };
       const modelGate = pair.kind === 'mismatch' ? 'default' : entry.model !== undefined && isDormantExternalModel(entry.model, false)
         ? gate(agentName, entry.model, pair) : 'external';
       const allowNamed = proxyEnabled && pair.kind === 'claude';

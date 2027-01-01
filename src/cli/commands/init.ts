@@ -3054,7 +3054,7 @@ export const initCommand = new Command('init')
           proxyEnabled,
         }), verbose)
         : newLinkReport();
-      const unapplied = proxyEnabled ? await readUnappliedChoices(path.join(claudeDir, 'agents', 'devflow'), devflowDir) : { apply: [], choose: [] };
+      const unapplied = proxyEnabled ? await readUnappliedChoices(path.join(claudeDir, 'agents', 'devflow'), devflowDir) : undefined;
       return {
         unapplied,
         agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks),
@@ -3105,7 +3105,7 @@ export const initCommand = new Command('init')
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap,
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
-    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, unapplied.apply.length > 0);
+    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, (unapplied?.apply.length ?? 0) > 0);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
@@ -3162,7 +3162,7 @@ export const initCommand = new Command('init')
     // A folder either refused is not refreshed, and looks refreshed on disk. A path the two steps
     // both met is named once.
     logSummaryLines(formatLinksSummary(mergeLinkReports(installReport, agentMappingLinks)));
-    for (const line of formatUnappliedChoices(unapplied)) p.log.warn(line);
+    for (const line of unapplied === undefined ? [] : formatUnappliedChoices(unapplied)) p.log.warn(line);
 
     // Skill-scoping reporting: a deselected skill is deleted and a dormant shadow
     // is inert, and neither is distinguishable from "never installed" on disk.

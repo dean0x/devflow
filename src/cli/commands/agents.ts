@@ -59,6 +59,7 @@ import {
   loadShippedAgentDefaults,
   readInstalledAgentNames,
   readInstalledFallbackUses,
+  readAgentRelay,
   readAgentRelayProof,
   validateWorkerValue,
   type AgentMappingFile,
@@ -470,7 +471,9 @@ export async function buildListRows(
     // Without the list of this relay, the installed file shows if the choice is in use.
     const inUse = pair.kind === 'unproven' && input.applied?.has(name) && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider)
       ? { kind: 'agreed', provider: savedProvider } as const : pair;
-    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair: inUse });
+    const classified = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair: inUse });
+    const waits = input.applied !== undefined && pair.kind !== 'claude' && !input.applied.has(name);
+    const state = classified === 'active' && waits ? 'saved-inactive' : classified;
     const provider = pair.kind === 'claude' ? 'claude' : external ??
       (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
     const choice = external === undefined ? undefined : byLine.get(configured);
@@ -1196,7 +1199,7 @@ export const agentsCommand = new Command('agents')
     const isInteractive = process.stdin.isTTY && process.stdout.isTTY;
 
     if (options.list || !isInteractive) {
-      const relayVersion = proxyEnabled ? (await readAgentRelayProof(devflowDir))?.version : undefined;
+      const relayVersion = proxyEnabled ? (await readAgentRelay(devflowDir))?.version : undefined;
       const catalog = getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
       const fallbackStates = proxyEnabled && hasAgentFallback(mapping, agentNames)
         ? describeFallbackRules({ ...ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },

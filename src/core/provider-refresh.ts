@@ -314,7 +314,7 @@ function unprovedOffAgents(choices: Readonly<Record<string, AgentMapping>>, prov
   catalog: ExternalModelCatalog, version: string | null | undefined): readonly string[] {
   return Object.entries(choices).filter(([, entry]) => {
     const pair = providerOfEntry(catalog, entry, version);
-    return (pair.kind === 'unproven' && entry.provider === provider) || (pair.kind === 'legacy' && pair.provider === null);
+    return (pair.kind === 'unproven' && entry.provider === provider && !isCatalogOfRelay(catalog, version)) || (pair.kind === 'legacy' && pair.provider === null);
   }).map(([name]) => name);
 }
 
@@ -429,7 +429,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const unproved = () => off === undefined ? [] : unprovedOffAgents(choicesByName, off, catalog, pairVersion());
   // D-SAVED-CHOICE-PROOF: The list of another relay must not hold back a saved choice. Ask once.
   let asked: ExternalModelCatalog | undefined;
-  if (initialListener.ok && exact != null &&
+  if ((initialListener.ok || relay === 'absent') && exact != null &&
       (unproved().length > 0 || (warmed === undefined && needsModelList(choicesByName, catalog, exact)))) {
     if (!handle.stillHeld()) return 'failed';
     const discovered = asked = await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, {
@@ -677,7 +677,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   }
   const effects = offEffects ?? await applyEffects(id => {
     const { gate } = view.providers[id];
-    return gate === 'external' && (skipPromotion || finalRelay !== 'capable') ? 'keep' : gate;
+    return gate === 'external' && (skipPromotion || (finalRelay !== 'capable' && finalRelay !== 'absent')) ? 'keep' : gate;
   }, added, named, retained);
   const items = buildNoticeItems({ ...effects, committedAdds: new Set(added), authorized: view.authorized,
     turnedOff: new Set(providerIds.filter(id => view.providers[id].mode === 'off' && (offEffects === null || id === opts.explicitOff))) });
