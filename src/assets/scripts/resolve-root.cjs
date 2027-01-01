@@ -59,8 +59,10 @@ const USAGE = 'Usage: node resolve-root.cjs [<dir>]';
 /** Any C0 control character: a path that holds one cannot be a one-line answer. */
 const CONTROL_RE = /[\x00-\x1f]/;
 
-/** The grammar of a successful answer: two absolute paths, one per line, no control character. */
-const OUTPUT_RE = /^WORKTREE=\/[^\x00-\x1f]*\nLEDGER=\/[^\x00-\x1f]*$/;
+/** The grammar of a successful answer: two absolute paths, one per line, no control character. On Windows, each has its drive. */
+const OUTPUT_RE = process.platform === 'win32'
+  ? /^WORKTREE=[A-Z]:\/[^\x00-\x1f]*\nLEDGER=[A-Z]:\/[^\x00-\x1f]*$/
+  : /^WORKTREE=\/[^\x00-\x1f]*\nLEDGER=\/[^\x00-\x1f]*$/;
 
 /**
  * @param {readonly string[]} argv  process.argv
@@ -130,8 +132,8 @@ function main(argv, deps) {
     }
     const toplevel = settings.gitToplevel(exec, dir);
     if (toplevel.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
-    let worktree = dir;
-    let ledger = dir;
+    let worktree = settings.gitSpelling(dir);
+    let ledger = worktree;
     if (toplevel.kind === 'root') {
       worktree = toplevel.root;
       const found = settings.ledgerRootOf(toplevel.root, { exec });

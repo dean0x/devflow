@@ -87,6 +87,8 @@ These parts do not work on Windows, or only in part. `init` does not offer them 
 | [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. |
 | Codex usage in the [HUD](#hud-status-line) | Not shown. |
 
+A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
+
 If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
 
 In 3.39.0 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.

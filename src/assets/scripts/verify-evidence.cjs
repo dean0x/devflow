@@ -164,7 +164,8 @@ const crypto = require('crypto');
 const childProcess = require('child_process');
 
 const PE = require(path.join(__dirname, 'pr-evidence.cjs'));
-const { checkFolderChain, gitSpelling, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
+const { checkFolderChain, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
+const { gitSpelling } = require(path.join(__dirname, 'resolve-settings.cjs'));
 const { DEVFLOW_SPELLINGS, gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
 // D-READINESS-CLASSIFIER: the CI classifier, the merge gate and the workflow-list probe
 // are ci-wait's own, so the two scripts cannot disagree; only ci-wait polls until its
@@ -2591,6 +2592,8 @@ function runCheck(io, args) {
  * @returns {boolean}
  */
 function seedPathOk(file) {
+  // A path without a drive can name another computer, and the folder check would open it.
+  if (process.platform === 'win32' && !/^[A-Z]:\//.test(file)) return false;
   // On Windows, git and the prompts write `C:/repo`, and normalize() gives `C:\repo`.
   const normal = process.platform === 'win32' ? path.normalize(file).replaceAll('\\', '/') : path.normalize(file);
   return path.isAbsolute(file) && normal === file && !/['\x00-\x1f\x7f]/.test(file);

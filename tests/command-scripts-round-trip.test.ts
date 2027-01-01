@@ -50,7 +50,7 @@ const valueOf = (name: string, text: string): string => new RegExp(`(?:^|\\s)${n
 
 const SETTINGS = (): string => `node "$HOME/.devflow/scripts/resolve-settings.cjs" "${root}" 2>/dev/null`;
 const POLICY = `node "$HOME/.devflow/scripts/resolve-evidence-policy.cjs" 2>/dev/null`;
-const ROOTS = (): string => `node "$HOME/.devflow/scripts/resolve-root.cjs" "${root}"`;
+const rootsOf = (start: string): string => `node "$HOME/.devflow/scripts/resolve-root.cjs" "${start}"`;
 
 beforeAll(() => {
   base = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-command-scripts-')));
@@ -81,14 +81,14 @@ describe('the helper scripts in the order of the commands', () => {
     expect(runDir.startsWith(`${root}/.devflow/docs/plan/`)).toBe(true);
     expect(existsSync(runDir)).toBe(true);
     expect(ok(plan(`check '${runDir}/explore-1.md'`))).toBe(`OK=${runDir}/explore-1.md`);
-    expect(ok(ROOTS())).toBe(`WORKTREE=${root}\nLEDGER=${root}`);
+    for (const start of [root, runDir]) expect(ok(rootsOf(start))).toBe(`WORKTREE=${root}\nLEDGER=${root}`);
 
     design = `${root}/.devflow/docs/design/names.2027-01-01_0900.md`;
     const claimed = ok(`(cd '${root}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '${design}')`);
     expect(claimed).toBe(`DIR=${root}/.devflow/docs/design\nOK=${design}`);
-    writeFileSync(design, `# Names\n\nSize forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\n\n## Test Plan\n\n${TP}\n`);
+    writeFileSync(design, `# Names\n\n## Overview\n\nx\n\n## Implementation Plan\n\n1. x\n\nSize forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\n\n## Test Plan\n\n${TP}\n`);
     ok(evidence(`check tp '${design}' --section`));
-    bash(plan(`forecast '${design}'`));
+    expect(ok(plan(`forecast '${design}'`))).toBe(`OK=${design}`);
     expect(ok(POLICY)).toMatch(/\S/);
   }, TIMEOUT_MS);
 
@@ -171,6 +171,9 @@ describe('a path must stay in the checkout', () => {
     const runDir = valueOf('RUN_DIR', ok(plan('claim')));
     const good = `${runDir}/a-1.md`;
     expect(check(good.replaceAll('/', '\\')).out).toBe(`OK=${good}`);
+    expect(check(good[0].toLowerCase() + good.slice(1)).out).toBe(`OK=${good}`);
+    const share = `//localhost/${root.replace(':', '$')}/.devflow/docs/evidence-x.md`;
+    expect(bash(evidence(`seed --evidence '${share}' --no-plan`)).out).toBe('');
     for (const target of [
       `${root[0] === 'C' ? 'D' : 'C'}${good.slice(1)}`, `${good.slice(0, 2)}${good.slice(3)}`, good.replace('/repo/', '/repo./'),
       good.replace('/repo/', '/repo /'), `${good}:x`, good.replace('/repo/', '/repo:x/'), good.replace('/repo/', '/repo/../repo/'),

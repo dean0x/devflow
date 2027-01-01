@@ -114,8 +114,8 @@ _erg_resolve_inside() {
   _ERG_RESOLVED=''
   # Absolute from the start, so no path is read as an option, searched for along
   # CDPATH, or taken relative to a folder this function moved into.
-  case "$_root" in /*|[A-Za-z]:/*) ;; *) _root="$_back/$_root" ;; esac
-  case "$_cur" in /*|[A-Za-z]:/*) ;; *) _cur="$_back/$_cur" ;; esac
+  case "$_root" in /*) ;; *) _root="$_back/$_root" ;; esac
+  case "$_cur" in /*) ;; *) _cur="$_back/$_cur" ;; esac
   while [ -L "$_cur" ]; do
     [ "$_hops" -lt 40 ] || return 1
     # The `x` keeps a target's own trailing newlines from command substitution; the
@@ -125,7 +125,7 @@ _erg_resolve_inside() {
     _target="${_target%$'\n'}"
     case "$_target" in
       '') return 1 ;;
-      /*|[A-Za-z]:/*) _cur="$_target" ;;
+      /*) _cur="$_target" ;;
       *) _cur="${_cur%/*}/$_target" ;;
     esac
     _hops=$((_hops + 1))

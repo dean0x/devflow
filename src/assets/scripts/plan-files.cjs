@@ -145,6 +145,7 @@ const fs = require('fs');
 const path = require('path');
 const projectConfig = require('./lib/project-config.cjs');
 const settings = require('./resolve-settings.cjs');
+const { gitSpelling } = settings;
 const trackedAreas = require('./hooks/lib/tracked-areas.cjs');
 
 const EXIT_CODES = Object.freeze({
@@ -371,15 +372,6 @@ function parseArgs(argv) {
     if (rest.length === 5 && mode === 'open' && rest[3] === '--stamp') return { kind: 'list', mode, stamp: rest[4] };
   }
   return { kind: 'usage' };
-}
-
-/**
- * A path in the spelling of git. On Windows, git prints `C:/repo`, while Node gives `C:\repo`.
- *
- * @param {string} p
- */
-function gitSpelling(p) {
-  return process.platform === 'win32' ? p.replaceAll('\\', '/') : p;
 }
 
 /**
@@ -1804,7 +1796,6 @@ module.exports = Object.freeze({
   REPORT_PREPARATORY_FILES,
   REPORT_FORMATS,
   maskFences,
-  gitSpelling,
   checkFolderChain,
   parseArgs,
   settleOutcome,
