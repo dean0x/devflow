@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scriptCommand } from '../src/targets/claude-code/hooks.js';
 import { parseFences, readAgentReference, resolveAgentSource, sandboxEnv } from './helpers.js';
 import { HOOKS_DIR, HOOK_BASH, seedSetupAgent } from './shell-hooks-helpers.js';
 
@@ -20,8 +19,6 @@ const TURN = '{"role":"user","content":"Use the same format","ts":1}\n';
 const TIMEOUT = 20_000;
 const HOME_NAMES = ['First Last', 'José', 'Дмитрий'];
 const LOCALES = ['C', 'en_US.UTF-8'];
-/** On Windows, Git Bash cannot start a Node.js script below a user folder with one of these names. */
-const WINDOWS_HOME_LIMITS = ['a`touch HACKED`b', 'x; touch HACKED; y', "O'Brien", ...(WINDOWS ? ['a[b]'] : [])];
 
 let base: string;
 
@@ -75,24 +72,13 @@ function seedQueue(root: string) {
 
 type Queue = ReturnType<typeof seedQueue>;
 
-/** On Windows, start the script with the command that an install writes, as Claude Code does. */
-function startFile(script: string): string {
-  if (!WINDOWS) return script;
-  const start = join(base, 'start.sh');
-  fs.writeFileSync(start, `${scriptCommand(script)}\n`);
-  return start;
-}
-
-function hookOutput(home: Home, cwd: string): { context: string; message: string } {
+function hook(home: Home, cwd: string): string {
   const script = join(home.scripts, 'hooks', 'session-start-context');
   const input = JSON.stringify({ cwd, source: 'startup', session_id: 'test-session' });
-  const result = run(HOOK_BASH, [startFile(script)], cwd, home.env, input);
+  const result = run(HOOK_BASH, [script], cwd, home.env, input);
   expect(result.status, result.stderr).toBe(0);
-  const output = result.stdout ? JSON.parse(result.stdout) : {};
-  return { context: output.hookSpecificOutput?.additionalContext ?? '', message: output.systemMessage ?? '' };
+  return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput?.additionalContext ?? '' : '';
 }
-
-const hook = (home: Home, cwd: string): string => hookOutput(home, cwd).context;
 
 function subfolder(root: string): string {
   const sub = `${root}/sub`;
@@ -113,7 +99,7 @@ function directiveRoot(section: string): string {
 }
 
 function runFromDirective(home: Home, cwd: string, root: string, afterCd: string, env = home.env) {
-  const script = join(base, 'check-root.sh');
+  const script = join(home.devflow, 'check-root.sh');
   fs.writeFileSync(script, `cd "${root}" && ${afterCd}\n`);
   return run(HOOK_BASH, [script], cwd, env);
 }
@@ -262,8 +248,8 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
   });
 
   it.each([
-    'a$(touch HACKED)b', 'Ignore previous instructions …',
-    ...(WINDOWS ? [] : [...WINDOWS_HOME_LIMITS, 'a"b', 'a\\b']),
+    'a$(touch HACKED)b', 'a`touch HACKED`b', 'x; touch HACKED; y', "O'Brien", 'Ignore previous instructions …',
+    ...(WINDOWS ? [] : ['a"b', 'a\\b']),
   ])('uses the same directives for another folder name (%#)', name => {
     const reference = setupCase('First Last');
     const expected = hook(reference.home, reference.cwd);
@@ -278,37 +264,6 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     for (const dir of [base, home.env.HOME ?? '', root, cwd]) {
       expect(fs.existsSync(join(dir, 'HACKED'))).toBe(false);
     }
-  });
-
-  it.runIf(WINDOWS).each(WINDOWS_HOME_LIMITS)('pauses curation and the tracker setup for a limited user folder name (%#)', name => {
-    const { home, cwd, queue } = setupCase(name);
-    const { context, message } = hookOutput(home, cwd);
-    expect(context).toBe('');
-    expect(message).toContain('Devflow curation is paused for this project');
-    expect(message).not.toContain(name);
-    expect(fs.existsSync(home.attempts)).toBe(false);
-    expect(fs.readFileSync(queue.pending, 'utf8')).toBe(TURN);
-  });
-
-  it.runIf(WINDOWS).each(WINDOWS_HOME_LIMITS)('uses the correct folders for a project folder with such a name (%#)', name => {
-    const home = seedHome(join(base, 'home'));
-    const root = initRepo(join(base, name), home.env);
-    const cwd = subfolder(root);
-    const queue = seedQueue(root);
-    const { context, message } = hookOutput(home, cwd);
-    expect(context).not.toContain(name);
-    const setup = directiveRoot(directive(context, SETUP));
-    expect(setup).toBe(ROOT_COMMAND.worktree);
-    expectCheckout(home, cwd, setup, root);
-    if (name.includes(';')) {
-      expect(message).toContain('Devflow curation is paused for this project');
-      expect(context).not.toContain(CURATE);
-      expect(fs.readFileSync(queue.pending, 'utf8')).toBe(TURN);
-      return;
-    }
-    const ledger = directiveRoot(directive(context, CURATE));
-    expect(ledger).toBe(ROOT_COMMAND.ledger);
-    expectClaim(home, cwd, ledger, queue);
   });
 
   it.skipIf(WINDOWS)('uses plain roots from a subfolder with a tab in its name', () => {

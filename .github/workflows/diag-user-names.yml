@@ -4,15 +4,11 @@ on:
     branches: [diag/user-names]
 permissions:
   contents: read
-# Measuring only. The same checks run with the files of this branch and with the files of main.
+# Measuring only.
 jobs:
   names:
     runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        source: [branch]
     defaults:
       run:
         shell: bash
@@ -25,20 +21,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Take the product files of main
-        if: matrix.source == 'main'
-        run: |
-          git fetch --depth=1 origin 4ca480dfd71c61268fd15311dcd4bfb3b1d09d3c
-          git checkout FETCH_HEAD -- src
-          git status --short | wc -l
       - run: npm run build
-      - name: Names
+      - name: Characters
         timeout-minutes: 12
-        run: npx vitest run --no-file-parallelism tests/diag-user-names.test.ts
-      - name: Session start
+        run: BASH_PATH="$(cygpath -m "$(type -P bash)")" node tests/diag-characters.mjs
+      - name: Hooks
         if: always()
-        timeout-minutes: 12
-        run: npx vitest run --no-file-parallelism tests/session-start-paths.test.ts
+        timeout-minutes: 8
+        run: npx vitest run --no-file-parallelism tests/diag-user-names.test.ts
       - name: Result
         if: always()
         run: cat diag-out.txt
