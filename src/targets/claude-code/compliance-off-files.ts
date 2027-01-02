@@ -26,11 +26,12 @@
  *
  * Bound: the loops run over the entries of the list (three) and the segments of one entry.
  */
-import { constants as fsConstants, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../core/compliance-off-files.js';
 import { SKILL_NAMESPACE, skillFolderName, unprefixSkillName } from '../../core/plugins.js';
+import { copyPromptFile, installedPromptBytes } from './prompt-text.js';
 
 /** An entry that was not handled, and why. */
 export interface ComplianceOffFileRefusal {
@@ -196,13 +197,14 @@ export interface RestoreComplianceOffFilesOptions {
   readonly ownedElsewhere?: ReadonlySet<string>;
   /** Defaults to {@link COMPLIANCE_OFF_REMOVED_SKILL_FILES}. */
   readonly entries?: readonly string[];
+  readonly warn?: (message: string) => void;
 }
 
-/** Whether `a` and `b` hold the same bytes; any read error answers false. */
-async function sameBytes(a: string, b: string): Promise<boolean> {
+/** Compare the installed form of the source to the file on disk. */
+async function sameBytes(source: string, target: string): Promise<boolean> {
   try {
-    const [x, y] = await Promise.all([fs.readFile(a), fs.readFile(b)]);
-    return x.equals(y);
+    const [x, y] = await Promise.all([fs.readFile(source), fs.readFile(target)]);
+    return installedPromptBytes(source, x).equals(y);
   } catch {
     return false;
   }
@@ -214,13 +216,13 @@ export function copyTempPath(target: string): string {
 }
 
 /** Copy `source` over `target` through a sibling temp file and a rename, so no reader sees a partial file. */
-async function copyIntoPlace(source: string, target: string): Promise<void> {
+async function copyIntoPlace(source: string, target: string, warn: RestoreComplianceOffFilesOptions['warn']): Promise<void> {
   const temp = copyTempPath(target);
   try {
     await fs.unlink(temp).catch((err: unknown) => {
       if (errno(err) !== 'ENOENT') throw err;
     });
-    await fs.copyFile(source, temp, fsConstants.COPYFILE_EXCL);
+    await copyPromptFile(source, temp, process.platform, { exclusive: true, warn });
     // A reference is read-only instruction text; the overlay normalises the same mode.
     await fs.chmod(temp, 0o644);
     await fs.rename(temp, target);
@@ -296,7 +298,7 @@ export async function restoreComplianceOffFiles(opts: RestoreComplianceOffFilesO
 
     try {
       await fs.mkdir(path.dirname(target), { recursive: true });
-      await copyIntoPlace(sourceFile, target);
+      await copyIntoPlace(sourceFile, target, opts.warn);
       restored.push(entry);
     } catch (err) {
       refused.push({ entry, reason: `could not write ${target} (${errno(err) ?? String(err)})` });

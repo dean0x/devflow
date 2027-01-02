@@ -503,14 +503,14 @@ async function listTree(dir: string, depth = 0): Promise<string[] | null> {
 }
 
 /** True only when both trees hold the same files with the same bytes after an install. Any error answers false. */
-async function treesIdentical(a: string, b: string): Promise<boolean> {
+async function treesIdentical(a: string, b: string, skill: string): Promise<boolean> {
   const [left, right] = await Promise.all([listTree(a), listTree(b)]);
   if (left === null || right === null || left.length !== right.length) return false;
   for (let i = 0; i < left.length; i++) {
     if (left[i] !== right[i]) return false;
     try {
       const [x, y] = await Promise.all([fs.readFile(path.join(a, left[i])), fs.readFile(path.join(b, right[i]))]);
-      if (!installedPromptBytes(left[i], x).equals(installedPromptBytes(right[i], y))) return false;
+      if (!installedPromptBytes(left[i], x, process.platform, left[i] === 'SKILL.md' ? skill : undefined).equals(y)) return false;
     } catch { return false; }
   }
   return true;
@@ -554,10 +554,11 @@ async function swapInSkillDirectory(
   target: string,
   links: LinkReport,
   backups: BackupSession,
+  skill: { readonly name: string; readonly warn: (message: string) => void },
 ): Promise<void> {
   const { staging, backup } = curationSwapPaths(claudeDir, Date.now());
   try {
-    await copyDirectory(sourceDir, staging);
+    await copyDirectory(sourceDir, staging, undefined, undefined, skill);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await swapFolderIn({
       backups,
@@ -639,8 +640,8 @@ async function convergeSkills(
           continue;
         }
         const resolved = await resolveSkillSource(skill, devflowDir, opts.packageRoot);
-        if ((await pathExists(target)) && (await treesIdentical(resolved.dir, target))) continue;
-        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups);
+        if ((await pathExists(target)) && (await treesIdentical(resolved.dir, target, skill))) continue;
+        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups, { name: skill, warn });
         states[axis] = 'installed';
       } catch (err) {
         warn(`${axis} variants: could not converge the ${prefixSkillName(skill)} skill (${target}) — ${String(err)}`);

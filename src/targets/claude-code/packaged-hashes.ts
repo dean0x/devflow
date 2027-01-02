@@ -32,6 +32,7 @@ export async function loadPackagedHashes(
   platform: NodeJS.Platform = process.platform,
 ): Promise<PackagedHashesResult> {
   const hashes = new Set<string>();
+  const skillsDir = path.join(packageRoot, 'src', 'assets', 'skills');
   const templates = path.join(packageRoot, 'src/targets/claude-code/templates');
   const pending = [path.join(packageRoot, 'src/assets'), path.join(packageRoot, 'dist'), templates]
     .map(dir => ({ dir, depth: 0 }));
@@ -61,7 +62,9 @@ export async function loadPackagedHashes(
             const { bytes } = result;
             hashes.add(hashBytes(bytes));
             if (platform === 'win32') {
-              const installed = installedPromptBytes(at, bytes, platform);
+              const folder = path.dirname(at);
+              const skill = path.dirname(folder) === skillsDir ? path.basename(folder) : undefined;
+              const installed = installedPromptBytes(at, bytes, platform, skill);
               if (installed !== bytes) hashes.add(hashBytes(installed));
             }
           }

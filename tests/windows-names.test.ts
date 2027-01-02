@@ -12,7 +12,7 @@ import {
   devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher, type Settings,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
-import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
+import { copyPromptFile, installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
 import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
 import { addCaptureHooks, removeCaptureHooks } from '../src/cli/commands/capture.js';
@@ -196,7 +196,7 @@ describe('prompt text on Windows', () => {
     readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
       .map(entry => join(entry.parentPath, entry.name)));
-  const windows = (file: string, text: string): string => installedPromptText(file, text, 'win32');
+  const windows = (file: string, text: string, skillName?: string): string => installedPromptText(file, text, 'win32', skillName);
 
   it('leaves no folder path with a colon, and no line that refuses a drive letter', () => {
     expect(shipped.filter(file => readFileSync(file, 'utf-8').includes('skills/devflow:')).length).toBeGreaterThan(10);
@@ -231,18 +231,41 @@ describe('prompt text on Windows', () => {
   it('gives each SKILL.md its full name, and changes no agent name', () => {
     const skills = join(ROOT, 'src', 'assets', 'skills');
     for (const folder of readdirSync(skills)) {
-      const text = windows('SKILL.md', readFileSync(join(skills, folder, 'SKILL.md'), 'utf-8'));
+      const text = windows('SKILL.md', readFileSync(join(skills, folder, 'SKILL.md'), 'utf-8'), folder);
       expect(text).toMatch(new RegExp(`^---\\r?\\nname: devflow:${folder}\\r?\\n`));
     }
     expect(windows('code.md', '---\nname: Code\n---\n')).toBe('---\nname: Code\n---\n');
   });
 
   it.each([
-    ['---\ndescription: x\nname: "go"\n---\n', '---\ndescription: x\nname: "devflow:go"\n---\n'],
-    ['---\r\nname: go\r\n---\r\n', '---\r\nname: devflow:go\r\n---\r\n'],
-    ['---\ndescription: x\n---\nname: go\n', '---\ndescription: x\n---\nname: go\n'],
-  ])('finds the name only in the frontmatter of %j', (source, wanted) => {
-    expect(windows('SKILL.md', source)).toBe(wanted);
+    ['---\ndescription: x\nname: "old"\n---\n', '---\ndescription: x\nname: devflow:git\n---\n'],
+    ['\uFEFF---\r\nname: devflow:old\r\n---\r\n', '\uFEFF---\r\nname: devflow:git\r\n---\r\n'],
+    ['---\ndescription: x\n---\nname: old\n', '---\nname: devflow:git\ndescription: x\n---\nname: old\n'],
+    ['Skill body\n', '---\nname: devflow:git\n---\nSkill body\n'],
+  ])('uses the registry name for %j', (source, wanted) => {
+    expect(windows('SKILL.md', source, 'git')).toBe(wanted);
+    expect(windows('SKILL.md', wanted, 'git')).toBe(wanted);
+    expect(installedPromptText('SKILL.md', source, 'linux', 'git')).toBe(source);
+  });
+
+  it.each([
+    ['not UTF-8', Buffer.from([0xff, 0x0a])],
+    ['larger than 1 MiB', Buffer.alloc(1024 * 1024 + 1, 0x61)],
+  ] as const)('copies a skill that is %s without changes and warns', async (reason, bytes) => {
+    const dir = mkdtempSync(join(tmpdir(), 'devflow-prompt-'));
+    try {
+      const source = join(dir, 'SKILL.md');
+      const target = join(dir, 'copy.md');
+      const warn = vi.fn();
+      writeFileSync(source, bytes);
+
+      await copyPromptFile(source, target, 'win32', { skillName: 'git', warn });
+
+      expect(readFileSync(target).equals(bytes)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('changes nothing the second time, and nothing on macOS or Linux', () => {

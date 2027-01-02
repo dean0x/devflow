@@ -403,6 +403,7 @@ export async function copyDirectory(
   dest: string,
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
+  skill?: { readonly name: string; readonly warn: (message: string) => void },
 ): Promise<void> {
   await walkCopySource(src, exclude, {
     async enterDirectory(_source, relative) {
@@ -414,7 +415,10 @@ export async function copyDirectory(
     async file(source, relative) {
       const target = path.join(dest, relative);
       if (links !== undefined && !(await clearLinkForWrite(target, links))) return;
-      await copyPromptFile(source, target);
+      await copyPromptFile(source, target, process.platform, {
+        skillName: relative === 'SKILL.md' ? skill?.name : undefined,
+        warn: skill?.warn,
+      });
     },
   });
 }
@@ -3084,6 +3088,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
       skillTarget,
       skillCopyExclusions(skillName, resolved.dir, switches),
       report,
+      { name: skillName, warn },
     );
     if (resolved.shadow === 'valid') {
       report.shadowedSkills.push(skillName);
