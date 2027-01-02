@@ -508,6 +508,41 @@ fs.renameSync = (from, to) => {
     expect(existsSync(hooks())).toBe(false);
   });
 
+  it.each([true, false])('turns the project off when the machine yes cannot be saved (committed refusal: %s)', refused => {
+    ok(archive(...yes));
+    writeSessions(true);
+    if (refused) commitArchiveRefusal();
+    const consent = stored();
+    const entry = { state: 'no', id: sessionId, at: '2026-01-01T00:00:00.000Z' };
+    const limit = 240 * 1024;
+    for (let i = 0; JSON.stringify(consent).length <= limit; i++) consent.projects[`/repo-${i}/.git`] = entry;
+    writeFileSync(consentFile, `${JSON.stringify(consent)}\n`);
+    const before = calls().length;
+
+    const result = archive('--enable');
+
+    expect(result.status).toBe(1);
+    expect(stored().all).toBe(false);
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls().slice(before)).toEqual([{ args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]);
+    expect(existsSync(hooks())).toBe(false);
+    expect(sessionBytes(sessionStem('other'))).toEqual(['Other session', '{}']);
+  });
+
+  it.each([yes, ['--enable'], ['--status']].map(args => ({ args })))('does not advise forget when the repository refuses the archive on $args', ({ args }) => {
+    ok(archive(...yes));
+    writeFileSync(join(key(), 'archive-anchor'), `${PROJECT_RECORD.project_id}\n`, { mode: 0o600 });
+    writePair(sessionStem(sessionId));
+    expect(out(archive('--status'))).toContain(forgetCommand);
+    commitArchiveRefusal();
+
+    const result = archive(...args);
+
+    expect(out(result)).toMatch(/committed project settings/iu);
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
+    expect(out(result)).not.toContain(forgetCommand);
+  });
+
   it('leaves stand-alone hooks in place on a project off', () => {
     ok(archive(...yes));
     writeFileSync(join(key(), 'archive-store', 'project.json'), JSON.stringify(PROJECT_RECORD));

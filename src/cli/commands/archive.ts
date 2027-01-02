@@ -67,9 +67,12 @@ function showExecutableIssue(io: ArchiveOutput, issue: ArchiveExecutableIssue | 
 }
 
 function showForgetStep(ctx: ArchiveContext, store: Extract<ArchiveStoreBlock, { kind: 'other-sessions' }>): void {
+  const project = ctx.setup.resolveArchiveProject(ctx.cwd);
+  const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : undefined;
   const bundleIssue = selectedBundleProblem(ctx);
   let cause: string;
-  if (bundleIssue === 'NO_BUNDLE') cause = 'No archive bundle is selected.';
+  if (policy?.ok && policy.value === 'forbidden') cause = 'The committed project settings also keep it off.';
+  else if (bundleIssue === 'NO_BUNDLE') cause = 'No archive bundle is selected.';
   else if (bundleIssue !== undefined) cause = 'The selected archive bundle is not available.';
   else if (store.forgetProblem === 'anchor') cause = 'The store has no matching archive anchor.';
   else if (store.forgetProblem === 'session-id') cause = `${ARCHIVE_NAME} does not accept all these session names.`;
@@ -253,7 +256,10 @@ export async function enableArchive(ctx: ArchiveContext, options: {
         projectGrant: { key, check: () => false },
         keepProjectOff: () => true,
       });
-      if (!showChange(ctx, change)) return notEnabled(1);
+      if (!showChange(ctx, change)) {
+        if (block) stopForOtherSessions(ctx, project.value, block);
+        return notEnabled(1);
+      }
       if (block) stopForOtherSessions(ctx, project.value, block, undefined, true);
     } else {
       const forbiddenVersion = expectedConsent === undefined ? version.value : undefined;
@@ -286,7 +292,11 @@ export async function enableArchive(ctx: ArchiveContext, options: {
       showArchiveStoreBlock(ctx, grantBlock);
       return notEnabled(1);
     }
-    if (!showChange(ctx, change)) return notEnabled(1);
+    if (!showChange(ctx, change)) {
+      const unsafe = grantBlock ?? block;
+      if (project.ok && unsafe) stopForOtherSessions(ctx, project.value, unsafe);
+      return notEnabled(1);
+    }
     grantId = change.value.grantId;
   }
   const currentBlock = grantBlock ?? block;
