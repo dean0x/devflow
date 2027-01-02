@@ -15,6 +15,7 @@ import { PINNED_RELAY_VERSION } from '../src/core/relay-facts.js';
 import * as holdFile from '../src/core/relay-hold-file.js';
 import * as identity from '../src/core/relay-identity.js';
 import * as proxyState from '../src/core/proxy-state.js';
+import * as privateFolder from '../src/core/private-folder.js';
 import { readProviderState, writeProviderState, PROVIDER_STATE_FILE, type ProviderNotice } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
@@ -935,6 +936,11 @@ async function publish(resultAt: number, notice: ProviderNotice | null, dir = de
 
 it('logs the lock path and code when Windows refuses a notice claim', async () => {
   seedRoutingClaims();
+  const seeded = new Set([claimDir(), ...fixedClaims.map(name => join(claimDir(), name))]);
+  const prepare = privateFolder.preparePrivateFolder;
+  // The fixture marks these notices as seen, even on systems without POSIX modes.
+  vi.spyOn(privateFolder, 'preparePrivateFolder').mockImplementation((folder, options) =>
+    seeded.has(folder) ? { ok: true, value: statSync(folder) } : prepare(folder, options));
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(holdProbe(PINNED_RELAY_VERSION));
   const now = Date.now();
   await publish(now, fallBack(occurrence(now)));
