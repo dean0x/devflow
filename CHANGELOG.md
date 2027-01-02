@@ -11,10 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings files stay intact.** If `init`, `devflow security` or `devflow hud --enable` cannot read a settings file or finish a write, that file stays as it was.
 - **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
 - **Cancel stops init at every question.**
+- **The uninstall preview names each part that uninstall asks about.** It now also lists `.claudeignore`, the deny list and the safe-delete function.
 
 ### Changed
 - **A second init asks only what is new.** A first init asks for commands, languages and “Use the recommended settings?”. Yes skips the settings questions. No asks about each available setting. Use `--customize` to answer all applicable settings questions again.
-- **Recommended on a new install** adds four commands: Plan, Implement, Code Review and Resolve. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`.
+- **Recommended on a new install** adds four commands: Plan, Implement, Code Review and Resolve. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`. A later init does not repeat that the list is off.
 - **Init keeps Claude Code settings that you set by hand.** Use `--reset` to restore the factory defaults.
 - **`--customize` is the new name for `--advanced`.** The old name still works.
 - **Init leaves `.claudeignore` alone.** Existing files stay. If you wrote your own entries in `.claudeignore`, move them to `permissions.deny` in your Claude Code settings as `Read` rules, for example `Read(./private/**)`. Claude Code does not read `.claudeignore`.

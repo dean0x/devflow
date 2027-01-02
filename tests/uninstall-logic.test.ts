@@ -27,6 +27,7 @@ import { addProxyHooks } from '../src/cli/commands/proxy.js';
 import { runHookCommand, scriptCommand, type Settings } from '../src/targets/claude-code/hooks.js';
 import { getDevFlowDirectory, getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import { getPackageRoot } from '../src/core/paths.js';
+import { generateSafeDeleteBlock } from '../src/core/safe-delete-install.js';
 
 vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
   const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
@@ -2392,6 +2393,52 @@ describe('full uninstall with a routing check', () => {
     } else {
       expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
       await expect(fs.readlink(link)).resolves.toBe(original);
+    }
+  });
+
+  it('previews each part that uninstall asks about, and --keep-docs leaves the deny list out', async () => {
+    const claudeignore = path.join(home, '.claudeignore');
+    const profile = path.join(home, '.zshrc');
+    const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
+    const parts = [
+      `${claudeignore} (if confirmed)`,
+      'Security deny list in user settings + managed settings (if confirmed)',
+      `Safe-delete function in ${profile} (if confirmed)`,
+    ];
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    const preview = async (...flags: string[]) => {
+      info.mockClear();
+      expect(await runCommand(false, ['--scope', 'user', '--dry-run', ...flags])).toBe(0);
+      const lines: string[] = info.mock.calls.flat().map(line => line.trim());
+      return lines.filter(line => line.endsWith('(if confirmed)'));
+    };
+    expect(await preview()).toEqual([]);
+
+    const deny = JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY].slice(0, 1) } });
+    const files = new Map([
+      [claudeignore, 'private/\n'], [profile, `${block}\n`],
+      [path.join(claudeDir, 'settings.json'), deny], [path.join(home, 'managed-settings.json'), deny],
+    ]);
+    for (const [file, body] of files) await fs.writeFile(file, body);
+
+    expect(await preview()).toEqual(parts);
+    expect(await preview('--keep-docs')).toEqual([parts[0], parts[2]]);
+    for (const [file, body] of files) await expect(fs.readFile(file, 'utf8')).resolves.toBe(body);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('warns, finishes the rest and exits 0 if the scripts folder stays', async () => {
+    const scripts = path.join(devflowDir, 'scripts');
+    await fs.mkdir(scripts);
+    await fs.writeFile(path.join(scripts, 'tool.sh'), '');
+    await fs.chmod(scripts, 0o555);
+    const warn = vi.spyOn(clack.log, 'warn');
+    try {
+      expect(await runCommand(false)).toBe(0);
+      expect(warn).toHaveBeenCalledWith(`Could not remove ${scripts}.`);
+      await fs.access(path.join(scripts, 'tool.sh'));
+      await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await fs.chmod(scripts, 0o755);
     }
   });
 

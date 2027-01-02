@@ -4,7 +4,7 @@ The Devflow proxy routes agent requests through a local relay.
 
 ## External Model Routing
 
-External model routing is off by default. Init asks about it when you do not use the recommended settings, or when you run `init --customize`. The recommended settings leave it off. To turn it on from the command line, run `devflow proxy --enable`.
+External model routing is off by default. Init asks about it when you say No to the recommended settings, when the setting is new for your install, or when you run `init --customize`. The recommended settings leave it off. To turn it on from the command line, run `devflow proxy --enable`.
 
 ### Provider setup
 
