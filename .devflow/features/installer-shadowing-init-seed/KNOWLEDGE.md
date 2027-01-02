@@ -32,7 +32,7 @@ updated: 2026-12-25
 - **KB-INV-3** The seeding helpers in `init-seed.ts` are pure and I/O-free.
 - **KB-INV-4** The manifest records the FINAL resolved value after preflight (a failed proxy preflight forces `proxyEnabled = false` before the write).
 - **KB-INV-5** `mergeManagedConfig` is the single merge site: it keeps every key the file has, drops `RETIRED_CONFIG_KEYS`, and overwrites only `reviewPublication` by name.
-- **KB-INV-6** Init does not open the flags TUI. It can ask one question about newly active flag defaults and a separate attribution question. `devflow flags` on a terminal opens the TUI.
+- **KB-INV-6** Init does not open the flags TUI. It can ask one question about newly active flag defaults. `devflow flags` on a terminal opens the TUI.
 - **KB-INV-7** Init's summary and status lines come from the state the run acts on (`D-INIT-REAL-OUTCOME`).
 - **KB-INV-8** The migration runner marks a migration applied for each return that does not throw and has no `retry: true`; a throw or `retry: true` leaves it pending until the next init, with no cap or backoff.
 - **KB-INV-9** `seedInitFlags` uses the init write rule. The final `convergeFlagsIntoSettings` folds the latest settings before it strips flags. Init keeps a hand value that differs from the desired and last owned values. Reset replaces eligible flag values; it does not bypass the settings read check.

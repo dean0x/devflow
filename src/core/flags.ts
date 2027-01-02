@@ -1166,9 +1166,8 @@ export function migrateLegacyFlagsToRecord(
  * Returns false when: the flag has no guard, is not a setting-target boolean, or the value
  * does not deep-equal the guard.
  *
- * Single equality oracle for managed-shape comparisons — used by `canDeleteSettingKey`,
- * `settingHoldsManagedShape`, and the Step 2b adoption fold in `convergeFlagsIntoSettings`.
- * All three delegate here so there is exactly one `isDeepStrictEqual` call for guard matching.
+ * Single equality oracle for managed-shape comparisons: `canDeleteSettingKey` and
+ * `settingHoldsManagedShape` delegate here. `adoptFlagValue` compares whole payloads.
  */
 export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unknown): boolean {
   if (flag.kind !== 'boolean' || flag.target.type !== 'setting') return false;
@@ -1184,9 +1183,7 @@ export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unkno
  * target key that equals the flag's managed shape (`settingDeleteGuard`).
  *
  * This is the ONE place that decides "on-disk value equals the managed shape".
- * All consumers — `resolveExistingAttributionSuppression` (seeding priority),
- * and the guarded-boolean adoption fold in `convergeFlagsIntoSettings` — delegate
- * here rather than hand-rolling their own comparison.
+ * Delegate here. Do not write a second comparison.
  *
  * Returns false when:
  *   - settingsJson is malformed
