@@ -295,7 +295,7 @@ it.each([true, false, undefined])('forces knowledge off at its platform limit wi
 });
 
 describe('init safe-delete choice', () => {
-  const input = { ask: true, installByDefault: false, newInstall: true, paths: ['/home/u/.bashrc'], info: { command: 'trash' } } as const;
+  const input = { ask: true, installByDefault: false, newInstall: true, homeDir: '/home/u', paths: ['/home/u/.bashrc'] } as const;
 
   it.each([true, false])('uses the answer %s when the block is missing', async value => {
     const io = booleanPrompts(value);
@@ -318,7 +318,7 @@ describe('init safe-delete choice', () => {
       kind: 'resolved', value: state === 'missing' ? 'skip' : 'remove',
     });
     expect(io.select).toHaveBeenCalledWith(expect.objectContaining({ message: 'Turn on safe-delete?', initialValue: state !== 'missing' }));
-    expect(io.note).toHaveBeenCalledWith(expect.stringContaining('/home/u/.bashrc'), 'Safe-delete');
+    expect(io.note).toHaveBeenCalledWith(expect.stringContaining('~/.bashrc'), 'Safe-delete');
   });
 
   it('cancels init at safe-delete', async () => {
@@ -347,7 +347,7 @@ describe('init safe-delete choice', () => {
     const box = io.note.mock.calls[0]?.[0] ?? '';
     expect(box).toContain('in your terminal and in Claude Code.');
     expect(box.replaceAll('\n', '')).toContain(longPath);
-    expect(box).toContain(input.paths[0]);
+    expect(box).toContain('~/.bashrc');
     expect(box).toContain('Current setting: not set');
     expect(box.split('\n').every(line => line.length + 6 <= 80)).toBe(true);
   });

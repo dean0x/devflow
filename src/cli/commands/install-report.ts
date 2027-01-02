@@ -7,6 +7,7 @@
  * importing a renderer out of a 2,450-line sibling couples two commands through
  * a file neither of them owns; both import from here instead (design review M5).
  */
+import { isAbsolute, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import color from 'picocolors';
 
@@ -216,8 +217,14 @@ export function formatInitDenyList(
   return [{ level: 'warn', message: `Deny list: off. To turn it on: ${command}` }];
 }
 
+export function formatSafeDeletePath(file: string, homeDir: string): string {
+  const fromHome = relative(homeDir, file);
+  const belowHome = fromHome !== '' && fromHome !== '..' && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome);
+  return escapeName(belowHome ? `~/${fromHome.split(sep).join('/')}` : file);
+}
+
 /**
- * What init says about safe-delete once the install has run (D-INIT-REAL-OUTCOME).
+ * What init says about safe-delete once the install has run.
  *
  * The outcome comes first: each file this run changed or could not change, or the
  * current blocks it found in place. Failing an outcome, the one step left to the
@@ -232,6 +239,7 @@ export function formatInitDenyList(
  */
 export function formatSafeDeleteStatus(input: {
   readonly interactive: boolean;
+  readonly homeDir: string;
   readonly changes: readonly (ProfileChange | ProfileRemoval)[];
   readonly state: SafeDeleteState | null;
   readonly partial?: boolean;
@@ -240,37 +248,42 @@ export function formatSafeDeleteStatus(input: {
   readonly info: SafeDeleteInfo;
 }): SummaryLine[] {
   const { profilePaths, info } = input;
+  const displayPath = (file: string): string => color.dim(formatSafeDeletePath(file, input.homeDir));
   if (profilePaths.length > 0) {
-    const outcomes = input.changes.flatMap((change): SummaryLine[] => {
-      const file = color.dim(change.profilePath);
+    const installed: string[] = [];
+    const upgraded: string[] = [];
+    const outcomes: SummaryLine[] = [];
+    for (const change of input.changes) {
+      const file = displayPath(change.profilePath);
       switch (change.kind) {
-        case 'installed': return [{ level: 'success', message: `Safe-delete installed to ${file}` }];
-        case 'upgraded': return [{ level: 'success', message: `Safe-delete upgraded in ${file}` }];
-        case 'removed': return [{ level: 'success', message: `Safe-delete removed from ${file}` }];
-        case 'failed': return [{ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }];
-        case 'current': return [];
+        case 'installed': installed.push(file); break;
+        case 'upgraded': upgraded.push(file); break;
+        case 'removed': outcomes.push({ level: 'success', message: `Safe-delete removed from ${file}` }); break;
+        case 'failed': outcomes.push({ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }); break;
+        case 'current': break;
         default: {
           const _exhaustive: never = change;
           return _exhaustive;
         }
       }
-    });
+    }
     if (input.changes.some(change => change.kind === 'removed')) {
       outcomes.push({ level: 'info', message: 'Open shells keep the function until you restart them.' });
     }
-    if (input.changes.some(change => change.kind === 'installed' || change.kind === 'upgraded')) {
-      outcomes.push(
-        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
-        { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' },
-        { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
-        { level: 'info', message: 'Open shells keep the function until you restart them.' },
-      );
+    const changed = [
+      ...(installed.length > 0 ? [`Changed outside Claude Code: ${installed.join(', ')}.`] : []),
+      ...(upgraded.length > 0 ? [`Safe-delete upgraded in ${upgraded.join(', ')}.`] : []),
+    ];
+    if (changed.length > 0) {
+      outcomes.push({ level: 'info', message: `${changed.join('\n')} Now rm moves files to the trash.\n` +
+        'It works in new terminals and new Claude Code sessions.\n' +
+        `To undo: ${color.cyan('npx devflow-kit safe-delete --disable')}` });
     }
     if (input.partial) {
       outcomes.push({ level: 'info', message: `Safe-delete is in some shell files. To add it to the others, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` });
     }
     if (outcomes.length > 0) return outcomes;
-    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePaths.join(' and '))}` }];
+    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${profilePaths.map(displayPath).join(' and ')}` }];
   }
   if (input.available || info.installHint === null) return [];
   if (!input.interactive) {

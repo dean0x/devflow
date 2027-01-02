@@ -135,10 +135,10 @@ describe('D-SAFE-DELETE-CLAUDE-SHELL: rm in a Claude Code session', () => {
     const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge',
       '--no-rules', '--no-hud', '--no-proxy', '--no-compliance', '--security', 'user'];
     const out = devflow(...init);
-    expect(out).toContain(`Safe-delete installed to ${bashrc()}`);
-    expect(out).toContain(`Safe-delete upgraded in ${fishFile()}`);
+    expect(out).toContain('Changed outside Claude Code: ~/.bashrc.');
+    expect(out).toContain('Safe-delete upgraded in ~/.config/fish/functions/rm.fish.');
     expect(await rmGoesToTrash()).toBe(true);
-    expect(devflow(...init, '--verbose')).toContain(`Safe-delete already configured in ${fishFile()} and ${bashrc()}`);
+    expect(devflow(...init, '--verbose')).toContain('Safe-delete already configured in ~/.config/fish/functions/rm.fish and ~/.bashrc');
   }, 5 * SUBPROCESS_TIMEOUT_MS);
 
   it.skipIf(process.getuid?.() === 0)('reports a file it cannot write, changes no byte of it, and still sets up the other', async () => {

@@ -236,11 +236,11 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     const first = runInit(repo, [], env);
     expect(first.status, first.out).toBe(0);
     expect(await fs.readFile(profile, 'utf-8')).toContain('# >>> Devflow safe-delete >>>');
-    expect(first.out).toContain(`Safe-delete installed to ${profile}`);
+    expect(first.out).toContain('Changed outside Claude Code: ~/.bashrc. Now rm moves files to the trash.');
 
     const again = runInit(repo, ['--verbose'], env);
     expect(again.status, again.out).toBe(0);
-    expect(again.out).toContain(`Safe-delete already configured in ${profile}`);
+    expect(again.out).toContain('Safe-delete already configured in ~/.bashrc');
     expect(again.out).not.toContain('Run interactively to auto-install');
   }, 2 * SUBPROCESS_TIMEOUT_MS);
 
@@ -262,7 +262,7 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     expect(await fs.readFile(fish, 'utf-8')).toBe('# user profile\n');
     expect(await fs.readFile(profile, 'utf-8')).not.toContain('# v1\n');
     expect(run.out).not.toContain('will be upgraded');
-    expect(run.out).toContain(`Safe-delete upgraded in ${profile}`);
+    expect(run.out).toContain('Safe-delete upgraded in ~/.bashrc.');
     expect(run.out.match(/npx devflow-kit safe-delete --enable/g)).toHaveLength(1);
   }, 2 * SUBPROCESS_TIMEOUT_MS);
 });

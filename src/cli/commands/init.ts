@@ -28,7 +28,7 @@ import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
 import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeletePath, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -1456,7 +1456,7 @@ export const initCommand = new Command('init')
         rules: options.rules ?? recommendation.rules,
         safeDeleteFiles: !unavailableSettings.has(INIT_SETTINGS.safeDelete.id) && INIT_SETTINGS.safeDelete.recommended
           ? safeDeleteSetup.paths.filter((_, i) => safeDeleteSetup.states[i] !== 'current' && safeDeleteSetup.states[i] !== 'unreadable')
-            .map(file => escapeName(`~/${path.relative(homeDir, file)}`))
+            .map(file => formatSafeDeletePath(file, homeDir))
           : undefined,
         gateLevelOverride: cliGateLevel,
         gateLevelSource: { manifest: seedManifest, reset: !!options.reset, stored: storedGate, seedLevel: recommendation.gateLevel },
@@ -1615,7 +1615,7 @@ export const initCommand = new Command('init')
     }
 
     const safeDelete = await askSafeDeleteQuestion({
-      ...safeDeleteSetup,
+      ...safeDeleteSetup, homeDir,
       ask: askSetting('safeDelete'),
       newInstall: installSource.kind === 'new',
       installByDefault: installSource.kind === 'new' && profile === 'recommended' && INIT_SETTINGS.safeDelete.recommended,
@@ -2109,18 +2109,19 @@ export const initCommand = new Command('init')
       ? safeDeleteSetup.states
       : await Promise.all(safeDeleteSetup.paths.map(readSafeDeleteState));
     const partialSafeDelete = hasPartialSafeDelete(finalSafeDeleteStates);
-    logSummaryLines(formatSafeDeleteStatus({
+    const safeDeleteLines = formatSafeDeleteStatus({
       interactive: isTTY,
+      homeDir,
       changes: safeDeleteChanges,
       state: showDetails ? safeDeleteSetup.state : null,
       partial: partialSafeDelete,
       available: safeDeleteSetup.available,
       profilePaths: safeDeleteSetup.paths,
       info: safeDeleteSetup.info,
-    }));
+    });
     const nameSafeDeleteOff = savedChoices !== null || (installSource.kind === 'new' && !isTTY && profile === 'start');
     if (nameSafeDeleteOff && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
-      p.log.info(`Safe-delete: off. To turn it on: ${INIT_SETTINGS.safeDelete.command}`);
+      safeDeleteLines.push({ level: 'info', message: `Safe-delete: off. To turn it on: ${INIT_SETTINGS.safeDelete.command}` });
     }
 
     let securitySucceeded = true;
@@ -2584,6 +2585,7 @@ export const initCommand = new Command('init')
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') {
+      logSummaryLines(safeDeleteLines);
       logSummaryLines(archiveLines);
       return;
     }
@@ -2773,6 +2775,7 @@ export const initCommand = new Command('init')
     }
     const safeDeleteFailed = safeDeleteChanges.some(change => change.kind === 'failed');
     const safeDeleteOn = finalSafeDeleteStates.some(state => state === 'current' || state === 'outdated');
+    const safeDeleteOffReported = !safeDeleteOn && safeDeleteLines.length > 0;
     const requestedNewCommands = ask !== 'none' && newCommands.length > 0;
     const askedSetting = settingQuestions.size > 0;
     const answeredFlags = enableNewFlags !== undefined;
@@ -2810,7 +2813,7 @@ export const initCommand = new Command('init')
           ['status line', settingsSucceeded ? savedFeatures.hud : null],
           ['feature knowledge', saved ? knowledgeLimit === null && savedFeatures.knowledge : null],
           ['rules', rulesSucceeded ? savedFeatures.rules : null],
-          ['safe-delete', safeDeleteFailed ? null : safeDeleteOn],
+          ['safe-delete', safeDeleteFailed || safeDeleteOffReported ? null : safeDeleteOn],
           ['external models', settingsSucceeded ? proxyEnabled : null],
           ['compliance', variantConverge.converged ? savedFeatures.compliance.enabled : null],
           ['deny list', securitySucceeded && denyFilesChecked ? securityMode !== 'none' : null],
@@ -2836,6 +2839,7 @@ export const initCommand = new Command('init')
       if (gitRoot !== null) await reportClaudeignoreIfPresent(gitRoot);
     }
     logSummaryLines(archiveLines);
+    logSummaryLines(safeDeleteLines);
     if (gitignore === 'changed' && showDetails) p.log.info('Changed in this project: .gitignore (it now ignores files of Devflow)');
     if (!askPlugins && !options.plugin) logSummaryLines(formatMissingLanguages(effectivePlugins, answers.plugins.projectLanguages));
     if (denyFilesChecked) logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', showDetails));

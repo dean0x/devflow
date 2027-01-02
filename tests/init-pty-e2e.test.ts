@@ -178,6 +178,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(box).toContain('rm moves files to the trash (changes ~/.bashrc)');
     expect(box).not.toMatch(/Deny list|Session archive|Unified long-term memory/i);
     expect(box.split('\n').every(line => line.length <= 80)).toBe(true);
+    for (const detail of ROUTINE_DETAIL) expect.soft(result.output).not.toMatch(detail);
+    expect(result.output).toContain([
+      '●  Changed outside Claude Code: ~/.bashrc. Now rm moves files to the trash.',
+      '│  It works in new terminals and new Claude Code sessions.',
+      '│  To undo: npx devflow-kit safe-delete --disable',
+    ].join('\n'));
   }, TIMEOUT);
 
   it.each([
@@ -244,7 +250,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.output).toContain('Current setting: on');
     expect(result.output).toContain('To change settings: npx devflow-kit init --customize');
     expect(result.output).not.toContain('Other settings unchanged');
-    expect(result.output).toContain(profile);
+    const safeDeleteBox = questionBox(result.output, 'Safe-delete');
+    expect.soft(safeDeleteBox).toContain('~/.bashrc');
+    expect.soft(safeDeleteBox).not.toContain(profile);
+    expect(result.output).toContain('Safe-delete removed from ~/.bashrc');
     expect(readFileSync(profile, 'utf8')).toBe(userBytes);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
@@ -254,6 +263,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.stderr).toBe(0);
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
     expect(result.stdout).toContain('Safe-delete: off. To turn it on: npx devflow-kit safe-delete --enable');
+    expect.soft(result.stdout).not.toMatch(/Off: [^\n]*(?:safe-delete|Unified long-term memory)/iu);
+    expect.soft(result.stdout).not.toMatch(/\x1b\[(?:\?25[lh]|999D|J)/u);
+    for (const detail of ROUTINE_DETAIL) expect.soft(result.stdout).not.toMatch(detail);
   }, TIMEOUT);
 
   it.each([

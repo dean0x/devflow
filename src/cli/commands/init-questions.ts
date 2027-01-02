@@ -16,6 +16,7 @@ import { runArchiveStep, type ArchiveInitChoice } from './archive-prompts.js';
 import { buildClackCompliancePrompts, runComplianceStep, type CompliancePromptIO } from './compliance-prompts.js';
 import { buildClackGateLevelPrompts, carriedGateLevel, resolveGateLevelForInit, type GateLevelDecision, type GateLevelPromptIO, type StoredGateLevel } from './gate-level-prompts.js';
 import { INIT_SETTINGS, resolveUnaskedPlugins, type FeatureSeed, type InitSeed } from './init-seed.js';
+import { formatSafeDeletePath } from './install-report.js';
 import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
 import { buildClackTrackerPrompts, formatTrackerSummary, runTrackerStep, type TrackerPromptIO, type TrackerStepMessage } from './tracker-prompts.js';
 
@@ -467,11 +468,12 @@ interface SafeDeleteQuestionInput {
   readonly installByDefault: boolean;
   readonly newInstall: boolean;
   readonly paths: readonly string[];
+  readonly homeDir: string;
   readonly state: SafeDeleteState | null;
 }
 
 export async function askSafeDeleteQuestion(
-  { ask, installByDefault, newInstall, paths, state }: SafeDeleteQuestionInput,
+  { ask, installByDefault, newInstall, paths, homeDir, state }: SafeDeleteQuestionInput,
   prompts = booleanPrompts,
 ): Promise<QuestionOutcome<SafeDeleteAction>> {
   if (state === null || state === 'unreadable') return resolved('skip');
@@ -483,7 +485,7 @@ export async function askSafeDeleteQuestion(
   const answer = await askBooleanSetting({
     title: INIT_SETTINGS.safeDelete.label,
     text: 'Makes rm move files to the trash in your terminal and in Claude Code.\n' +
-      `It adds a function to these files:\n${paths.map(escapeName).join('\n')}`,
+      `It adds a function to these files:\n${paths.map(file => formatSafeDeletePath(file, homeDir)).join('\n')}`,
     message: 'Turn on safe-delete?',
     current: newInstall && !installed ? undefined : installed,
     initialValue: newInstall ? INIT_SETTINGS.safeDelete.start : installed,
