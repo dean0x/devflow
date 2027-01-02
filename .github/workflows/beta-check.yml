@@ -9,19 +9,23 @@ permissions:
   contents: read
 
 env:
+  # For another release, change only these lines. OLD is the version that stops on Windows.
+  TAG: beta
   EXPECTED: 3.40.0-beta.2
-  LATEST: 3.39.1
+  OLD: 3.39.1
 
 jobs:
   check:
     name: ${{ matrix.start }} (${{ matrix.shell }})
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      START: ${{ matrix.start }}
     strategy:
       fail-fast: false
       matrix:
         shell: [pwsh, bash]
-        start: [fresh, stopped]
+        start: [fresh, stopped, spaced]
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -34,14 +38,22 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Use a home folder with a space in its name
+        if: matrix.start == 'spaced'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'home dir'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          "HOME=$dir", "USERPROFILE=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Make a fresh project folder
         shell: bash
         working-directory: ${{ github.workspace }}
-        run: mkdir ../beta-project && git init -q ../beta-project && mkdir -p ~/.claude
+        run: mkdir ../beta-project && git init -q ../beta-project && mkdir -p "$HOME/.claude"
       - name: Check the npm tags
         run: node "${{ github.workspace }}/diag/beta-check.mjs" tags
       - name: Show the version
-        run: npx -y devflow-kit@beta --version
+        run: npx -y devflow-kit@${{ env.TAG }} --version
       - name: Check the version
         run: node "${{ github.workspace }}/diag/beta-check.mjs" version
       # The old version must stop here with an error: that is the state of the machine to repair.
@@ -49,24 +61,26 @@ jobs:
         id: old
         if: matrix.start == 'stopped'
         continue-on-error: true
-        run: npx -y devflow-kit@${{ env.LATEST }} init --recommended
+        run: npx -y devflow-kit@${{ env.OLD }} init --recommended
       - name: Check that the old install stopped
         if: matrix.start == 'stopped'
         run: node "${{ github.workspace }}/diag/beta-check.mjs" stopped ${{ steps.old.outcome }}
       - name: Install
-        run: npx -y devflow-kit@beta init --recommended
+        run: npx -y devflow-kit@${{ env.TAG }} init --recommended
       - name: Check the install
         run: node "${{ github.workspace }}/diag/beta-check.mjs" installed
       - name: Install again
-        run: npx -y devflow-kit@beta init --recommended
+        run: npx -y devflow-kit@${{ env.TAG }} init --recommended
       - name: Check that the second install changed nothing
         run: node "${{ github.workspace }}/diag/beta-check.mjs" same
       - name: Start each installed hook
         run: node "${{ github.workspace }}/diag/beta-check.mjs" hooks
+      - name: Start the status line
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" status
       - name: Add files of the user to the devflow folders
         run: node "${{ github.workspace }}/diag/beta-check.mjs" own
       - name: Uninstall
-        run: npx -y devflow-kit@beta uninstall --yes
+        run: npx -y devflow-kit@${{ env.TAG }} uninstall --yes
       - name: Check that nothing is left
         run: node "${{ github.workspace }}/diag/beta-check.mjs" removed
       - name: Check that the files of the user are still there

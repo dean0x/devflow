@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 
-const { EXPECTED, LATEST } = process.env;
+const { EXPECTED, START, TAG } = process.env;
 const claude = join(homedir(), '.claude');
 const devflow = join(homedir(), '.devflow');
 const snapshotFile = join(process.env.RUNNER_TEMP ?? tmpdir(), 'beta-check-snapshot.json');
@@ -58,12 +58,11 @@ const checks = {
   },
   tags() {
     const tags = JSON.parse(execSync('npm view devflow-kit dist-tags --json', { encoding: 'utf-8' }));
-    check(tags.beta === EXPECTED, `npm tag beta is ${tags.beta}`);
-    check(tags.latest === LATEST, `npm tag latest is ${tags.latest}`);
+    check(tags[TAG] === EXPECTED, `npm tag ${TAG} is ${tags[TAG]}`);
   },
   version() {
-    const version = execSync('npx -y devflow-kit@beta --version', { encoding: 'utf-8' }).trim();
-    check(version === EXPECTED, `devflow-kit@beta prints ${version}`);
+    const version = execSync(`npx -y devflow-kit@${TAG} --version`, { encoding: 'utf-8' }).trim();
+    check(version === EXPECTED, `devflow-kit@${TAG} prints ${version}`);
   },
   stopped(outcome) {
     check(outcome === 'failure', `the old install ended with: ${outcome}`);
@@ -72,6 +71,7 @@ const checks = {
     check(manifestVersion() === null, 'the old install left no manifest');
   },
   installed() {
+    check(homedir().includes(' ') === (START === 'spaced'), `the home folder is ${homedir()}`);
     check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
     check(existsSync(join(claude, 'skills', 'devflow.git', 'SKILL.md')), 'the git skill is there');
     check(list(claude, 'commands', 'devflow').includes('implement.md'), 'the implement command is there');
@@ -86,6 +86,19 @@ const checks = {
     check(Object.keys(after).length > 0, `${Object.keys(after).length} files in .claude`);
     check(changed.length === 0, `changed files: ${changed.slice(0, 20).join(', ') || 'none'}`);
     check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
+  },
+  status() {
+    const command = settings().statusLine?.command ?? '';
+    check(command.replaceAll('\\', '/').includes('/.devflow/'), 'settings.json has the devflow status line');
+    const input = JSON.stringify({
+      hook_event_name: 'Status', session_id: 'beta-check', transcript_path: join(tmpdir(), 'none.jsonl'), cwd: process.cwd(),
+      model: { id: 'claude-opus-5-6', display_name: 'Opus' },
+      workspace: { current_dir: process.cwd(), project_dir: process.cwd() },
+      context_window: { context_window_size: 200_000, used_percentage: 10 },
+    });
+    const run = spawnSync(bash, ['-c', command], { encoding: 'utf-8', input, timeout: 60_000, killSignal: 'SIGKILL' });
+    check(run.status === 0 && run.stderr === '' && run.stdout.includes('Opus'), `the status line starts (exit ${run.status})`);
+    console.log(run.error ?? '', run.stdout?.slice(0, 1000), run.stderr?.slice(0, 1000));
   },
   hooks() {
     const hooks = Object.entries(settings().hooks ?? {}).flatMap(([event, groups]) =>
