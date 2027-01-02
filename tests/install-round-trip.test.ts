@@ -607,6 +607,19 @@ describe('files with a shipped name', () => {
 });
 
 describe('skill shadows', () => {
+  it('warns and keeps the bytes of a Windows skill shadow that is not UTF-8', () => {
+    const shadow = join(home, '.devflow', 'skills', 'git');
+    const bytes = Buffer.from([0xff, 0x0a]);
+    mkdirSync(shadow, { recursive: true });
+    writeFileSync(join(shadow, 'SKILL.md'), bytes);
+
+    const run = runDevflow(['init', '--recommended'], process.platform === 'win32' ? undefined : windowsPreload());
+
+    expect(run.code, run.out).toBe(0);
+    expect(run.out).toContain('not UTF-8');
+    expect(readFileSync(join(home, '.claude', 'skills', 'devflow.git', 'SKILL.md'))).toEqual(bytes);
+  }, RUN_TIMEOUT_MS);
+
   it.each(['Rust', 'rust.'])('unshadow refuses %j and removes only the exact name', name => {
     const shadows = join(home, '.devflow', 'skills');
     for (const skill of ['rust', 'testing']) {
@@ -722,6 +735,7 @@ describe('an install that stopped in the middle', () => {
       expect(failed.out).toContain('npx devflow-kit init');
       expect(failed.out).toContain('npx devflow-kit uninstall');
     } else {
+      expect(failed.out).toContain('Installation failed');
       expect(failed.out).not.toContain('The install is not complete.');
     }
 
@@ -952,15 +966,17 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
       const run = installTemp(folder);
       expect(run.code, run.out).toBe(0);
     };
-    install(base);
+    const temp = join(base, 'Temporary folder with spaces');
+    mkdirSync(temp);
+    install(temp);
     const first = settingsEnv().TMPDIR;
-    expect(first).toBe(bashPath(base));
+    expect(first).toBe(bashPath(temp));
     const bytes = readFileSync(settingsPath(), 'utf8');
-    install(base);
+    install(temp);
     expect(readFileSync(settingsPath(), 'utf8')).toBe(bytes);
 
     const file = spawnSync('bash', ['--noprofile', '--norc', '-c', 'mktemp'], {
-      env: sandboxEnv(home, { TEMP: base, TMP: base, TMPDIR: first }), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
+      env: sandboxEnv(home, { TEMP: temp, TMP: temp, TMPDIR: first }), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
     });
     expect(file.status, file.stderr).toBe(0);
     expect(file.stdout.trim().startsWith(`${first}/`)).toBe(true);

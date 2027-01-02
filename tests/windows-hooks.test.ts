@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, parse } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from './helpers.js';
 
@@ -124,6 +124,16 @@ it('exits within the hook time limit without a queue outside a repository', () =
   runHook('capture-prompt', cwd, { prompt: 'hello', session_id: 'session-1' }, env);
 
   expect(readdirSync(outside, { recursive: true }).sort()).toEqual(['sub', join('sub', 'deep')]);
+  if (WINDOWS) {
+    const marker = join(HOOKS, 'git-marker').replaceAll('\\', '/');
+    const trace = bash(['-xs', '--', marker, cwd], cwd, sandboxEnv(home, { _DF_WINDOWS: 'true' }),
+      'source "$1" || exit 2\ndf_has_git_marker "$2"\n');
+    expect(trace.status, trace.stderr).toBe(1);
+    const drive = parse(cwd).root.replaceAll('\\', '/');
+    const checks = trace.stderr.split(/\r?\n/).filter(line => line.includes(' -e ') && line.includes('/.git'));
+    expect(checks.filter(line => line.includes(`${drive}.git`))).toHaveLength(1);
+    expect(checks.at(-1)).toContain(`${drive}.git`);
+  }
 }, TEST_TIMEOUT_MS);
 
 it.runIf(WINDOWS)('does not start the relay when proxy configuration is on', () => {

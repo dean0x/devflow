@@ -81,9 +81,9 @@ describe('trusted paths', () => {
     expect(ancestorDirs(`/${'a/'.repeat(64)}file`)).toBeNull();
   });
 
-  it('accepts the regular file and refuses a link at a checked entry', () => {
+  it('accepts the regular file only with an owner ID and refuses links', () => {
     writeState();
-    expect(checkTrustedPath(file, [dir])).toBe(true);
+    expect(checkTrustedPath(file, [dir])).toBe(process.getuid !== undefined);
     const link = join(dir, 'link');
     symlinkSync(file, link);
     expect(checkTrustedPath(link, [dir])).toBe(false);
