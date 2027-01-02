@@ -25,12 +25,13 @@ import * as path from 'path';
 import { skillsDir, rulesDir } from '../../core/assets.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { parseComplianceFragment, composeComplianceSkill, composeComplianceRule, type ComplianceFragment } from '../../core/compliance-compose.js';
+import { retryWindowsFileOperation } from '../../core/fs-retry.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { swapFolderIn } from './folder-swap.js';
 import { installedPromptText } from './prompt-text.js';
 import { escapeName, type BackupSession } from './install-backup.js';
 import { copyDirectory, validateSkillShadow, validateRuleShadow } from './installer.js';
-import { createInstallStaging, newLinkReport, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, createInstallStaging, directoryState, newLinkReport, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -205,7 +206,12 @@ async function installSkillDir(
   try {
     await fs.mkdir(path.dirname(tmpTarget), { recursive: true });
     const checkParent = await pinInstallEntry(path.dirname(tmpTarget), 'directory');
-    await removeInstallStaging(tmpTarget, checkParent);
+    if (await directoryState(tmpTarget) === 'link') {
+      const checkLink = await pinInstallEntry(tmpTarget, 'link');
+      await retryWindowsFileOperation(() => fs.unlink(tmpTarget), { beforeAttempt: checkInstallEntries(checkParent, checkLink) });
+    } else {
+      await removeInstallStaging(tmpTarget, checkParent);
+    }
     discard = await createInstallStaging(tmpTarget, checkParent);
 
     // Build the new directory tree under the tmp sibling.

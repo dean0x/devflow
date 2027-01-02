@@ -3146,6 +3146,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     if (installed.outcome === 'failed') {
       warn(`workflow skill folder: could not install ${prefixSkillName(folder.name)} (${installed.reason ?? 'unknown error'})`);
     }
+    if (installed.cleanupWarning) warn(`workflow skill folder: ${installed.cleanupWarning}`);
   }
 
   // Install rules from selected plugins (rulesMap covers selected plugins only).

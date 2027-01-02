@@ -30,8 +30,8 @@ import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { readManifest, writeManifest } from '../../src/core/manifest.js';
 import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js';
 import { convergeBehaviorRule } from '../../src/targets/claude-code/behavior-install.js';
-import { convergeComplianceArtifacts } from '../../src/targets/claude-code/compliance-install.js';
-import { convergeGatedAgents, convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
+import { complianceSkillTempPath, convergeComplianceArtifacts } from '../../src/targets/claude-code/compliance-install.js';
+import { convergeGatedAgents, convergePromptVariants, convergeVariantAxes, curationSwapPaths } from '../../src/targets/claude-code/curation-install.js';
 import { mergeLinkReports, unlinkLinkAt, writeFileReplacingLink } from '../../src/targets/claude-code/linked-folder.js';
 import { convergeTrackerArtifacts } from '../../src/targets/claude-code/tracker-install.js';
 import { restampTrackerAgents } from '../../src/targets/claude-code/tracker-servers.js';
@@ -528,6 +528,46 @@ describe('a skill folder that is a link is swapped whole and what it points to i
     expect((await fs.lstat(folder)).isDirectory()).toBe(true);
     expect(report.replacedLinks).toEqual([]);
     expect(warnings.filter(message => message.includes('was a link'))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('installs compliance without changing files outside the install', async () => {
+    const staging = complianceSkillTempPath(claudeDir);
+    await linkFolder(staging, { 'SKILL.md': 'a skill the user keeps\n' });
+    const before = await snapshot(outside);
+
+    await complianceConverge(true);
+
+    expect(await exists(path.join(skillFolder('devflow:compliance'), 'SKILL.md'))).toBe(true);
+    expect(await exists(staging)).toBe(false);
+    expect(await snapshot(outside)).toEqual(before);
+  });
+
+  it.each([true, false])('reports the remaining curation folder after converge (install succeeds: %s)', async succeeds => {
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const { staging } = curationSwapPaths(claudeDir, now);
+    const folder = skillFolder(SKILL_DIR);
+    const kept = path.join(folder, 'keep.txt');
+    if (succeeds) await write(kept, STRAY);
+    const rename = fs.rename.bind(fs);
+    const rm = fs.rm.bind(fs);
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (from === kept || (!succeeds && from === staging)) throw new Error('cannot move the skill file');
+      return rename(from, to);
+    });
+    vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      if (file === staging) throw new Error('cannot remove the staging folder');
+      return rm(file, options);
+    });
+
+    const result = await axes(true);
+
+    expect(result.skill).toBe(succeeds ? 'installed' : 'failed');
+    if (succeeds) expect(await fs.readFile(path.join(folder, 'SKILL.md'), 'utf-8')).toBe('apply-decisions of the package\n');
+    else expect(warnings.join('\n')).toMatch(/cannot move the skill file[\s\S]*cannot remove the staging folder/);
+    expect(warnings.join('\n')).toContain(staging);
+    expect(warnings.join('\n')).toContain('cannot remove the staging folder');
+    expect(await exists(staging)).toBe(true);
   });
 
   it('the apply-decisions skill as a link to nothing is replaced by a real folder and named in the report', async () => {

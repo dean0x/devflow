@@ -37,7 +37,7 @@ import * as path from 'path';
 
 import { workflowFoldersSourceDir } from '../../core/assets.js';
 import type { VariantSwitches } from '../../core/curation-variants.js';
-import type { FileRetryOptions } from '../../core/fs-retry.js';
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import {
   describeBuildIdCheckError,
   describeWorkflowFolderError,
@@ -204,6 +204,8 @@ export interface WorkflowFolderInstall {
   readonly outcome: WorkflowFolderOutcome;
   /** Why the install failed. Present only for `failed`. Names `recoveryPath` when that is set. */
   readonly reason?: string;
+  /** Which staging folder remains and why. Does not change the install outcome. */
+  readonly cleanupWarning?: string;
   /**
    * Where the previous folder survives. Present only for a `failed` whose restore also failed: nothing
    * stands at the installed path, and this folder is the only copy. Nothing in this run deletes it.
@@ -254,7 +256,7 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
   if (await refuseUnrealFolder(links, skillsDir)) return { name, outcome: 'refused' };
   if (await refuseUnrealFolder(links, target)) return { name, outcome: 'refused' };
 
-  let discardStaging: (() => Promise<void>) | undefined;
+  let discardStaging: (() => Promise<Pick<WorkflowFolderInstall, 'cleanupWarning'>>) | undefined;
   try {
     const hadTarget = (await directoryState(target)) === 'real';
     const checkTarget = hadTarget ? await pinInstallEntry(target, 'directory') : undefined;
@@ -274,29 +276,45 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
     await fs.mkdir(claudeDir, { recursive: true });
     const checkClaude = await pinInstallEntry(claudeDir, 'directory', 'link');
     const staging = await fs.mkdtemp(stagingPrefixOf(claudeDir, name));
-    const checkStaging = await pinInstallEntry(staging, 'directory');
-    discardStaging = () => removeInstallStaging(staging, checkClaude, checkStaging, retry);
+    const checkStaging = checkInstallEntries(checkClaude, await pinInstallEntry(staging, 'directory'));
     const staged = path.join(staging, STAGED_FOLDER);
+    let checkStaged: (() => Promise<void>) | undefined;
+    discardStaging = async () => {
+      try {
+        if (checkStaged) await removeInstallStaging(staged, checkStaging, checkStaged, retry);
+        await retryWindowsFileOperation(() => fs.rmdir(staging), { ...retry, beforeAttempt: checkStaging });
+        return {};
+      } catch (error) {
+        return { cleanupWarning: `could not remove ${staging}: ${errorMessage(error)}` };
+      }
+    };
+    await checkStaging();
     await fs.mkdir(staged);
+    checkStaged = await pinInstallEntry(staged, 'directory');
     for (const { file, bytes } of files) {
       const stagedFile = path.join(staged, ...file.split('/'));
       await fs.mkdir(path.dirname(stagedFile), { recursive: true });
       await fs.writeFile(stagedFile, bytes);
     }
     await checkClaude();
-    if (await refuseUnrealFolder(links, skillsDir)) return { name, outcome: 'refused' };
+    if (await refuseUnrealFolder(links, skillsDir)) {
+      return { name, outcome: 'refused', ...await discardStaging() };
+    }
     await fs.mkdir(skillsDir, { recursive: true });
     const checkSkills = await pinInstallEntry(skillsDir, 'directory');
     const checkParents = checkInstallEntries(checkClaude, checkSkills);
     const backup = backupOf(staging);
-    await promoteStagedFolder({ target, staged, aside: backup, checkParents, checkStageParent: checkStaging, checkTarget, retry });
+    const checkStageParent = checkInstallEntries(checkStaging, checkStaged);
+    await promoteStagedFolder({ target, staged, aside: backup, checkParents, checkStageParent, checkTarget, retry });
+    checkStaged = undefined;
     // The displaced folder is scanned again, because a file can arrive after the first scan.
     if (hadTarget) await discardDisplacedFolder(backups, backup, target);
-    return { name, outcome: 'installed' };
+    return { name, outcome: 'installed', ...await discardStaging() };
   } catch (err) {
-    if (err instanceof FolderRestoreError) return { name, outcome: 'failed', reason: err.message, recoveryPath: err.recoveryPath };
-    return { name, outcome: 'failed', reason: errorMessage(err) };
-  } finally {
-    await discardStaging?.().catch(() => undefined);
+    const cleanup = await discardStaging?.();
+    if (err instanceof FolderRestoreError) {
+      return { name, outcome: 'failed', reason: err.message, recoveryPath: err.recoveryPath, ...cleanup };
+    }
+    return { name, outcome: 'failed', reason: errorMessage(err), ...cleanup };
   }
 }

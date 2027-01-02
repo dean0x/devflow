@@ -554,6 +554,7 @@ async function swapInSkillDirectory(
   target: string,
   links: LinkReport,
   backups: BackupSession,
+  warnCleanup: (warning: string) => void,
 ): Promise<void> {
   const { staging, backup } = curationSwapPaths(claudeDir, Date.now());
   await fs.mkdir(claudeDir, { recursive: true });
@@ -572,7 +573,7 @@ async function swapInSkillDirectory(
     });
     swapped = outcome === 'swapped';
   } finally {
-    if (!swapped) await discard().catch(() => undefined);
+    if (!swapped) await discard().catch(err => warnCleanup(`could not remove ${staging}: ${String(err)}`));
   }
 }
 
@@ -626,6 +627,7 @@ async function convergeSkills(
   for (const axis of VARIANT_AXES) {
     for (const skill of AXIS_GATED_SKILLS[axis]) {
       const target = path.join(claudeDir, 'skills', skillFolderName(skill));
+      let cleanupWarning: string | undefined;
       try {
         if (!switches[axis]) {
           const removal = await removeSkillFolder(target, opts.backups);
@@ -644,11 +646,13 @@ async function convergeSkills(
         }
         const resolved = await resolveSkillSource(skill, devflowDir, opts.packageRoot);
         if ((await pathExists(target)) && (await treesIdentical(resolved.dir, target))) continue;
-        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups);
+        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups, warning => { cleanupWarning = warning; });
         states[axis] = 'installed';
       } catch (err) {
         warn(`${axis} variants: could not converge the ${prefixSkillName(skill)} skill (${target}) — ${String(err)}`);
         states[axis] = 'failed';
+      } finally {
+        if (cleanupWarning) warn(`${axis} variants: ${cleanupWarning}`);
       }
     }
   }
@@ -994,6 +998,7 @@ async function convergeWorkflowFolders(opts: {
         fail(`unhandled folder outcome ${String(unhandled)}`);
       }
     }
+    if (result.cleanupWarning) warn(`workflow folders: ${result.cleanupWarning}`);
   }
   return { converged: failures.length === 0, installed, unchanged, failures, stalled };
 }

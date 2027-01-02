@@ -652,6 +652,63 @@ describe('the folder install under a failed swap, a hostile name and a stale tre
     expect(await leftovers()).toEqual([]);
   });
 
+  it('keeps and names a folder that takes the place of the staged workflow', async () => {
+    await install(ON);
+    const before = await fileMap(folderDir());
+    const files = [{ file: 'SKILL.md', bytes: Buffer.from('updated workflow') }];
+    let staged = '';
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (path.basename(String(from)) === 'folder' && to === folderDir()) {
+        staged = String(from);
+        throw Object.assign(new Error('file held'), { code: 'EBUSY' });
+      }
+      return realRename(from, to);
+    });
+
+    const result = await installWorkflowFolder({
+      claudeDir, name: NAME, files, links: { refusedFolders: [] }, backups: await backupsOf(),
+      retry: { platform: 'win32', delay: async () => {
+        await realRename(staged, path.join(tmp, 'first-stage'));
+        await fs.mkdir(staged);
+        await fs.writeFile(path.join(staged, 'keep.md'), 'replacement bytes');
+      } },
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toContain(staged);
+    expect(await fileMap(staged)).toEqual({ 'keep.md': 'replacement bytes' });
+    expect(await fileMap(folderDir())).toEqual(before);
+  });
+
+  it.each([true, false])('reports a staging folder that remains after install (promotion succeeds: %s)', async succeeds => {
+    const files = [{ file: 'SKILL.md', bytes: Buffer.from('workflow') }];
+    const realRm = fs.rm.bind(fs);
+    const realRmdir = fs.rmdir.bind(fs);
+    let staging = '';
+    const held = (file: Parameters<typeof fs.rm>[0]) => {
+      if (String(file) === staging) throw Object.assign(new Error('staging folder held'), { code: 'EBUSY' });
+    };
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === folderDir()) {
+        staging = path.dirname(String(from));
+        if (!succeeds) throw new Error('cannot install the workflow');
+      }
+      return realRename(from, to);
+    });
+    vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => { held(file); return realRm(file, options); });
+    vi.spyOn(fs, 'rmdir').mockImplementation(async (file, options) => { held(file); return realRmdir(file, options); });
+
+    const result = await installWorkflowFolder({
+      claudeDir, name: NAME, files, links: { refusedFolders: [] }, backups: await backupsOf(),
+      retry: { platform: 'win32', delay: async () => {} },
+    });
+
+    expect(result.outcome).toBe(succeeds ? 'installed' : 'failed');
+    if (!succeeds) expect(result.reason).toMatch(/^cannot install the workflow/);
+    expect(result).toMatchObject({ cleanupWarning: expect.stringContaining(`${staging}: staging folder held`) });
+    expect(await exists(staging)).toBe(true);
+  });
+
   describe('a swap that fails (S3, T3)', () => {
     it('puts the previous folder back byte for byte, leaves no staging folder, and says nothing is left to recover', async () => {
       await install(ON);
@@ -694,12 +751,13 @@ describe('the folder install under a failed swap, a hostile name and a stale tre
       if (recovery === undefined) throw new Error(`the result names no way back: ${result.reason}`);
       expect(path.dirname(recovery)).toBe(claudeDir);
       expect(path.basename(recovery)).toMatch(/^\.devflow-workflow-flow-\d+-[A-Za-z0-9]{6}\.old$/);
-      expect(await fileMap(recovery), 'the backup is the previous folder, byte for byte').toEqual(before);
+      const remaining = await leftovers();
+      expect(remaining, 'the staging folder is gone and only the backup is kept').toEqual([path.basename(recovery)]);
+      expect(await fileMap(path.join(claudeDir, remaining[0])), 'the backup is the previous folder, byte for byte').toEqual(before);
       expect(result.reason).toMatch(/^EXDEV: injected move failure/);
       expect(result.reason).toContain('injected restore failure');
       expect(result.reason).toContain(recovery);
       expect(await exists(folderDir()), 'nothing stands at the installed path').toBe(false);
-      expect(await leftovers(), 'the staging folder is gone and only the backup is kept').toEqual([path.basename(recovery)]);
     });
   });
 
