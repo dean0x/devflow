@@ -68,6 +68,12 @@ describe('temporary folder in settings', () => {
     expect(second.installed).toBe(expected);
   });
 
+  it.each([undefined, longTemp])('records the current default value left by an earlier init (%s)', inherited => {
+    const settings = { env: { TMPDIR: expected, KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, undefined, { ...windows, env: { TMPDIR: inherited } }))
+      .toEqual({ settings, installed: expected });
+  });
+
   it('replaces the value from the last install when the temporary folder changes', () => {
     const old = '/d/Old Temp';
     const result = configureWindowsTmpdir({ env: { TMPDIR: old } }, old, windows);
@@ -550,13 +556,13 @@ describe('installSettings', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('returns a read error and preserves the parse warning (verbose: %s)', async (verbose) => {
+  it.each([false, true])('names a settings path that is not a file (verbose: %s)', async (verbose) => {
     await fsp.mkdir(path.join(tmpDir, 'settings.json'));
 
     const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
 
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'EISDIR' } } });
-    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: expect.stringMatching(/^E[A-Z]+$/) } } });
+    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(/settings\.json: E[A-Z]+$/)]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 

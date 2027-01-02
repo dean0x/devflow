@@ -37,7 +37,6 @@ import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifac
 import {
   installSettings,
   configureWindowsTmpdir,
-  removeWindowsTmpdir,
   installManagedSettings,
   installClaudeignore,
   hasClaudeignore,
@@ -661,7 +660,6 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   readonly settingsPath: string;
   readonly handle: InitSettingsLock;
   readonly captureIO: CaptureCleanupIO;
-  readonly tmpdirEdit?: { readonly written: string; readonly previous: string | undefined } | undefined;
 }, state: InitManifestState): Promise<ManifestTrackerOutcome | null> {
   if (!opts.handle.stillHeld()) return null;
   state.intended = opts.manifestData.features;
@@ -672,17 +670,6 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   if (!state.persisted && !opts.priorReadable) {
     state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);
     if (state.cleanup === 'lock-lost') return null;
-  }
-  if (!state.persisted && opts.tmpdirEdit !== undefined) {
-    if (!opts.handle.stillHeld()) return null;
-    const { written, previous } = opts.tmpdirEdit;
-    const settings: unknown = JSON.parse(await opts.captureIO.readFile(opts.settingsPath, 'utf-8'));
-    if (isJsonObject(settings) && isJsonObject(settings.env) && settings.env.TMPDIR === written) {
-      const restored = previous === undefined
-        ? removeWindowsTmpdir(settings, written)
-        : { ...settings, env: { ...settings.env, TMPDIR: previous } };
-      if (!await opts.captureIO.writeSettings(opts.settingsPath, JSON.stringify(restored, null, 2) + '\n', opts.handle.stillHeld)) return null;
-    }
   }
   return outcome;
 }
@@ -1361,7 +1348,13 @@ export const initCommand = new Command('init')
           buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
         );
         hudManifestWritten = true;
-      } catch { /* non-fatal */ }
+      } catch { /* A non-Windows install can still use the HUD. */ }
+      if (process.platform === 'win32' && !hudManifestWritten) {
+        p.log.error('Could not save the install record.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
+      }
       if (hudStoredGate.origin !== 'manifest') {
         logSummaryLines(formatGateLevelSummary({
           level: hudStoredGate.value,
@@ -2596,7 +2589,6 @@ export const initCommand = new Command('init')
       }, handle);
 
       let installedTmpdir = existingManifest?.windowsTmpdir;
-      let tmpdirEdit: { written: string; previous: string | undefined } | undefined;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await readSettingsFile(settingsPath);
@@ -2661,7 +2653,6 @@ export const initCommand = new Command('init')
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         let nextTmpdir = installedTmpdir;
-        let previousTmpdir: string | undefined;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2673,10 +2664,7 @@ export const initCommand = new Command('init')
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
           const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
           if (temp?.message) p.log.info(temp.message);
-          if (temp) {
-            nextTmpdir = temp.installed;
-            if (env?.TMPDIR === installedTmpdir) previousTmpdir = installedTmpdir;
-          }
+          if (temp) nextTmpdir = temp.installed;
           content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
@@ -2689,9 +2677,6 @@ export const initCommand = new Command('init')
 
         if (content !== original) {
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
-          if (nextTmpdir !== undefined && nextTmpdir !== previousTmpdir && path.sep === path.win32.sep) {
-            tmpdirEdit = { written: nextTmpdir, previous: previousTmpdir };
-          }
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
@@ -2763,7 +2748,6 @@ export const initCommand = new Command('init')
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
         captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
-        tmpdirEdit,
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -2807,7 +2791,7 @@ export const initCommand = new Command('init')
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') return;
-    if (process.platform === 'win32' && settingsFailed) {
+    if (process.platform === 'win32' && (settingsFailed || !manifestState.persisted)) {
       if (!waitedForProxyUpdate) s.stop('Installation failed');
       p.log.info(INCOMPLETE_INSTALL_HELP);
       process.exitCode = 1;

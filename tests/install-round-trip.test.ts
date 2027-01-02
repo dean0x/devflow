@@ -830,6 +830,22 @@ fs.promises.rename = async (from, to) => {
     expect(run.out).not.toContain('Ready!');
   }, TEST_TIMEOUT_MS);
 
+  it.each(['--recommended', '--hud-only'])('reports an incomplete Windows install if it cannot save the record (%s)', option => {
+    const manifest = join(home, '.devflow', 'manifest.json');
+    const preload = windowsPreload(`const { promises: fs } = require('node:fs');
+const rename = fs.rename;
+fs.rename = async (from, to) => {
+  if (to === ${JSON.stringify(manifest)}) throw Object.assign(new Error('Cannot save the install record'), { code: 'EPERM' });
+  return rename(from, to);
+};`);
+
+    const run = runDevflow(['init', option], preload);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain('npx devflow-kit init');
+    expect(run.out).not.toMatch(/Installation complete|HUD-only install complete|Ready!/);
+  }, TEST_TIMEOUT_MS);
+
   /** The three paths that the init of 3.38.0 and 3.39.0 left on Windows before it stopped. */
   function leaveBrokenInstall(): void {
     for (const kind of ['commands', 'agents']) {
@@ -1150,7 +1166,8 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(settingsEnv()).not.toHaveProperty('TMPDIR');
   }, TEST_TIMEOUT_MS);
 
-  it('leaves no temporary folder setting after a failed install, repair and uninstall', () => {
+  it.each([undefined, 'D:/My Temp'])('keeps the correct temporary folder through repair and uninstall (%s)', userValue => {
+    if (userValue !== undefined) writeFileSync(settingsPath(), JSON.stringify({ env: { TMPDIR: userValue } }));
     const manifest = join(home, '.devflow', 'manifest.json');
     const preload = windowsPreload(`const fs = require('node:fs');
 const rename = fs.promises.rename;
@@ -1160,13 +1177,15 @@ fs.promises.rename = async (from, to) => {
 };
 `);
     const failed = runDevflow(['init', '--recommended'], preload, { temp: { folder: base, tmpdir: '' } });
-    expect(failed.out).toContain('Could not save the install record');
-    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    expect(failed.code, failed.out).toBe(1);
+    expect(existsSync(manifest)).toBe(false);
+    expect(settingsEnv().TMPDIR).toBe(userValue ?? bashPath(base));
     const repaired = installTemp(base);
     expect(repaired.code, repaired.out).toBe(0);
-    expect(settingsEnv().TMPDIR).toBe(bashPath(base));
+    expect(settingsEnv().TMPDIR).toBe(userValue ?? bashPath(base));
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).windowsTmpdir).toBe(userValue === undefined ? bashPath(base) : undefined);
     devflowOk('uninstall', '--yes');
-    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    expect(settingsEnv().TMPDIR).toBe(userValue);
   }, TEST_TIMEOUT_MS);
 
   it.each(['settings', 'environment', 'edit after install'] as const)('keeps a user TMPDIR from %s', (source) => {
