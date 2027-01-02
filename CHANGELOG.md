@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Windows, init and `hud --disable` report an error if they cannot update settings.
 - The help text after an interrupted install appears only on Windows.
 - On Windows, installed skills use their registered names and keep files that are not UTF-8 unchanged.
+- On Windows, devflow and its hooks use the same rule for `CLAUDE_CONFIG_DIR`.
 - On Windows, uninstall completes when the archive folder has no consent file.
 
 ---

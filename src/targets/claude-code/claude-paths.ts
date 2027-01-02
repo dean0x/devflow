@@ -1,5 +1,6 @@
 import { homedir, platform } from 'os';
 import * as path from 'path';
+import { isClaudeConfigPath } from '../../core/paths.js';
 
 /**
  * Get the OS-specific path for Claude Code managed settings.
@@ -54,7 +55,7 @@ export function getHomeDirectory(): string {
 
 /**
  * The Claude Code configuration directory: `CLAUDE_CONFIG_DIR` when it is an
- * absolute path, else `~/.claude`.
+ * path that the session-start hook accepts, else `~/.claude`.
  *
  * D-CLAUDE-CONFIG-DIR: Claude Code itself relocates its whole configuration tree
  * (settings.json, agents, skills, rules, history.jsonl) to `CLAUDE_CONFIG_DIR`, so
@@ -67,7 +68,7 @@ export function getHomeDirectory(): string {
  */
 export function getClaudeDirectory(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR;
-  if (configured !== undefined && configured !== '' && path.isAbsolute(configured)) {
+  if (isClaudeConfigPath(configured)) {
     return configured;
   }
   return path.join(getHomeDirectory(), '.claude');

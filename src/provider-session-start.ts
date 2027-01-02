@@ -1,8 +1,9 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
+import { isClaudeConfigPath } from './core/paths.js';
 import { ensurePrivateFolder } from './core/private-folder.js';
 import { renderNotice } from './core/provider-fallback.js';
 import {
@@ -111,7 +112,9 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
   const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
   if (swapRelay) args.push('--swap-relay');
   if (ifStale) args.push('--if-stale');
-  if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
+  if (isClaudeConfigPath(claudeDir)) {
+    args.push('--claude-config-dir', process.platform === 'win32' ? claudeDir : resolve(claudeDir));
+  }
   const child = spawnRefresh(process.execPath, args, {
     cwd: devflowDir, stdio: 'ignore', detached: true, env: scrubChildEnv(),
   });
@@ -240,7 +243,7 @@ async function resetBeforeRelayStart(devflowDir: string, { claudeDir, log = logP
     const [{ resetRemovedRoute }, { getInstallTarget }] = await Promise.all([
       import('./core/provider-refresh.js'), import('./targets/claude-code/install-targets.js')]);
     // The hook passes an empty argument when CLAUDE_CONFIG_DIR is not set.
-    const target = getInstallTarget(claudeDir !== undefined && isAbsolute(claudeDir) ? claudeDir : undefined);
+    const target = getInstallTarget(isClaudeConfigPath(claudeDir) ? claudeDir : undefined);
     const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => resetRemovedRoute(handle, target.claudeDir, { log }));
     if (result.ok || result.error === 'busy') return;
     const message = result.error === 'refused' ? proxyUpdateLockMessage(result, 'diagnostic') : `Update lock: ${result.error}.`;

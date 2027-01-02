@@ -5,7 +5,7 @@
  * no `:` in a folder name (D-SKILL-FOLDER-NAME in core/plugins.ts). So an install on Windows changes
  * these things in each prompt file that it writes:
  *   - a skill folder path gets the folder name of that system;
- *   - the line that reads `CLAUDE_CONFIG_DIR` also accepts a path with a drive letter;
+ *   - the line that reads `CLAUDE_CONFIG_DIR` uses the same path rule as the session-start hook;
  *   - a line that compares the current folder with a path asks for the form `C:/…`, which git and the
  *     prompts use. `$PWD` has the form `/c/…` in Git Bash;
  *   - `jq` gets `-b`, so that it ends a line with LF and not with CR LF;
@@ -23,7 +23,7 @@ import { escapeName } from './install-backup.js';
 
 const SKILL_FILE = 'SKILL.md';
 const POSIX_ABSOLUTE_CASE = 'case "$d" in /*) ;;';
-const WINDOWS_ABSOLUTE_CASE = 'case "$d" in /*|?:*) ;;';
+const WINDOWS_ABSOLUTE_CASE = String.raw`case "$d" in [/\\][/\\]*) d="$HOME/.claude" ;; /*|[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]:[/\\]*) ;;`;
 /** The current folder on one side of a comparison, with its quotes and the start of the other side. */
 const CURRENT_FOLDER_TEST = /(\[\[? "?)\$PWD("? = ["'])/g;
 /** A call of jq with options. `gh … --jq` is not one: gh has its own jq. */

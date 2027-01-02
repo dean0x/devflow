@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
+import { isClaudeConfigPath } from '../../core/paths.js';
 import {
   readProxyState,
   applyExplicitBlockChange,
@@ -1159,7 +1160,7 @@ export const proxyCommand = new Command('proxy')
     }
     if (((options.ifStale || options.backgroundRefresh || options.swapRelay) && !options.refreshState) ||
         (options.swapRelay && !options.backgroundRefresh) ||
-        (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
+        (options.claudeConfigDir !== undefined && (!options.refreshState || !isClaudeConfigPath(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
       process.exitCode = 1;

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv, sandboxInheritedEnv } from './helpers.js';
 import { isolatedEnv, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
+import { isClaudeConfigPath } from '../src/core/paths.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
@@ -16,7 +17,7 @@ import { copyPromptFile, installedPromptText } from '../src/targets/claude-code/
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
 import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
 import { addCaptureHooks, removeCaptureHooks } from '../src/cli/commands/capture.js';
-import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
+import { getClaudeDirectory, getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
@@ -78,23 +79,58 @@ describe('test environment names on Windows', () => {
   });
 });
 
-describe.each(['x86_64-pc-msys', 'x86_64-pc-cygwin'])('Claude config directory on %s', system => {
-  const fallback = '/test-home/.claude';
-  it.each([
-    ['/c/custom config', '/c/custom config'],
-    ['C:/custom config', 'C:/custom config'],
-    ['z:\\custom config', 'z:\\custom config'],
-    ['//host/x', fallback],
-    ['\\\\host\\x', fallback],
-    ['/\\host/x', fallback],
-    ['\\/host/x', fallback],
-    ['\\custom config', fallback],
-    ['C:custom config', fallback],
-    ['é:/custom config', fallback],
-    ['', fallback],
-  ])('resolves %j to %j', (config, expected) => {
-    const env = sandboxEnv(homedir(), process.platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
-    expect(probeSessionStartClaudeDir(system, config, env)).toBe(expected);
+describe('Claude config directory on Windows', () => {
+  const cases = [
+    ['/c/custom config', true],
+    ['C:/custom config', true],
+    ['z:\\custom config', true],
+    ['/', true],
+    ['A:\\', true],
+    ['//host/x', false],
+    ['\\\\host\\x', false],
+    ['/\\host/x', false],
+    ['\\/host/x', false],
+    ['\\custom config', false],
+    ['C:custom config', false],
+    ['é:/custom config', false],
+    ['1:/custom config', false],
+    ['relative/path', false],
+    ['', false],
+  ] as const;
+
+  it.each(cases)('uses %j only when it names a supported path (%s)', (config, accepted) => {
+    const platform = process.platform;
+    const env = sandboxEnv(homedir(), platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
+    const expected = accepted ? config : '/test-home/.claude';
+    expect(isClaudeConfigPath(config, 'win32')).toBe(accepted);
+    for (const system of ['x86_64-pc-msys', 'x86_64-pc-cygwin']) {
+      expect(probeSessionStartClaudeDir(system, config, env), system).toBe(expected);
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (descriptor === undefined) throw new Error('Missing platform property');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', config);
+    vi.stubEnv('HOME', '/test-home');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      expect(getClaudeDirectory().replaceAll('\\', '/')).toBe(expected.replaceAll('\\', '/'));
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(cases)('uses the same path rule in installed prompts for %j (%s)', (config, accepted) => {
+    const env = sandboxEnv(homedir());
+    const bash = process.platform === 'darwin' ? '/bin/bash' : bashFor(env.PATH);
+    const command = 'case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac';
+    const script = installedPromptText('prompt.md', command, 'win32');
+    const run = spawnSync(bash, ['-es', '--', config], {
+      env, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+      input: `HOME=/test-home\nd=$1\n${script}\nprintf '%s' "$d"\n`,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toBe(accepted ? config : '/test-home/.claude');
   });
 });
 
