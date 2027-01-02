@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
+
 ---
 
 ## [3.40.0-beta.1] - 2027-01-02
@@ -31,7 +34,6 @@ Run `npx devflow-kit@beta init`. It also repairs an install of an earlier versio
 - **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
 - **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
 - **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
-- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part that does not work on Windows.
