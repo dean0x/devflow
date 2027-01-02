@@ -1800,7 +1800,7 @@ describe('source guards', () => {
   it('requires Node built-ins and its own parser only — and a seeded one is reported', () => {
     const required = collectRequires(SOURCE);
     expect(required.length).toBeGreaterThan(0);
-    expect([...new Set(required)].sort()).toEqual(['./lib/project-config.cjs', 'child_process', 'fs', 'path']);
+    expect([...new Set(required)].sort()).toEqual(['./lib/program-path.cjs', './lib/project-config.cjs', 'child_process', 'fs', 'path']);
     expect([...new Set(collectRequires(LIB_SOURCE))].sort()).toEqual(['fs', 'os', 'path']);
     expect(collectRequires(`${SOURCE}\nconst h = require('https');\n`)).toContain('https');
     expect(collectRequires(`${LIB_SOURCE}\nconst c = require('child_process');\n`)).toContain('child_process');

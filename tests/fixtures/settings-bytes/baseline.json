@@ -588,6 +588,7 @@
       ".devflow/scripts/lib/archive-runtime.cjs",
       ".devflow/scripts/lib/archive-setup.cjs",
       ".devflow/scripts/lib/knowledge-format.cjs",
+      ".devflow/scripts/lib/program-path.cjs",
       ".devflow/scripts/lib/project-config.cjs",
       ".devflow/scripts/package.json",
       ".devflow/scripts/plan-files.cjs",

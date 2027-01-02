@@ -1260,7 +1260,7 @@ describe('source guards (release-trace.cjs)', () => {
 
   it('requires only node built-ins', () => {
     const requires = [...SOURCE.matchAll(/\brequire\(((?:[^()]|\([^()]*\))*)\)/g)].map(m => m[1])
-    expect(requires).toEqual(["'fs'", "'path'", "'child_process'"])
+    expect(requires).toEqual(["'fs'", "'path'", "'child_process'", "'./lib/program-path.cjs'"])
   })
 
   it('writes stdout once, at the boundary, and never calls process.exit', () => {
