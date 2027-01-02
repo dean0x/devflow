@@ -1,4 +1,4 @@
-import { constants, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import { neutralizeTerminalControls } from './echo-value.js';
 import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
@@ -22,39 +22,22 @@ export async function readSettingsFile(
 export async function readSettingsForUpdate(
   filePath: string,
   options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number } = {},
-): Promise<{ readonly ok: true; readonly text: string | null } | { readonly ok: false; readonly error: string; readonly code?: string }> {
+): Promise<
+  | { readonly ok: true; readonly text: string | null; readonly prefix: string }
+  | { readonly ok: false; readonly error: string; readonly code?: string }
+> {
   const input = await readRegularFileBytes(filePath, options.maxBytes ?? MAX_PREFLIGHT_FILE_BYTES);
   const label = neutralizeTerminalControls(filePath);
   if (!input.ok) return input.code === 'ENOENT'
-    ? { ok: true, text: null }
+    ? { ok: true, text: null, prefix: '' }
     : { ok: false, error: `Cannot read ${label}: ${input.code}`, code: input.code };
   try {
-    const bytes = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
-    const text = jsonFileText(bytes, options.platform);
+    const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
+    const text = jsonFileText(raw, options.platform);
     if (text !== '') JSON.parse(text);
-    return { ok: true, text };
+    return { ok: true, text, prefix: text === raw ? '' : jsonBom(options.platform ?? process.platform) };
   } catch {
     return { ok: false, error: `${label} is not valid JSON` };
-  }
-}
-
-async function settingsPrefix(filePath: string, platform: NodeJS.Platform): Promise<string> {
-  const bom = jsonBom(platform);
-  if (bom === '') return '';
-  try {
-    const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
-    try {
-      if (!(await file.stat()).isFile()) throw new Error('Settings must be a regular file');
-      const bytes = Buffer.alloc(Buffer.byteLength(bom));
-      const { bytesRead } = await file.read(bytes);
-      const raw = bytes.toString('utf8', 0, bytesRead);
-      return jsonFileText(raw, platform) === raw ? '' : bom;
-    } finally {
-      await file.close();
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw error;
   }
 }
 
@@ -177,7 +160,12 @@ export async function writeSettingsFileAtomic(
   filePath: string, data: string, canCommit?: () => boolean, platform: NodeJS.Platform = process.platform,
 ): Promise<boolean | void> {
   const target = await resolveLinkedFile(filePath);
-  const content = (await settingsPrefix(target, platform)) + data;
+  const current = await readSettingsForUpdate(target, { platform });
+  if (!current.ok) {
+    if (current.code === undefined) throw new SyntaxError(current.error);
+    throw Object.assign(new Error(current.error), { code: current.code });
+  }
+  const content = current.prefix + data;
   return canCommit === undefined
     ? writeFileAtomicExclusive(target, content)
     : writeFileAtomicExclusive(target, content, undefined, canCommit);

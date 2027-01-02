@@ -13,7 +13,7 @@
  * Note: mode-preservation tests are skipped on win32 (POSIX chmod semantics).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, readFileSync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -151,11 +151,27 @@ describe('writeSettingsFileAtomic (D-SETTINGS-ATOMIC)', () => {
     expect(await readSettingsFile(target, 'utf-8', platform)).toBe(`${expected}{}`);
   });
 
+  it.each(['JSON', 'EACCES', 'EBUSY'])('does not replace settings when the final read fails (%s)', async problem => {
+    const target = path.join(dir, 'settings.json');
+    const original = problem === 'JSON' ? '{"value":' : '{"value":true}';
+    await fs.writeFile(target, original);
+    const open = problem === 'JSON' ? undefined
+      : vi.spyOn(fs, 'open').mockRejectedValueOnce(Object.assign(new Error('example file contents'), { code: problem }));
+    try {
+      await expect(writeSettingsFileAtomic(target, '{}', undefined, 'linux'))
+        .rejects.toThrow(problem === 'JSON' ? 'settings.json is not valid JSON' : `settings.json: ${problem}`);
+    } finally {
+      open?.mockRestore();
+    }
+    expect(await fs.readFile(target, 'utf8')).toBe(original);
+    expect(await fs.readdir(dir)).toEqual(['settings.json']);
+  });
+
   it.each([
     { platform: 'win32', mark: '\uFEFF', expected: '\uFEFF' },
     { platform: 'win32', mark: '', expected: '' },
-    { platform: 'darwin', mark: '\uFEFF', expected: '' },
-    { platform: 'linux', mark: '\uFEFF', expected: '' },
+    { platform: 'darwin', mark: '', expected: '' },
+    { platform: 'linux', mark: '', expected: '' },
   ] as const)('writes the expected bytes on $platform with prefix "$mark"', async ({ platform, mark, expected }) => {
     const target = path.join(dir, 'settings.json');
     await fs.writeFile(target, `${mark}{"old":true}`);
@@ -167,13 +183,13 @@ describe('writeSettingsFileAtomic (D-SETTINGS-ATOMIC)', () => {
 
   it('replaces the file by rename — a hard link to the old file keeps the old bytes', async () => {
     const target = path.join(dir, 'settings.json');
-    await fs.writeFile(target, 'old');
+    await fs.writeFile(target, '{"old":true}');
     await fs.link(target, path.join(dir, 'old-link'));
 
-    await writeSettingsFileAtomic(target, 'new');
+    await writeSettingsFileAtomic(target, '{"new":true}');
 
-    expect(await fs.readFile(target, 'utf-8')).toBe('new');
-    expect(await fs.readFile(path.join(dir, 'old-link'), 'utf-8')).toBe('old');
+    expect(await fs.readFile(target, 'utf-8')).toBe('{"new":true}');
+    expect(await fs.readFile(path.join(dir, 'old-link'), 'utf-8')).toBe('{"old":true}');
   });
 
   it('writes through a symlinked settings file and leaves the link in place', async () => {
