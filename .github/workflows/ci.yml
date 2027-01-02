@@ -146,9 +146,6 @@ jobs:
         timeout-minutes: 14
         env:
           WINDOWS_NO_BAIL: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.windows_no_bail) }}
-          # Git prints long names even if the runner TEMP uses an alias.
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
         run: |
           bail=2
           if [[ $WINDOWS_NO_BAIL == true ]]; then bail=0; fi
@@ -181,6 +178,8 @@ jobs:
             tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts tests/uninstall-bare-legacy-skills.test.ts
           run_cases tests/uninstall-logic.test.ts \
             -t 'previews (both scopes with their own manifest|selected files in both scopes)|if the package cannot be read|copies only manual|a new file in a shadow folder'
+          # The groups above keep the TEMP of the runner, which holds a short name (RUNNER~1). Git prints long names.
+          export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
           run_cases tests/windows-hooks.test.ts tests/typed-paths.test.ts tests/git.test.ts tests/program-path.test.ts \
             tests/hook-log-paths.test.ts tests/decisions/safe-path.test.ts tests/decisions/mkdir-lock.test.ts \
             tests/proxy-update-lock.test.ts tests/security-command.test.ts tests/security-managed-removal.test.ts tests/safe-delete-install.test.ts
