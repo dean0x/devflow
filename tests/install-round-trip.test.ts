@@ -261,7 +261,7 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     const out = devflowOk('init', '--recommended', '--memory', '--knowledge', '--proxy', '--archive');
     expect(out).toContain('External model routing does not work on Windows.');
     expect(out).toContain('Working memory does not work on Windows.');
-    expect(out).toContain('Unified long-term memory needs macOS or Linux.');
+    expect(out).toContain('Unified long-term memory: off. It needs macOS or Linux.');
     expect(out).not.toContain('Safe-delete installed');
     expect(existsSync(join(home, 'Documents'))).toBe(false);
     const { features } = JSON.parse(readFileSync(join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };

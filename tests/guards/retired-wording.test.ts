@@ -88,7 +88,7 @@ interface RetiredEntry {
   scope?: readonly string[];
 }
 
-const PUBLIC_PROSE = ['README.md', 'CONTRIBUTING.md', 'CLAUDE.md', 'docs/', 'src/assets/', 'dist/'];
+const PUBLIC_PROSE = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CLAUDE.md', 'docs/', 'src/assets/', 'dist/'];
 
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
@@ -616,6 +616,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     pattern: new RegExp([
       /\.claudeignore\b[^\n]{0,80}\b(?:protect|block|prevent|hide|exclude|keep)s?\b[^\n.]{0,80}\b(?:files?|reads?|secrets?|access|Claude Code)\b/,
       /\b(?:protect|block|prevent|hide|exclude)\b[^\n.]{0,100}\b(?:with|via|using) `?\.claudeignore\b/,
+      /\b(?:protected|blocked|hidden|excluded)\b[^\n.]{0,60}\b(?:by|with|via|in) `?\.claudeignore\b/,
       /\b(?:files?|paths?) (?:listed|named|matched) in `?\.claudeignore`? (?:are|stay) (?:hidden|blocked|protected|unreadable)\b/,
       /\bClaude Code (?:honors|respects|applies) (?:the )?`?\.claudeignore\b/,
       /\bClaude Code (?:does not|will not) read files[^\n.]{0,80}`?\.claudeignore\b/,
@@ -680,7 +681,7 @@ function buildCorpus(): Array<{ relPath: string; content: string }> {
 
   // Root-level prose. Read individually rather than by walking ROOT, which would
   // pull in node_modules/ and every dot-directory.
-  for (const name of ['CLAUDE.md', 'README.md', 'CONTRIBUTING.md']) {
+  for (const name of ['CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'SECURITY.md']) {
     try {
       corpus.push({ relPath: name, content: readFileSync(path.join(ROOT, name), 'utf-8') });
     } catch {
@@ -903,6 +904,7 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
 
   it.each([
     ['docs/privacy.md', 'Use .claudeignore to protect files.', '.claudeignore protects files'],
+    ['SECURITY.md', 'Sensitive files are protected by `.claudeignore`.', '.claudeignore protects files'],
     ['src/cli/commands/init.ts', '.claudeignore keeps your secrets hidden.', '.claudeignore protects files'],
     ['src/cli/commands/init.ts', '.claudeignore in each repository. Excludes secrets.', '.claudeignore protects files'],
     ['docs/privacy.md', 'Claude Code respects `.claudeignore`.', '.claudeignore protects files'],

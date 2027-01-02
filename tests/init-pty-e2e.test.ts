@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { ARCHIVE_STORAGE_LINE } from '../src/cli/commands/archive-copy.js';
 import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
+import { DEVFLOW_PLUGINS, partitionSelectablePlugins } from '../src/core/plugins.js';
 import { CANCEL, ENTER, NEXT, REMOVE_DENY_LIST, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runHeadless, runInitTerminal } from './init-pty-helpers.js';
 
 const WORKFLOWS = 'Which commands?';
@@ -66,8 +68,12 @@ function saveConsent(sandbox: Sandbox, body: string) {
   writeFileSync(consentPath(sandbox), body, { mode: 0o600 });
 }
 
-function expectBox(result: { output: string }, title: string) {
+function expectBox(result: { output: string }, title: string, question?: string) {
   const box = questionBox(result.output, title);
+  if (question !== undefined) {
+    const next = result.output.slice(result.output.indexOf(box) + box.length);
+    expect(/^\s*│\s*◆ {2}([^\n]+)/u.exec(next)?.[1]?.trim(), title).toBe(question);
+  }
   expect(box, title).toContain('Current setting:');
   expect(Math.max(...box.split('\n').map(line => [...line].length)), title).toBeLessThanOrEqual(80);
   return box;
@@ -479,8 +485,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }, [], variant);
     expect(answer.status, answer.output.slice(-3000)).toBe(0);
     expect(answer.questions).toEqual([NEW_FLAGS, NEW_COMMANDS, RULES]);
-    expectBox(answer, 'Claude Code settings');
-    expectBox(answer, 'New commands');
+    expectBox(answer, 'Claude Code settings', NEW_FLAGS);
+    expectBox(answer, 'New commands', NEW_COMMANDS);
     expect(answer.output).toContain('2 new settings since your last install');
     expect(answer.output).toContain('Other settings unchanged. To change: npx devflow-kit init --customize');
     const recorded = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -528,6 +534,24 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const { features } = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
     expect(features.gateLevel).toBe(level);
   }, TIMEOUT);
+
+  it('fits the boxes of all commands and all languages and asks right after each one', async () => {
+    const sandbox = sandboxForTest();
+    const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
+    const names = [...workflow, ...language].map(plugin => plugin.name.replace('devflow-', ''));
+    const first = runHeadless(sandbox, ['init', '--recommended', '--plugin', names.join(',')]);
+    expect(first.status, first.stderr).toBe(0);
+    const result = await runInitTerminal(sandbox, question =>
+      question === WORKFLOWS ? ENTER : question === LANGUAGES ? CANCEL : undefined, ['--customize']);
+    expect(result.questions).toEqual([WORKFLOWS, LANGUAGES]);
+    for (const [title, question, plugins] of [
+      ['Workflow commands', WORKFLOWS, workflow],
+      ['Languages', LANGUAGES, language],
+    ] as const) {
+      const text = boxText(expectBox(result, title, question));
+      expect(text).toContain(`(+${plugins.length - 3} more)`);
+    }
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it('shows the saved settings in 80 columns and keeps the manifest and files on Enter', async () => {
     const sandbox = sandboxForTest();
@@ -586,7 +610,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const sandbox = sandboxForTest();
     stageArchive(sandbox);
     const result = await runInitTerminal(sandbox, (question, visible) => {
-      if (question === SETUP) expect(boxText(expectBox({ output: visible }, 'Recommended settings'))).toContain(ARCHIVE_COST);
+      if (question === SETUP) {
+        const text = boxText(expectBox({ output: visible }, 'Recommended settings', SETUP));
+        for (const part of [ARCHIVE_NAME, ARCHIVE_STORAGE_LINE, ARCHIVE_COST]) expect(text).toContain(part);
+      }
       return byFlag ? undefined : answers('Recommended')(question);
     }, byFlag ? ['--recommended'] : [], { ...ARCHIVE_READY, traceFirstWrite: true });
     expect(result.status, result.output.slice(-3000)).toBe(0);
@@ -594,7 +621,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     if (byFlag) {
       const disclosure = questionBox(result.output, ARCHIVE_NAME);
       const write = result.output.indexOf('INIT TEST FIRST WRITE');
-      expect(boxText(disclosure)).toContain(ARCHIVE_COST);
+      for (const part of [ARCHIVE_STORAGE_LINE, ARCHIVE_COST]) expect(boxText(disclosure)).toContain(part);
       expect(write).toBeGreaterThan(result.output.indexOf(disclosure) + disclosure.length);
     }
     expect(existsSync(consentPath(sandbox))).toBe(true);
@@ -746,7 +773,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual([REMOVE_MANAGED]);
     expect(readFileSync(managed, 'utf8')).toBe(managedText);
-    expect(expectBox(result, 'Managed settings')).toContain('Current setting: both files');
+    expect(expectBox(result, 'Managed settings', REMOVE_MANAGED)).toContain('Current setting: both files');
     if (answer === CANCEL) expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
     else {
       expect(result.output).toContain('The deny list stays in managed settings.');
