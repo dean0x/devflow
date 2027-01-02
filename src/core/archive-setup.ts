@@ -42,7 +42,7 @@ export interface ArchiveDoctor {
 export interface ArchiveSetupModule {
   resolveArchiveProject(cwd: string): Result<ArchiveProject, 'NO_PROJECT' | 'GIT_FAILED'>;
   readArchiveProjectPolicy(project: ArchiveProject): Result<'allowed' | 'forbidden', 'GIT_FAILED' | 'PROJECT_CONFIG_INVALID'>;
-  checkArchiveStore(project: ArchiveProject): ArchiveStoreCheck;
+  checkArchiveStore(project: ArchiveProject, maxSessionEntries?: number): ArchiveStoreCheck;
   runArchiveEntry(devflowDir: string, cwd: string, argv: readonly string[]): ArchiveRun;
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;

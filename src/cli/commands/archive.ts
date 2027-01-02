@@ -185,7 +185,10 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
-    return notReady(0);
+    const blockedStore = ctx.setup.checkArchiveStore(project.value);
+    if (blockedStore.kind === 'ready') return notReady(0);
+    showArchiveStoreBlock(ctx, blockedStore);
+    return notReady(projectOnly ? 1 : 0);
   }
   const keepOff = block && project.ok ? { keepProjectOff: project.value.key } : undefined;
   const change = projectOnly && project.ok
@@ -198,7 +201,11 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     return notReady(0);
   }
   if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
-  const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
+  return setupEnabledArchive(ctx, project.value, projectOnly === true);
+}
+
+function setupEnabledArchive(ctx: ArchiveContext, project: ArchiveProject, projectOnly: boolean): ArchiveEnableResult {
+  const result = ctx.setup.setupArchiveProject(ctx.dir, project);
   switch (result.kind) {
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
@@ -215,14 +222,18 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     case 'failed': {
       const runStatus = result.run ? showRun(ctx, result.run) : 1;
       const status = result.kind === 'failed'
-        ? problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`)
+        ? problem(ctx, `Archive setup stopped for ${echo(project.root)} (${echo(result.code)}).`)
         : runStatus;
-      const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
+      const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project);
       showExecutableIssue(ctx, doctor?.executableIssue);
       if (status !== 0 || doctor?.run.status !== 0 || doctor.archiveSetup !== 'ok' || doctor.executableIssue !== undefined) {
         return notReady(status);
       }
       return { kind: 'ready', status };
+    }
+    default: {
+      const exhaustive: never = result;
+      return exhaustive;
     }
   }
 }

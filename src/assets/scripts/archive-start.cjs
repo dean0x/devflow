@@ -82,6 +82,11 @@ function recordStoreBlock(devflowDir, project, store) {
   if (store.kind === 'other-sessions') {
     const change = consent.projectOff(devflowDir, project.key);
     if (!change.ok) { recordCode(project.key, change.error); return; }
+    const current = setup.checkArchiveStore(project);
+    if (current.kind === 'stand-alone' || current.kind === 'store-unavailable') {
+      recordCode(project.key, current.code);
+      return;
+    }
     setup.uninstallArchiveProject(devflowDir, project);
   }
   recordCode(project.key, store.code);
@@ -118,18 +123,20 @@ function start(devflowDir, cwd, key) {
     return;
   }
 
+  const store = setup.checkArchiveStore(project);
+  // A project off must not depend on the package or on a policy read.
+  if (store.kind === 'other-sessions') { recordStoreBlock(devflowDir, project, store); return; }
+  const policy = setup.checkArchiveProjectPolicy(devflowDir, project);
+  if (policy.kind === 'busy') return;
+  if (policy.kind === 'forbidden') { finish(devflowDir, project, 'ok'); return; }
+  if (policy.kind === 'failed') { recordCode(key, policy.code); return; }
+  if (store.kind !== 'ready') { recordStoreBlock(devflowDir, project, store); return; }
+
   const bundle = runtime.checkInstalledArchive(devflowDir, selected.bundle);
   if (!bundle.ok) {
     if (typeof bundle.error === 'string') recordCode(key, bundle.error);
     return;
   }
-  const policy = setup.checkArchiveProjectPolicy(devflowDir, project);
-  if (policy.kind === 'busy') return;
-  if (policy.kind === 'forbidden') { finish(devflowDir, project, 'ok'); return; }
-  if (policy.kind === 'failed') { recordCode(key, policy.code); return; }
-
-  const store = setup.checkArchiveStore(project);
-  if (store.kind !== 'ready') { recordStoreBlock(devflowDir, project, store); return; }
 
   const initial = diagnose(devflowDir, project);
   if (initial.code === 'LOCK_BUSY') return;
@@ -140,6 +147,8 @@ function start(devflowDir, cwd, key) {
     return;
   }
   if (entry === undefined) {
+    const current = setup.checkArchiveStore(project);
+    if (current.kind !== 'ready') { recordStoreBlock(devflowDir, project, current); return; }
     const change = consent.automaticYes(devflowDir, key);
     if (!change.ok) { recordCode(key, change.error); return; }
     if (!stillConsented(devflowDir, key)) { finish(devflowDir, project, 'ok'); return; }

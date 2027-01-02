@@ -122,7 +122,7 @@ function doctorSection(stdout, section) {
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const MAX_STORE_RECORD_BYTES = 64 * 1024;
-const MAX_SESSION_ENTRIES = 4096;
+const MAX_SESSION_ENTRIES = 100_000;
 const AGENT_SUFFIX = '.agent.json';
 const STAND_ALONE = Object.freeze({ kind: 'stand-alone', code: 'ARCHIVE_NEEDS_UPDATE' });
 const STORE_UNAVAILABLE = Object.freeze({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
@@ -154,9 +154,10 @@ function inspectArchiveStore(dir, legacy) {
   }
 }
 
-function scanArchiveSessions(stores) {
-  let remaining = MAX_SESSION_ENTRIES;
-  function entries(dir, before) {
+/** Count each entry once across both stores and all months. */
+function sessionEntryReader(limit) {
+  let remaining = limit;
+  return function entries(dir, before) {
     if (!before.isDirectory() || fs.realpathSync.native(dir) !== dir) return undefined;
     const open = fs.opendirSync(dir);
     try {
@@ -173,8 +174,21 @@ function scanArchiveSessions(stores) {
     } finally {
       open.closeSync();
     }
-  }
+  };
+}
 
+function hasOtherSession(files) {
+  const sessions = new Set();
+  for (const file of files) {
+    if (file.isFile() && file.name.endsWith(AGENT_SUFFIX) && file.name.length > AGENT_SUFFIX.length) {
+      sessions.add(`${file.name.slice(0, -AGENT_SUFFIX.length)}.jsonl`);
+    }
+  }
+  return sessions.size > 0 && files.some(file => file.isFile() && sessions.has(file.name));
+}
+
+function scanArchiveSessions(stores, limit) {
+  const entries = sessionEntryReader(limit);
   let found = false;
   for (const store of stores) {
     if (store.kind !== 'managed') continue;
@@ -195,9 +209,7 @@ function scanArchiveSessions(stores) {
         const monthPath = path.join(yearPath, month.name);
         const files = entries(monthPath, fs.lstatSync(monthPath));
         if (files === undefined) return STORE_UNAVAILABLE;
-        const names = new Set(files.filter(file => file.isFile()).map(file => file.name));
-        if ([...names].some(name => name.endsWith(AGENT_SUFFIX) && name.length > AGENT_SUFFIX.length &&
-            names.has(`${name.slice(0, -AGENT_SUFFIX.length)}.jsonl`))) found = true;
+        if (hasOtherSession(files)) found = true;
       }
     }
     if (!sameDirectory(store.dir, store.before)) return STORE_UNAVAILABLE;
@@ -206,14 +218,15 @@ function scanArchiveSessions(stores) {
 }
 
 /** Leave stand-alone stores as they are. Set up only stores with Claude Code sessions. */
-function checkArchiveStore(project) {
+function checkArchiveStore(project, maxSessionEntries = MAX_SESSION_ENTRIES) {
   const stores = [
     inspectArchiveStore(path.join(project.key, 'archive-store'), false),
     inspectArchiveStore(path.join(project.root, '.archive'), true),
   ];
   if (stores.includes(STAND_ALONE)) return STAND_ALONE;
   if (stores.includes(STORE_UNAVAILABLE)) return STORE_UNAVAILABLE;
-  try { return scanArchiveSessions(stores); }
+  if (!Number.isSafeInteger(maxSessionEntries) || maxSessionEntries < 0 || maxSessionEntries > MAX_SESSION_ENTRIES) return STORE_UNAVAILABLE;
+  try { return scanArchiveSessions(stores, maxSessionEntries); }
   catch { return STORE_UNAVAILABLE; }
 }
 

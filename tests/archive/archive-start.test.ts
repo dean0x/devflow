@@ -220,12 +220,15 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
   });
 
-  it('leaves the stand-alone archive that appears before setup as it is', async () => {
-    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+  it.each([true, false])('keeps the project choice if a stand-alone archive appears before setup (project yes: %s)', async projectYes => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    if (projectYes) expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    const before = latestConsent();
     put('store-at-doctor');
 
     expect(await start()).toEqual(SILENT);
 
+    expect(latestConsent()).toEqual(before);
     expect(get('calls')).toBe('doctor');
     expect(ready('module-hooks')).toBe(false);
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
@@ -253,14 +256,66 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(ready(CODE)).toBe(false);
   });
 
-  it.each(['separate folder', 'unavailable folder', 'many entries'])(
+  it('keeps the hooks until it can save the project off', async () => {
+    const folder = makeSessionFolder();
+    writeFileSync(join(folder, 'other.jsonl'), 'Other session');
+    writeFileSync(join(folder, 'other.agent.json'), '{}');
+    put('module-hooks');
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    const lock = consent.acquireConsentLock(devflow);
+    if (!lock.ok) throw new Error('Cannot hold archive consent');
+    try {
+      expect(await start()).toEqual(SILENT);
+      expect(latestConsent().projects[key]?.state).toBe('on');
+      expect(ready('calls')).toBe(false);
+      expect(ready('module-hooks')).toBe(true);
+    } finally {
+      lock.value.release();
+    }
+    expect(await start()).toEqual(SILENT);
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(ready('module-hooks')).toBe(false);
+  });
+
+  it('turns the project off even when the archive package is absent', async () => {
+    const folder = makeSessionFolder();
+    writeFileSync(join(folder, 'other.jsonl'), 'Other session');
+    writeFileSync(join(folder, 'other.agent.json'), '{}');
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(get(CODE)).toBe('ARCHIVE_OTHER_SESSIONS');
+    expect(ready('calls')).toBe(false);
+  });
+
+  it('accepts a store with more than 4,096 Claude Code sessions', () => {
+    const folder = makeSessionFolder();
+    for (let index = 0; index < 4097; index++) writeFileSync(join(folder, `${index}.jsonl`), '');
+    const setup = loadArchiveSetup();
+    expect(setup.ok && setup.value.checkArchiveStore({ root: repo, key })).toEqual({ kind: 'ready' });
+  });
+
+  it('checks the year, month and session within one limit', () => {
+    writeFileSync(join(makeSessionFolder(), 'claude.jsonl'), '');
+    const setup = loadArchiveSetup();
+    if (!setup.ok) throw new Error('Cannot load archive setup');
+    const project = { root: repo, key };
+    expect(setup.value.checkArchiveStore(project, 3)).toEqual({ kind: 'ready' });
+    for (const limit of [2, -1, 100_001, NaN]) {
+      expect(setup.value.checkArchiveStore(project, limit)).toEqual({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
+    }
+  });
+
+  it.each(['separate folder', 'unavailable folder'])(
     'leaves the sessions as they are with a store that has a %s', async issue => {
       const folder = makeSessionFolder();
       if (issue === 'separate folder') {
         rmdirSync(folder);
         symlinkSync(scratch, folder);
-      } else if (issue === 'unavailable folder') chmodSync(folder, 0o000);
-      else for (let index = 0; index < 4097; index++) writeFileSync(join(folder, String(index)), '');
+      } else chmodSync(folder, 0o000);
       expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
       const file = join(devflow, 'archive', 'consent.json');
       const before = readFileSync(file);

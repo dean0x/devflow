@@ -281,7 +281,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it.each([true, false])('leaves the stand-alone archive as it is on enable (project only: %s)', projectOnly => {
     const store = writeStore(false);
     const record = join(store, 'project.json');
-    const before = readFileSync(record);
+    const settings = join(repo, '.claude', 'settings.json');
+    mkdirSync(join(repo, '.claude'));
+    writeFileSync(settings, '{"hooks":{"SessionStart":[]}}\n');
+    const before = [record, settings].map(file => readFileSync(file));
 
     const result = archive(...(projectOnly ? yes : ['--enable']));
 
@@ -291,7 +294,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(out(result)).toContain('devflow archive --status');
     if (projectOnly) expect(existsSync(consentFile)).toBe(false);
     else expect(stored()).toMatchObject({ all: true, projects: {} });
-    expect(readFileSync(record)).toEqual(before);
+    expect([record, settings].map(file => readFileSync(file))).toEqual(before);
     expect(calls()).toEqual([]);
   });
 
@@ -331,6 +334,23 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(out(result)).toContain('npx devflow-kit archive forget <session id>');
     expect(out(result)).toContain('npx devflow-kit archive --enable --project');
     expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('saves the project refusal and reports the sessions of other agents', () => {
+    writeSessions(true);
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+
+    const result = archive(...yes);
+
+    expect(result.status).toBe(1);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+    expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
+    expect(out(result)).toContain('Leave the archive off');
+    expect(out(result)).toContain('npx devflow-kit archive forget <session id>');
     expect(calls()).toEqual([]);
   });
 
