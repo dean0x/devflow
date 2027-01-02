@@ -2151,6 +2151,21 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(snapshotPath, 'utf8')).resolves.toBe(snapshot);
   });
 
+  it.each(['free', 'busy', 'live'])('stops the preview if archive cleanup cannot start (%s)', async state => {
+    const consent = path.join(devflowDir, 'archive', 'consent.json');
+    await fs.mkdir(path.dirname(consent), { mode: 0o700 });
+    await fs.writeFile(consent, '{}');
+    if (state === 'live') await liveMarker();
+    const info = vi.spyOn(clack.log, 'info');
+    const error = vi.spyOn(clack.log, 'error');
+    const preview = () => runCommand(false, ['--scope', 'user', '--dry-run']);
+    expect(state === 'busy' ? await withProxyUpdateLock(devflowDir, { wait: 'none' }, preview)
+      : { ok: true, value: await preview() }).toEqual({ ok: true, value: 1 });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('The archive consent file is invalid.'));
+    expect(info.mock.calls.flat().join('\n')).not.toContain(path.join(devflowDir, 'tokenmeter.json'));
+    await expect(fs.readFile(consent, 'utf8')).resolves.toBe('{}');
+  });
+
   it('preserves a concurrent writer lock and removes its artifacts on retry', async () => {
     const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
       await run(false);
@@ -2210,9 +2225,10 @@ describe('full uninstall with a routing check', () => {
 
   it.each(['full', 'foreign', 'ambient', 'other'] as const)('previews only settings that go (%s)', async mode => {
     const settingsPath = path.join(claudeDir, 'settings.json');
-    const proxy = runHookCommand(devflowDir, 'ensure-proxy');
-    const ambient = runHookCommand(devflowDir, 'preamble');
-    const hud = scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
+    const prefix = process.platform === 'win32' ? '' : 'TAG=sample ';
+    const proxy = prefix + runHookCommand(devflowDir, 'ensure-proxy');
+    const ambient = prefix + runHookCommand(devflowDir, 'preamble');
+    const hud = prefix + scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
     const group = (...commands: string[]) => [{ hooks: commands.map(command => ({ type: 'command', command })) }];
     const own = { hooks: { SessionStart: group('own-hook') }, model: 'opus' };
     const env = { ENABLE_TOOL_SEARCH: '1' };
@@ -2234,12 +2250,12 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(before);
     const lines = log.mock.calls.flat().filter(line => line.includes('settings.json')).map(line => line.trim());
     if (mode === 'full') await expect(fs.readFile(oldRule, 'utf8')).resolves.toBe('my old rule');
-    const ambientLine = `settings.json (user): UserPromptSubmit hook: ${ambient}`;
+    const ambientLine = 'settings.json (user): UserPromptSubmit hook: run-hook preamble';
     expect(lines).toEqual(mode === 'full' ? [
-      `settings.json (user): SessionStart hook: ${proxy}`,
-      `settings.json (user): UserPromptSubmit hook: ${proxy}`,
+      'settings.json (user): SessionStart hook: run-hook ensure-proxy',
+      'settings.json (user): UserPromptSubmit hook: run-hook ensure-proxy',
       ambientLine,
-      `settings.json (user): status line: ${hud}`,
+      'settings.json (user): status line: hud.sh',
       'settings.json (user): other Devflow settings',
     ] : mode === 'ambient' ? [ambientLine] : []);
     expect(await runCommand(false, args)).toBe(0);
@@ -2345,8 +2361,12 @@ describe('full uninstall with a routing check', () => {
     else await fs.writeFile(settingsPath, '{');
     const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
     const args = ['--scope', 'user', '--plugin', 'devflow-ambient'];
-    await runCommand(false, [...args, '--dry-run']);
-    await runCommand(false, args);
+    const manifest = path.join(devflowDir, 'manifest.json');
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-ambient'], installedAt: 'then', updatedAt: 'then' });
+    await fs.writeFile(manifest, record);
+    const codes = [await runCommand(false, [...args, '--dry-run']), await runCommand(false, args)];
+    expect(codes).toEqual([1, 1]);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
     expect(warn.mock.calls.flat().filter(line => line.includes('settings.json'))).toEqual([
       expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
       expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
@@ -2361,6 +2381,36 @@ describe('full uninstall with a routing check', () => {
     await fs.writeFile(file, 'local edit');
     return { repo, file };
   }
+
+  it.each([[1, '--dry-run'], [1, '--yes'], [2, '--yes']] as const)('keeps local scripts if settings check %s fails (%s)', async (check, flag) => {
+    const { repo } = await seedLocalCommand();
+    const settings = path.join(repo, '.claude', 'settings.json');
+    const scripts = path.join(repo, '.devflow', 'scripts');
+    await fs.mkdir(scripts, { recursive: true });
+    await fs.writeFile(settings, JSON.stringify({ statusLine: { type: 'command', command: scriptCommand(path.join(scripts, 'hud.sh')) } }));
+    const lstat = fs.lstat.bind(fs);
+    let checks = 0;
+    const fault = vi.spyOn(fs, 'lstat').mockImplementation((target, ...args) => target === settings && ++checks === check
+      ? Promise.reject(Object.assign(new Error(), { code: 'EIO' })) : lstat(target, ...args));
+    expect(await runCommand(false, ['--scope', 'local', flag], repo)).toBe(1);
+    await fs.access(scripts);
+    fault.mockRestore();
+    expect(await runCommand(false, ['--scope', 'local', '--yes'], repo)).toBe(0);
+    await expect(fs.access(scripts)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.skipIf(process.platform === 'win32')('shows a refused local link on one line', async () => {
+    const { repo } = await seedLocalCommand();
+    const link = path.join(repo, '.claude', 'skills', skillFolderName('sample\nfolder'));
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(repo, link, 'junction');
+    const warn = vi.spyOn(clack.log, 'warn');
+    for (const flag of ['--dry-run', '--yes'])
+      expect(await runCommand(false, ['--scope', 'local', '--plugin', 'bug-analysis', flag], repo)).toBe(0);
+    expect(warn.mock.calls.flat().filter(line => line.includes('is a link or not a folder.')))
+      .toEqual(Array(2).fill(expect.stringContaining(link.replace('\n', '\\x0a'))));
+    await fs.readlink(link);
+  });
 
   it.each([
     [[], '--dry-run'], [[], '--yes'],

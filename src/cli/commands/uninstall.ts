@@ -51,7 +51,7 @@ import {
 } from '../../core/tracker.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
 import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
-import { hooksOf, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
+import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
@@ -207,7 +207,7 @@ export function formatUninstallRefusedSummary(report: Pick<LinkReport, 'refusedF
   return report.refusedFolders.map(folder => ({
     level: 'warn',
     message:
-      `${refusedFolderStatement(folder)} Devflow removed and changed nothing there. ` +
+      `${refusedFolderStatement(escapeName(folder))} Devflow removed and changed nothing there. ` +
       `Remove the link or replace it with a real folder, then run the uninstall again.`,
   }));
 }
@@ -1210,7 +1210,7 @@ export async function removeDevFlowInstallArtifacts(
 
 type PlannedScope = ScopeInstallPaths & { readonly scope: UninstallScope };
 type SelectivePlan = { readonly links: LinkReport; readonly retained: PluginDefinition[] };
-type PreparedScope = { readonly assets: UninstallPlan; readonly selective: SelectivePlan | null; readonly deferred: boolean };
+type PreparedScope = { readonly assets: UninstallPlan; readonly selective: SelectivePlan | null; readonly deferred: boolean; readonly archive?: ArchiveUninstallPlan };
 
 /** A deferred uninstall leaves the live writer's files alone. */
 function deferredGuard({ claudeDir, devflowDir }: ScopeInstallPaths): (target: string) => boolean {
@@ -1319,6 +1319,8 @@ async function prepareScopes(
       p.log.error(archive?.kind === 'failed' ? archive.message : proxyUpdateLockMessage(admission));
       return null;
     }
+    const archive = fullUserPreview ? await beginArchiveUninstall(paths.devflowDir, undefined, 'preview') : { kind: 'none' } as const;
+    if (archive.kind === 'failed') return null;
     const deferred = fullUserPreview && (admission === 'busy' || peekDoctorMarker(paths.devflowDir) !== 'free');
     const prepared = await planUninstall({ ...paths, packageRoot, hashes: pkg.hashes, preview, include, workflowFolders, chargeCopy,
       previewFilter: deferred ? deferredGuard(paths) : undefined,
@@ -1337,7 +1339,7 @@ async function prepareScopes(
         if (isContainedIn(paths.devflowDir, entry) && await paths.mayRead(target)) removalFolders.push(target);
       }
     }
-    plans.set(paths.scope, { assets: prepared.plan, selective, deferred });
+    plans.set(paths.scope, { assets: prepared.plan, selective, deferred, archive: archive.kind === 'ready' ? archive.plan : undefined });
   }
   return await checkUninstallBackup(backupDevflowDir, removalFolders, projectRoot) ? plans : null;
 }
@@ -1369,7 +1371,8 @@ export async function enumerateDryRunExtras(
   const { mayRead } = assets;
   const scripts = path.join(devflowDir, 'scripts');
   const showScripts = await mayRead(scripts);
-  const archive = scope === 'user' && showScripts ? await previewArchiveUninstall(devflowDir) : { lines: [], keepsScripts: false };
+  const archive = !deferred && planned.archive !== undefined
+    ? await previewArchiveUninstall(planned.archive) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
   if (prepared === undefined) {
     if (!await assets.saveCopies(deferred ? mayRead : undefined)) return [];
@@ -1437,7 +1440,7 @@ export async function runDryRunPhase(opts: {
       const ok = await removeScopeSettings(scope, paths, false, {
         mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
       });
-      if (!ok && selective === null) return false;
+      if (!ok) return false;
     }
   }
   if (!isSelectiveUninstall && !plans.get('user')?.deferred) {
@@ -1617,6 +1620,8 @@ export async function runSelectivePhaseForScope(opts: {
   if (prepared?.selective == null || (opts.prepared === undefined && !await prepared.assets.saveCopies())) return null;
   const { assets, selective: { links, retained } } = prepared;
   const mayChange = assets.mayRead;
+  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient') &&
+    !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange })) return null;
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   // Revert only the surviving agents, before the removal.
   if (await mayChange(agentsInstallDir) && await mayChange(path.join(devflowDir, 'agent-models.json')) &&
@@ -1658,10 +1663,6 @@ export async function runSelectivePhaseForScope(opts: {
     }
   }
 
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
-    await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange });
-  }
-
   logLinkReport(links);
   return links;
 }
@@ -1691,16 +1692,18 @@ function settingsRemovalLines(original: string, content: string, scope: Uninstal
   const { hooks: after, statusLine: newStatus, ...newRest }: Snapshot = JSON.parse(content);
   const prefix = `settings.json (${scope}): `;
   const lines: string[] = [];
+  const label = (command: string) => /\/scripts\/(?:hooks\/)?(run-hook [a-z0-9-]+|[a-z0-9-]+\.sh)$/i
+    .exec(normalizeScriptCommand(command))?.[1] ?? 'Devflow script';
   const commands = (matchers: HookMatcher[] | undefined) => Array.isArray(matchers)
     ? matchers.flatMap(hooksOf).map(hook => hook?.command).filter(command => typeof command === 'string') : [];
   for (const [event, matchers] of Object.entries(before ?? {})) {
     const kept = new Set(commands(after?.[event]));
     for (const command of commands(matchers)) {
-      if (!kept.has(command)) lines.push(`${prefix}${escapeName(event)} hook: ${escapeName(command)}`);
+      if (!kept.has(command)) lines.push(`${prefix}${escapeName(event)} hook: ${label(command)}`);
     }
   }
   if (typeof oldStatus?.command === 'string' && newStatus === undefined) {
-    lines.push(`${prefix}status line: ${escapeName(oldStatus.command)}`);
+    lines.push(`${prefix}status line: ${label(oldStatus.command)}`);
   }
   if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) lines.push(`${prefix}other Devflow settings`);
   return lines;
@@ -1716,7 +1719,9 @@ async function removeScopeSettings(
   }: { mode?: SettingsRemoval; preview?: string[]; stillHeld?: () => boolean; mayChange?: ChangeGuard } = {},
 ): Promise<boolean> {
   const { settingsPath } = getInstallTarget(paths.claudeDir);
-  if (!await mayChange(settingsPath)) return true;
+  let checkFailed = false;
+  const onError = () => { checkFailed = true; p.log.warn(`Could not check settings.json (${scope}).`); };
+  if (!await mayChange(settingsPath, onError)) return !checkFailed;
   const read = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
   if (!read.ok) {
     if (read.code === 'ENOENT') return true;
@@ -1732,7 +1737,8 @@ async function removeScopeSettings(
     if (content === original) return true;
     if (preview !== undefined) {
       for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
-    } else if (await mayChange(settingsPath)) {
+    } else {
+      if (!await mayChange(settingsPath, onError)) return !checkFailed;
       if (stillHeld?.() === false) return false;
       await writeTargetSettings(settingsPath, content);
       if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
@@ -2065,11 +2071,7 @@ async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): P
   return new Set(answer === true ? withStores.map(({ key }) => key) : []);
 }
 
-async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: string[]; keepsScripts: boolean }> {
-  const inspection = await inspectArchiveUninstall(devflowDir);
-  if (inspection.kind === 'none') return { lines: [], keepsScripts: false };
-  if (inspection.kind === 'failed') return { lines: [`Archive cleanup cannot start: ${inspection.message}`], keepsScripts: true };
-  const { plan } = inspection;
+async function previewArchiveUninstall(plan: ArchiveUninstallPlan): Promise<{ lines: string[]; keepsScripts: boolean }> {
   const lines: string[] = [];
   let keepsScripts = false;
   let storesStay = false;
@@ -2110,7 +2112,7 @@ interface ArchiveUninstallReady {
 }
 
 async function beginArchiveUninstall(
-  devflowDir: string, stillHeld?: () => boolean,
+  devflowDir: string, stillHeld?: () => boolean, mode: 'apply' | 'preview' = 'apply',
 ): Promise<ArchiveUninstallReady | { kind: 'none' } | { kind: 'failed' }> {
   const inspected = await inspectArchiveUninstall(devflowDir);
   const fail = (message: string) => { p.log.error(message); return { kind: 'failed' } as const; };
@@ -2121,8 +2123,10 @@ async function beginArchiveUninstall(
   if (ctx === undefined) return fail('Archive scripts are not available.');
   const { plan } = inspected;
   // A setup creates its marker before it reads consent. Record off before the scan.
-  const change = ctx.consent.machineOff(devflowDir);
-  if (!change.ok) return fail(`Could not save archive consent (${change.error}).`);
+  if (mode === 'apply') {
+    const change = ctx.consent.machineOff(devflowDir);
+    if (!change.ok) return fail(`Could not save archive consent (${change.error}).`);
+  }
   const markers = ctx.setup.listArchiveSetupMarkers(devflowDir);
   if (!markers.ok) return fail(`Could not check archive setup (${markers.error}). Run uninstall again.`);
   if (markers.value.live.length > 0) return fail('An archive setup is running. Run uninstall again after it ends.');

@@ -891,7 +891,7 @@ npx devflow-kit uninstall
 | `--plugin <names>` | Remove the named plugins. Keep shared files that plugins in the manifest still need. |
 | `--keep-docs` | Keep project data. Do not ask to wipe the machine data. |
 | `--yes` | Permit a full uninstall without a terminal. In a terminal, devflow still asks for confirmation. |
-| `--dry-run` | Show what uninstall will remove, save or keep. Change nothing. |
+| `--dry-run` | Show what uninstall will remove, save or keep. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
 | `--verbose` | Show detailed output |
 
 **No terminal.** Without a terminal, a full uninstall needs `--yes`. If the flag is not there, uninstall changes nothing, names the flag and exits 1. `--plugin` and `--dry-run` do not need it.

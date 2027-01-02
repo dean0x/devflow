@@ -280,6 +280,9 @@ describe('full archive uninstall', () => {
     const key = makeProject('one');
     const marker = join(archiveDir, `setup.${process.pid}.${randomUUID()}`);
     writeFileSync(marker, '', { mode: 0o600 });
+    expect(await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [] })).toBe(false);
+    expect(readEntry(key).state).toBe('on');
+    expect(output.join('')).not.toContain(bundleDir());
     expect(await run()).toBe('failed');
     expect(readEntry(key).state).toBe('off');
     neverRun();
