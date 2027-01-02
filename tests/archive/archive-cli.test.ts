@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -11,6 +11,11 @@ import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
+const PROJECT_RECORD = {
+  schema: 1, project_id: '00000000-0000-4000-8000-000000000001', created_at: '2026-12-01T00:00:00Z', remote: null,
+};
+const MANAGED_RECORD = JSON.stringify({ ...PROJECT_RECORD, managed: true });
+const RECORD_BYTES = Buffer.byteLength(MANAGED_RECORD);
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const OTHER_PROJECTS = 'In other projects, setup occurs at the first session.';
@@ -76,7 +81,10 @@ if (mode === 'git-failed') {
     process.exitCode = 1;
   } else {
     const already = existsSync(store);
-    mkdirSync(store, { recursive: true });
+    mkdirSync(store, { recursive: true, mode: 0o700 });
+    if (!existsSync(join(store, 'project.json'))) {
+      writeFileSync(join(store, 'project.json'), ${JSON.stringify(MANAGED_RECORD)}, { mode: 0o600 });
+    }
     writeFileSync(join(store, 'data'), '1234567');
     writeFileSync(hooks, '');
     mkdirSync(join(cwd, '.devflow'), { recursive: true });
@@ -184,14 +192,20 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no' } = {}) {
+function run(args: string[], opts: {
+  cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string;
+  runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no';
+  recordAtResolution?: string; lateSession?: string; manifest?: string;
+} = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
-      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
+      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : (opts.manifest ?? join(modules, '@dean0x', 'archive', 'package.json')),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
+      TEST_ARCHIVE_RECORD: opts.recordAtResolution ?? '',
+      TEST_ARCHIVE_LATE_SESSION: opts.lateSession ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       TEST_ARCHIVE_SETUP_MODE: opts.wizard ?? '',
       TEST_ARCHIVE_ANSWER: opts.archiveAnswer ?? 'yes',
@@ -276,6 +290,356 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(enabled.stdout).not.toContain('for all Git projects');
     expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'on' } } });
   });
+
+  function writeStore(managed: boolean): string {
+    const store = join(repo, '.git', 'archive-store');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'project.json'), JSON.stringify({ ...PROJECT_RECORD, ...(managed ? { managed: true } : {}) }));
+    return store;
+  }
+
+  function writeSessions(other: boolean, store = writeStore(true)): void {
+    const month = join(store, 'archive', 'sessions', '2026', '12');
+    mkdirSync(month, { recursive: true });
+    writeFileSync(join(month, 'claude.jsonl'), 'Claude Code session');
+    writeFileSync(join(month, 'other.agent.json'), '{}');
+    if (other) writeFileSync(join(month, 'other.jsonl'), 'Other session');
+  }
+
+  it.each([true, false])('leaves the stand-alone archive as it is on enable (project only: %s)', projectOnly => {
+    const store = writeStore(false);
+    const record = join(store, 'project.json');
+    const settings = join(repo, '.claude', 'settings.json');
+    mkdirSync(join(repo, '.claude'));
+    writeFileSync(settings, '{"hooks":{"SessionStart":[]}}\n');
+    const before = [record, settings].map(file => readFileSync(file));
+
+    const result = archive(...(projectOnly ? yes : ['--enable']));
+
+    expect(result.status).toBe(projectOnly ? 1 : 0);
+    expect(out(result)).toContain('ARCHIVE_NEEDS_UPDATE');
+    expect(out(result)).toContain('stand-alone archive');
+    expect(out(result)).toContain('devflow archive --status');
+    if (projectOnly) expect(existsSync(consentFile)).toBe(false);
+    else expect(stored()).toMatchObject({ all: true, projects: {} });
+    expect([record, settings].map(file => readFileSync(file))).toEqual(before);
+    expect(calls()).toEqual([]);
+  });
+
+  it('does not save a project yes if a stand-alone store appears during package resolution', () => {
+    const record = join(repo, '.git', 'archive-store', 'project.json');
+
+    const result = archiveWith(yes, { recordAtResolution: record });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('ARCHIVE_NEEDS_UPDATE');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+    expect(readFileSync(record, 'utf8')).toBe('{"schema":1,"project_id":"stand-alone"}\n');
+  });
+
+  it('keeps this project off when machine enable leaves its stand-alone archive as it is', () => {
+    ok(archive('--enable'));
+    ok(archive('--disable'));
+    writeStore(false);
+    const previous = stored().projects[join(repo, '.git')];
+    const previousCalls = calls();
+
+    ok(archive('--enable'));
+
+    expect(stored().all).toBe(true);
+    expect(stored().projects[join(repo, '.git')]).toEqual(previous);
+    expect(calls()).toEqual(previousCalls);
+  });
+
+  it('names the stand-alone archive in status without a saved choice', () => {
+    writeStore(false);
+
+    const result = archive('--status');
+
+    ok(result);
+    expect(out(result)).toContain('ARCHIVE_NEEDS_UPDATE');
+    expect(out(result)).toContain('This project uses the stand-alone archive. Devflow leaves it as it is.');
+    expect(calls()).toEqual([]);
+  });
+
+  const key = () => join(repo, '.git');
+  const sessionStem = (id: string) => join(key(), 'archive-store', 'archive', 'sessions', '2026', '12', id);
+  const sessionBytes = (stem: string) => [readFileSync(`${stem}.jsonl`, 'utf8'), readFileSync(`${stem}.agent.json`, 'utf8')];
+  const hooks = () => join(key(), 'archive-test-hooks');
+  const cleanupNotice = () => join(key(), 'devflow-archive-cleanup');
+  const forgetCommand = 'npx devflow-kit archive forget';
+  const sessionId = '11111111-2222-4333-8444-555555555555';
+
+  function writePair(stem: string): void {
+    mkdirSync(dirname(stem), { recursive: true, mode: 0o700 });
+    writeFileSync(`${stem}.jsonl`, 'Other session', { mode: 0o600 });
+    writeFileSync(`${stem}.agent.json`, '{}', { mode: 0o600 });
+  }
+
+  it.each([
+    { args: yes, status: 1, late: false },
+    { args: ['--enable'], status: 0, late: false },
+    { args: yes, status: 1, late: true },
+  ])('turns the project off and keeps session files on $args (late pair: $late)', ({ args, status, late }) => {
+    ok(archive(...yes));
+    expect(existsSync(hooks())).toBe(true);
+    const stem = sessionStem('other');
+    if (!late) writePair(stem);
+    const before = calls().length;
+
+    const result = archiveWith(args, late ? { lateSession: stem } : undefined);
+
+    expect(result.status).toBe(status);
+    expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls().slice(before)).toEqual([{ args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]);
+    expect(existsSync(hooks())).toBe(false);
+    expect(sessionBytes(stem)).toEqual(['Other session', '{}']);
+  });
+
+  it.each(['session start', 'explicit disable'])('removes hooks and clears a pending notice on %s', next => {
+    ok(archive(...yes));
+    writeSessions(true);
+    const failure = join(key(), 'fail-cleanup');
+    writeFileSync(failure, '');
+
+    expect(out(archive(...yes))).toContain('ARCHIVE_CLEANUP_PENDING');
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(existsSync(hooks())).toBe(true);
+    expect(existsSync(cleanupNotice())).toBe(true);
+    rmSync(failure);
+
+    if (next === 'explicit disable') ok(archive(...no));
+    else {
+      const start = spawnSync(process.execPath, [join(devflow, 'scripts', 'archive-start.cjs'), devflow, repo, key()], {
+        cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+      });
+      expect(start.status, start.stderr.toString()).toBe(0);
+    }
+    expect(existsSync(hooks())).toBe(false);
+    expect(existsSync(cleanupNotice())).toBe(false);
+    expect(calls().at(-1)).toMatchObject({ args: ['uninstall'], state: 'no' });
+  });
+
+  it.each([yes, ['--enable']].map(args => ({ args })))('keeps the project off when forget is not available on $args', ({ args }) => {
+    writeSessions(true);
+
+    const result = archive(...args);
+
+    expect(result.status).toBe(args.includes('--project') ? 1 : 0);
+    expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
+    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).not.toContain(forgetCommand);
+    if (args.includes('--project')) expect(existsSync(consentFile)).toBe(false);
+    else expect(stored().projects).toEqual({});
+    expect(calls()).toEqual([]);
+  });
+
+  it.each([
+    ['a missing anchor', undefined, sessionId, 'matching archive anchor'],
+    ['a different anchor', sessionId, sessionId, 'matching archive anchor'],
+    ['a different session name', PROJECT_RECORD.project_id, 'other', 'session names'],
+  ])('keeps the store off without a forget step for %s', (_case, anchor, id, cause) => {
+    ok(archive(...yes));
+    ok(archive(...no));
+    if (anchor) writeFileSync(join(key(), 'archive-anchor'), `${anchor}\n`, { mode: 0o600 });
+    writePair(sessionStem(id));
+
+    const result = archive('--status');
+
+    ok(result);
+    expect(out(result)).toContain(cause);
+    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).not.toContain(forgetCommand);
+  });
+
+  const realManifest = fileURLToPath(new URL('../../node_modules/@dean0x/archive/package.json', import.meta.url));
+  it.skipIf(!existsSync(realManifest))('removes the named session with the command in the archive notice', () => {
+    expect(JSON.parse(readFileSync(realManifest, 'utf8'))).toMatchObject({ version: '0.2.5' });
+    writeFileSync(join(root, 'claude'), `#!/bin/sh
+case "$*" in
+  '--version') printf '%s\\n' '2.1.286 (Claude Code)' ;;
+  'mcp get archive') printf '%s\\n' 'No MCP server found'; exit 1 ;;
+  'mcp add --scope local archive -- '*) exit 0 ;;
+  *) exit 97 ;;
+esac
+`, { mode: 0o700 });
+    const opts = { manifest: realManifest, path: `${root}:/usr/bin:/bin` };
+    ok(archiveWith(yes, opts));
+    writePair(sessionStem(sessionId));
+
+    const blocked = archiveWith(yes, opts);
+
+    expect(blocked.status).toBe(1);
+    const command = out(blocked).match(/`npx devflow-kit archive (forget [0-9a-f-]+)`/u)?.[1];
+    expect(command).toBe(`forget ${sessionId}`);
+    const forgotten = archiveWith(command?.split(' ') ?? [], opts);
+    ok(forgotten);
+    expect(forgotten.stdout).toContain('forgot 1 session');
+    expect(existsSync(`${sessionStem(sessionId)}.jsonl`)).toBe(false);
+    ok(archiveWith(yes, opts));
+    expect(stored().projects[key()]?.state).toBe('on');
+  });
+
+  it.each([['--status'], ['--status', '--project']].map(args => ({ args })))('reports an unreadable store on $args', ({ args }) => {
+    ok(archive(...yes));
+    writeFileSync(join(key(), 'archive-store', 'project.json'), '{');
+
+    const result = archive(...args);
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('Devflow cannot check the archive store.');
+  });
+
+  it.each([
+    { managed: false, cause: 'stand-alone archive', next: 'devflow archive --status' },
+    { managed: true, cause: 'sessions of other agents', next: 'No archive bundle is selected' },
+  ])('names the $cause when the package is absent', ({ managed, cause, next }) => {
+    if (managed) writeSessions(true);
+    else writeStore(false);
+
+    const result = archiveWith(yes, { runtime: 'missing' });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain(cause);
+    expect(out(result)).toContain(next);
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('names the stand-alone archive when project settings cannot be read', () => {
+    writeStore(false);
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+
+    const result = archive(...yes);
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('stand-alone archive');
+    expect(out(result)).toContain('devflow archive --status');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('sets up the Git store and keeps sessions in the older store', () => {
+    writeSessions(false);
+    const older = join(repo, '.archive');
+    writeSessions(true, older);
+    writeFileSync(join(older, 'project.json'), MANAGED_RECORD);
+    writeFileSync(join(repo, '.git', 'archive-anchor'), `${PROJECT_RECORD.project_id}\n`, { mode: 0o600 });
+
+    ok(archive(...yes));
+
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+    expect(readFileSync(join(older, 'archive', 'sessions', '2026', '12', 'other.jsonl'), 'utf8')).toBe('Other session');
+  });
+
+  it.each(['with an anchor', 'without an anchor'])('checks the older store only if it is in use (%s)', anchor => {
+    const older = join(repo, '.archive');
+    writeSessions(true, older);
+    writeFileSync(join(older, 'project.json'), MANAGED_RECORD);
+    if (anchor === 'with an anchor') {
+      writeFileSync(join(repo, '.git', 'archive-anchor'), `${PROJECT_RECORD.project_id}\n`, { mode: 0o600 });
+    }
+
+    const result = archive(...yes);
+
+    if (anchor === 'with an anchor') {
+      expect(result.status).toBe(1);
+      expect(out(result)).toContain('sessions of other agents');
+      expect(existsSync(consentFile)).toBe(false);
+    } else {
+      ok(result);
+      expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    }
+  });
+
+  it.each(['available', 'missing'])('saves the project refusal and names the other sessions with the package %s', runtime => {
+    if (runtime === 'missing') ok(archive(...yes));
+    const before = calls();
+    writeSessions(true);
+    mkdirSync(join(repo, '.devflow'), { recursive: true });
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+
+    const result = archiveWith(yes, { runtime });
+
+    expect(result.status).toBe(1);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+    expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
+    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).not.toContain(forgetCommand);
+    expect(calls()).toEqual(runtime === 'missing'
+      ? [...before, { args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]
+      : before);
+  });
+
+  it('reports a committed refusal that has no saved project choice', () => {
+    writeSessions(true);
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+
+    const result = archiveWith(yes, { runtime: 'missing' });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('No project choice was saved.');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(existsSync(join(devflow, 'archive', VERSION))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('clears the pending cleanup file on explicit disable', () => {
+    ok(archive(...yes));
+    writeFileSync(cleanupNotice(), 'pending\n');
+
+    ok(archive(...no));
+
+    expect(existsSync(cleanupNotice())).toBe(false);
+  });
+
+  it('names the sessions of other agents in status after a project off', () => {
+    ok(archive(...yes));
+    writeSessions(true);
+    ok(archive(...no));
+
+    const result = archive('--status');
+
+    ok(result);
+    expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
+    expect(out(result)).toContain('sessions of other agents');
+    expect(calls().at(-1)?.args).toEqual(['uninstall']);
+  });
+
+  it('sets up a store with only Claude Code sessions and an unrelated .archive folder', () => {
+    writeSessions(false);
+    mkdirSync(join(repo, '.archive'));
+    writeFileSync(join(repo, '.archive', 'project.json'), '{"name":"My project"}');
+    writeFileSync(join(repo, '.archive', 'my-file'), 'Keep this file');
+
+    ok(archive(...yes));
+
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+    expect(readFileSync(join(repo, '.archive', 'my-file'), 'utf8')).toBe('Keep this file');
+  });
+
+  it.each([{ args: no, state: 'no' }, { args: ['--disable'], state: 'off' }])(
+    'turns the archive off when the store cannot be checked ($args)', ({ args, state }) => {
+      ok(archive('--enable'));
+      writeFileSync(join(repo, '.git', 'archive-store', 'project.json'), '{');
+
+      ok(archive(...args));
+
+      expect(stored().projects[join(repo, '.git')]?.state).toBe(state);
+      expect(calls().at(-1)?.args).toEqual(['uninstall']);
+    });
 
   it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
     mkdirSync(join(devflow, 'archive'), { mode: 0o700 });
@@ -519,7 +883,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(result);
     const [before, after] = result.stdout.split('type yes: ');
     expect(after).toBeDefined();
-    expect(before).toContain(`${join(repo, '.git', 'archive-store')}, 7 bytes`);
+    expect(before).toContain(`${join(repo, '.git', 'archive-store')}, ${RECORD_BYTES + 7} bytes`);
     expect(before).toMatch(/all worktrees .* share/i);
     expect(before).toMatch(/older .*\.archive.* stays/);
     expect(result.stdout).toContain('Uninstalled and removed the active store. The older store in .archive/ stays on disk.');
@@ -560,7 +924,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const lines = off.stdout.split('\n').filter(line => line.includes('The store stays:'));
     expect(lines).toHaveLength(2);
     for (const [folder, size] of [[repo, 7], [other, 3]] as const) {
-      const line = lines.find(text => text.includes(`${join(folder, '.git', 'archive-store')}, ${size} bytes`));
+      const line = lines.find(text => text.includes(`${join(folder, '.git', 'archive-store')}, ${RECORD_BYTES + size} bytes`));
       expect(line, folder).toContain('devflow archive --purge --project');
     }
   });
@@ -583,7 +947,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(archive(...yes));
     const off = archive(...no);
     ok(off);
-    expect(out(off)).toContain(`The store stays: ${join(repo, '.git', 'archive-store')}, 7 bytes.`);
+    expect(out(off)).toContain(`The store stays: ${join(repo, '.git', 'archive-store')}, ${RECORD_BYTES + 7} bytes.`);
     expect(out(off)).toContain('devflow archive --purge --project');
     expect(archiveWith(purge, { input: 'yes\n' }).status).toBe(1);
     expect(archiveWith(purge, { terminal: true, input: 'no\n' }).status).toBe(1);

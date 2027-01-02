@@ -214,6 +214,40 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
   });
 
+  it.each(['project', 'automatic', 'machine'] as const)('checks the %s grant under the lock before it saves a yes', kind => {
+    put(JSON.stringify({ ...model, projects: { [b]: { ...entry, state: 'off' } } }));
+    const api = consent();
+    let checked = false;
+    const check = () => {
+      checked = fs.existsSync(join(dir, 'consent.lock'));
+      return false;
+    };
+
+    const grant = {
+      project: () => api.projectYes(root, a, version, { check }),
+      automatic: () => api.automaticYes(root, a, { check }),
+      machine: () => api.machineYes(root, version, { projectGrant: { key: b, check } }),
+    };
+    const result = grant[kind]();
+    expect(result).toMatchObject(kind === 'machine' ? { ok: true, value: { changed: false } } : { ok: false, error: 'GRANT_BLOCKED' });
+
+    expect(checked).toBe(true);
+    expect(saved().projects).toEqual({ [b]: { ...entry, state: 'off' } });
+  });
+
+  it('takes back only the project yes from the same attempt', () => {
+    const api = consent();
+    const first = api.projectYes(root, a, version, { ...deps, check: () => true });
+    expect(first).toMatchObject({ ok: true, value: { grantId: id } });
+    expect(api.projectOff(root, a, { expectedGrantId: id }).ok).toBe(true);
+    expect(saved().projects[a].state).toBe('no');
+    expect(api.projectYes(root, a, version, next).ok).toBe(true);
+
+    expect(api.projectOff(root, a, { expectedGrantId: id }).ok).toBe(true);
+
+    expect(saved().projects[a]).toEqual({ state: 'on', id: next.randomId(), at: next.now().toISOString() });
+  });
+
   it('reports a reset only for explicit yes and does not change projects on a version update', () => {
     put('{');
     expect(consent().automaticYes(root, b, deps).ok).toBe(false);
