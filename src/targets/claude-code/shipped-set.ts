@@ -19,7 +19,7 @@
  * {@link buildShippedSet} is pure. {@link loadShippedSet} reads the package and the shadows from
  * disk, within fixed bounds, and answers with a reason instead of a smaller set when it cannot.
  */
-import { promises as fs } from 'fs';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 
 import { skillsDir } from '../../core/assets.js';
@@ -116,7 +116,7 @@ type Listing =
  * {@link MAX_LISTED_FILES}, {@link MAX_LISTED_DEPTH} and {@link MAX_LISTED_FOLDERS}; a breach or a
  * read error is a failed listing, since a smaller listing would be a smaller set.
  */
-async function listFiles(root: string): Promise<Listing> {
+async function listFiles(root: string, shadow?: LoadShippedSetOptions): Promise<Listing> {
   const files: string[] = [];
   const pending: Array<{ readonly dir: string; readonly rel: string; readonly depth: number }> = [
     { dir: root, rel: '', depth: 0 },
@@ -139,6 +139,12 @@ async function listFiles(root: string): Promise<Listing> {
         pending.push({ dir: path.join(next.dir, entry.name), rel, depth: next.depth + 1 });
       } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name !== IGNORED_FILE_NAME) {
         if (files.length >= MAX_LISTED_FILES) return { ok: false, reason: `${root} holds more than ${MAX_LISTED_FILES} files` };
+        if (entry.isFile() && shadow?.onUnreadableShadow !== undefined) {
+          const file = path.join(next.dir, entry.name);
+          if (await shadow.mayReadShadow?.(file) === false) continue;
+          try { await fs.access(file, constants.R_OK); }
+          catch { return { ok: false, reason: `could not read ${file}` }; }
+        }
         files.push(rel);
       }
     }
@@ -195,7 +201,7 @@ export async function loadShippedSet(options: LoadShippedSetOptions): Promise<Lo
         }
         continue;
       }
-      const listed = await listFiles(shadowDir);
+      const listed = await listFiles(shadowDir, options);
       if (!listed.ok) {
         if (options.onUnreadableShadow === undefined) return { ok: false, reason: `shadow of skill "${skill}": ${listed.reason}` };
         options.onUnreadableShadow(shadowDir);

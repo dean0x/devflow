@@ -1281,6 +1281,13 @@ describe('backup sessions for uninstall', () => {
     expect(await run(apply)).toEqual(planned);
   });
 
+  it('leaves a file in place of an old folder alone on uninstall', async () => {
+    const file = await put('skills/legacy', 'mine');
+    const session = open({ keep: true });
+    expect((await session.moveWhole(file)).status).toBe('kept');
+    expect(await fs.readFile(file, 'utf8')).toBe('mine');
+  });
+
   it('reports the same unusable backup root in preview and apply', async () => {
     const listed = await put('commands/devflow/a.md', 'changed');
     const outside = path.join(home, 'real');

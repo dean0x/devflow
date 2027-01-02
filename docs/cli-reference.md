@@ -81,7 +81,7 @@ If `init` cannot read the compliance skill's shadow, it names the file and conti
 - Devflow creates a backup folder only for a copy or a move. Two `init` runs on a clean home make none.
 - A file that cannot move stays where it is. The output names it, and the command still finishes.
 - A file that you put back into a devflow folder moves again on the next `init`. To restore a file, copy it from the backup folder to one of its stable homes.
-- The backup is not encrypted. It stays until you delete it or run a full uninstall. During uninstall, only a confirmed full wipe removes it. Devflow lists it in the full-wipe prompt.
+- The backup is not encrypted. Only a confirmed full wipe removes it on uninstall. The prompt lists it.
 - Relative links in a moved folder can break.
 - Concurrent devflow runs are not supported.
 - A bare legacy skill folder, such as `skills/python` (a name from releases before v2), moves whole and is named only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays, and the output names it.
@@ -902,12 +902,12 @@ npx devflow-kit uninstall
 
 **Files and copies.** In the Claude directory, uninstall removes only files that Devflow installed. It names your own files or folders that it finds and leaves them in place. A prefix alone does not make a skill folder part of the install.
 
-Uninstall saves a copy if an installed file differs from the package. It keeps the file's bytes and relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`. It names the file and the backup folder. The copy can be an unedited file that `init` built. If a copy fails, uninstall names the file and stops before it changes the install.
+Before it removes a file, uninstall saves a copy if the package lacks those bytes. It also accepts an agent that matches the package with your saved model choices. The copy has the original bytes and relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`. Uninstall names the file and the backup folder. Some copies are files that `init` built and you did not edit. If a copy fails, uninstall names the file and stops before it changes either install.
 
 A full uninstall removes `~/.devflow/scripts` as a whole in the user scope. Do not keep your own files there.
 It moves old skill folders to the backup run folder with all their contents. A bare legacy skill folder, such as `skills/python`, moves only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. If Devflow cannot tell who made the folder, it names the folder and keeps it.
 
-The backup is not encrypted. To delete a backup, delete its run folder in `~/.devflow/install-backups/`. To delete all backups, delete `~/.devflow/install-backups/`. If you confirm a full wipe, uninstall deletes the listed files and folders with no copy. This includes the machine's existing install backups. Uninstall can still save edits from a separate legacy local install.
+The backup is not encrypted. To delete a backup, delete its run folder in `~/.devflow/install-backups/`. To delete all backups, delete `~/.devflow/install-backups/`. If you confirm a full wipe, uninstall deletes the listed files and folders with no copy. This includes the machine's existing install backups. It keeps new copies of edits from a separate legacy local install.
 
 **Session archive.** A full uninstall turns the archive off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall is stopped by force, wait one minute and run it again. If it does not complete, or finds no installation, run `devflow init` and then `devflow uninstall`.
 

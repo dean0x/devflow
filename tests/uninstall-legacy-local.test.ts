@@ -3,8 +3,8 @@
  *
  * `init --scope local` is retired (D-SCOPE-RETIRED), but repos it installed into
  * still carry `<repo>/.claude` and `<repo>/.devflow` install artifacts, so
- * `uninstall` keeps detecting and removing them. What it must never do on that
- * path is reach the user's machine-wide state:
+ * `uninstall` still removes them. It saves local edits in the machine backup folder.
+ * With packaged files and no edits, it leaves the machine state intact:
  *
  *   TP-14 (AC-11) — a seeded legacy install is detected by a plain `uninstall` and
  *                   cleaned (its commands, agents, skills, scripts, manifest and
@@ -173,7 +173,7 @@ async function expectLegacyInstallCleaned(repo: string): Promise<void> {
 // In-process: the phases with every prompt answered "yes"
 // ---------------------------------------------------------------------------
 
-describe('legacy local uninstall phases never touch HOME (AC-43, in-process)', () => {
+describe('legacy local uninstall leaves the machine install intact', () => {
   let home: string;
   let repo: string;
 

@@ -959,7 +959,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   async function removeFolder(
     folder: ScannedFolder, removed: string[], beforeRemove?: BeforeRemove, mayRemove?: BeforeRemove,
   ): Promise<boolean> {
-    if (folder.capped || await mayRemove?.(folder.path) === false) return false;
+    if (folder.capped) return false;
     const current = await lstatBig(folder.path);
     if (!current.ok) {
       if (current.code === 'ENOENT') return true;
@@ -1022,7 +1022,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       }
     }
     for (const sub of folder.dirs) {
-      if (!(await removeFolder(sub, removed, beforeRemove, mayRemove))) empty = false;
+      if (await mayRemove?.(sub.path) === false || !await removeFolder(sub, removed, beforeRemove, mayRemove)) empty = false;
     }
     if (folder.link !== undefined) return false;
     if (reportEntries && !empty) {
@@ -1091,6 +1091,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       return wholeResult({ status: 'kept', reason: found.code });
     }
     record(source, kindOf(found.stats), 'keep');
+    if (keep && !found.stats.isDirectory()) return wholeResult({ status: 'kept', reason: 'not-a-real-folder' });
     const outcome = await moveUnit(source, claudeDir, found.stats);
     switch (outcome.status) {
       case 'moved':

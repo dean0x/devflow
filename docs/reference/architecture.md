@@ -36,7 +36,8 @@ A step that rebuilds a whole folder replaces its link with a real folder. A part
 In the user scope, uninstall can follow links at the Claude directory and its shared `commands/`, `agents/`, `rules/` and `skills/` folders. The same rule applies to the check before a confirmed wipe.
 At a Devflow asset folder, a full user uninstall removes only the link, not its target. A plugin uninstall refuses the linked folder. It reports "removed in part" and exits 0.
 A legacy local uninstall does not follow links under the project's Claude or Devflow directories.
-Devflow follows links at `~/.devflow`, the skill and rule shadow folders, and the user `settings.json`.
+A full user uninstall needs a real `~/.devflow` directory for its update lock.
+Devflow can follow links at the user's skill and rule shadow folders and `settings.json`.
 `init` follows links at the shared `commands`, `agents` and `rules` folders for copies and writes.
 If the shared `skills` folder is a link, `init` skips the files below it.
 
@@ -73,8 +74,7 @@ Devflow creates a backup folder only for a copy or a move.
 If a file cannot move, it stays with its folder, and the output names it.
 A file that you put back into a Devflow folder moves again on the next `init`.
 
-The backup is not encrypted. It stays until you delete it or run a full uninstall.
-During uninstall, only a confirmed full wipe removes it. Devflow lists it in the full-wipe prompt.
+The backup is not encrypted. Only a confirmed full wipe removes it on uninstall. The prompt lists it.
 To delete a backup, delete its run folder.
 Relative links in a moved folder can break.
 Concurrent devflow runs are not supported.
@@ -87,8 +87,8 @@ A full uninstall applies the same check before it moves an old bare skill folder
 The output names each retired Devflow file that an install removes.
 `src/targets/claude-code/install-backup.ts` handles copies and moves.
 
-**Uninstall.** `planUninstall` supplies the list for the preview and the removal. In the Claude directory, it removes only files that Devflow installed. It names and keeps own files it finds.
-It saves copies of installed files with different bytes from the package. This includes some files that `init` builds.
+**Uninstall.** `planUninstall` supplies the list for the preview and the removal. In the Claude directory, it names and keeps the user's own files.
+It saves files that differ from the package, after it applies saved model choices to packaged agents. This includes some files that `init` builds.
 The copy has the same bytes and relative path under the run folder's `copies/` subfolder.
 If a copy fails, uninstall stops before it changes the install.
 A full uninstall removes `~/.devflow/scripts` as a whole.

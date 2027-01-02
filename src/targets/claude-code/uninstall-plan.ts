@@ -15,12 +15,11 @@ import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BY
 import { getInstallTarget } from './install-targets.js';
 import { LEGACY_SKILL_NAMES } from './legacy.js';
 import { judgeBareLegacySkill } from './legacy-sweep.js';
-import { hashBytes, loadPackagedHashes } from './packaged-hashes.js';
+import { hashBytes } from './packaged-hashes.js';
 import { installedPromptBytes } from './prompt-text.js';
 import { loadShippedSet } from './shipped-set.js';
 
-export const loadUninstallPackage = loadPackagedHashes;
-export type UninstallGuard = (file: string) => Promise<boolean>;
+type UninstallGuard = (file: string) => Promise<boolean>;
 
 type Options = {
   readonly scope: 'user' | 'local';
@@ -34,7 +33,6 @@ type Options = {
   readonly mayRead: UninstallGuard;
   /** Select exact paths relative to the Claude directory, with `/` separators. */
   readonly include?: (relative: string) => boolean;
-  readonly skipAgents?: boolean;
   readonly workflowFolders?: readonly WorkflowFolder[];
 };
 
@@ -43,6 +41,7 @@ export type UninstallPlan = {
   readonly copy: (guard?: UninstallGuard) => Promise<boolean>;
   readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
   readonly lines: () => readonly string[];
+  readonly backupRun: () => string | null;
   readonly wipePaths: readonly string[];
   readonly wipeInventory: (userPaths: readonly string[], entryCap?: number) => Promise<string | null>;
   readonly removesAgent: (name: string) => boolean;
@@ -58,7 +57,7 @@ const retiredSkills = new Set(RETIRED_SHIPPED.skills.map(name => skillFolderName
 
 async function savedAgentHashes(opts: Options): Promise<(file: string, digest: string) => Promise<boolean>> {
   const mappingPath = path.join(opts.devflowDir, 'agent-models.json');
-  if (opts.skipAgents || !await opts.mayRead(mappingPath)) return async () => false;
+  if (!await opts.mayRead(mappingPath)) return async () => false;
   const mapping = await readAgentMapping(opts.devflowDir);
   if (!mapping.ok) return async () => false;
   const dirs = agentSourceDirs(opts.packageRoot, opts.manifest === null ? undefined : machineSwitches(opts.manifest.features));
@@ -137,9 +136,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     }
   };
   for (const kind of ['commands', 'agents', 'rules']) {
-    if (kind !== 'agents' || !opts.skipAgents) {
-      await addFolder(path.join(claudeDir, kind, 'devflow'), false, undefined, `${kind}/devflow`);
-    }
+    await addFolder(path.join(claudeDir, kind, 'devflow'), false, undefined, `${kind}/devflow`);
   }
   const skills = path.join(claudeDir, 'skills');
   if (await mayRead(skills)) {
@@ -180,9 +177,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const expected = await savedAgentHashes(opts);
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
-  async function read(file: string, noFollow = false) {
+  async function read(file: string) {
     if (!await mayRead(file) || !await session.canReadListed(file)) return null;
-    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow });
+    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow: true });
     return result.ok ? result.bytes : null;
   }
   for (const entry of session.snapshot().records ?? []) {
@@ -213,7 +210,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
       if (stat.isSymbolicLink()) detail = await fs.readlink(file);
       else if (changed.has(file)) {
         if (!stat.isFile()) return false;
-        const bytes = await read(file, true);
+        const bytes = await read(file);
         if (bytes === null) return false;
         detail = hashBytes(bytes);
       } else if (stat.isFile()) await fs.access(file, constants.R_OK);
@@ -241,12 +238,19 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   }
 
   const savedCopies = new Set<string>();
-  let copiedBytes = 0;
-  const copies = async (guard = mayRead): Promise<boolean> => {
+  const copies = async (guard?: UninstallGuard): Promise<boolean> => {
+    let copiedBytes = 0;
     for (const [file, { digest, copy }] of checked) {
-      if (!copy || savedCopies.has(file) || !await guard(file)) continue;
+      if (!copy || savedCopies.has(file) || await guard?.(file) === false) continue;
       const bytes = await read(file);
-      if (bytes === null || hashBytes(bytes) !== digest) continue;
+      if (bytes === null) {
+        report(`Could not read ${escapeName(file)} for its copy. Nothing was removed.`, 'error');
+        return false;
+      }
+      if (hashBytes(bytes) !== digest) {
+        notes.set(file, left(file, 'it changed during uninstall'));
+        continue;
+      }
       copiedBytes += bytes.length;
       if (copiedBytes > MAX_INSTALL_COPY_BYTES) {
         report(`Could not save ${escapeName(file)}: copy size limit. Nothing was removed.`, 'error');
@@ -284,6 +288,12 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     }
     for (const folder of whole) {
       if (!await guard(folder)) continue;
+      const name = path.basename(folder);
+      if (bareSkills.has(name) && (!await guard(path.join(folder, 'SKILL.md')) ||
+          await judgeBareLegacySkill(folder, name) !== 'devflow')) {
+        notes.set(folder, left(folder, 'it changed during uninstall'));
+        continue;
+      }
       const result = await session.moveWhole(folder);
       if (result.status === 'kept') notes.set(folder, left(folder, 'could not move it'));
     }
@@ -316,7 +326,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   }
 
   return { ok: true, plan: {
-    mayRead, copy: copies, remove, lines, wipePaths, wipeInventory,
+    mayRead, copy: copies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),

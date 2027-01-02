@@ -446,13 +446,14 @@ With no terminal, a full uninstall needs `--yes` (D-UNINSTALL-NEEDS-YES). Before
 In the Claude directory, uninstall removes only files that Devflow installed. It names and keeps your own files in the folders it checks.
 Uninstall removes `~/.devflow/scripts` as a whole.
 
-The backup session checks each installed file against the package. It saves files with different bytes in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
+The plan checks files for removal against the package and applies saved model choices to the packaged agents.
+It saves files with different bytes in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
 The copy has the original bytes and relative path. Some copies are of files that `init` built and nobody changed.
 If a copy fails, uninstall stops before it changes the install.
 
 The backup is not encrypted. Delete a run folder to remove that backup.
-For `~/.devflow/install-backups/`, a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe.
-If you confirm the wipe, uninstall deletes the listed files without a copy.
+Only a confirmed full wipe removes the previous backups. The prompt lists them before the wipe.
+The wipe does not remove new copies from a separate local install.
 
 If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
 

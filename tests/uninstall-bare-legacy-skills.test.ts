@@ -58,7 +58,7 @@ describe('uninstall and the bare legacy skill folders', () => {
     await fs.mkdir(linkTarget, { recursive: true });
     await fs.copyFile(RELEASED_PYTHON, path.join(linkTarget, 'SKILL.md'));
     if (process.platform !== 'win32') await fs.symlink(linkTarget, skill('java'));
-    // A folder in the namespace of devflow keeps its current behaviour: it is removed.
+    // This skill has a listed file and no other contents.
     await fs.mkdir(skill(typescript), { recursive: true });
     await fs.writeFile(path.join(skill(typescript), 'SKILL.md'), '# devflow file\n', 'utf-8');
   });
@@ -101,7 +101,6 @@ describe('uninstall and the bare legacy skill folders', () => {
       scopesToUninstall: ['user'],
       isSelectiveUninstall: false,
       selectedPlugins: [],
-      installedPlugins: [],
     }));
     return out.split('\n').filter(line => line.includes(skillsDir + path.sep));
   }
@@ -120,6 +119,19 @@ describe('uninstall and the bare legacy skill folders', () => {
     expect(out).toContain(`${skill('rust')} (kept: ${UNDECIDED})`);
     if (process.platform !== 'win32') expect(out).toContain(`${skill('java')} (kept: ${UNDECIDED})`);
     expect(out).not.toContain(`${skill('python')} (kept:`);
+  });
+
+  it('leaves a bare skill in place if it becomes a personal skill before removal', async () => {
+    const file = path.join(skill('python'), 'SKILL.md');
+    await fs.mkdir(devflowDir);
+    await fs.writeFile(path.join(devflowDir, 'hud.json'), '{}');
+    const out = await captureStdout(() => runFullPhaseForScope({
+      scope: 'user', claudeDir, devflowDir, devflowScriptsDir: path.join(devflowDir, 'scripts'),
+      verbose: false, keepDocs: false, isTTY: true,
+      confirm: async () => { await fs.writeFile(file, USER_SKILL_BYTES); return true; },
+    }));
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(USER_SKILL_BYTES);
+    expect(out).toContain(`${skill('python')} (kept:`);
   });
 
   it('saves released, retired and nested skill folders with their own notes', async () => {
