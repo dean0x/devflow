@@ -78,7 +78,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runCleanupPhase', 'settings path', 1, 'user only', 'Reads the user deny list before the removal prompt.'],
     ['runFullPhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a full uninstall can restore.'],
     ['runSelectivePhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a selective uninstall can restore.'],
-    ['runSelectivePhaseForScope', 'settings path', 1, 'goes', 'Removes ambient hooks from the selected scope.'],
   ]),
   ...reviewed('src/targets/claude-code/uninstall-plan.ts', [
     ['planUninstall', 'agents path', 1, 'read only', 'Checks if this agent is listed for removal in the selected scope.'],
