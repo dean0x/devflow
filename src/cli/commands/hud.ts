@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { readSettingsFile } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -199,6 +199,18 @@ export function createHudCommand(): Command {
       return;
     }
 
+    const { settingsPath } = getInstallTarget();
+    let checkedText: string | null = null;
+    if (options.enable || options.disable) {
+      const checkedSettings = await readSettingsForUpdate(settingsPath);
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      checkedText = checkedSettings.text;
+    }
+
     if (options.detail !== undefined || options.forecast !== undefined) {
       const config = loadConfig();
       saveConfig({
@@ -215,14 +227,8 @@ export function createHudCommand(): Command {
     }
 
     if (options.enable) {
-      const { settingsPath } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
-      let settingsContent: string;
-      try {
-        settingsContent = await readSettingsFile(settingsPath);
-      } catch {
-        settingsContent = '{}';
-      }
+      let settingsContent = checkedText ?? '{}';
 
       // Ensure statusLine is registered (idempotent — adds only if missing).
       // This runs unconditionally so a missing statusLine is repaired even when
@@ -294,13 +300,9 @@ export function createHudCommand(): Command {
       // regardless of config.enabled. This self-heals drift where hud.json says
       // disabled but a Devflow statusLine still lingers in settings.json from a
       // partial prior state (e.g. crash between config-write and settings-write).
-      const { settingsPath } = getInstallTarget();
       let statusLineRemoved = false;
       try {
-        const settingsContent = await readSettingsFile(settingsPath).catch((error: NodeJS.ErrnoException) => {
-          if (windows && error.code === 'ENOENT') return '{}';
-          throw error;
-        });
+        const settingsContent = checkedText ?? '{}';
         const updated = removeHudStatusLine(settingsContent);
         if (updated !== settingsContent) {
           await writeTargetSettings(settingsPath, updated);

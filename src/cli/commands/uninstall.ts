@@ -55,7 +55,7 @@ import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, removeWindowsTmpdir, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
-import { jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
@@ -2779,6 +2779,14 @@ export const uninstallCommand = new Command('uninstall')
     let incomplete = false;
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
+    for (const { claudeDir } of scopes) {
+      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath);
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+    }
     const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
       !isSelectiveUninstall && !options.keepDocs && process.stdin.isTTY ? gitRoot : null);
     if (plans === null) {

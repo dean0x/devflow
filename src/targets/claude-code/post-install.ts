@@ -7,7 +7,7 @@ import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -1021,13 +1021,9 @@ export async function applyUserSecurityDenyList(
   settingsPath: string,
   currentTemplateDeny: string[],
 ): Promise<string> {
-  let existing: string;
-  try {
-    existing = await readSettingsFile(settingsPath);
-  } catch {
-    existing = '{}';
-  }
-  const merged = mergeDenyList(existing, currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
+  const read = await readSettingsForUpdate(settingsPath);
+  if (!read.ok) throw new Error(read.error);
+  const merged = mergeDenyList(read.text ?? '{}', currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
   await writeSettingsFileAtomic(settingsPath, merged);
   return merged;
 }
@@ -1278,15 +1274,9 @@ export async function installSettings(
     const settingsTemplate = await fs.readFile(sourceSettingsPath, 'utf-8');
     const settingsContent = substituteSettingsTemplate(settingsTemplate, devflowDir);
 
-    let settingsExists = false;
-    try {
-      await fs.access(settingsPath);
-      settingsExists = true;
-    } catch {
-      settingsExists = false;
-    }
-
-    if (!settingsExists) {
+    const read = await readSettingsForUpdate(settingsPath);
+    if (!read.ok) return { ok: false, error: { kind: 'failed', cause: new Error(read.error) } };
+    if (read.text === null) {
       await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
@@ -1297,7 +1287,7 @@ export async function installSettings(
     // Settings exist — parse and merge (never overwrite wholesale)
     let existingParsed: Record<string, unknown>;
     try {
-      existingParsed = JSON.parse(await readSettingsFile(settingsPath)) as Record<string, unknown>;
+      existingParsed = JSON.parse(read.text) as Record<string, unknown>;
     } catch (cause: unknown) {
       // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
       if (verbose) {

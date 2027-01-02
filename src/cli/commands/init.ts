@@ -1,4 +1,4 @@
-import { readSettingsFile } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
@@ -1298,6 +1298,13 @@ export const initCommand = new Command('init')
       if (check.value) p.log.warn(check.value);
     }
     const target = getInstallTarget(claudeDir);
+    const checkedSettings = await readSettingsForUpdate(target.settingsPath);
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
+    }
+    const earlySettingsJson = checkedSettings.text;
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
@@ -1310,13 +1317,7 @@ export const initCommand = new Command('init')
       // Update statusLine in settings.json
       const { settingsPath } = target;
       try {
-        let content: string;
-        try {
-          content = await readSettingsFile(settingsPath);
-        } catch {
-          content = '{}';
-        }
-        const updated = addHudStatusLine(content, devflowDir);
+        const updated = addHudStatusLine(earlySettingsJson ?? '{}', devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
@@ -1433,10 +1434,6 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await readSettingsFile(target.settingsPath);
-    } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs

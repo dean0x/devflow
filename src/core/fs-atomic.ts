@@ -1,4 +1,6 @@
 import { constants, promises as fs } from 'fs';
+import { neutralizeTerminalControls } from './echo-value.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
 function jsonBom(platform: NodeJS.Platform): string {
   return platform === 'win32' ? '\uFEFF' : '';
@@ -14,6 +16,26 @@ export async function readSettingsFile(
   filePath: string, encoding: 'utf-8' = 'utf-8', platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
   return jsonFileText(await fs.readFile(filePath, encoding), platform);
+}
+
+/** Check the input before a command makes any changes. Keep empty files distinct from missing files. */
+export async function readSettingsForUpdate(
+  filePath: string,
+  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number } = {},
+): Promise<{ readonly ok: true; readonly text: string | null } | { readonly ok: false; readonly error: string }> {
+  const input = await readRegularFileBytes(filePath, options.maxBytes ?? MAX_PREFLIGHT_FILE_BYTES);
+  const label = neutralizeTerminalControls(filePath);
+  if (!input.ok) return input.code === 'ENOENT'
+    ? { ok: true, text: null }
+    : { ok: false, error: `Cannot read ${label}: ${input.code}` };
+  try {
+    const bytes = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
+    const text = jsonFileText(bytes, options.platform);
+    if (text !== '') JSON.parse(text);
+    return { ok: true, text };
+  } catch {
+    return { ok: false, error: `${label} is not valid JSON` };
+  }
 }
 
 async function settingsPrefix(filePath: string, platform: NodeJS.Platform): Promise<string> {

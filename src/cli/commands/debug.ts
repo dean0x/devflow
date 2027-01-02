@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
-import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 
 interface DebugOptions {
   enable?: boolean;
@@ -145,13 +145,13 @@ export const debugCommand = new Command('debug')
       return;
     }
 
-    // Read current settings (shared by enable and disable paths)
-    let settingsJson: string;
-    try {
-      settingsJson = await readSettingsFile(settingsPath);
-    } catch {
-      settingsJson = '{}';
+    const checkedSettings = await readSettingsForUpdate(settingsPath);
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
     }
+    const settingsJson = checkedSettings.text ?? '{}';
 
     if (options.enable) {
       const updated = applyDebugTrace(settingsJson);

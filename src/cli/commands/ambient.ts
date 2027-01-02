@@ -5,7 +5,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { readManifestPlugins, syncManifestFeature } from '../../core/manifest.js';
-import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import {
   HOOKS_DIR_SUFFIX,
   endsWithAny,
@@ -218,26 +218,25 @@ export function createAmbientCommand(): Command {
     const claudeDir = getClaudeDirectory();
     const settingsPath = path.join(claudeDir, 'settings.json');
 
-    let settingsContent: string;
-    try {
-      settingsContent = await readSettingsFile(settingsPath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      if (options.status) {
-        p.log.info('Ambient mode: disabled (no settings.json found)');
-        return;
-      }
-      // Create minimal settings.json
-      settingsContent = '{}';
+    const checkedSettings = await readSettingsForUpdate(settingsPath);
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
     }
+    if (checkedSettings.text === null && options.status) {
+      p.log.info('Ambient mode: disabled (no settings.json found)');
+      return;
+    }
+    const settingsContent = checkedSettings.text ?? '{}';
 
     // Parse settings once, guarded against corrupt files.
     // hasAmbientHook / hasOrchestratorHook accept Settings directly to avoid re-parsing.
     let parsedSettings: Settings;
     try {
       parsedSettings = JSON.parse(settingsContent) as Settings;
-    } catch (err) {
-      p.log.error(`Could not parse settings.json: ${(err as Error).message}`);
+    } catch {
+      p.log.error('settings.json is not valid JSON');
       return;
     }
 

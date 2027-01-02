@@ -1,4 +1,4 @@
-import { jsonFileText } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate } from '../../core/fs-atomic.js';
 /**
  * devflow flags — Manage Claude Code feature flags.
  *
@@ -52,7 +52,6 @@ import {
 import type { CodeModeBlockerState, CodeModeSignals } from '../../core/code-mode.js';
 import { readManifest, writeManifest } from '../../core/manifest.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
-import { readFileBytes } from '../../core/read-file-bytes.js';
 import { sanitizeCell } from '../tui/cells.js';
 // Static imports for pure view-state helpers — no TTY machinery.
 // runFlagsTui stays lazily imported in handleBare to keep TTY module out of
@@ -84,7 +83,10 @@ async function checkCodeModeWrite(
     ? CODE_MODE_READ_FAILURE
     : before && codeModeRefusal(before, turnsOn);
   if (refusal) {
-    p.log.error(refusal);
+    const settings = refusal === CODE_MODE_READ_FAILURE
+      ? await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { maxBytes: MAX_SETTINGS_BYTES })
+      : null;
+    p.log.error(settings !== null && !settings.ok ? settings.error : refusal);
     process.exitCode = 1;
     return { ok: false };
   }
@@ -99,28 +101,11 @@ function logFlagSuccess(id: string, line: string): void {
 async function readSettingsSafe(
   settingsPath: string,
 ): Promise<{ ok: true; content: string } | { ok: false; reason: string }> {
-  const bytes = await readFileBytes(settingsPath, MAX_SETTINGS_BYTES);
-  if (bytes === 'absent') return { ok: true, content: '{}' };
-  if (typeof bytes === 'string') {
-    return { ok: false, reason: 'Cannot read settings.json. Check access, file type, and size (1 MiB limit).' };
-  }
-
-  let raw: string;
-  try {
-    raw = jsonFileText(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
-  } catch {
-    return { ok: false, reason: 'settings.json is not valid UTF-8. Fix the file before you change flags.' };
-  }
-
-  // REL-M2 + PERF-L4: single parse — validate root shape and return raw string.
-  // The plain-object guard catches null/array roots before they reach applyFlags/stripFlags
-  // (validate at the sink; early rejection gives actionable error messages).
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, reason: 'settings.json is malformed — fix it before changing flags' };
-  }
+  const read = await readSettingsForUpdate(settingsPath, { maxBytes: MAX_SETTINGS_BYTES });
+  if (!read.ok) return { ok: false, reason: read.error };
+  if (read.text === '') return { ok: false, reason: 'settings.json is not valid JSON' };
+  const raw = read.text ?? '{}';
+  const parsed: unknown = JSON.parse(raw);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: 'settings.json must be a JSON object — fix it before changing flags' };
   }
@@ -255,14 +240,12 @@ async function loadFlagContext(
   claudeDir: string,
   devflowDir: string,
 ): Promise<{ ok: true; value: FlagContext } | { ok: false; reason: string }> {
-  // Defer manifest writes until persist, so a refused or canceled TUI save leaves no changes.
+  const settingsResult = await readSettingsSafe(getInstallTarget(claudeDir).settingsPath);
+  if (!settingsResult.ok) return { ok: false, reason: settingsResult.reason };
+  // Defer manifest writes until persist, so a refusal or cancel leaves no changes.
   const manifest = await readManifest(devflowDir, { heal: false });
   if (!manifest) {
     return { ok: false, reason: 'No devflow installation found — run devflow init first' };
-  }
-  const settingsResult = await readSettingsSafe(getInstallTarget(claudeDir).settingsPath);
-  if (!settingsResult.ok) {
-    return { ok: false, reason: settingsResult.reason };
   }
   return { ok: true, value: { manifest, settingsContent: settingsResult.content } };
 }

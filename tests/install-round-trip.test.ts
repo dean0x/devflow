@@ -140,6 +140,52 @@ it('accepts a scratch home after Windows path expansion', () => {
     .toEqual({ error: 'requires HOME below the temp folder' });
 });
 
+describe('settings that cannot be read or parsed', () => {
+  const commands: readonly string[][] = [
+    ['init', '--recommended'], ['init', '--hud-only'],
+    ['uninstall', '--yes', '--scope', 'user'], ['uninstall', '--scope', 'user', '--plugin', 'devflow-implement'],
+    ['uninstall', '--yes', '--scope', 'local'],
+    ['hud', '--enable'], ['hud', '--disable'], ['ambient', '--enable'], ['ambient', '--disable'],
+    ['debug', '--enable'], ['debug', '--disable'], ['memory', '--disable'], ['flags', '--enable', 'code-mode'],
+    ['proxy', '--disable'], ['security', '--enable', '--user'],
+  ];
+
+  it.each(commands.flatMap(args => [true, false].map(unreadable => ({ label: args.join(' '), args, unreadable }))))(
+    '$label leaves the files alone (unreadable: $unreadable)', ({ args, unreadable }) => {
+      const claude = join(args.includes('local') ? repo : home, '.claude');
+      mkdirSync(claude, { recursive: true });
+      const settings = join(claude, 'settings.json');
+      writeFileSync(settings, unreadable ? '{"userValue":true}' : '{"userValue":');
+      let preload: string | undefined;
+      const nativeMode = unreadable && process.platform !== 'win32' && process.getuid?.() !== 0;
+      if (unreadable && !nativeMode) {
+        preload = join(base, 'settings-read.cjs');
+        writeFileSync(preload, `const { promises: fs } = require('node:fs');
+for (const name of ['open', 'readFile']) {
+  const prior = fs[name];
+  fs[name] = async (file, ...args) => {
+    if (file === ${JSON.stringify(settings)}) throw Object.assign(new Error('Cannot read file'), { code: 'EACCES' });
+    return prior(file, ...args);
+  };
+}`);
+      }
+      const before = tree(base);
+      if (nativeMode) chmodSync(settings, 0);
+      let run: Run;
+      try {
+        run = runDevflow(args, preload);
+      } finally {
+        if (nativeMode) chmodSync(settings, 0o600);
+      }
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain('settings.json');
+      expect(run.out).toContain(unreadable ? 'EACCES' : 'is not valid JSON');
+      expect(run.out).not.toContain('userValue');
+      expect(tree(base)).toEqual(before);
+    }, TEST_TIMEOUT_MS,
+  );
+});
+
 describe('install, second install and uninstall', () => {
   it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
@@ -906,12 +952,15 @@ describe('settings with a byte-order mark', () => {
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it.skipIf(process.platform === 'win32')('keeps the result and bytes of marked settings on macOS and Linux', () => {
+  it.skipIf(process.platform === 'win32')('keeps marked settings unchanged on macOS and Linux', () => {
     const text = `${mark}{"language":"Spanish"}\n`;
     writeFileSync(settingsPath(), text);
 
-    expect(devflowOk('init', '--recommended')).toContain('Ready!');
-    expect(devflowOk('hud', '--disable')).toContain('HUD disabled');
+    for (const args of [['init', '--recommended'], ['hud', '--disable']]) {
+      const run = devflow(...args);
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain('settings.json is not valid JSON');
+    }
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 });

@@ -66,7 +66,7 @@ import {
 } from '../../core/code-mode.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
-import { readSettingsFile, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, readSettingsForUpdate, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, appendProxyLog, logProxyDiagnostic } from '../../core/proxy-log.js';
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
@@ -1808,6 +1808,12 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'));
+  if (!read.ok) {
+    p.log.error(read.error);
+    process.exitCode = 1;
+    return;
+  }
   // Refuse before the lock setup creates the machine directory. Check again under the lock.
   if (!(await checkEnableCodeMode(getClaudeDirectory(), getDevFlowDirectory()))) return;
   await runProxyUpdate((handle) => runEnableLocked(handle, portOption));
@@ -2149,6 +2155,12 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 // ─── Disable ──────────────────────────────────────────────────────────────────
 
 async function runDisable(): Promise<void> {
+  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'));
+  if (!read.ok) {
+    p.log.error(read.error);
+    process.exitCode = 1;
+    return;
+  }
   await runProxyUpdate(runDisableLocked);
 }
 
@@ -2173,13 +2185,14 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   const priorState = priorStateResult.ok ? priorStateResult.value : null;
   const managedPort = priorState?.port ?? DEFAULT_PROXY_PORT;
 
-  // Step 1: Settings pass (removeProxyHooks + stripProxyEnv, single atomic write)
-  let settingsContent: string;
-  try {
-    settingsContent = await readSettingsFile(settingsPath);
-  } catch {
-    settingsContent = '{}';
+  // Recheck under the lock before the settings pass.
+  const read = await readSettingsForUpdate(settingsPath);
+  if (!read.ok) {
+    p.log.error(read.error);
+    process.exitCode = 1;
+    return;
   }
+  const settingsContent = read.text ?? '{}';
 
   let parsedSettings: Settings;
   try {
