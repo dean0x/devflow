@@ -197,6 +197,18 @@ it.each([
   expect(tree(home)).toEqual(before);
 }, TEST_TIMEOUT_MS);
 
+it('installs the HUD when Windows cannot verify the update lock', () => {
+  const lock = join(home, '.devflow', '.proxy-update.lock');
+  mkdirSync(dirname(lock));
+  writeFileSync(lock, 'Not a lock directory\n');
+
+  const run = runDevflow(['init', '--hud-only'], windowsPreload());
+
+  expect(run.code, run.out).toBe(0);
+  expect(readFileSync(join(home, '.claude', 'settings.json'), 'utf8')).toContain('statusLine');
+  expect(readFileSync(lock, 'utf8')).toBe('Not a lock directory\n');
+}, TEST_TIMEOUT_MS);
+
 it('reports a partial install if Windows refuses the update lock after files change', () => {
   const run = runDevflow(['init', '--recommended'], windowsLockFault('EPERM', true));
   expect(run.code, run.out).toBe(1);
@@ -252,6 +264,18 @@ describe('uninstall preview and removal', () => {
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain(`at "${join(home, '.devflow', '.proxy-update.lock', 'holder')}" (${code})`);
     expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('removes a plugin when Windows cannot verify the update lock', () => {
+    devflowOk('init', '--plugin', 'implement', '--recommended');
+    const lock = join(home, '.devflow', '.proxy-update.lock');
+    writeFileSync(lock, 'Not a lock directory\n');
+
+    const run = runDevflow(['uninstall', '--yes', '--plugin', 'implement'], windowsPreload());
+
+    expect(run.code, run.out).toBe(0);
+    expect(existsSync(join(home, '.claude', edited))).toBe(false);
+    expect(readFileSync(lock, 'utf8')).toBe('Not a lock directory\n');
   }, TEST_TIMEOUT_MS);
 
   it.runIf(process.platform === 'win32')('defers for a live update and finishes when the holder has exited', () => {
@@ -444,14 +468,16 @@ fs.unlink = async file => {
   }, TEST_TIMEOUT_MS);
 
   it.each([{ mode: 'uninstall', args: [], kept: false }, { mode: 'preview', args: ['--dry-run'], kept: false },
-    { mode: 'uninstall', args: [], kept: true }])('$mode checks the backup location (folder stays: $kept)', ({ args, kept }) => {
+    { mode: 'uninstall', args: [], kept: true }, { mode: 'Windows uninstall', args: [], kept: true },
+  ])('$mode checks the backup location (folder stays: $kept)', ({ mode, args, kept }) => {
     const folder = kept ? join(repo, '.claude', 'commands', 'devflow', 'personal') : join(repo, '.devflow', 'logs');
     mkdirSync(folder, { recursive: true });
     symlinkSync(folder, join(home, '.devflow'), 'junction');
     put(join(repo, '.claude'), edited, 'my edit');
     const before = tree(base);
 
-    const run = devflow('uninstall', '--scope', 'local', '--yes', '--keep-docs', ...args);
+    const run = runDevflow(['uninstall', '--scope', 'local', '--yes', '--keep-docs', ...args],
+      mode === 'Windows uninstall' ? windowsPreload() : undefined);
 
     expect(run.code, run.out).toBe(kept ? 0 : 1);
     if (kept) {

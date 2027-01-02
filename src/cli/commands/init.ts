@@ -1184,7 +1184,7 @@ async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, () => undefined);
   if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
-  if (lock.ok || lock.error === 'busy') return true;
+  if (lock.ok || lock.error !== 'refused') return true;
   p.log.error(proxyUpdateLockMessage(lock, 'init'));
   process.exitCode = 1;
   return false;

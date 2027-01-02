@@ -2823,17 +2823,23 @@ export const uninstallCommand = new Command('uninstall')
     if (process.platform === 'win32' && (isSelectiveUninstall || !plans.has('user'))) {
       const devflowDir = getDevFlowDirectory();
       const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+      let started = false;
       const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+        started = true;
         await apply(handle);
         if (handle.stillHeld()) return;
         p.log.error('Uninstall ran in part. Devflow no longer holds the update lock. Run `devflow uninstall` again.');
         incomplete = true;
       });
       if (!lock.ok) {
-        if (lock.error === 'busy') await apply();
-        else {
-          p.log.error(proxyUpdateLockMessage(lock, lock.error === 'work-failed' ? 'diagnostic' : 'update'));
+        if (started) {
+          p.log.error('Uninstall ran in part. Run `devflow uninstall` again.');
           incomplete = true;
+        } else if (lock.error === 'refused') {
+          p.log.error(proxyUpdateLockMessage(lock));
+          incomplete = true;
+        } else {
+          await apply();
         }
       }
       if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave backup copies in place. */ });
