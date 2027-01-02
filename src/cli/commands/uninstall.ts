@@ -1766,8 +1766,8 @@ async function removeScopeSettings(
       for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
     } else {
       if (!await mayChange(settingsPath, onError)) return !checkFailed;
-      if (stillHeld?.() === false) return false;
-      await writeTargetSettings(settingsPath, content);
+      if (stillHeld === undefined) await writeTargetSettings(settingsPath, content);
+      else if (!stillHeld() || !await writeTargetSettings(settingsPath, content, stillHeld)) return false;
       if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
         : `Devflow hooks removed from settings.json (${scope})`);
     }
@@ -2471,6 +2471,7 @@ export async function runCleanupPhase(opts: {
   settingsAlreadyRemoved?: boolean;
   /** The prompt every confirm in this phase goes through (default `p.confirm`). */
   confirm?: ConfirmPrompt;
+  onSettingsFailure?: () => void;
 }): Promise<boolean> {
   const { scopesToUninstall, keepDocs, verbose, cwd, isTTY } = opts;
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
@@ -2587,7 +2588,10 @@ export async function runCleanupPhase(opts: {
 
     if (shouldRemoveSecurity) {
       if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        if (!await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity)) complete = false;
+        if (!await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity)) {
+          complete = false;
+          opts.onSettingsFailure?.();
+        }
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
       if (managedExistsForSecurity) {
@@ -2638,8 +2642,7 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
     if (!current.ok) return current.code === 'ENOENT' ? 'kept' : 'failed';
     if (jsonFileText(current.bytes.toString('utf8')) !== preview || marker !== 'free') return 'kept';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
-    if (!handle.stillHeld()) return 'failed';
-    await writeSettingsFileAtomic(settingsPath, json);
+    if (!handle.stillHeld() || !await writeSettingsFileAtomic(settingsPath, json, handle.stillHeld)) return 'failed';
     p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
     return 'removed';
   });
@@ -2885,12 +2888,20 @@ export const uninstallCommand = new Command('uninstall')
 
     // === CLEANUP EXTRAS (only for full uninstall) ===
     if (!incomplete && !copyFailed && !isSelectiveUninstall) {
-      const complete = await runCleanupPhase({ scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY, settingsAlreadyRemoved: true });
-      incomplete = process.platform === 'win32' && !complete;
+      const complete = await runCleanupPhase({
+        scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY,
+        settingsAlreadyRemoved: true, onSettingsFailure: () => { incomplete = true; },
+      });
+      incomplete ||= process.platform === 'win32' && !complete;
     }
     if (incomplete || copyFailed) {
       process.exitCode = 1;
-      if (incomplete) p.outro(color.yellow('Devflow uninstall did not complete.'));
+      if (incomplete) {
+        if (process.platform === 'win32' && !isSelectiveUninstall) {
+          for (const scope of scopesToUninstall) p.log.info(`To finish, run: npx devflow-kit uninstall --scope ${scope}`);
+        }
+        p.outro(color.yellow('Devflow uninstall did not complete.'));
+      }
       return;
     }
     p.outro(formatUninstallOutro(refusedFolders.size));

@@ -422,7 +422,9 @@ fs.rm = async (path, options) => {
     expect(run.out).not.toContain('No change was made');
     expect(existsSync(kept)).toBe(true);
     expect(existsSync(join(home, '.claude', edited))).toBe(false);
-    devflowOk(...args);
+    const retry = run.out.match(/To finish, run: npx devflow-kit (uninstall --scope user)/)?.[1];
+    expect(retry).toBeDefined();
+    devflowOk(...(retry ?? '').split(' '), '--yes');
     expect(existsSync(kept)).toBe(false);
   }, TEST_TIMEOUT_MS);
 
