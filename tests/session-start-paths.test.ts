@@ -298,13 +298,12 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     expectNameNotRun(home, root, cwd);
   });
 
-  it.runIf(WINDOWS).each(WINDOWS_HOME_LIMITS)('pauses curation and the tracker setup for a limited user folder name (%#)', name => {
+  it.runIf(WINDOWS).each(WINDOWS_HOME_LIMITS)('starts no curation or tracker setup and keeps the queue for a limited user folder name (%#)', name => {
     const { home, root, cwd, queue } = setupCase(name);
     const { context, message } = hookOutput(home, cwd);
     expectNameNotRun(home, root, cwd);
     expect(context).toBe('');
-    expect(message).toContain('Devflow curation is paused for this project');
-    expect(message).not.toContain(name);
+    expect(message).toBe('');
     expect(fs.existsSync(home.attempts)).toBe(false);
     expect(fs.readFileSync(queue.pending, 'utf8')).toBe(TURN);
   });

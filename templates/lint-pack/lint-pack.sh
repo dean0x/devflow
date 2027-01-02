@@ -91,9 +91,10 @@ BLANK_RE='^[[:space:]]*$'
 NUM_RE='^[0-9]{1,3}$'
 BAD_ESCAPE_RE='\\[A-Za-z0-9<>]'
 GIT_VERSION_RE='^([0-9]+)\.([0-9]+)'
-# A diagnostic starts with a path and holds no colon before its line number. An
-# indented stack frame, and a "node:internal/..." prefix, are not diagnostics.
+# Only a drive path can have a colon before its line number. An indented stack
+# frame and a "node:internal/..." prefix are not diagnostics.
 DIAGNOSTIC_RE='^[^[:space:]][^:]*:[0-9]+:'
+DRIVE_DIAGNOSTIC_RE='^[A-Za-z]:[/\\][^:]*:[0-9]+:'
 
 # Every git call: no pager, and quoted paths in git's C-quoted form.
 g() { command git --no-pager -c core.quotePath=true "$@"; }
@@ -108,6 +109,7 @@ GREP_PINS=(--no-color --no-column --full-name --no-recurse-submodules)
 TMP=''
 DONE=0
 ROOT=''
+DRIVE_ROOT=''
 BASE=''
 SELF_ABS=''
 SELF_REL=''
@@ -575,7 +577,8 @@ check_ids() {
 # ---- Check 3: function size ----
 
 check_size() {
-  local rc ok e
+  local rc ok e re=$DIAGNOSTIC_RE
+  if [ -n "$DRIVE_ROOT" ]; then re="$re|$DRIVE_DIAGNOSTIC_RE"; fi
   # The linter is argv, one word per config line, run from the root. No shell.
   # The outer redirect keeps bash's own "Terminated" note off stderr when a signal
   # ends the linter's subshell. The linter does not get fd 9, so a daemon that it
@@ -591,7 +594,7 @@ check_size() {
   # A non-zero status without one "<path>:<line>:" line is not a lint result: the
   # linter did not run (a failed fetch, a missing module). Never read it as clean.
   if [ "$rc" -ne 0 ]; then
-    command grep -a -q -E -e "$DIAGNOSTIC_RE" "$TMP/lint.out"
+    command grep -a -q -E -e "$re" "$TMP/lint.out"
     case "$?" in 0) ;; 1) die_error "linter-exit $rc" ;; *) die_error git-failed ;; esac
   fi
   if [ -n "$SIZE_MATCH" ]; then
@@ -601,7 +604,8 @@ check_size() {
   else
     cp "$TMP/lint.out" "$TMP/lint.sel" || die_error git-failed
   fi
-  ROOT_FOR_AWK=$ROOT command awk -v MAP="$TMP/dm.map" -v RNG="$TMP/ranges.tsv" \
+  ROOT_FOR_AWK=$ROOT DRIVE_ROOT_FOR_AWK=$DRIVE_ROOT DIAGNOSTIC_FOR_AWK=$re \
+    command awk -v MAP="$TMP/dm.map" -v RNG="$TMP/ranges.tsv" \
     -v REC="$TMP/rec.size" -v UNM="$TMP/unmatched.n" \
     -f "$TMP/size.awk" "$TMP/lint.sel" || die_error git-failed
   UNMATCHED_N=$(cat "$TMP/unmatched.n") || die_error git-failed
@@ -785,6 +789,13 @@ AWK
 
   # Keep a diagnostic "<path>:<line>:..." that lies inside an added hunk.
   cat >"$TMP/size.awk" <<'AWK' || die_error git-failed
+# Use Git Bash's /c form. Change the case of the drive letter only.
+function drive_path(p) {
+  gsub(/\\/, "/", p)
+  if (p ~ /^[A-Za-z]:\//) return "/" tolower(substr(p, 1, 1)) substr(p, 3)
+  if (p ~ /^\/[A-Za-z]\//) return "/" tolower(substr(p, 2, 1)) substr(p, 3)
+  return p
+}
 BEGIN {
   while ((getline l < MAP) > 0) {
     split(l, f, "\t")
@@ -797,13 +808,23 @@ BEGIN {
   }
   close(RNG)
   rp = ENVIRON["ROOT_FOR_AWK"] "/"
+  drp = ENVIRON["DRIVE_ROOT_FOR_AWK"]
+  if (drp != "") {
+    rp = drive_path(rp)
+    drp = drive_path(drp)
+    if (drp !~ /\/$/) drp = drp "/"
+    diagnostic = ENVIRON["DIAGNOSTIC_FOR_AWK"]
+  }
 }
 {
   line = $0
+  if (drp != "" && line !~ diagnostic) next
   if (!match(line, /:[0-9]+:/)) next
   p = substr(line, 1, RSTART - 1)
   ln = substr(line, RSTART + 1, RLENGTH - 2) + 0
+  if (drp != "") p = drive_path(p)
   if (index(p, rp) == 1) p = substr(p, length(rp) + 1)
+  else if (drp != "" && index(p, drp) == 1) p = substr(p, length(drp) + 1)
   else if (substr(p, 1, 2) == "./") p = substr(p, 3)
   if (!(p in RQ)) { unmatched++; next }
   q = RQ[p]
@@ -863,6 +884,7 @@ main() {
   [ -n "$top" ] || die_error not-a-repo
   cd "$top" 2>/dev/null || die_error not-a-repo
   ROOT=$(pwd -P) || die_error git-failed
+  if [[ $top == [A-Za-z]:/* ]]; then DRIVE_ROOT=$top; fi
 
   BASE=$1
   [[ $BASE =~ $BASE_RE ]] || die_error bad-base

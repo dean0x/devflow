@@ -8,13 +8,16 @@
  * which refuses a real home before anything runs. No `claude` is spawned.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import * as p from '@clack/prompts'
+import { stripVTControlCharacters } from 'node:util'
 import { spawnSync } from 'child_process'
 import { existsSync, promises as fs, readFileSync, lstatSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { sandboxEnv } from './helpers.js'
 import { MAX_HOOK_LOG_DIRS } from '../src/core/hook-log-dirs.js'
+import { debugCommand } from '../src/cli/commands/debug.js'
 
 const LOG_PATHS = path.resolve(import.meta.dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'log-paths')
 const LOG_PATHS_SOURCE = readFileSync(LOG_PATHS, 'utf-8')
@@ -32,10 +35,20 @@ const BATCH = shellConstant('_DF_LOG_DIRS_PRUNED_PER_CALL')
 let home: string
 let logs: string
 
+function expectNativeHookPath(printed: string, native: string): void {
+  if (process.platform !== 'win32') {
+    expect(printed).toBe(native)
+    return
+  }
+  const converted = path.normalize(printed.replace(/^\/([a-z])\//i, '$1:/'))
+  expect(converted.toLowerCase()).toBe(native.toLowerCase())
+}
+
 /** Run devflow_log_dir for `cwd` exactly as a hook does, and return the dir it printed. */
-function logDirFor(cwd: string): string {
+function logDirFor(cwd: string, env = sandboxEnv(home)): string {
   const r = spawnSync('bash', ['-c', 'source "$1" && devflow_log_dir "$2"', 'log-paths-test', LOG_PATHS, cwd], {
-    env: sandboxEnv(home),
+    cwd: home,
+    env,
     encoding: 'utf-8',
     timeout: 30_000,
   })
@@ -93,6 +106,31 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true })
+})
+
+it.skipIf(process.platform === 'win32').each([
+  ['win32', 'C:\\x', 'C--x', { OSTYPE: 'msys' }],
+  ['win32', 'C:/x', 'C--x', { OSTYPE: '', OS: 'Windows_NT' }],
+  ['darwin', '/work/x:y\\z', 'work-x:y\\z', {}],
+  ['linux', '/work/x:y\\z', 'work-x:y\\z', {}],
+] as const)('the hook and debug status use the same log folder on %s for %s', async (platform, cwd, slug, shellEnv) => {
+  const dir = path.join(logs, slug)
+  expect.soft(logDirFor(cwd, sandboxEnv(home, shellEnv))).toBe(dir)
+
+  const info = vi.spyOn(p.log, 'info').mockImplementation(() => {})
+  vi.stubEnv('HOME', home)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', undefined)
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+  vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+  try {
+    await debugCommand.parseAsync(['--status'], { from: 'user' })
+    expect.soft(info.mock.calls.map(([text]) => stripVTControlCharacters(text))).toContain(
+      `Log file: ${path.join(dir, '.hook-debug.log')}`,
+    )
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  }
 })
 
 describe('D-LOG-DIR-CAP: log-paths shares its cap with init', () => {
@@ -194,10 +232,12 @@ describe('D-LOG-DIR-CAP: devflow_log_dir caps the log folders when it creates on
   it('creates the folder with owner-only permissions whether or not it prunes', async () => {
     await seedDirs(MAX_HOOK_LOG_DIRS + 1)
 
-    const dir = logDirFor('/work/new-project')
+    const printed = logDirFor('/work/new-project')
 
+    const dir = path.join(logs, 'work-new-project')
+    expectNativeHookPath(printed, dir)
     expect(existsSync(dir)).toBe(true)
-    expect((await fs.stat(dir)).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') expect((await fs.stat(dir)).mode & 0o777).toBe(0o700)
   }, 30_000)
 })
 
@@ -208,13 +248,14 @@ describe('D-LOG-DIR-CAP: the debug trace creates its per-project folder through 
 
     const log = debugLogFor('/work/debugged')
 
-    expect(log).toBe(path.join(logs, 'work-debugged', '.hook-debug.log'))
-    expect(readFileSync(log, 'utf-8')).toContain('t: traced')
+    const file = path.join(logs, 'work-debugged', '.hook-debug.log')
+    expectNativeHookPath(log, file)
+    expect(readFileSync(file, 'utf-8')).toContain('t: traced')
     const left = await logFolders()
     expect(left).toHaveLength(MAX_HOOK_LOG_DIRS)
     expect(left).toContain('work-debugged')
     for (const gone of seeded.slice(0, extra + 1)) expect(left).not.toContain(gone)
-    expect((await fs.stat(path.dirname(log))).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') expect((await fs.stat(path.dirname(file))).mode & 0o777).toBe(0o700)
   }, 30_000)
 
   it('creates no per-project folder when debug is off', async () => {

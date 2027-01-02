@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -11,8 +13,24 @@ import {
   removeSafeDelete,
   setUpSafeDelete,
   getInstalledVersion,
-  SAFE_DELETE_BLOCK_VERSION,
 } from '../src/core/safe-delete-install.js';
+import { sandboxEnv } from './helpers.js';
+
+const posixBlocks = [
+  ['darwin', 'trash', [
+    '6ddb1697c90846c90a49ec187ced2261ae1736ff06dee3b44dde6ba19f33b733',
+    '6ddb1697c90846c90a49ec187ced2261ae1736ff06dee3b44dde6ba19f33b733',
+    'f67887499295b677586f9e12bdfe5bef4e322b4bc83866c5b0ae7d4c046b9f6f',
+    '698a2477d012ec6069af612d9d757ae0401b109a43dd23e883abb84be0d3e0fb',
+  ]],
+  ['linux', 'trash-put', [
+    'ae65dfce2eff45d41c0d5e05d61ec927e12505e5d07d38b86229547a6f6c79de',
+    'ae65dfce2eff45d41c0d5e05d61ec927e12505e5d07d38b86229547a6f6c79de',
+    'd68fccbd8873a6e47e39101b11072389a3f4f8578bc58a772dde4eda1a7ae66d',
+    '772f3f63ac35250876bea4a4666f55989be7d9fd1117a14985db4b60e42bdaa2',
+  ]],
+] as const;
+const shells = ['bash', 'zsh', 'fish', 'powershell'] as const;
 
 describe('generateSafeDeleteBlock', () => {
   it('generates bash/zsh block with markers, existence check, and both functions', () => {
@@ -59,30 +77,83 @@ describe('generateSafeDeleteBlock', () => {
     expect(block).not.toContain('Microsoft.VisualBasic');
   });
 
-  it('generates PowerShell Windows block with Resolve-Path existence check', () => {
-    const block = generateSafeDeleteBlock('powershell', 'win32', null);
-    expect(block).not.toBeNull();
-    expect(block).toContain('Resolve-Path $f -ErrorAction SilentlyContinue');
-    expect(block).toContain('Test-Path $p -PathType Container');
-  });
-
   it('returns null for unknown shell', () => {
     expect(generateSafeDeleteBlock('unknown', 'darwin', 'trash')).toBeNull();
   });
 
-  it('includes version stamp in all shell variants', () => {
-    const versionLine = `# v${SAFE_DELETE_BLOCK_VERSION}`;
-    const variants: Array<[Parameters<typeof generateSafeDeleteBlock>[0], NodeJS.Platform, string | null]> = [
-      ['bash', 'linux', 'trash-put'],
-      ['zsh', 'darwin', 'trash'],
-      ['fish', 'darwin', 'trash'],
-      ['powershell', 'win32', null],
-      ['powershell', 'darwin', 'trash'],
-    ];
-    for (const [shell, platform, cmd] of variants) {
-      const block = generateSafeDeleteBlock(shell, platform, cmd);
-      expect(block, `${shell}/${platform} should include version stamp`).toContain(versionLine);
-    }
+  it.each(posixBlocks)('keeps the version 3 blocks on %s byte for byte', (platform, cmd, hashes) => {
+    const actualHashes = shells.map(shell => {
+      const block = generateSafeDeleteBlock(shell, platform, cmd) ?? '';
+      expect(block).toContain('\n# v3\n');
+      return createHash('sha256').update(block).digest('hex');
+    });
+    expect(actualHashes).toEqual(hashes);
+  });
+
+  it('stamps the Windows PowerShell block as version 4', () => {
+    expect(generateSafeDeleteBlock('powershell', 'win32', null)).toContain('\n# v4\n');
+  });
+});
+
+const SUBPROCESS_TIMEOUT_MS = 30_000;
+const POWERSHELL_FLAGS = ['-NoLogo', '-NoProfile', '-NonInteractive'];
+const powerShellEnv = sandboxEnv(os.homedir(), {
+  ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' } : {}),
+});
+const pwshProbe = spawnSync('pwsh', [...POWERSHELL_FLAGS, '-Command', 'exit 0'], {
+  cwd: os.homedir(), env: powerShellEnv, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+});
+const pwshMissing = (pwshProbe.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+
+describe.skipIf(pwshMissing)('run the Windows block in PowerShell', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.homedir(), 'safe-delete-pwsh-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  async function runRm(command: string, names: readonly string[]): Promise<string> {
+    if (pwshProbe.error) throw pwshProbe.error;
+    expect(pwshProbe.status).toBe(0);
+    await Promise.all(names.map(name => fs.writeFile(path.join(dir, name), 'test file')));
+    const script = path.join(dir, 'run.ps1');
+    const block = generateSafeDeleteBlock('powershell', 'win32', null);
+    await fs.writeFile(script, `$ErrorActionPreference = 'Stop'\n${block}\n${command}\n`);
+    const result = spawnSync('pwsh', [...POWERSHELL_FLAGS, '-File', script], {
+      cwd: dir, env: powerShellEnv, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    if (result.error) throw result.error;
+    const output = `${result.stdout}${result.stderr}`;
+    expect(result.status, output).toBe(0);
+    return output;
+  }
+
+  it('names -WhatIf and moves neither file', async () => {
+    const names = ['first.tmp', 'last.tmp'];
+    const output = await runRm('rm first.tmp -WhatIf last.tmp', names);
+    expect(output).toContain('-WhatIf');
+    expect(await fs.readdir(dir)).toEqual(expect.arrayContaining(names));
+  });
+
+  it.skipIf(process.platform !== 'win32')('treats brackets as literal even when the entry is absent', async () => {
+    await runRm("rm 'demo[1].tmp' 'demo[2].tmp'", ['demo[1].tmp', 'demo1.tmp', 'demo2.tmp']);
+    expect((await fs.readdir(dir)).sort()).toEqual(['demo1.tmp', 'demo2.tmp', 'run.ps1']);
+  });
+
+  it.skipIf(process.platform !== 'win32')('expands a star and recycles each match', async () => {
+    await runRm("rm -f '*.log'", ['first.log', 'last.log', 'other.tmp']);
+    expect((await fs.readdir(dir)).sort()).toEqual(['other.tmp', 'run.ps1']);
+  });
+
+  it.skipIf(process.platform !== 'win32')('recycles a folder with -Recurse and -Force', async () => {
+    await fs.mkdir(path.join(dir, 'folder'));
+    await fs.writeFile(path.join(dir, 'folder', 'file.tmp'), 'test file');
+    await runRm('rm -Recurse -Force folder', []);
+    expect(await fs.readdir(dir)).toEqual(['run.ps1']);
   });
 });
 
@@ -205,15 +276,43 @@ describe('installToProfile', () => {
 
 describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
   let dir: string;
-  const target = (shell: 'zsh' | 'bash', profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
-  const isRoot = process.getuid?.() === 0;
+  const target = (shell: typeof shells[number], profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
+  /** Root and Windows ignore a file mode that refuses a read or a write. */
+  const ignoresMode = process.platform === 'win32' || process.getuid?.() === 0;
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'safe-delete-setup-'));
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  describe.each(posixBlocks)('on %s', (platform, cmd) => {
+    it.each(shells)('keeps a version 3 %s profile unchanged', async shell => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      const file = path.join(dir, 'profile');
+      const before = `# User profile\n\n${generateSafeDeleteBlock(shell, platform, cmd)}\n`;
+      await fs.writeFile(file, before);
+
+      expect(await readSafeDeleteState(file, shell)).toBe('current');
+      expect(await setUpSafeDelete([target(shell, file)], cmd)).toMatchObject([{ kind: 'current' }]);
+      expect(await fs.readFile(file, 'utf-8')).toBe(before);
+    });
+  });
+
+  it('replaces a version 3 Windows PowerShell block once', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const file = path.join(dir, 'profile.ps1');
+    const oldBlock = '# >>> Devflow safe-delete >>>\n# v3\nfunction rm {}\n# <<< Devflow safe-delete <<<\n';
+    await fs.writeFile(file, `# User profile\n\n${oldBlock}`);
+    const profile = target('powershell', file);
+
+    expect(await readSafeDeleteState(file, profile.shell)).toBe('outdated');
+    expect(await setUpSafeDelete([profile], null)).toMatchObject([{ kind: 'upgraded' }]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(`# User profile\n\n${generateSafeDeleteBlock('powershell', 'win32', null)}\n`);
+    expect(await setUpSafeDelete([profile], null)).toMatchObject([{ kind: 'current' }]);
   });
 
   it.each(['zsh', 'bash'] as const)('%s: sets up once, and a removal gives back the same bytes', async shell => {
@@ -269,7 +368,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(real, 'utf-8')).toBe('');
   });
 
-  it.skipIf(isRoot).each(['zsh', 'bash'] as const)('%s: changes no byte of a file it cannot write or cannot read, and goes on', async shell => {
+  it.skipIf(ignoresMode).each(['zsh', 'bash'] as const)('%s: changes no byte of a file it cannot write or cannot read, and goes on', async shell => {
     const readOnly = path.join(dir, 'read-only');
     const writeOnly = path.join(dir, 'write-only');
     const good = path.join(dir, 'good');
@@ -287,7 +386,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(writeOnly, 'utf-8')).toBe('b=2\n');
   });
 
-  it.skipIf(isRoot)('reports a block it cannot remove, and keeps the file', async () => {
+  it.skipIf(ignoresMode)('reports a block it cannot remove, and keeps the file', async () => {
     const file = path.join(dir, 'rc');
     await setUpSafeDelete([target('zsh', file)], 'trash');
     await fs.appendFile(file, 'a=1\n');
@@ -297,7 +396,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
   });
 
-  it.skipIf(isRoot)('says that it cannot read a file, not that the block is absent', async () => {
+  it.skipIf(ignoresMode)('says that it cannot read a file, not that the block is absent', async () => {
     const file = path.join(dir, 'rc');
     await setUpSafeDelete([target('zsh', file)], 'trash');
     await fs.chmod(file, 0o000);
@@ -305,7 +404,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await removeSafeDelete([file])).toMatchObject([{ kind: 'failed', reason: expect.stringContaining('EACCES') }]);
   });
 
-  it.each([2, SAFE_DELETE_BLOCK_VERSION])('leaves a version %i block with no end line alone, and says so', async version => {
+  it.each([2, 3])('leaves a version %i block with no end line alone, and says so', async version => {
     const file = path.join(dir, 'rc');
     const broken = `# >>> Devflow safe-delete >>>\n# v${version}\nrm() { :; }\n`;
     await fs.writeFile(file, broken);

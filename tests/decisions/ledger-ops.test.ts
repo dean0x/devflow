@@ -1759,6 +1759,7 @@ describe('D-LEDGER-MAIN-WORKTREE: a worktree session mints into the main ledger 
     execSync(`git worktree add -q "${wt}" -b feat`, { cwd: main, stdio: 'pipe' });
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), '{}');
 
     // The main ledger already holds ADR-001..003, and a turn is pending.
     writeLedger(main, [1, 2, 3].map(n => makeLedgerRow({ id: `obs_main_${n}`, anchor_id: `ADR-00${n}` })));

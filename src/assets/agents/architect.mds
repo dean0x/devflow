@@ -35,7 +35,7 @@ The orchestrator provides:
 
 1. **Apply design review** — Scan the artifacts with all 6 rules of the preloaded `devflow:design-review` skill.
 {{design.rules()}}
-5. **Minimum lens** — Flag a step above the lowest rung that meets the acceptance criteria, and name that rung (not needed, reuse, standard library, installed dependency, one-line change, new code). Flag an option, layer or config key with no ask and no concrete case. Never flag a trust-boundary, security, data-loss or fail-closed guard, or its test.
+5. **Minimum lens** — Flag a step above the lowest rung that meets the acceptance criteria, and name that rung (not needed, reuse, standard library, installed dependency, one-line change, new code). Flag an option, layer or config key with no ask and no concrete case. A new folder is not above the rung when its `Place:` note names a project rule or a separate feature. Never flag a trust-boundary, security, data-loss or fail-closed guard, or its test.
 
 ## Plan writing
 

@@ -1,3 +1,5 @@
+import { jsonFileText } from '../../core/fs-atomic.js';
+import { isClaudeConfigPath } from '../../core/paths.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { homedir } from 'node:os';
@@ -5,15 +7,12 @@ import type { ComponentResult, GatherContext, ConfigCountsData } from '../types.
 import { dim } from '../colors.js';
 
 /**
- * The Claude Code directory: an absolute `CLAUDE_CONFIG_DIR`, else `~/.claude` —
- * the rule `getClaudeDirectory()` applies (D-CLAUDE-CONFIG-DIR in
- * src/targets/claude-code/claude-paths.ts), restated here so the HUD's copied
- * import closure stays within src/hud and src/core. A relative value is ignored,
- * not resolved against the session cwd, so the HUD counts what devflow installed.
+ * Use the same path rule as init so the HUD counts what devflow installed.
+ * The HUD only copies modules in src/hud and src/core.
  */
 function userClaudeDir(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR;
-  if (configured !== undefined && configured !== '' && path.isAbsolute(configured)) return configured;
+  if (isClaudeConfigPath(configured)) return configured;
   return path.join(process.env.HOME || homedir(), '.claude');
 }
 
@@ -32,7 +31,7 @@ function countFromSettings(settingsPath: string): {
   hooks: number;
 } {
   try {
-    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Record<string, unknown>;
+    const settings = JSON.parse(jsonFileText(fs.readFileSync(settingsPath, 'utf-8'))) as Record<string, unknown>;
     const mcpServers = settings.mcpServers
       ? Object.keys(settings.mcpServers as Record<string, unknown>).length
       : 0;

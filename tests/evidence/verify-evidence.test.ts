@@ -3942,6 +3942,7 @@ describe('source guards (verify-evidence.cjs)', () => {
       "'fs'", "'path'", "'os'", "'crypto'", "'child_process'",
       "path.join(__dirname, 'pr-evidence.cjs')", "path.join(__dirname, 'plan-files.cjs')", "path.join(__dirname, 'resolve-settings.cjs')",
       "path.join(__dirname, 'hooks/lib/tracked-areas.cjs')", "path.join(__dirname, 'ci-wait.cjs')",
+      "'./lib/program-path.cjs'",
     ])
   })
 

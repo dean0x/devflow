@@ -84,7 +84,7 @@ function parseArgs(argv) {
       selection = arg;
       continue;
     }
-    if (typeof arg !== 'string' || arg.startsWith('-')) {
+    if (typeof arg !== 'string' || arg.startsWith('-') || settings.isWindowsNetworkPath(arg)) {
       return {
         kind: 'usage',
         usage: 'resolve-root: unrecognised argument ' + JSON.stringify(String(arg)).slice(0, 80) + '\n' + USAGE,
@@ -189,6 +189,10 @@ function settleOutcome(outcome) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   try {
     outcome = main(process.argv);

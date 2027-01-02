@@ -20,7 +20,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { log } from '@clack/prompts';
-import { mergeDevflowSettingsTemplate, installSettings } from '../src/targets/claude-code/post-install.js';
+import { configureWindowsTmpdir, mergeDevflowSettingsTemplate, installSettings, removeWindowsTmpdir } from '../src/targets/claude-code/post-install.js';
 import type { HookMatcher } from '../src/targets/claude-code/hooks.js';
 import { FLAG_REGISTRY } from '../src/core/flags.js';
 import type { SettingFlagTarget } from '../src/core/flags.js';
@@ -47,6 +47,104 @@ function makeTemplate(commands: string[], statusLine = 'devflow: {branch}'): Rec
     statusLine,
   };
 }
+
+describe('temporary folder in settings', () => {
+  const shortTemp = 'C:\\Users\\RUNNER~1\\Temp';
+  const longTemp = 'C:\\Users\\Runner Name\\Temp';
+  const expected = '/c/Users/Runner Name/Temp';
+  const windows = { platform: 'win32' as const, env: {}, temp: () => shortTemp,
+    realpath: (file: string) => path.win32.normalize(file).toLowerCase() === shortTemp.toLowerCase() ? longTemp : file };
+
+  it.each(['darwin', 'linux'] as const)('does not set TMPDIR on %s', (platform) => {
+    const settings = { env: { KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, undefined, { ...windows, platform })).toEqual({ settings });
+  });
+
+  it('sets the long path in Git Bash form and leaves the settings alone on a repeat install', () => {
+    const first = configureWindowsTmpdir({ env: { KEEP: '1' } }, undefined, windows);
+    expect(first).toEqual({ settings: { env: { KEEP: '1', TMPDIR: expected } }, installed: expected });
+    const second = configureWindowsTmpdir(first.settings, first.installed, windows);
+    expect(second.settings).toBe(first.settings);
+    expect(second.installed).toBe(expected);
+  });
+
+  it.each([undefined, longTemp])('records the current default value left by an earlier init (%s)', inherited => {
+    const settings = { env: { TMPDIR: expected, KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, undefined, { ...windows, env: { TMPDIR: inherited } }))
+      .toEqual({ settings, installed: expected });
+  });
+
+  it('replaces the value from the last install when the temporary folder changes', () => {
+    const old = '/d/Old Temp';
+    const result = configureWindowsTmpdir({ env: { TMPDIR: old } }, old, windows);
+    expect(result).toEqual({ settings: { env: { TMPDIR: expected } }, installed: expected });
+  });
+
+  it.each([
+    { TMPDIR: expected, MSYSTEM: undefined },
+    { TMPDIR: longTemp, MSYSTEM: undefined },
+    { TMPDIR: expected, MSYSTEM: 'MINGW64' },
+    { TMPDIR: longTemp, MSYSTEM: 'MINGW64' },
+  ])('recognizes the saved TMPDIR in the environment: %j', (env) => {
+    const settings = { env: { TMPDIR: expected, KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, expected, { ...windows, env })).toEqual({ settings, installed: expected });
+
+    const changedTemp = 'D:\\New Temp';
+    expect(configureWindowsTmpdir(settings, expected, { ...windows, env, temp: () => changedTemp })).toEqual({
+      settings: { env: { TMPDIR: '/d/New Temp', KEEP: '1' } }, installed: '/d/New Temp',
+    });
+  });
+
+  it.each([{ TMPDIR: '/d/Mine' }, { tmpdir: '/d/Mine' }])('keeps a TMPDIR from settings: %j', (env) => {
+    const settings = { env };
+    expect(configureWindowsTmpdir(settings, undefined, windows)).toEqual({ settings, message: expect.stringContaining('settings.json') });
+  });
+
+  it.each([
+    { TMPDIR: 'D:/Mine', TMP: shortTemp, TEMP: shortTemp, MSYSTEM: 'MINGW64' },
+    { TMPDIR: '/tmp' },
+    { TMPDIR: shortTemp, TMP: shortTemp, TEMP: shortTemp },
+  ])('keeps a TMPDIR from the environment: %j', (env) => {
+    const settings = { env: { KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, undefined, { ...windows, env }))
+      .toEqual({ settings, message: expect.stringContaining('environment') });
+  });
+
+  it.each([
+    { TMPDIR: '/tmp', TMP: shortTemp, TEMP: shortTemp, MSYSTEM: 'MINGW64' },
+    { TMPDIR: shortTemp, TMP: longTemp, TEMP: longTemp, MSYSTEM: 'MINGW64' },
+  ])('uses the Windows temporary folder with Git Bash defaults: %j', (env) => {
+    expect(configureWindowsTmpdir({}, undefined, { ...windows, env }))
+      .toEqual({ settings: { env: { TMPDIR: expected } }, installed: expected });
+  });
+
+  it('does not set TMPDIR when the temporary folder has no drive letter', () => {
+    const settings = { env: { KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, undefined, { ...windows, temp: () => '\\\\share\\disk\\temp' }))
+      .toEqual({ settings, message: expect.stringContaining('no drive letter') });
+  });
+
+  it('does not replace an invalid env block', () => {
+    const settings = { env: 'manual' };
+    expect(configureWindowsTmpdir(settings, undefined, windows))
+      .toEqual({ settings, message: expect.stringContaining('not an object') });
+  });
+
+  it('removes the old install value so a new TMPDIR from the environment can take effect', () => {
+    const settings = { env: { TMPDIR: expected, KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, expected, { ...windows, env: { TMPDIR: '/d/Mine' } }))
+      .toEqual({ settings: { env: { KEEP: '1' } }, message: expect.stringContaining('environment') });
+  });
+
+  it.each([
+    { env: { TMPDIR: expected, KEEP: '1' }, saved: expected, after: { env: { KEEP: '1' } } },
+    { env: { TMPDIR: expected }, saved: expected, after: {} },
+    { env: { TMPDIR: '/d/Mine' }, saved: expected, after: { env: { TMPDIR: '/d/Mine' } } },
+    { env: { TMPDIR: expected }, saved: undefined, after: { env: { TMPDIR: expected } } },
+  ])('uninstall removes only the recorded value: %j', ({ env, saved, after }) => {
+    expect(removeWindowsTmpdir({ env }, saved)).toEqual(after);
+  });
+});
 
 // ─── mergeDevflowSettingsTemplate ────────────────────────────────────────────
 
@@ -458,13 +556,14 @@ describe('installSettings', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('returns a read error and preserves the parse warning (verbose: %s)', async (verbose) => {
+  it.each([false, true])('names a settings path that is not a file (verbose: %s)', async (verbose) => {
     await fsp.mkdir(path.join(tmpDir, 'settings.json'));
 
     const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
 
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'EISDIR' } } });
-    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: expect.stringMatching(/^E[A-Z]+$/) } } });
+    expect(warn.mock.calls).toEqual(verbose
+      ? [[expect.stringMatching(/settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\.$/)]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 
@@ -474,8 +573,9 @@ describe('installSettings', () => {
 
     const outcome = await installSettings(file, REPO_ROOT, '/fake/devflow', verbose);
 
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'ENOTDIR' } } });
-    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(/^Could not configure settings: .*ENOTDIR/)]] : []);
+    const code = process.platform === 'win32' ? 'ENOENT' : 'ENOTDIR';
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code } } });
+    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(new RegExp(`^Could not configure settings: .*${code}`))]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 });

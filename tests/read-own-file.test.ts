@@ -25,10 +25,12 @@ function writeState(text = 'data', mode = 0o600): void {
 }
 
 describe('readOwnFileSync', () => {
-  it('returns absent only for a missing entry', () => {
+  it('returns absent for a missing entry and follows the platform answer for a child of a file', () => {
     expect(readOwnFileSync(file, policy)).toEqual({ kind: 'absent' });
     writeState();
-    expect(readOwnFileSync(join(file, 'child'), policy)).toEqual({ kind: 'rejected', reason: 'io' });
+    expect(readOwnFileSync(join(file, 'child'), policy)).toEqual(process.platform === 'win32'
+      ? { kind: 'absent' }
+      : { kind: 'rejected', reason: 'io' });
   });
 
   it.each([true, false])('rejects a link (target exists: %s)', (exists) => {
@@ -81,9 +83,9 @@ describe('trusted paths', () => {
     expect(ancestorDirs(`/${'a/'.repeat(64)}file`)).toBeNull();
   });
 
-  it('accepts the regular file and refuses a link at a checked entry', () => {
+  it('accepts the regular file only with an owner ID and refuses links', () => {
     writeState();
-    expect(checkTrustedPath(file, [dir])).toBe(true);
+    expect(checkTrustedPath(file, [dir])).toBe(process.getuid !== undefined);
     const link = join(dir, 'link');
     symlinkSync(file, link);
     expect(checkTrustedPath(link, [dir])).toBe(false);

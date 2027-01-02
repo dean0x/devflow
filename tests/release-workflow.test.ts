@@ -90,12 +90,12 @@ function permissionsOf(job: string): string[] {
 }
 
 describe('session-start folder names in CI', () => {
-  it.each(['windows-install', 'macos-bash32-hooks'])('runs the folder name suite in %s', job => {
+  it.each([
+    ['windows-install', /^\s*run_cases (?:[^\n]*\\\n)*?[^\n]*\btests\/session-start-paths\.test\.ts(?=\s)/m, /\bvitest run\b[^\n]*\\\n[^\n]*"\$@"/],
+    ['macos-bash32-hooks', /\bsuites="[^"]*\btests\/session-start-paths\.test\.ts(?=[\s"])/, /\bvitest run[^\n]*\$suites\b/],
+  ] as const)('runs the folder name suite in %s', (job, list, start) => {
     const scripts = runScriptsOf(jobsOf(readWorkflow('ci.yml')).get(job) ?? '');
-    expect(scripts.some(script =>
-      /\bsuites="[^"]*\btests\/session-start-paths\.test\.ts(?=[\s"])/.test(script)
-      && /\bvitest run[^\n]*\$suites\b/.test(script),
-    )).toBe(true);
+    expect(scripts.some(script => list.test(script) && start.test(script))).toBe(true);
   });
 });
 

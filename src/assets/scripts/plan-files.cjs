@@ -361,6 +361,7 @@ function parseArgs(argv) {
     return { kind: 'claim', family: rest[1], slug: rest[2] };
   }
   if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
+    if (settings.isWindowsNetworkPath(rest[1])) return { kind: 'usage' };
     return { kind: rest[0], target: rest[1] };
   }
   if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
@@ -370,10 +371,12 @@ function parseArgs(argv) {
     const head = headed ? operands[1] : null;
     const pairs = headed ? operands.slice(2) : operands;
     if ((head === null || COMMIT_RE.test(head ?? '')) && pairs.length >= 1 && pairs.length <= MAX_COLLECT_PAIRS) {
+      if (settings.isWindowsNetworkPath(target)) return { kind: 'usage' };
       return { kind: 'collect', target, head: head ?? null, pairs };
     }
   }
   if (verb === 'locate' && COMMIT_RE.test(target ?? '') && operands.length >= 1 && operands.length <= MAX_LOCATIONS) {
+    if (operands.some(location => settings.isWindowsNetworkPath(location))) return { kind: 'usage' };
     return { kind: 'locate', head: target, locations: operands };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
@@ -972,8 +975,12 @@ function collectReports(exec, cwd, args, context) {
   let folder = null;
   try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
   const uid = process.getuid?.();
+  const pairs = collectPairs(args.pairs, REPORT_NAMES[family]);
+  if (uid === undefined && pairs.some(({ defect, id }) => defect === null && id !== null)) {
+    process.stderr.write('plan-files: Saved report copies do not work on this system.\n');
+  }
   const lines = [];
-  for (const { label: name, value, defect, id } of collectPairs(args.pairs, REPORT_NAMES[family])) {
+  for (const { label: name, value, defect, id } of pairs) {
     if (defect !== null) {
       lines.push(name + ': ' + collectRefusal(name, 'check failed', defect));
       continue;
@@ -1836,6 +1843,10 @@ function isCollectAnswer(line) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   try {
     outcome = main(process.argv);

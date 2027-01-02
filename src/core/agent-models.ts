@@ -1293,7 +1293,7 @@ export interface ReapplyResult {
  */
 export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<ReapplyResult> {
   const result = await withProxyUpdateLock(opts.devflowDir, { wait: 'bounded' }, handle => reapplyAgentMappingLocked(handle, opts));
-  return result.ok ? result.value : failedReapply(opts, proxyUpdateLockMessage(result.error));
+  return result.ok ? result.value : failedReapply(opts, proxyUpdateLockMessage(result));
 }
 
 function emptyReapply(warnings: string[] = []): ReapplyResult {

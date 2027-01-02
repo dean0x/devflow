@@ -229,10 +229,13 @@ fi
 # read by the same helper the capture hooks use, so the directive and the queue
 # it drains can never disagree about whether curation is on. The manifest lives
 # under the machine root captured above, not the project-scoped
-# PROJECT_DEVFLOW_DIR. Neither file present, or neither holding a `false`, costs
-# no fork (D-GATES-FAST-PATH).
+# PROJECT_DEVFLOW_DIR. Only repository files use the fast path.
 source "$SCRIPT_DIR/queue-append" || { echo "session-start-context: failed to source queue-append" >&2; exit 1; }
-queue_read_gates "$TRACKER_DEVFLOW_DIR/manifest.json" "$PROJECT_ROOT"
+queue_read_gates "$TRACKER_DEVFLOW_DIR/manifest.json" "$PROJECT_ROOT" || {
+  _QG_MEMORY=false
+  _QG_CURATION=false
+  dbg "Could not read the memory or curation switch"
+}
 CURATION_ENABLED="$_QG_CURATION"
 # Curation is project work: off outside a git project (D-HOOKS-GIT-ONLY above), and off
 # where the ledger folder has no name.

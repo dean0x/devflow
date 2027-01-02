@@ -2,6 +2,13 @@ import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join, relative, isAbsolute, resolve } from 'path';
 
+/** Match the local path forms that the session-start hook accepts. */
+export function isClaudeConfigPath(value: string | undefined, platform = process.platform): value is string {
+  if (value === undefined) return false;
+  if (platform !== 'win32') return value.startsWith('/');
+  return /^[A-Za-z]:[/\\]/.test(value) || /^\/(?![/\\])/.test(value);
+}
+
 /**
  * Returns true when `candidate`, resolved relative to `parent`, is strictly
  * contained within `parent` — i.e., it is not the parent itself, does not

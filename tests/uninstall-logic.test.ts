@@ -6,6 +6,7 @@ import * as path from 'path';
 import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
 import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
+import { atomicTempPath } from '../src/core/fs-atomic.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, skillFolderName, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
@@ -21,6 +22,7 @@ import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/prov
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { addProxyHooks } from '../src/cli/commands/proxy.js';
@@ -2238,13 +2240,15 @@ describe('full uninstall with a routing check', () => {
     const prefix = process.platform === 'win32' ? '' : 'TAG=sample ';
     const proxy = prefix + runHookCommand(devflowDir, 'ensure-proxy');
     const ambient = prefix + runHookCommand(devflowDir, 'preamble');
+    const oldHook = scriptCommand(path.join(home, 'old-home', '.devflow', 'scripts', 'hooks', 'session-start-memory.sh'));
     const hud = prefix + scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
     const group = (...commands: string[]) => [{ hooks: commands.map(command => ({ type: 'command', command })) }];
     const own = { hooks: { SessionStart: group('own-hook') }, model: 'opus' };
     const env = { ENABLE_TOOL_SEARCH: '1' };
     const statusLine = { type: 'command', command: hud };
     const seeded = {
-      ...own, hooks: { SessionStart: group('own-hook', proxy), UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
+      ...own, hooks: { SessionStart: group('own-hook', proxy, ...(mode === 'full' ? [oldHook] : [])),
+        UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
     };
     const oldRule = path.join(claudeDir, 'rules', 'devflow', 'commands.md');
     if (mode === 'full') {
@@ -2263,6 +2267,7 @@ describe('full uninstall with a routing check', () => {
     const ambientLine = 'settings.json (user): UserPromptSubmit hook: run-hook preamble';
     expect(lines).toEqual(mode === 'full' ? [
       'settings.json (user): SessionStart hook: run-hook ensure-proxy',
+      'settings.json (user): SessionStart hook: session-start-memory.sh',
       'settings.json (user): UserPromptSubmit hook: run-hook ensure-proxy',
       ambientLine,
       'settings.json (user): status line: hud.sh',
@@ -2381,13 +2386,15 @@ describe('full uninstall with a routing check', () => {
     if (kind === 'outside') await fs.mkdir(target);
     if (kind === 'listed') await fs.writeFile(target, '# Debug');
     await fs.symlink(target, link, kind === 'listed' ? 'file' : 'junction');
+    const note = path.join(target, 'note.md');
+    if (kind === 'outside') await fs.writeFile(note, 'my skill note');
     const original = await fs.readlink(link);
     const log = vi.spyOn(clack.log, 'info');
     expect(await runCommand(false, ['--dry-run'])).toBe(0);
     expect(await runCommand(false)).toBe(0);
     if (kind !== 'absent') {
       await expect(fs.lstat(link)).rejects.toMatchObject({ code: 'ENOENT' });
-      if (kind === 'outside') await fs.access(target);
+      if (kind === 'outside') await expect(fs.readFile(note, 'utf8')).resolves.toBe('my skill note');
       else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
     } else {
       expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
@@ -2416,11 +2423,12 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
   });
 
-  it.each([false, true])('gives the same settings warning in both modes (unreadable: %s)', async unreadable => {
+  it.each([false, true])('reports the settings problem in both modes (unreadable: %s)', async unreadable => {
     const settingsPath = path.join(claudeDir, 'settings.json');
     if (unreadable) await fs.mkdir(settingsPath);
     else await fs.writeFile(settingsPath, '{');
     const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
     const args = ['--scope', 'user', '--plugin', 'devflow-ambient'];
     const manifest = path.join(devflowDir, 'manifest.json');
     const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-ambient'], installedAt: 'then', updatedAt: 'then' });
@@ -2428,10 +2436,11 @@ describe('full uninstall with a routing check', () => {
     const codes = [await runCommand(false, [...args, '--dry-run']), await runCommand(false, args)];
     expect(codes).toEqual([1, 1]);
     await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
-    expect(warn.mock.calls.flat().filter(line => line.includes('settings.json'))).toEqual([
-      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
-      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
-    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(settingsPath));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(unreadable
+      ? /settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/
+      : /is not valid JSON\. Correct the file, then run the command again\. No change was made\.$/));
   });
 
   async function seedLocalCommand() {
@@ -2594,6 +2603,7 @@ describe('full uninstall with a routing check', () => {
       [path.join(path.dirname(file), 'implement.md'), 'retained command', 'omit'],
       [path.join(path.dirname(file), 'my-command.md'), 'my command', 'keep'],
       [path.join(retired, 'SKILL.md'), 'retired skill', 'move'],
+      [path.join(retired, 'note.md'), 'my note in the retired skill', 'move'],
       [path.join(localSkills, skillFolderName('my-skill'), 'SKILL.md'), 'my skill', 'keep-folder'],
       [path.join(localSkills, 'devflow', 'SKILL.md'), 'nested skill', 'omit'],
       [path.join(localSkills, 'security', 'SKILL.md'), 'bare skill', 'omit'],
@@ -2638,9 +2648,11 @@ describe('full uninstall with a routing check', () => {
       const copy = saved.find(name => name.endsWith(path.join('copies', 'commands', 'devflow', path.basename(entry))));
       await expect(fs.readFile(path.join(backups, copy ?? ''), 'utf8')).resolves.toBe(bytes);
     }
-    const moved = saved.find(entry => entry.endsWith(path.join('skills', path.basename(retired), 'SKILL.md')));
-    expect(moved).toBeDefined();
-    await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe('retired skill');
+    for (const [entry, bytes, action] of entries) if (action === 'move') {
+      const moved = saved.find(name => name.endsWith(path.join('skills', path.basename(retired), path.basename(entry))));
+      expect(moved).toBeDefined();
+      await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe(bytes);
+    }
   });
 
   it.each(['full', 'local', 'plugin', 'plugin-local'])('keeps the install when the second copy fails (%s)', async mode => {
@@ -2668,7 +2680,9 @@ describe('full uninstall with a routing check', () => {
     const args = ['--scope', local ? 'local' : 'user', '--yes'];
     const selective = mode.startsWith('plugin');
     if (selective) args.push('--plugin', 'bug-analysis,ambient');
+    const outro = vi.spyOn(clack, 'outro');
     expect(await runCommand(false, args, repo)).toBe(1);
+    if (selective) expect(outro).not.toHaveBeenCalled();
     expect(copies).toHaveLength(2);
     await expect(fs.readFile(copies[0], 'utf8')).resolves.toBe('agent edit');
     expect(error).toHaveBeenCalledWith(expect.stringContaining(`Could not save ${command} in ${copies[1]} (EACCES)`));
@@ -2789,6 +2803,76 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.access(path.join(devflowDir, 'proxy.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it.each(['empty folder', 'project data', 'user settings', 'user settings lock', 'shell profile'] as const)(
+    'on Windows, reports an incomplete uninstall when it cannot remove %s after confirmation', async item => {
+      const repo = path.join(home, 'project');
+      const projectFile = path.join(repo, '.devflow', 'local.txt');
+      const settings = path.join(claudeDir, 'settings.json');
+      const lock = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+      const profile = path.join(home, '.bashrc');
+      if (item === 'project data') {
+        await fs.mkdir(path.dirname(projectFile), { recursive: true });
+        initGitRepo(repo);
+        await fs.writeFile(projectFile, 'local data');
+      }
+      if (item.startsWith('user settings')) {
+        await fs.writeFile(settings, JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }));
+      }
+      if (item === 'shell profile') {
+        await fs.writeFile(profile, '# >>> Devflow safe-delete >>>\n# <<< Devflow safe-delete <<<\n');
+      }
+      const faultReached = vi.fn();
+      const fail = () => { faultReached(); throw Object.assign(new Error('Could not remove item'), { code: 'EPERM' }); };
+      const outro = vi.spyOn(clack, 'outro');
+      const warn = vi.spyOn(clack.log, 'warn');
+      vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+        if (item === 'empty folder' && message.startsWith('Remove entire')) {
+          const rmdir = fs.rmdir.bind(fs);
+          vi.spyOn(fs, 'rmdir').mockImplementation(async (dir, options) => {
+            if (dir === devflowDir) fail();
+            return rmdir(dir, options);
+          });
+        } else if (item === 'project data' && message.startsWith('Remove the project data')) {
+          const rm = fs.rm.bind(fs);
+          vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+            if (file === projectFile) fail();
+            return rm(file, options);
+          });
+        } else if (item === 'user settings' && message.startsWith('Remove Devflow security deny list')) {
+          const rename = fs.rename.bind(fs);
+          vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+            if (to === settings) fail();
+            return rename(from, to);
+          });
+        } else if (item === 'user settings lock' && message.startsWith('Remove Devflow security deny list')) {
+          vi.spyOn(locks, 'withProxyUpdateLock').mockImplementationOnce(async () => {
+            faultReached();
+            return { ok: false, error: 'refused', path: lock, code: 'EPERM' };
+          });
+        } else if (item === 'shell profile' && message.startsWith('Remove safe-delete')) {
+          const unlink = fs.unlink.bind(fs);
+          vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+            if (file === profile) fail();
+            return unlink(file);
+          });
+        } else return false;
+        return true;
+      });
+      const platform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      try {
+        expect(await runCommand(true, ['--scope', 'user', '--yes'], item === 'project data' ? repo : home)).toBe(1);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+      }
+      expect(faultReached).toHaveBeenCalled();
+      expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+      if (item === 'user settings lock') {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`at "${lock}" (EPERM)`));
+      }
+    },
+  );
+
   it.each([false, true])('rechecks user settings after the deny-list prompt (reinstall: %s)', async reinstall => {
     const settingsPath = path.join(claudeDir, 'settings.json');
     const original = { permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } };
@@ -2836,6 +2920,32 @@ describe('full uninstall with a routing check', () => {
     expect(warn).toHaveBeenCalledWith(warning);
     await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
     await fs.access(path.join(devflowDir, DOCTOR_MARKER_NAME));
+  });
+
+  it.each(['hooks', 'user deny entries'])('keeps settings if the update lock is lost before removal of %s', async part => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const holderPath = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME, 'holder');
+    const deny = part === 'user deny entries';
+    const original = deny
+      ? JSON.stringify({ model: 'opus', permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }, null, 2) + '\n'
+      : await seedProxySettings();
+    if (deny) await fs.writeFile(settingsPath, original);
+    let started = !deny;
+    vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      started = true;
+      return true;
+    });
+    const chmod = fs.chmod.bind(fs);
+    vi.spyOn(fs, 'chmod').mockImplementation(async (file, mode) => {
+      if (started && file === atomicTempPath(settingsPath)) await fs.unlink(holderPath);
+      return chmod(file, mode);
+    });
+    const outro = vi.spyOn(clack, 'outro');
+
+    expect(await runCommand(deny)).toBe(1);
+    expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
   });
 
   it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {
@@ -3005,6 +3115,12 @@ describe('runFullPhaseForScope (A8)', () => {
     await fs.mkdir(path.dirname(listed), { recursive: true });
     await fs.writeFile(listed, 'command');
     await fs.writeFile(manifest, '{}');
+    const command = runHookCommand(devflowDir, 'preamble');
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), JSON.stringify({
+      hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] },
+    }));
+    const root = path.dirname(claudeDir);
+    const before = await projectTree(root);
     const lstat = fs.lstat.bind(fs);
     const spy = vi.spyOn(fs, 'lstat').mockImplementation(async (file, ...args) => {
       if (file === path.join(getPackageRoot(), 'dist')) throw Object.assign(new Error('cannot read package'), { code: 'EACCES' });
@@ -3012,8 +3128,7 @@ describe('runFullPhaseForScope (A8)', () => {
     });
     try {
       expect(await runFull(scope)).toBe('failed');
-      await expect(fs.readFile(listed, 'utf8')).resolves.toBe('command');
-      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe('{}');
+      expect(await projectTree(root)).toEqual(before);
     } finally {
       spy.mockRestore();
     }
@@ -3026,7 +3141,10 @@ describe('runFullPhaseForScope (A8)', () => {
     const modelEdit = source.replace(/^model: sonnet$/m, 'model: haiku');
     const mapping = JSON.stringify({ version: 1, agents: { explore: { model: 'haiku', effort: 'high' } } });
     const root = path.join(scope === 'user' ? devflowDir : getDevFlowDirectory(), BACKUP_ROOT_NAME);
-    for (const [bytes, saved] of [[modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true]] as const) {
+    for (const [bytes, saved] of [
+      [modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true],
+      [modelEdit.replace(/^model: haiku$/m, 'model: opus'), true],
+    ] as const) {
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(file, bytes);
       if (saved) await fs.writeFile(path.join(devflowDir, 'agent-models.json'), mapping);
@@ -3036,6 +3154,30 @@ describe('runFullPhaseForScope (A8)', () => {
       expect(runs).toHaveLength(saved && bytes === modelEdit ? 0 : 1);
       for (const run of runs) await expect(fs.readFile(path.join(root, run, 'copies', 'agents', 'devflow', 'explore.md'), 'utf8')).resolves.toBe(bytes);
       await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not open a pipe or a linked file during full uninstall', async () => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const pipe = path.join(folder, 'plan.md');
+    const link = path.join(folder, 'debug.md');
+    const target = path.join(path.dirname(claudeDir), 'my-command.md');
+    await fs.mkdir(folder, { recursive: true });
+    execFileSync('mkfifo', [pipe], { timeout: 5000 });
+    await fs.writeFile(target, 'my command');
+    await fs.symlink(target, link);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, ...args) => {
+      if (file === pipe || file === link) throw Object.assign(new Error('Unexpected open'), { code: 'EACCES' });
+      return open(file, ...args);
+    });
+    try {
+      const outcome = await runFull('user');
+      expect(spy.mock.calls.filter(([file]) => file === pipe || file === link)).toEqual([]);
+      expect(outcome).toBe('complete');
+      await expect(fs.readFile(target, 'utf8')).resolves.toBe('my command');
+    } finally {
+      spy.mockRestore();
     }
   });
 
@@ -3192,7 +3334,7 @@ describe('uninstall and the install backups', () => {
     ['commands', 'devflow', 'implement.md'],
     ['agents', 'devflow', 'code.md'],
     ['rules', 'devflow', 'typescript.md'],
-    ['skills', 'devflow:typescript', 'SKILL.md'],
+    ['skills', skillFolderName('typescript'), 'SKILL.md'],
   ];
   let home: string;
   let claudeDir: string;
@@ -3206,6 +3348,7 @@ describe('uninstall and the install backups', () => {
     console.log(`uninstall backups test home: ${home}`);
     // The prompt gate needs a devflow dir named .devflow inside the home os.homedir() reports.
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     claudeDir = path.join(home, 'claude');
     devflowDir = path.join(home, '.devflow');
     backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
@@ -3323,6 +3466,26 @@ describe('uninstall and the install backups', () => {
     expect(await fs.readFile(backupFile, 'utf-8')).toBe(BACKUP_BYTES);
   });
 
+  it('reports a partial uninstall on Windows when a backup cannot be removed', async () => {
+    await seedBackups();
+    const remove = fs.rm.bind(fs);
+    const fault = vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      if (file === backupRoot) throw Object.assign(new Error('Busy'), { code: 'EBUSY' });
+      return remove(file, options);
+    });
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const { outcome, out } = await run({ isTTY: true, answer: true });
+      expect(outcome).toBe('incomplete');
+      expect(out).toContain(backupRoot);
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      fault.mockRestore();
+    }
+  });
+
   it('the full-wipe prompt lists the backup root before anything is wiped', async () => {
     await seedBackups();
     await fs.mkdir(path.join(devflowDir, 'skills', 'my-skill'), { recursive: true });
@@ -3403,6 +3566,7 @@ describe('uninstall and the install backups', () => {
     return {
       legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]), oldSkill: path.join(legacy, 'SKILL.md'), backup: backupFile,
       newLegacy: path.join(legacy, 'new.md'), newBackup: path.join(path.dirname(backupFile), 'new.md'),
+      newShadow: path.join(path.dirname(shadow), 'new.md'),
     };
   }
 
@@ -3415,7 +3579,8 @@ describe('uninstall and the install backups', () => {
 
   it.each([
     ['an edit to a changed file', 'changed'], ['a new file in an old skill', 'newLegacy'],
-    ['an edit to a shadow', 'shadow'], ['a new file in the backup folder', 'newBackup'],
+    ['an edit to a shadow', 'shadow'], ['a new file in a shadow folder', 'newShadow'],
+    ['a new file in the backup folder', 'newBackup'],
     ['an edit to an old skill file', 'oldSkill'], ['an edit to a backup', 'backup'],
   ] as const)('keeps the files after %s during the wipe question', async (_change, key) => {
     const files = await seedWipe();
@@ -3425,8 +3590,11 @@ describe('uninstall and the install backups', () => {
     const time = new Date('2027-01-01T00:00:00Z');
     if (before !== null) await fs.utimes(file, time, time);
     const { outcome, asked, out } = await run({ isTTY: true, answer: true, whileWaiting: async () => {
-      await fs.writeFile(file, bytes);
-      if (before !== null) await fs.utimes(file, time, time);
+      const edit = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async () => {
+        await fs.writeFile(file, bytes);
+        if (before !== null) await fs.utimes(file, time, time);
+      });
+      expect(edit.ok, 'Another writer can make an edit while the prompt waits').toBe(true);
     } });
 
     expect(asked).toHaveLength(1);

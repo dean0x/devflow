@@ -165,7 +165,7 @@ const childProcess = require('child_process');
 
 const PE = require(path.join(__dirname, 'pr-evidence.cjs'));
 const { checkFolderChain, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
-const { gitSpelling } = require(path.join(__dirname, 'resolve-settings.cjs'));
+const { gitSpelling, isWindowsNetworkPath } = require(path.join(__dirname, 'resolve-settings.cjs'));
 const { DEVFLOW_SPELLINGS, gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
 // D-READINESS-CLASSIFIER: the CI classifier, the merge gate and the workflow-list probe
 // are ci-wait's own, so the two scripts cannot disagree; only ci-wait polls until its
@@ -457,7 +457,7 @@ const USAGE_ARGS = Object.freeze({ kind: 'usage' });
  * usage errors — never ignored.
  *
  * @param {readonly string[]} tail
- * @param {Readonly<Record<string, 'value' | 'switch'>>} spec
+ * @param {Readonly<Record<string, 'path' | 'value' | 'switch'>>} spec
  * @returns {Map<string, string | true> | null}
  */
 function parseFlags(tail, spec) {
@@ -473,6 +473,7 @@ function parseFlags(tail, spec) {
     const value = tail[i + 1];
     if (typeof value !== 'string' || value === '' || value.length > MAX_ARG_CHARS || value.includes('\0')) return null;
     if (Object.prototype.hasOwnProperty.call(spec, value)) return null;
+    if (spec[flag] === 'path' && isWindowsNetworkPath(value)) return null;
     out.set(flag, value);
     i++;
   }
@@ -508,14 +509,14 @@ function parseArgs(argv) {
   if (sub === 'check') return parseCheckArgs(tail);
   if (sub === 'seed') return parseSeedArgs(tail);
   if (sub === 'render') {
-    const f = parseFlags(tail, { '--plan': 'value' });
+    const f = parseFlags(tail, { '--plan': 'path' });
     const plan = f === null ? null : flagValue(f, '--plan');
     return plan === null ? USAGE_ARGS : { kind: 'render', plan };
   }
   if (sub === 'verify') {
     const f = parseFlags(tail, {
-      '--pr': 'value', '--publication': 'value', '--evidence': 'value', '--state': 'value',
-      '--block-out': 'value', '--comment-out': 'value', '--stale-out': 'value', '--approval': 'switch',
+      '--pr': 'value', '--publication': 'value', '--evidence': 'path', '--state': 'path',
+      '--block-out': 'path', '--comment-out': 'path', '--stale-out': 'path', '--approval': 'switch',
     });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
     if (f === null || pr === null) return USAGE_ARGS;
@@ -532,7 +533,7 @@ function parseArgs(argv) {
     };
   }
   if (sub === 'splice') {
-    const f = parseFlags(tail, { '--pr': 'value', '--state': 'value', '--block': 'value', '--out': 'value' });
+    const f = parseFlags(tail, { '--pr': 'value', '--state': 'path', '--block': 'path', '--out': 'path' });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
     if (f === null || pr === null) return USAGE_ARGS;
     const state = flagValue(f, '--state');
@@ -541,13 +542,13 @@ function parseArgs(argv) {
     return state === null || block === null || out === null ? USAGE_ARGS : { kind: 'splice', pr, state, block, out };
   }
   if (sub === 'readback') {
-    const f = parseFlags(tail, { '--pr': 'value', '--expect': 'value' });
+    const f = parseFlags(tail, { '--pr': 'value', '--expect': 'path' });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
     const expect = f === null ? null : flagValue(f, '--expect');
     return pr === null || expect === null ? USAGE_ARGS : { kind: 'readback', pr, expect };
   }
   if (sub === 'publish') {
-    const f = parseFlags(tail, { '--pr': 'value', '--publication': 'value', '--evidence': 'value' });
+    const f = parseFlags(tail, { '--pr': 'value', '--publication': 'value', '--evidence': 'path' });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
     if (f === null || pr === null) return USAGE_ARGS;
     const publication = flagValue(f, '--publication') || '';
@@ -558,7 +559,7 @@ function parseArgs(argv) {
   }
   if (sub === 'readiness') {
     const f = parseFlags(tail, {
-      '--pr': 'value', '--require-non-author-approval': 'value', '--evidence': 'value', '--out': 'value',
+      '--pr': 'value', '--require-non-author-approval': 'value', '--evidence': 'path', '--out': 'path',
       '--open-faults': 'switch',
     });
     const pr = f === null ? null : parsePr(flagValue(f, '--pr'));
@@ -584,7 +585,7 @@ function parseArgs(argv) {
  */
 function parseSeedArgs(tail) {
   if (tail.length < 3 || tail.length > 6) return USAGE_ARGS;
-  const f = parseFlags(tail, { '--evidence': 'value', '--plan': 'value', '--tp-file': 'value', '--no-plan': 'switch', '--exceptions': 'value' });
+  const f = parseFlags(tail, { '--evidence': 'path', '--plan': 'path', '--tp-file': 'path', '--no-plan': 'switch', '--exceptions': 'path' });
   if (f === null) return USAGE_ARGS;
   // The paths get the spelling of git, which the folder check compares with the checkout root.
   const pathOf = (/** @type {string} */ flag) => {
@@ -631,6 +632,7 @@ function parseCheckArgs(tail) {
   const fileFirst = !tail[1].startsWith('-');
   const file = fileFirst ? tail[1] : tail[tail.length - 1];
   if (typeof file !== 'string' || file === '' || file.startsWith('-') || file.length > MAX_ARG_CHARS) return USAGE_ARGS;
+  if (isWindowsNetworkPath(file)) return USAGE_ARGS;
   const flags = fileFirst ? tail.slice(2) : tail.slice(1, -1);
   if (flags.length === 0) return { kind: 'check', what, file, section: false, digest: null, ids: [] };
   if (what !== 'tp') return USAGE_ARGS;
@@ -693,7 +695,7 @@ function parseClaimArgs(tail) {
   let flagCount = 0;
   while (flagCount < tail.length && tail[flagCount].startsWith('--')) flagCount += 2;
   const f = parseFlags(tail.slice(0, flagCount), {
-    '--evidence': 'value', '--head': 'value', '--plan': 'value', '--tp-sha256': 'value',
+    '--evidence': 'path', '--head': 'value', '--plan': 'path', '--tp-sha256': 'value',
   });
   const typed = f === null ? null : flagValue(f, '--evidence');
   const evidence = typed === null ? null : gitSpelling(typed);
@@ -4398,6 +4400,10 @@ function settleShape(outcome) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   try {
     outcome = main(process.argv);
