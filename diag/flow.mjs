@@ -47,12 +47,22 @@ const settingsFile = path.join(home, '.claude', 'settings.json');
 const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
 let lineOfInit = settings.env?.TMPDIR;
 console.log(`# init ${process.env.FLOW_INIT_BASH ? 'in Git Bash' : 'without Git Bash'} wrote TMPDIR=${lineOfInit ?? '(nothing)'}; process TMPDIR=${env.TMPDIR ?? '(not set)'} TEMP=${env.TEMP}`);
-// FLOW_OTHER_LINE: the same variable names a folder of its own, in the form C:/..., to compare.
-if (process.env.FLOW_OTHER_LINE) { const own = path.join(home, '.devflow', 'tmp'); fs.mkdirSync(own, { recursive: true }); lineOfInit = own.replace(/^([A-Z]):/, (a, l) => `/${l.toLowerCase()}`).replaceAll('\\', '/'); settings.env.TMPDIR = own.replaceAll('\\', '/'); fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`); console.log(`# for this run the line is TMPDIR=${settings.env.TMPDIR}`); }
+// FLOW_MODE user: the user makes the folder claude-tmp and puts it in the line, by hand. absent: the same line, but the folder is not there.
+const mode = process.env.FLOW_MODE ?? 'init', userTmp = `${home.replaceAll('\\', '/')}/claude-tmp`;
+const linesNow = () => fs.readFileSync(settingsFile, 'utf8').split('\n').filter(l => l.includes('"TMPDIR"'));
+if (mode !== 'init') {
+  const text = fs.readFileSync(settingsFile, 'utf8');
+  console.log(`# env in settings.json before the edit: ${JSON.stringify(settings.env)}`);
+  if (linesNow().length !== 1) throw new Error('the line of init is not there once');
+  if (mode === 'user') fs.mkdirSync(userTmp);
+  fs.writeFileSync(settingsFile, text.replace(/"TMPDIR": "[^"]*"/, () => `"TMPDIR": "${userTmp}"`));
+  lineOfInit = userTmp.replace(/^([A-Z]):/, (a, l) => `/${l.toLowerCase()}`);
+  console.log(`# the user wrote: ${linesNow().join('')}; folder is there: ${fs.existsSync(userTmp)}`);
+}
 if (process.env.FLOW_NO_LINE) { delete settings.env?.TMPDIR; fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`); console.log('# the TMPDIR line is taken away for this run'); }
 const same = (a, b) => fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase();
 if (WIN) sc.main = [{
-  tool: 'Bash', why: 'temporary folder: /tmp is %TEMP% and TMPDIR is the line of init', show: true,
+  tool: 'Bash', why: 'temporary folder: /tmp is %TEMP% and TMPDIR is the line in settings.json', show: true,
   input: { command: 'echo "TMPDIR=[$(env | sed -n "s/^TMPDIR=//p")]"; echo "TMP_IS=[$(cygpath -w /tmp)]"; F="$(mktemp)"; echo "MKTEMP=[$F]"; rm -- "$F"', description: 'temporary folder' },
   want: t => same(/TMP_IS=\[(.*)\]/.exec(t)[1], env.TEMP) && /TMPDIR=\[(.*)\]/.exec(t)[1] === (process.env.FLOW_NO_LINE ? '' : lineOfInit ?? 'no line'),
 }, ...sc.main];
@@ -189,6 +199,20 @@ if (WIN) for (const d of ['C:\\c', 'D:\\c', 'C:\\d', 'D:\\d', 'C:\\tmp', 'D:\\tm
 const gh = fs.readFileSync(env.FAKE_GH_LOG, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 for (const g of gh) console.log(`gh   ${g.answered === null || Object.values(g.files).some(x => x.startsWith('UNREADABLE')) ? 'FAIL ' : ''}${JSON.stringify(g.argv).slice(0, 260)}${Object.keys(g.files).length ? ` files=${JSON.stringify(g.files).slice(0, 200)}` : ''}`);
 for (const [what, f] of Object.entries(sc.after ?? {})) { const r = sh(f.run); const t = r.stdout.replaceAll('\r\n', '\n'); say(f.want.test(t), 'after', what, `want ${f.want}\n${t.slice(0, 500)}${r.stderr.slice(0, 300)}`); }
+// Which folders hold the files of mktemp?
+const folders = {}, seenNames = new Set();
+for (const got of Object.values(results)) for (const r of Object.values(got)) for (const m of r.text.matchAll(/([^\\/\s]+)[\\/]+tmp\.([A-Za-z0-9]{10})(?![A-Za-z0-9])/g)) if (!seenNames.has(m[2])) { seenNames.add(m[2]); folders[m[1]] = (folders[m[1]] ?? 0) + 1; }
+console.log(`# mktemp names in the answers, by folder: ${JSON.stringify(folders)}`);
+if (mode === 'user') {
+  // The user updates devflow, then removes it. The line must stay.
+  const before = linesNow(), value = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8')).env?.TMPDIR;
+  for (const args of [['init', '--recommended'], ['uninstall', '--yes']]) {
+    const r = spawnSync(process.execPath, [cli, ...args], { cwd: repo, env, encoding: 'utf8', input: '' }), now = linesNow();
+    say(r.status === 0 && value() === userTmp && (args[0] === 'uninstall' || JSON.stringify(now) === JSON.stringify(before)), 'after', `${args[0]} keeps the line of the user`, `exit ${r.status}\n${r.stdout.slice(-400)}${r.stderr.slice(-300)}`);
+    console.log(`       before ${JSON.stringify(before)}\n       after  ${JSON.stringify(now)}\n       env after: ${JSON.stringify(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).env)}; folder is there: ${fs.existsSync(userTmp)}`);
+    for (const l of `${r.stdout}${r.stderr}`.split('\n').filter(l => l.includes('TMPDIR'))) console.log(`       ${args[0]} prints: ${l.trim()}`);
+  }
+}
 console.log(`# ${good} ok, ${bad} failed`);
 fs.writeFileSync(path.join(out, 'verdict.txt'), `${sc.command} ${good} ok ${bad} failed\n`);
 process.exit(bad ? 1 : 0);

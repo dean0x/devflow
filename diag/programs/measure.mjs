@@ -35,7 +35,7 @@ export function git() {
     show('git diff of a .rtf file, settings of Git for Windows', g('diff', 'HEAD~1', 'HEAD', '--', 'a.rtf'), two),
     show('git diff, own text converter', g('-c', 'diff.up.textconv=cat', 'diff', 'HEAD~1', 'HEAD', '--', 'a.txt'), two),
     show('git commit', g('commit', '-q', '--allow-empty', '-m', 'three'), r => r.status === 0),
-    show('git commit that is signed', g('-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, '-c', `gpg.ssh.program=${signer}`, 'commit', '-q', '--allow-empty', '-S', '-m', 'four'), r => r.status === 0)];
+    show('git commit that is signed', g('-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, '-c', `gpg.ssh.program=${signer}`, 'commit', '-q', '--allow-empty', '-S', '-m', 'four'), r => r.status === 0 && g('cat-file', 'commit', 'HEAD').stdout.includes('\ngpgsig '))];
 }
 export function measure({ make = false } = {}) {
   const lines = [`ENV TMPDIR=[${process.env.TMPDIR ?? ''}] TEMP=[${process.env.TEMP}] MSYSTEM=[${process.env.MSYSTEM ?? ''}] cwd=[${process.cwd()}]`];

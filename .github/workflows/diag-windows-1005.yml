@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        f: [programs]
+        f: [programs, implement, resolve]
     defaults:
       run:
         shell: pwsh
@@ -29,27 +29,19 @@ jobs:
           npm install --prefix C:\dfcc '@anthropic-ai/claude-code@2.1.358' > $null
           Copy-Item (Get-ChildItem C:\dfcc\node_modules\@anthropic-ai -Recurse -Filter 'claude*.exe' | Sort-Object Length -Descending | Select-Object -First 1) C:\dfcc\claude.exe
           "# claude $(C:\dfcc\claude.exe --version); bash processes: $(@(Get-Process bash, sh -ErrorAction SilentlyContinue).Count)"
-      - name: 1 TEMP in the scratch home
-        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\a dist/cli.js C:\dfcc\claude.exe
-      - name: 2 TEMP of the machine, init in Git Bash, space and accent
-        if: always()
-        env: { FLOW_RUNNER_TEMP: 1, FLOW_INIT_BASH: 1 }
-        run: |
-          "# bash processes: $(@(Get-Process bash, sh -ErrorAction SilentlyContinue).Count)"
-          node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs 'C:\dff\Zoé Example' dist/cli.js C:\dfcc\claude.exe 'D:\work\my repo'
-      - name: 3 default permission mode
-        if: always() && matrix.f != 'programs'
-        env: { FLOW_RUNNER_TEMP: 1, FLOW_PERMS: 1 }
-        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\p dist/cli.js C:\dfcc\claude.exe
-      - name: 4 default permission mode, without the line
-        if: always() && matrix.f != 'programs'
-        env: { FLOW_RUNNER_TEMP: 1, FLOW_PERMS: 1, FLOW_NO_LINE: 1 }
-        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\q dist/cli.js C:\dfcc\claude.exe
-      - name: 6 another line, to compare
+      - name: 1 the line of init, to compare
         if: always() && matrix.f == 'programs'
-        env: { FLOW_RUNNER_TEMP: 1, FLOW_OTHER_LINE: 1 }
-        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\o dist/cli.js C:\dfcc\claude.exe
-      - name: 5 without the line
+        env: { FLOW_MODE: init }
+        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\a dist/cli.js C:\dfcc\claude.exe
+      - name: 2 the line of the user
         if: always()
-        env: { FLOW_RUNNER_TEMP: 1, FLOW_NO_LINE: 1 }
-        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\n dist/cli.js C:\dfcc\claude.exe
+        env: { FLOW_MODE: user }
+        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\b dist/cli.js C:\dfcc\claude.exe
+      - name: 3 the line of the user, TEMP of the machine, space and accent
+        if: always()
+        env: { FLOW_MODE: user, FLOW_RUNNER_TEMP: 1, FLOW_INIT_BASH: 1 }
+        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs 'C:\dff\Zoé Example' dist/cli.js C:\dfcc\claude.exe 'D:\work\my repo'
+      - name: 4 the line of the user, the folder is not there
+        if: always() && matrix.f == 'programs'
+        env: { FLOW_MODE: absent }
+        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\f dist/cli.js C:\dfcc\claude.exe
