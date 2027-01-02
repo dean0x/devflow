@@ -555,6 +555,23 @@ describe('full archive uninstall', () => {
     expect(existsSync(join(key, 'archive-store'))).toBe(true);
   });
 
+  it.each(['busy', 'stale'])('previews an archive with no consent and a %s lock', async state => {
+    const lock = join(archiveDir, 'consent.lock');
+    mkdirSync(archiveDir, { mode: 0o700 });
+    mkdirSync(lock);
+    if (state === 'stale') utimesSync(lock, 0, 0);
+    const before = await fs.lstat(lock);
+    const busy = state === 'busy';
+    const plan = await enumerateDryRunExtras(claudeDir, devflowDir);
+    expect(plan.includes(devflowScriptsDir)).toBe(!busy);
+    if (busy) expect(output.join('')).toContain('LOCK_BUSY');
+    expect((await fs.lstat(lock)).mtimeMs).toBe(before.mtimeMs);
+    expect(await fs.readdir(archiveDir)).toEqual(['consent.lock']);
+    expect(existsSync(devflowScriptsDir)).toBe(true);
+    expect(await run()).toBe(busy ? 'failed' : 'complete');
+    expect(existsSync(devflowScriptsDir)).toBe(busy);
+  });
+
   it('previews bundle removal and retained stores without running the module', async () => {
     installBundle();
     const key = makeProject('one');

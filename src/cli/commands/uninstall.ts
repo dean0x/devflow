@@ -2128,6 +2128,9 @@ async function beginArchiveUninstall(
   if (mode === 'apply') {
     const change = ctx.consent.machineOff(devflowDir);
     if (!change.ok) return fail(`Could not save archive consent (${change.error}).`);
+  } else {
+    const blocker = ctx.consent.consentLockBlocker(devflowDir);
+    if (blocker !== undefined) return fail(`Could not lock archive consent (${blocker}). Run uninstall again.`);
   }
   const markers = ctx.setup.listArchiveSetupMarkers(devflowDir);
   if (!markers.ok) return fail(`Could not check archive setup (${markers.error}). Run uninstall again.`);
