@@ -87,6 +87,9 @@
 // @written, a refusal leaves a standing stage in place and names it. KEPT warns if the next
 // run can delete the named source copy.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
+// It can omit one non-blank line before the first report start line.
+// It does not omit a report start line or a line with report or fence markers.
+// If it omits text, it requires one start outside code fences and prints a short note.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
 // It saves through the end line. It drops blank lines and platform trailers with no note.
 // If other text follows the end line, it either refuses the candidate or prints a short note.
@@ -219,6 +222,8 @@ const REPORT_FORMATS = Object.freeze({
   ]))),
   'research-summary': reportFormat(['# Research Summary'], '<!-- end of research summary -->'),
 });
+const REPORT_FORMAT_LIST = Object.freeze(Object.values(REPORT_FORMATS)
+  .flatMap(format => 'start' in format ? [format] : Object.values(format)));
 
 /**
  * @param {(string | RegExp)[]} start
@@ -266,6 +271,9 @@ const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Pla
 
 /** A line that opens or closes a code fence. */
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** A line above a title that can hold a finding, a code block, a report marker or a hidden row. */
+const REPORT_PREFIX_MARKER_RE = /```|~~~|<!--|\r|\[I[0-9]+\]|confidence/i;
 
 // Match the anchor and line count that /resolve gets from grep.
 const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;
@@ -750,7 +758,7 @@ function storeReportCopy(context) {
     if (copy === null) return SILENT_OK;
     const file = path.join(folder.dir, copy.id + '.md');
     if (standingAt(file) !== 'absent') cancelChangedCopy(file, copy.bytes, folder.uid);
-    else if (startsAnyReport(reportText(copy.bytes))) {
+    else if (startsAnyReport(reportFromTitle(reportText(copy.bytes)).text)) {
       try {
         withCopyTemp(file, copy.bytes, temp => fs.linkSync(temp, file));
       } catch (error) {
@@ -1409,14 +1417,44 @@ function reportOpening(bytes, format, framed = false) {
   return { pos, valid, title };
 }
 
+/** @param {string} line */
+function reportFormatStartingWith(line) {
+  return REPORT_FORMAT_LIST.find(({ start: [expected] }) => typeof expected === 'string' ? line === expected : expected.test(line));
+}
+
 /** @param {Buffer} bytes */
 function startsAnyReport(bytes) {
-  const framed = bytes[0] === 32 && bytes[1] === 32;
-  const line = reportRow(bytes, 0, framed).line;
-  return Object.values(REPORT_FORMATS).some(format => {
-    const formats = 'start' in format ? [format] : Object.values(format);
-    return formats.some(({ start: [expected] }) => typeof expected === 'string' ? line === expected : expected.test(line));
-  });
+  return reportFormatStartingWith(reportRow(bytes, 0, true).line) !== undefined;
+}
+
+/** Omit only text before a single report opening. @param {Buffer} bytes */
+function reportFromTitle(bytes) {
+  const unchanged = { text: bytes, before: null };
+  let first = '';
+  for (let pos = 0; pos < bytes.length;) {
+    const { line, next, indented } = reportRow(bytes, pos, true);
+    const format = reportFormatStartingWith(line);
+    if (format !== undefined) {
+      if (pos === 0) return unchanged;
+      const text = bytes.subarray(pos);
+      let fence = '';
+      for (let tail = reportOpening(text, format, indented).pos; tail < text.length;) {
+        const row = reportRow(text, tail, indented);
+        const startLine = !indented && row.line.startsWith('  ') ? row.line.slice(2) : row.line;
+        if (fence === '' && reportFormatStartingWith(startLine) !== undefined) return unchanged;
+        fence = reportFenceAfter(fence, row.line);
+        tail = row.next;
+      }
+      return { text, before: first === '' ? null : { bytes: bytes.subarray(0, pos), first } };
+    }
+    const trimmed = line.trim();
+    if (trimmed !== '') {
+      if (first !== '' || REPORT_PREFIX_MARKER_RE.test(line) || reportFormatStartingWith(trimmed) !== undefined) return unchanged;
+      first = line;
+    }
+    pos = next;
+  }
+  return unchanged;
 }
 
 /**
@@ -1620,19 +1658,25 @@ function reportTrailerState(text, framed) {
     previousFilled = filled;
     pos = nl < 0 ? text.length : nl + 1;
   }
+  return { note: reportOmissionNote(text, first, 'after the end line') };
+}
+
+/** @param {string} text @param {string} first @param {'before the start line' | 'after the end line'} where */
+function reportOmissionNote(text, first, where) {
   const preview = Array.from(first.slice(0, 160)).slice(0, 80).join('').replace(/[^ -~]/gu, '?');
   let length = text.length;
   for (const ch of text) length -= ch.length - 1;
-  return { note: `${length} characters after the end line were left out: ${preview}` };
+  return `${length} characters ${where} were left out: ${preview}`;
 }
 
 /**
  * Judge a source title before its format can hide a swap.
- * @param {Buffer} bytes @param {ReportFamily} family @param {string} name
+ * @param {Buffer} source @param {ReportFamily} family @param {string} name
  * @param {string | null} stage @param {string} final @param {number} mode
  * @param {LocationMarker | null} mark
  */
-function collectPublish(bytes, family, name, stage, final, mode, mark) {
+function collectPublish(source, family, name, stage, final, mode, mark) {
+  const { text: bytes, before } = reportFromTitle(source);
   const format = reportFormatFor(family, name);
   const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
   const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
@@ -1656,7 +1700,9 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   } catch (_) {
     return collectRefusal(name, 'write failed', 'the report could not get its final name');
   }
-  for (const note of [title.note, trailer.note, marked.note]) {
+  const beforeNote = before === null ? undefined
+    : reportOmissionNote(before.bytes.toString('utf8'), before.first, 'before the start line');
+  for (const note of [title.note, beforeNote, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
   }
   if (state === 'format fault') {

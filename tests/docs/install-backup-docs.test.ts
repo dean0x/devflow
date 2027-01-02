@@ -58,7 +58,7 @@ const BACKUP_FACTS: readonly Fact[] = [
   { name: 'the backup path', text: BACKUP_PATH },
   { name: 'the move-again rule', text: 'moves again on the next' },
   { name: 'the unencrypted backup', text: 'The backup is not encrypted.' },
-  { name: 'the backup stays until you delete it', text: 'It stays until you delete it or run a full uninstall.' },
+  { name: 'the backup stays until you delete it', text: 'It stays until you delete it or confirm a full wipe.' },
   { name: 'no copy with an install record', text: 'With an install record, `init` replaces changed Devflow files without a copy.' },
   { name: 'missing or empty install record', text: 'There is no install record if `~/.devflow/manifest.json` is absent or names no plugins.' },
   { name: 'copies of files with Devflow names', text: 'With no install record, `init` first copies each regular file with a Devflow name and content that the current package does not contain.' },
@@ -74,7 +74,7 @@ const BACKUP_FACTS: readonly Fact[] = [
   { name: 'the bare legacy skill folders', text: 'A bare legacy skill folder, such as `skills/python`' },
   { name: 'the bare legacy skill folder rule', text: BARE_LEGACY_RULE },
   { name: 'the skill of your own that stays', text: 'A skill of your own with such a name stays where it is.' },
-  { name: 'the uninstall full-wipe listing', text: 'the full-wipe prompt' },
+  { name: 'the uninstall full-wipe listing', text: 'The full-wipe prompt lists it.' },
 ];
 
 /** Sentence parts that an earlier version of a doc held and that the docs must no longer hold. */
@@ -149,7 +149,8 @@ describe('install backup docs: the backup facts', () => {
   });
 
   it('docs/reference/file-organization.md says that uninstall keeps the backups and lists them in the prompt', () => {
-    expect(FILE_ORGANIZATION).toContain('a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe');
+    expect(FILE_ORGANIZATION).toContain('The backup is not encrypted.');
+    expect(FILE_ORGANIZATION).toContain('It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.');
   });
 });
 

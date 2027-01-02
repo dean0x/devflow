@@ -261,7 +261,7 @@ describe('full archive uninstall', () => {
     for (const name of [regular, ...others]) writeFileSync(at(name), 'keep private');
     symlinkSync(at(others[0]!), at(linked));
     mkdirSync(at(folder));
-    await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [] });
+    await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [] });
     const preview = output.join('');
     expect(preview).toContain(at(regular));
     for (const name of [...others, linked, folder]) expect(preview).not.toContain(at(name).trimEnd());
@@ -280,6 +280,9 @@ describe('full archive uninstall', () => {
     const key = makeProject('one');
     const marker = join(archiveDir, `setup.${process.pid}.${randomUUID()}`);
     writeFileSync(marker, '', { mode: 0o600 });
+    expect(await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [] })).toBe(false);
+    expect(readEntry(key).state).toBe('on');
+    expect(output.join('')).not.toContain(bundleDir());
     expect(await run()).toBe('failed');
     expect(readEntry(key).state).toBe('off');
     neverRun();
@@ -550,6 +553,23 @@ describe('full archive uninstall', () => {
     expect(await run({ ...opts, confirm })).toBe('complete');
     expect(confirm).not.toHaveBeenCalled();
     expect(existsSync(join(key, 'archive-store'))).toBe(true);
+  });
+
+  it.each(['busy', 'stale'])('previews an archive with no consent and a %s lock', async state => {
+    const lock = join(archiveDir, 'consent.lock');
+    mkdirSync(archiveDir, { mode: 0o700 });
+    mkdirSync(lock);
+    if (state === 'stale') utimesSync(lock, 0, 0);
+    const before = await fs.lstat(lock);
+    const busy = state === 'busy';
+    const plan = await enumerateDryRunExtras(claudeDir, devflowDir);
+    expect(plan.includes(devflowScriptsDir)).toBe(!busy);
+    if (busy) expect(output.join('')).toContain('LOCK_BUSY');
+    expect((await fs.lstat(lock)).mtimeMs).toBe(before.mtimeMs);
+    expect(await fs.readdir(archiveDir)).toEqual(['consent.lock']);
+    expect(existsSync(devflowScriptsDir)).toBe(true);
+    expect(await run()).toBe(busy ? 'failed' : 'complete');
+    expect(existsSync(devflowScriptsDir)).toBe(busy);
   });
 
   it('previews bundle removal and retained stores without running the module', async () => {
