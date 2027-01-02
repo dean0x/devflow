@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { stripAnsi } from '../src/core/ansi.js';
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
-import { requireTerminalPython, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireTerminalPython, sandboxEnv } from './helpers.js';
 
 const fixture = resolve('tests/fixtures/stub-relay-picker.cjs');
 const DEADLINE = 15_000;
@@ -112,12 +112,12 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
   async ({ onTestFinished }) => {
     const python = requireTerminalPython();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'devflow-picker-')));
-    const home = join(root, 'home');
-    const install = join(root, 'install');
+    const temp = join(root, 'tmp');
+    const home = join(temp, 'home');
+    const install = join(temp, 'install');
     const agentDir = join(home, '.claude/agents/devflow');
     const devflow = join(home, '.devflow');
     const xdg = join(root, 'config');
-    const temp = join(root, 'tmp');
     const bin = join(root, 'bin');
     let launcher: ChildProcess | undefined;
     let pty: ChildProcess | undefined;
@@ -143,7 +143,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     expect(JSON.parse(await readFile(join(devflow, 'proxy-routing.json'), 'utf8')).providers).toEqual({ kimi: {}, grok: {} });
 
     const open = () => {
-      const child = spawn(python, ['-I', terminalBridge, './dist/cli.js', 'agents'], {
+      const child = spawn(python, ['-I', terminalBridge, ...managedCliArgs(['./dist/cli.js', 'agents'])], {
         cwd: install, env, detached: true,
       });
       pty = child;

@@ -2,7 +2,6 @@ import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
-import { escapeName } from '../../targets/claude-code/install-backup.js';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
@@ -24,7 +23,10 @@ import { loadCurationMove, type MoveSkipReason } from '../../core/curation-move.
 import { describeMoveText, describeOutcome, runInitCurationMove, shownSkipAt, type InitCurationMoveReport } from './curation-move-step.js';
 import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move-io.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
-import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
+import { checkSkillShadowReads, installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
+import { escapeName } from '../../targets/claude-code/install-backup.js';
+import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
+import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
 import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
@@ -351,9 +353,7 @@ export interface ClaudeMdAuditStep {
 /**
  * The audit's printable outcome, the ONE function both init paths use.
  *
- * D-CLAUDE-MD-IMPORT-AUDIT, D-INIT-REAL-OUTCOME: the Recommended summary note prints
- * before the install runs, and the Advanced path prints no end-of-wizard summary
- * (D-TRACKER-CLI-SURFACE), so the audit cannot be a row of either. It is decided after
+ * D-CLAUDE-MD-IMPORT-AUDIT, D-INIT-REAL-OUTCOME: the audit is decided after
  * the install, from the CLAUDE.md files as they are, and printed as one note by the single
  * call site in `run`, whichever path got there: the lines are the script's own formatter's,
  * the ones the SessionStart hook shows in its systemMessage. Nothing is printed when
@@ -567,7 +567,7 @@ interface InitOptions {
   knowledge?: boolean;
   curation?: boolean;
   rules?: boolean;
-  /** External model routing. Advanced-only; never part of Recommended defaults. */
+  /** External model routing. Never part of the Recommended values. */
   proxy?: boolean;
   /**
    * Behavior rule switch (D-BEHAVIOR-OPT-IN). Opt-in, default off.
@@ -1757,6 +1757,68 @@ export const initCommand = new Command('init')
 
     // Outside a repository, init changes no project (D-INIT-NOT-HOME).
     const discoveredProjects = gitRoot === null ? [] : await discoverRepoRoots(claudeDir, homeDir);
+    // The SETTLED switches, after the flag, the prompt and the seed have all had their say
+    // (D-LEARNING-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
+    // and passed whole to the shadow check, the install, the converge and the install record, so the
+    // files installed and the manifest written at the end of init cannot disagree about them.
+    const switches = machineSwitches({
+      curation: curationEnabled,
+      compliance: { enabled: answers.compliance.enabled },
+      tdd: tddEnabled,
+      design: seed.design,
+    });
+    const shadowRead = await checkSkillShadowReads({
+      claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin, backups,
+    });
+    if (!shadowRead.ok) {
+      s.stop('Installation failed', 1);
+      const file = escapeName(shadowRead.path);
+      if (shadowRead.kind === 'inspection') {
+        p.log.error(`Could not inspect ${file} (${escapeName(shadowRead.code)}).`);
+      } else {
+        if (shadowRead.kind === 'install-target') {
+          p.log.error(`The shadow of skill "${shadowRead.skill}" uses a file this install changes (${file}).`);
+        } else {
+          p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${file} (${escapeName(shadowRead.code)}).`);
+        }
+        p.log.info(`Repair the shadow or run: npx devflow-kit skills unshadow ${shadowRead.skill}`);
+      }
+      process.exit(1);
+    }
+
+    let noInstallRecord = existingManifest?.plugins.length === 0;
+    if (existingManifest === null) {
+      const manifestPath = path.join(devflowDir, 'manifest.json');
+      try {
+        await fs.lstat(manifestPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+        if (code !== 'ENOENT') {
+          s.stop('Installation failed', 1);
+          p.log.error(`Could not inspect ${escapeName(manifestPath)} (${escapeName(code)}).`);
+          process.exit(1);
+        }
+        noInstallRecord = true;
+      }
+    }
+    if (noInstallRecord) {
+      const packaged = await loadPackagedHashes(rootDir);
+      if (!packaged.ok) {
+        s.stop('Installation failed', 1);
+        p.log.error(`Could not read the devflow package: ${escapeName(packaged.path)} (${escapeName(packaged.code)}).`);
+        process.exit(1);
+      }
+      const files = backups.listedFiles().filter(file => !shadowRead.skillsRefused || !file.startsWith('skills/'));
+      const saved = await saveChangedFiles({ claudeDir, files, hashes: packaged.hashes, save: backups.copyChanged });
+      if (!saved.ok) {
+        s.stop('Installation failed', 1);
+        const backupLocation = saved.source === undefined ? escapeName(saved.path)
+          : `${escapeName(saved.source)} to ${escapeName(saved.path)}`;
+        p.log.error(`Could not back up ${backupLocation} (${escapeName(saved.code)}).`);
+        backupReport.print();
+        process.exit(1);
+      }
+    }
 
     // D32/D35: Apply one-time migrations (global + per-project) tracked at ~/.devflow/migrations.json.
     // Migrations clean up ~/.devflow runtime data and never touch the installer's copy
@@ -1797,17 +1859,6 @@ export const initCommand = new Command('init')
       await fs.access(path.join(claudeDir, 'rules', 'devflow', 'compliance.md'));
       hadComplianceRule = true;
     } catch { /* absent — no legacy artifact */ }
-
-    // The SETTLED switches, after the flag, the prompt and the seed have all had their say
-    // (D-LEARNING-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
-    // and passed whole to the install, the converge and the install record, so the files installed
-    // and the manifest written at the end of init cannot disagree about them.
-    const switches = machineSwitches({
-      curation: curationEnabled,
-      compliance: { enabled: answers.compliance.enabled },
-      tdd: tddEnabled,
-      design: seed.design,
-    });
 
     const installedVersion = existingManifest?.version ?? null;
     const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&

@@ -20,7 +20,7 @@ import {
 import { skillsDir } from '../src/core/assets.js';
 import { readInstalledVariants, variantRecordStatus } from '../src/core/installed-variants.js';
 import { readManifest } from '../src/core/manifest.js';
-import { requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
 
 const RUNNING = '3.3.0';
 const TDD_SKILL = 'test-driven-development';
@@ -356,7 +356,7 @@ describe('the built CLI', () => {
   const CLI = requireBuiltCli();
 
   const run = (...args: string[]): { status: number | null; out: string } => {
-    const result = spawnSync('node', [CLI, ...args], {
+    const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
       encoding: 'utf-8',
       cwd: home,
       env: sandboxEnv(home),

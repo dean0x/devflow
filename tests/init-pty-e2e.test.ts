@@ -1,11 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
 import { resolveArchivePackage } from '../src/core/archive-bundle.js';
-import { managedCliArgs, requireBuiltCli } from './helpers.js';
-import { CANCEL, ENTER, NEXT, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runInitTerminal } from './init-pty-helpers.js';
+import { CANCEL, ENTER, NEXT, REMOVE_DENY_LIST, SUBPROCESS_TIMEOUT_MS, createInitSandbox, runHeadless, runInitTerminal } from './init-pty-helpers.js';
 
 const WORKFLOWS = 'Which commands?';
 const LANGUAGES = 'Which languages?';
@@ -88,9 +86,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const toggles = ['ambient', 'memory', 'curation', 'behavior'].map(name => `--${enabled ? '' : 'no-'}${name}`);
     const first = await runInitTerminal(sandbox, () => undefined, ['--recommended', ...toggles]);
     expect(first.status, first.output.slice(-3000)).toBe(0);
-    const flag = spawnSync(process.execPath, managedCliArgs([
-      requireBuiltCli(), 'flags', enabled ? '--enable' : '--disable', 'suppress-attribution',
-    ]), { cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    const flag = runHeadless(sandbox, ['flags', enabled ? '--enable' : '--disable', 'suppress-attribution']);
     expect(flag.status, flag.stderr + flag.stdout).toBe(0);
 
     const path = join(sandbox.home, '.devflow', 'manifest.json');
@@ -160,9 +156,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('leaves safe-delete off without a terminal or mode flag', () => {
     const sandbox = sandboxForTest();
-    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), {
-      cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
-    });
+    const result = runHeadless(sandbox, ['init']);
     expect(result.status, result.stderr).toBe(0);
     expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(false);
     expect(result.stdout).toContain('Safe-delete: off. To turn it on: npx devflow-kit safe-delete --enable');
@@ -240,9 +234,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     writeFileSync(manifestPath, JSON.stringify(manifest));
     writeFileSync(settingsPath, JSON.stringify(settings));
 
-    const headless = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init']), {
-      cwd: sandbox.repo, env: sandbox.env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
-    });
+    const headless = runHeadless(sandbox, ['init']);
     expect(headless.status, headless.stderr).toBe(0);
     expect(headless.stdout).toMatch(/New and off: Rules\./);
     expect(headless.stdout).toContain('New and unchanged: Deferred tool loading.');
@@ -454,7 +446,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     writeFileSync(managed, managedText);
     const before = snapshotHome(sandbox.home);
 
-    const result = await runInitTerminal(sandbox, question => question === REMOVE_MANAGED ? answer : undefined, ['--security', 'none']);
+    const result = await runInitTerminal(sandbox, question => question === REMOVE_MANAGED ? answer : undefined, REMOVE_DENY_LIST);
 
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual([REMOVE_MANAGED]);

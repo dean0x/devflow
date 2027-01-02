@@ -49,7 +49,7 @@ import {
   type SettingsLoad,
   type SettingsModule,
 } from '../../src/core/evidence-policy.js';
-import { ROOT, makeManifest, requireBuiltCli, walkFiles } from '../helpers.js';
+import { ROOT, makeManifest, managedCliArgs, requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import {
   ARGV,
   PROJECT_CONFIG_LIB,
@@ -61,7 +61,6 @@ import {
   WARM_HOOK_TIMEOUT_MS,
   realGit,
   scenarioCalls,
-  scopedEnv,
   scriptedExec,
   type ExecFn,
   type FakeBin,
@@ -1044,17 +1043,13 @@ describe('devflow compliance — the built CLI (AC-9, AC-10)', () => {
     for (const p of [o.home, o.cwd]) {
       if (!p.startsWith(tmp + path.sep)) throw new Error(`refusing to run the CLI outside the suite tmp dir: ${p}`);
     }
-    const shimEnv: Record<string, string> = o.shim === undefined
-      ? {}
-      : { ...o.shim.env, PATH: `${o.shim.dir}${path.delimiter}${process.env.PATH ?? ''}` };
-    const r = spawnSync(process.execPath, [cli, ...o.args], {
+    const shimEnv = o.shim === undefined ? {} : {
+      SCRIPTED_SHIM_TABLE: o.shim.env.SCRIPTED_SHIM_TABLE,
+      PATH: `${o.shim.dir}${path.delimiter}${process.env.PATH ?? ''}`,
+    };
+    const r = spawnSync(process.execPath, managedCliArgs([cli, ...o.args]), {
       cwd: o.cwd,
-      env: scopedEnv(o.home, {
-        FORCE_COLOR: '0',
-        NO_COLOR: '1',
-        CI: '1',
-        ...shimEnv,
-      }),
+      env: sandboxEnv(o.home, { XDG_CONFIG_HOME: path.join(o.home, '.config'), ...shimEnv }),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 60_000,

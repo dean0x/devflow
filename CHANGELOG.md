@@ -10,13 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
 
 ### Fixed
-- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
+- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
 - **Settings files stay intact.** If `init` or `devflow security` cannot read a settings file or finish a write, that file stays as it was.
 - **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
 - **Cancel stops init at every question.**
-- **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
+- **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
+- **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
+- **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
+- **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries or the name is unknown.
+- **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
+- **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory (`devflow memory`), the update of feature knowledge and Unified long-term memory (`devflow archive`) do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.

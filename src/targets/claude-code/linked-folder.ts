@@ -18,15 +18,26 @@ import { writeFileAtomicExclusive } from '../../core/fs-atomic.js';
 /** What stands at a path: nothing, a real directory, a link, or anything else (a file, an entry that cannot be inspected). */
 export type DirectoryState = 'absent' | 'real' | 'link' | 'unusable';
 
-/** Classify `dir` with `lstat`, so a link is seen as a link and never as the directory it points to. */
-export async function directoryState(dir: string): Promise<DirectoryState> {
+type DirectoryInspection =
+  | { readonly ok: true; readonly state: DirectoryState }
+  | { readonly ok: false; readonly code: string };
+
+/** Inspect `dir` without following a link or treating a failed inspection as a non-folder. */
+export async function inspectDirectory(dir: string): Promise<DirectoryInspection> {
   try {
     const stat = await fs.lstat(dir);
-    if (stat.isSymbolicLink()) return 'link';
-    return stat.isDirectory() ? 'real' : 'unusable';
+    if (stat.isSymbolicLink()) return { ok: true, state: 'link' };
+    return { ok: true, state: stat.isDirectory() ? 'real' : 'unusable' };
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unusable';
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { ok: true, state: 'absent' } : { ok: false, code: code ?? 'unknown error' };
   }
+}
+
+/** Classify `dir` with `lstat`, so a link is seen as a link and never as the directory it points to. */
+export async function directoryState(dir: string): Promise<DirectoryState> {
+  const inspected = await inspectDirectory(dir);
+  return inspected.ok ? inspected.state : 'unusable';
 }
 
 /** Whether `dir` is a link or not a folder, so that a run must not write into it. An absent folder is fine: the run creates it. */

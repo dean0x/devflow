@@ -27,7 +27,7 @@ let repo = '';
 
 interface Run { readonly code: number | null; readonly out: string }
 
-const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
 function devflow(...args: string[]): Run {
   const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {
@@ -132,6 +132,64 @@ describe('install, second install and uninstall', () => {
     devflowOk('uninstall', '--yes');
     expect(leftovers()).toEqual([]);
     expect(installedHooks()).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('files with a shipped name', () => {
+  it('copies an own skill file when there is no install record', () => {
+    const parts = ['skills', skillFolderName('git'), 'SKILL.md'];
+    const folder = join(home, '.claude', ...parts.slice(0, -1));
+    const original = join(home, '.claude', ...parts);
+    const own = 'My notes under a Devflow file name.\n';
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(original, own);
+
+    const out = devflowOk('init', '--recommended');
+
+    const runs = list('.devflow', 'install-backups');
+    expect(runs).toHaveLength(1);
+    const run = join(home, '.devflow', 'install-backups', runs[0]);
+    const copy = join(run, 'copies', ...parts);
+    expect(out).toContain('Devflow copied 1 file with content that differs from this version.');
+    expect(out).toContain(`Copy of ${original}: ${copy}`);
+    expect(out).toContain(`Backup folder: ${run}`);
+    expect(readFileSync(copy, 'utf-8')).toBe(own);
+    expect(readFileSync(original, 'utf-8')).not.toBe(own);
+  }, TEST_TIMEOUT_MS);
+
+  it('replaces an edited file without a copy when there is an install record', () => {
+    devflowOk('init', '--recommended');
+    const original = join(home, '.claude', 'commands', 'devflow', 'implement.md');
+    const shipped = readFileSync(original, 'utf-8');
+    writeFileSync(original, 'My edit.\n');
+
+    const out = devflowOk('init', '--recommended');
+
+    expect(readFileSync(original, 'utf-8')).toBe(shipped);
+    expect(list('.devflow', 'install-backups')).toEqual([]);
+    expect(out).not.toContain('Backup folder:');
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('skill shadows', () => {
+  it.each(['Rust', 'rust.'])('unshadow refuses %j and removes only the exact name', name => {
+    const shadows = join(home, '.devflow', 'skills');
+    for (const skill of ['rust', 'testing']) {
+      mkdirSync(join(shadows, skill), { recursive: true });
+      writeFileSync(join(shadows, skill, 'SKILL.md'), skill);
+    }
+
+    const run = devflow('skills', 'unshadow', name);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`No skill shadow named "${name}".`);
+    expect(readFileSync(join(shadows, 'rust', 'SKILL.md'), 'utf-8')).toBe('rust');
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
+
+    devflowOk('skills', 'unshadow', 'rust');
+
+    expect(readdirSync(shadows)).toEqual(['testing']);
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
   }, TEST_TIMEOUT_MS);
 });
 

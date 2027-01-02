@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { promises as fs } from 'fs';
+import { promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -7,6 +7,7 @@ import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { getAllSkillNames, prefixSkillName, skillFolderName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
 import { skillsDir } from '../../core/assets.js';
+import { DEFAULT_ENTRY_CAP, escapeName } from '../../targets/claude-code/install-backup.js';
 import { copyDirectory, validateSkillShadow, type SkillShadowState } from '../../targets/claude-code/installer.js';
 
 /**
@@ -185,22 +186,62 @@ export async function runSkillsAction(
     }
     p.log.info(`Edit ${color.dim(path.join(shadowDir, 'SKILL.md'))} then run devflow init to apply.`);
   } else if (action === 'unshadow') {
-    if (!name) {
+    const listHint = 'Run npx devflow-kit skills list to see skill shadows.';
+    if (name === undefined) {
       p.log.error('Skill name required. Usage: devflow skills unshadow <name>');
+      p.log.info(listHint);
       process.exit(1);
     }
 
-    // Accept both bare and prefixed input
     const bareName = unprefixSkillName(name);
-    const shadowDir = getShadowDir(devflowDir, bareName);
-    if (!await dirExists(shadowDir)) {
-      p.log.info(`${bareName} is not shadowed`);
-      return;
+    // Latin-1 preserves every name byte, so an invalid UTF-8 name cannot match by substitution.
+    const requested = Buffer.from(bareName).toString('latin1');
+    const shadowsRoot = path.join(devflowDir, 'skills');
+    let shadow: Dirent | undefined;
+    let opened = false;
+    try {
+      const dir = await fs.opendir(shadowsRoot, { encoding: 'latin1' });
+      opened = true;
+      try {
+        for (let count = 0; count <= DEFAULT_ENTRY_CAP; count++) {
+          const entry = await dir.read();
+          if (entry === null) break;
+          if (count === DEFAULT_ENTRY_CAP) {
+            throw Object.assign(new Error('Too many shadow entries'), { code: 'shadow-entry-limit' });
+          }
+          if (entry.name === requested && (entry.isDirectory() || entry.isSymbolicLink())) {
+            shadow = entry;
+            break;
+          }
+        }
+      } finally {
+        await dir.close();
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (opened || code !== 'ENOENT') {
+        p.log.error(`Could not read skill shadows at ${escapeName(shadowsRoot)} (${code ?? 'unknown error'}).`);
+        process.exit(1);
+      }
     }
 
-    await fs.rm(shadowDir, { recursive: true, force: true });
+    if (shadow === undefined) {
+      if (allSkills.includes(bareName)) {
+        p.log.info(`${bareName} is not shadowed`);
+        return;
+      }
+      p.log.error(`No skill shadow named "${escapeName(name)}". ${listHint}`);
+      process.exit(1);
+    }
 
-    p.log.success(`Unshadowed ${color.cyan(bareName)}`);
+    const shadowPath = path.join(shadowsRoot, bareName);
+    if (shadow.isSymbolicLink()) {
+      await fs.unlink(shadowPath);
+    } else {
+      await fs.rm(shadowPath, { recursive: true, force: true });
+    }
+
+    p.log.success(`Unshadowed ${color.cyan(escapeName(bareName))}`);
     p.log.info('Run devflow init to restore Devflow\'s version.');
   } else if (action === 'list') {
     const shadowsRoot = path.join(devflowDir, 'skills');

@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
-import { ROOT } from './helpers.js';
+import { ROOT, sandboxEnv } from './helpers.js';
 
 const WINDOWS = process.platform === 'win32';
 const TIMEOUT_MS = 120_000;
@@ -35,7 +35,7 @@ interface Run { readonly code: number; readonly out: string; readonly err: strin
  */
 function bash(line: string, cwd = root): Run {
   const run = spawnSync('bash', ['-c', line.replaceAll('$HOME/.devflow/scripts', '$DEVFLOW_TEST_SCRIPTS')], {
-    cwd, env: { ...process.env, HOME: home, USERPROFILE: home, DEVFLOW_TEST_SCRIPTS: SCRIPTS, DEVFLOW_TEST_ROOT: root },
+    cwd, env: sandboxEnv(home, { DEVFLOW_TEST_SCRIPTS: SCRIPTS, DEVFLOW_TEST_ROOT: root }),
     encoding: 'utf-8', input: '', timeout: TIMEOUT_MS,
   });
   return { code: run.status ?? -1, out: run.stdout.replaceAll('\r\n', '\n').trimEnd(), err: run.stderr };

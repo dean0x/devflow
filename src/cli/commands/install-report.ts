@@ -667,9 +667,24 @@ export function formatBackupSummary(snapshot: BackupSnapshot): SummaryLine[] {
         `Moved ${snapshot.moved.length} item(s) that devflow does not ship out of its folders: ` +
         formatCappedList(snapshot.moved.map(movedUnitLabel), BACKUP_SHOWN_UNITS),
     });
-    if (snapshot.runFolder !== null) {
-      lines.push({ level: 'info', message: `Backup folder: ${escapeName(snapshot.runFolder)}` });
-    }
+  }
+
+  if (snapshot.copied.length > 0) {
+    const count = snapshot.copied.length;
+    lines.push({
+      level: 'info',
+      message: `Devflow copied ${count} file${count === 1 ? '' : 's'} with content that differs from this version.`,
+    });
+  }
+  for (const copy of snapshot.copied) {
+    lines.push({
+      level: 'info',
+      message: `Copy of ${escapeName(copy.original)}: ${escapeName(copy.backup)}`,
+    });
+  }
+
+  if (snapshot.runFolder !== null && (snapshot.moved.length > 0 || snapshot.copied.length > 0)) {
+    lines.push({ level: 'info', message: `Backup folder: ${escapeName(snapshot.runFolder)}` });
   }
 
   if (snapshot.retiredRemoved.length > 0) {
