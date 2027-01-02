@@ -216,7 +216,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
-An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
+An archive update keeps each usable earlier copy. To repair a missing or damaged copy that is on, run `npx devflow-kit init` with a compatible Archive package. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
 
 ## Asset Distribution
 
@@ -456,7 +456,9 @@ The backup is not encrypted. Delete a run folder to remove that backup.
 It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 The wipe does not remove new copies from a separate local install.
 
-If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
+If `~/.devflow/archive/` exists, uninstall saves the off choice before it checks for an active archive setup. Uninstall stops if a setup has not finished. It removes Devflow's project hooks before it removes the Devflow settings. It keeps the hooks and store of a stand-alone Archive. If project cleanup fails, the scripts and bundles stay, and uninstall exits 1. See [Uninstall](../cli-reference.md#uninstall) for the cleanup and retry steps.
+
+After project cleanup, uninstall removes unused bundles, stale setup markers and temporary consent files. This includes any packaged copy that uninstall adds for cleanup. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the saved Archive copy last, then removes the other Devflow files.
 
 Uninstall checks each installed skill on its own. It moves retired skill folders on the removal list and the old nested `skills/devflow/` folder as a whole.
 A bare legacy skill folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed.

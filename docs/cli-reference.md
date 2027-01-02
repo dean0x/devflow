@@ -205,8 +205,8 @@ Unified long-term memory keeps a private copy of your Claude Code sessions on th
 | `npx devflow-kit archive --enable --project` | Turn it on for the current project only |
 | `npx devflow-kit archive --disable` | Turn it off in every project and keep the stores |
 | `npx devflow-kit archive --disable --project` | Turn it off for the current project and keep its store |
-| `npx devflow-kit archive --status` | Show each project, and the health of the current one |
-| `npx devflow-kit archive --purge --project` | Turn off the current project and delete its store, after a typed yes |
+| `npx devflow-kit archive --status` | Show the saved and packaged Archive versions, each project state, and the health of the current project |
+| `npx devflow-kit archive --purge --project` | After a typed yes, turn off the current project and delete its Devflow archive store |
 | `npx devflow-kit archive notes <words>` | Search the lessons and the old decisions and pitfalls |
 
 Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
@@ -214,6 +214,8 @@ Devflow passes each other command to the archive, for example `devflow archive r
 **Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows, folders without Git, submodules, separate Git folders or bare repositories. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons.
 
 **Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. If the consent file exists, `--disable --project` sets a project to `no`. A later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. If there is no consent file, `--disable --project` saves no choice. If you turn the archive on later, run `--disable --project` again to keep this project off. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. No repository file can turn the archive on.
+
+**Archive versions.** This Devflow release does not replace a newer saved Archive version with an older one. If a newer Devflow saved a newer Archive, `npx devflow-kit archive --enable` exits 1. This also applies with `--project`. If Archive is on, init with a newer Devflow selects its packaged version when that version fits your saved consent. An off choice or a project refusal does not by itself change the saved version.
 
 **What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. If you turn it back on, it can learn from the saved copies. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
 
@@ -225,11 +227,17 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 **Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. Keep the old folder to keep its entries.
 
-**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. If the optional package is unavailable, `devflow init --reset` in a terminal turns the archive off unless you pass an archive flag. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+**Way back.** `npx devflow-kit archive --disable` saves the off choice before it removes Devflow's project hooks. It keeps each store and prints its path and size. The hooks and store of a stand-alone Archive stay. Devflow lists an older `.archive/` store only if it has an archive project record.
 
-Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, the purge keeps the older store.
+If the saved copy is damaged or cannot read the store format, Devflow uses the packaged copy if it fits. It does not change the saved version. Cleanup can change a store from format 1 to format 2. Devflow tells you before it calls Archive.
 
-To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
+If neither copy fits, the off choice stays saved. Devflow prints manual steps and exits 1. The steps warn against `archive init --stand-alone` because it stores earlier sessions as well. If cleanup does not finish, you can need to run `npx devflow-kit archive --disable` again.
+
+The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+
+Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, automatic purge keeps the older store.
+
+To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops Devflow archive work. It does not stop a stand-alone Archive.
 
 **Limits.**
 
@@ -237,13 +245,13 @@ To go back to an older version, first run `devflow archive --disable`. Then inst
 - After a team commits `"curation": false`, an open session goes on until the next session start.
 - A symbolic link at `~/.devflow` or in the archive folder keeps the archive off. The command names the link.
 - Devflow sets up the archive in a linked worktree only if its project lists it. If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
-- If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `devflow archive --status` to see the cause and the next step.
-- `ARCHIVE_NEEDS_UPDATE`: Devflow leaves a stand-alone archive as it is. If Devflow cannot check the store, it also leaves the store as it is. Devflow checks the records of both stores. It checks up to 100,000 entries in the session folders of the active store.
-- `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents. Devflow keeps the store and leaves the archive off for this project. If the selected bundle can use the store and its session IDs, Devflow shows a `forget` command. To turn the archive on here, use `forget` for each of those sessions. Then run `npx devflow-kit archive --enable --project`.
+- If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `npx devflow-kit archive --status` to see what to do next.
+- `ARCHIVE_NEEDS_UPDATE`: The project uses a stand-alone Archive, or Devflow cannot check the store or read its format. Devflow leaves the store as it is. For a stand-alone Archive, use its existing setup. Otherwise, check the store. If Devflow cannot read its format, update Devflow with `npx devflow-kit@latest init`. Then run `npx devflow-kit archive --status` again.
+- `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents that this Archive version does not support. Devflow keeps the store and leaves the archive off for this project. If Devflow shows a `forget` command, use it to remove each of those sessions before you enable Archive. Then run `npx devflow-kit archive --enable --project`. If Devflow shows no `forget` command, leave the archive off for this project.
 - `ARCHIVE_CLEANUP_PENDING`: The archive is off for this project. Devflow could not remove its hooks. At the next session start, Devflow tries again if the same Devflow store is available.
 - To repair damaged archive files, see [Installation Paths](reference/file-organization.md#installation-paths).
 
-A full uninstall turns it off and keeps each store. See [Uninstall](#uninstall).
+A full uninstall turns it off and keeps each store by default. See [Uninstall](#uninstall).
 
 ## Working Memory
 
@@ -943,6 +951,10 @@ The backup is not encrypted. To delete a backup, delete its run folder in `~/.de
 
 Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder in the Claude directory, it names it and exits 1. Fix the problem and retry with the same scope. If it cannot remove `~/.devflow/scripts`, it shows a warning, finishes the rest and can exit 0. Delete that folder by hand.
 
-**Unified long-term memory.** A full uninstall turns it off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `devflow init` and then `devflow uninstall`.
+**Unified long-term memory.** A full uninstall saves the off choice before it removes Devflow's project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before it asks if you want to delete the stores, uninstall shows their paths and sizes. All worktrees of each clone share its stores. A run without a terminal or with `--keep-docs` does not ask and deletes no store.
+
+Uninstall uses the same [cleanup rules](#unified-long-term-memory) as `--disable`. It keeps the hooks and store of a stand-alone Archive. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If neither copy fits, follow the manual steps that Devflow prints. If the steps tell you to delete the consent file, note that deletion also removes recorded refusals. Then run `npx devflow-kit uninstall` again.
+
+If a project folder is absent, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup has not finished, wait for it to finish. Then run uninstall again. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `npx devflow-kit init` and then `npx devflow-kit uninstall`.
 
 **Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: the curation area is the curation folder, the old ledger folder and the backup folders, and the memory area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.
