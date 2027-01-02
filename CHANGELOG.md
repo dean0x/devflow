@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, devflow starts Git and the GitHub program from the system path only.
+
 ---
 
 ## [3.40.0-beta.2] - 2027-01-02
@@ -15,7 +19,6 @@ Run `npx devflow-kit@beta init` to install, update or repair Devflow on Windows 
 
 ### Fixed
 
-- On Windows, devflow starts Git and the GitHub program from the system path only.
 - **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
 - **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
 
