@@ -27,6 +27,30 @@ jobs:
       - run: npm test
       - run: npm run test:integration
 
+  # This job checks Archive setup, status, bundles, consent, and locks on Windows. It does not do a full install.
+  windows-install:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Test the Archive on Windows
+        run: >-
+          npx vitest run --no-file-parallelism --reporter=verbose
+          tests/archive/archive-windows.test.ts
+          tests/archive/archive-bundle.test.ts
+          tests/archive/archive-consent.test.ts
+          tests/core/mkdir-lock.test.ts
+
   # The hooks ship to macOS, whose /bin/bash is 3.2 — no associative arrays, no
   # `${var,,}`, no `mapfile`. Ubuntu's bash 5 cannot catch a 4.x-only construct,
   # so this job runs the shell-hook suites, the lint-pack template suite and the
