@@ -116,6 +116,8 @@ A project must be on a drive with a letter. The workflow commands refuse a netwo
 
 The path of a project can have spaces and letters of any language. If it has a line break or another control character, curation pauses there. This is the same on macOS and Linux.
 
+If the path of your user folder has `'`, `;`, `[`, `]` or a backtick, Git Bash cannot start the Node.js scripts of Devflow. Then curation pauses, the setup of the issue tracker does not start, and other parts of Devflow can fail. A project folder can have these characters, but curation pauses if a folder above the project has `;` in its name. These limits are only on Windows.
+
 In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@beta init` to repair that install, or `npx devflow-kit@beta uninstall` to remove it. Until 3.40.0 is released, put `@beta` in each `npx devflow-kit` command on Windows.
 
 ## Plugin Management
