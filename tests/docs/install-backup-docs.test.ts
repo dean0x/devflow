@@ -5,11 +5,9 @@
  * folder. The docs tell a user where their own files belong, where a moved file goes, and what the
  * move does not do. Each check ties a sentence of the docs to the fact it states:
  *
- *   - The one line that names a stable home for each kind of own file is the same, word for word, in
- *     the CLI reference, the architecture doc and the file-organization doc.
- *   - The CLI reference and the architecture doc state the backup path, the move-again rule, the
- *     unencrypted backup that stays until you delete it, the same-name overwrite, the broken
- *     relative links, the unsupported concurrent runs and the bare legacy skill folders.
+ *   - The CLI reference, architecture doc and file-organization doc agree on where user files belong.
+ *   - The CLI reference and architecture doc state when init copies files and when it stops.
+ *   - The CLI reference states what each skill unshadow result means.
  *   - The skills architecture doc no longer says that a file in the references is never touched, and
  *     no longer says that an unnamed file is removed.
  *   - The release process doc names the fixture, the retired list and the legacy list that a PR
@@ -38,13 +36,12 @@ const SKILLS_ARCHITECTURE = read('docs/reference/skills-architecture.md');
 const RELEASE_PROCESS = read('docs/reference/release-process.md');
 const CHANGELOG = read('CHANGELOG.md');
 
-/** The one line that names a stable home for each kind of own file. */
-const HOMES_LINE =
-  "Devflow's install folders belong to devflow, so keep your own files in their stable homes: " +
-  'own skills as shadows in `~/.devflow/skills/<name>/`, ' +
-  'own rules in `~/.devflow/rules/`, ' +
-  'and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory ' +
-  '(outside the `devflow/` subfolders).';
+const FILE_HOMES = [
+  'Do not keep your own files in Devflow install folders.',
+  'Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.',
+  'Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.',
+  'Do not use the `devflow/` subfolders.',
+].join('\n');
 
 const BACKUP_PATH = `~/.devflow/${BACKUP_ROOT_NAME}/<UTC stamp>-<8 hex>/`;
 
@@ -62,7 +59,16 @@ const BACKUP_FACTS: readonly Fact[] = [
   { name: 'the move-again rule', text: 'moves again on the next' },
   { name: 'the unencrypted backup', text: 'The backup is not encrypted.' },
   { name: 'the backup stays until you delete it', text: 'It stays until you delete it or run a full uninstall.' },
-  { name: 'the same-name overwrite', text: 'with the same name as a shipped file is overwritten without a report' },
+  { name: 'no copy with an install record', text: 'With an install record, `init` replaces changed Devflow files without a copy.' },
+  { name: 'missing or empty install record', text: 'There is no install record if `~/.devflow/manifest.json` is absent or names no plugins.' },
+  { name: 'copies of files with Devflow names', text: 'With no install record, `init` first copies each regular file with a Devflow name and content that the current package does not contain.' },
+  { name: 'the copy path', text: `${BACKUP_PATH}copies/` },
+  { name: 'the path of each copy', text: '`init` shows the original path and the path of each copy.' },
+  { name: 'copies from older releases', text: 'A copy can be an unedited file from an earlier release.' },
+  { name: 'a failed copy or package read stops init', text: 'If a copy fails or `init` cannot read the package, it stops before it changes the install.' },
+  { name: 'the shared skills folder', text: 'If the shared `skills` folder is a link, `init` skips the files below it.' },
+  { name: 'the scope of the shadow check', text: '`init` checks the files of a valid skill shadow only if it plans to copy that shadow.' },
+  { name: 'an unreadable selected skill shadow stops init', text: 'If a file fails this check, `init` names the file and stops before it changes the install.' },
   { name: 'the broken relative links', text: 'Relative links in a moved folder can break.' },
   { name: 'the unsupported concurrent runs', text: 'Concurrent devflow runs are not supported.' },
   { name: 'the bare legacy skill folders', text: 'A bare legacy skill folder, such as `skills/python`' },
@@ -109,19 +115,13 @@ function upgradeNoteOf(changelog: string): string | null {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-describe('install backup docs: the stable homes line', () => {
+describe('install backup docs: where user files belong', () => {
   it.each([
     ['docs/cli-reference.md', CLI_REFERENCE],
     ['docs/reference/architecture.md', ARCHITECTURE],
     ['docs/reference/file-organization.md', FILE_ORGANIZATION],
-  ])('%s holds the line word for word', (_name, doc) => {
-    expect(doc.split(HOMES_LINE)).toHaveLength(2);
-  });
-
-  it('names a home for skills, rules, commands and agents', () => {
-    for (const home of ['~/.devflow/skills/<name>/', '~/.devflow/rules/', '`commands/`', '`agents/`', 'outside the `devflow/` subfolders']) {
-      expect(HOMES_LINE, home).toContain(home);
-    }
+  ])('%s names a home for skills, rules, commands and agents', (_name, doc) => {
+    expect(doc.split(FILE_HOMES)).toHaveLength(2);
   });
 });
 
@@ -137,8 +137,15 @@ describe('install backup docs: the backup facts', () => {
     expect(FILE_ORGANIZATION).toContain(`such as \`skills/python\`, moves too, but ${BARE_LEGACY_RULE}`);
   });
 
-  it('docs/reference/file-organization.md lists the backup folder in the install paths', () => {
-    expect(FILE_ORGANIZATION).toContain('| Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` |');
+  it('docs/reference/file-organization.md lists the backup folder and its copies subfolder', () => {
+    expect(FILE_ORGANIZATION).toContain(`| Install backups | \`${BACKUP_PATH}\` |`);
+    expect(FILE_ORGANIZATION).toContain('With no install record, `init` saves copies in `copies/` under the run folder.');
+  });
+
+  it('the CLI reference distinguishes the three unshadow results', () => {
+    expect(CLI_REFERENCE).toContain('Remove exactly one shadow');
+    expect(CLI_REFERENCE).toContain('If the name matches neither a shadow nor a known skill, `skills unshadow` exits 1 and changes nothing.');
+    expect(CLI_REFERENCE).toContain('For a known skill with no shadow, it exits 0 and changes nothing.');
   });
 
   it('docs/reference/file-organization.md says that uninstall keeps the backups and lists them in the prompt', () => {
@@ -208,9 +215,9 @@ describe('install backup docs: the CHANGELOG entries', () => {
 });
 
 describe('install backup docs: the guard is live (seeded known-bad input)', () => {
-  it('a doc that words the homes line differently fails the line check', () => {
-    const edited = CLI_REFERENCE.replace(HOMES_LINE, HOMES_LINE.replace('own rules in `~/.devflow/rules/`', 'own rules in `~/.devflow/rule/`'));
-    expect(edited.split(HOMES_LINE)).toHaveLength(1);
+  it('a doc with the wrong rule shadow path fails the file homes check', () => {
+    const edited = CLI_REFERENCE.replace(FILE_HOMES, FILE_HOMES.replace('`~/.devflow/rules/`', '`~/.devflow/rule/`'));
+    expect(edited.split(FILE_HOMES)).toHaveLength(1);
   });
 
   it('a doc that drops one fact is reported by name', () => {

@@ -14,7 +14,7 @@ it('stops before it loads the entry point when scratch HOME is missing', () => {
     const entry = join(home, 'inert.cjs');
     writeFileSync(entry, 'console.error("Entry point loaded"); process.exit(2);');
     const result = spawnSync(process.execPath, ['--require', preload, entry], {
-      env: sandboxEnv(home, { HOME: '' }), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+      env: { ...sandboxEnv(home), HOME: '' }, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe('Init test preload requires an absolute HOME that matches the system home');

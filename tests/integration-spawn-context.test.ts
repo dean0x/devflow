@@ -16,7 +16,7 @@ import { randomUUID } from 'crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { REDIRECT_ENV_VARS, assertTempHome } from './setup/home-isolation.js';
 import { countCaptureHooks } from '../src/cli/commands/capture.js';
 import { countMemoryHooks } from '../src/cli/commands/memory.js';
@@ -38,6 +38,7 @@ import {
   runClaudeAndWait,
   runClaudeStreaming,
   sandboxGit,
+  spawnInit,
   statusChange,
   type CheckoutStatusReader,
   type Credential,
@@ -478,12 +479,7 @@ describe('installDevflow', () => {
         timeout: opts.timeout,
         credentialKeys: CREDENTIAL_NAMES.filter((name) => opts.env[name] !== undefined),
       });
-      return spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
-        cwd: opts.cwd,
-        env: opts.env,
-        encoding: 'utf-8',
-        timeout: opts.timeout,
-      });
+      return spawnInit(args, opts);
     };
     const statusBefore = initWrittenStatus(checkoutStatus(ctx));
 

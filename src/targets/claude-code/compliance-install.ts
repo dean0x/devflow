@@ -28,7 +28,7 @@ import { parseComplianceFragment, composeComplianceSkill, composeComplianceRule,
 import { skillFolderName } from '../../core/plugins.js';
 import { swapFolderIn } from './folder-swap.js';
 import { installedPromptText } from './prompt-text.js';
-import type { BackupSession } from './install-backup.js';
+import { escapeName, type BackupSession } from './install-backup.js';
 import { copyDirectory, validateSkillShadow, validateRuleShadow } from './installer.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 
@@ -265,7 +265,7 @@ async function installSkillDir(
   } catch (err) {
     // Clean up tmp on failure (best-effort) so no orphan is left behind.
     await fs.rm(tmpTarget, { recursive: true, force: true }).catch(() => undefined);
-    warn(`compliance: skill install failed — ${String(err)}`);
+    warn(`compliance: could not install skill "compliance" with template ${escapeName(skillMdSrc)} — ${String(err)}`);
   }
 }
 

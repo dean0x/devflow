@@ -5,6 +5,7 @@ import * as path from 'path';
 import { isContainedIn } from '../../core/paths.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '../../core/path-set.js';
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
 
 /**
  * @file install-backup.ts
@@ -31,6 +32,10 @@ import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '.
 
 /** Entry cap for one walked known folder. */
 export const DEFAULT_ENTRY_CAP = 10_000;
+
+// These limits leave ample room for prompt files and keep one run's copies at a modest size.
+export const MAX_INSTALL_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_INSTALL_COPY_BYTES = 64 * 1024 * 1024;
 
 /** The deepest known folder a scan descends into, counting the scanned root as 0. */
 export const MAX_WALK_DEPTH = 8;
@@ -248,6 +253,7 @@ export interface BackupSnapshot {
   readonly backupRoot: string;
   readonly runFolder: string | null;
   readonly moved: readonly MovedUnit[];
+  readonly copied: readonly Pick<MovedUnit, 'original' | 'backup'>[];
   /** Retired files the session removed. They are named, never moved. */
   readonly retiredRemoved: readonly string[];
   readonly failures: readonly FailureRecord[];
@@ -307,6 +313,12 @@ export interface BackupSessionOptions {
 }
 
 export interface BackupSession {
+  /** The exact shipped and retired file paths, relative to the Claude directory. */
+  listedFiles(): readonly string[];
+  /** Save verified bytes in the run folder without moving the original. */
+  copyChanged(file: string, bytes: Buffer): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly path: string; readonly code: string }
+  >;
   /** Scan each folder and move the entries devflow did not ship into the run folder. A folder below a link stays unscanned. */
   prepass(targets: ReadonlyArray<string | PrepassTarget>): Promise<PrepassResult>;
   /** Remove the entries the scan listed under `folder` and were not kept, then `rmdir` it and its scanned folders. */
@@ -442,6 +454,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   const scanned = new Map<string, ScannedFolder>();
   const kept = new Set<string>();
   const moved: MovedUnit[] = [];
+  const copied: Pick<MovedUnit, 'original' | 'backup'>[] = [];
   const retiredRemoved: string[] = [];
   const failures: FailureRecord[] = [];
   const failureKeys = new Set<string>();
@@ -450,6 +463,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   let rootRefusal: RootRefusal | null = pathsFault;
   let runFolder: string | null = null;
   let rootMade = false;
+  let devflowDirMadeForCopy = false;
   let backup: Promise<ReadyBackup | null> | null = null;
 
   const relFromClaude = (target: string): string => toPosix(path.relative(claudeDir, target));
@@ -482,6 +496,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
 
   async function dropMadeRoot(): Promise<void> {
     if (rootMade && (await removeEmptyFolder(backupRoot))) rootMade = false;
+    if (!rootMade && devflowDirMadeForCopy && (await removeEmptyFolder(devflowDir))) devflowDirMadeForCopy = false;
   }
 
   async function refuseOpening(reason: string, at: string): Promise<null> {
@@ -489,7 +504,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     return refuse(reason, at);
   }
 
-  async function openBackup(): Promise<ReadyBackup | null> {
+  async function openBackup(forCopy: boolean): Promise<ReadyBackup | null> {
     const existing = await lstatBig(backupRoot);
     if (existing.ok) {
       if (existing.stats.isSymbolicLink()) return refuse('link', backupRoot);
@@ -498,8 +513,9 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       return refuse(existing.code, backupRoot);
     } else {
       try {
-        await fs.mkdir(backupRoot, { recursive: true, mode: BACKUP_DIR_MODE });
+        const firstMade = await fs.mkdir(backupRoot, { recursive: true, mode: BACKUP_DIR_MODE });
         rootMade = true;
+        devflowDirMadeForCopy = forCopy && firstMade === devflowDir;
       } catch (err) {
         return refuse(errnoCode(err), backupRoot);
       }
@@ -518,8 +534,8 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     return refuseOpening('run-folder-collisions', backupRoot);
   }
 
-  function ensureBackup(): Promise<ReadyBackup | null> {
-    backup ??= pathsFault === null ? openBackup() : Promise.resolve(null);
+  function ensureBackup(forCopy = false): Promise<ReadyBackup | null> {
+    backup ??= pathsFault === null ? openBackup(forCopy) : Promise.resolve(null);
     return backup;
   }
 
@@ -552,11 +568,11 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   }
 
   /**
-   * Remove the run folder, and the backup root this session made, when no move succeeded. A
-   * folder that holds anything stays, and the next move reuses it.
+   * Remove the run folder and the backup root this session made if no move or copy succeeded.
+   * A folder that holds anything stays, and the next move or copy reuses it.
    */
   async function releaseEmptyRun(): Promise<void> {
-    if (moved.length > 0 || runFolder === null) return;
+    if (moved.length > 0 || copied.length > 0 || runFolder === null) return;
     if (!(await removeEmptyFolder(runFolder))) return;
     runFolder = null;
     backup = null;
@@ -567,14 +583,20 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
    * Make the folders of `parent` that are missing below `runDir`, one `mkdir` each from the top.
    * `made` lists the folders this call made, top first, also when a later `mkdir` failed.
    */
-  async function makeMissingParents(parent: string, runDir: string): Promise<{ made: string[]; code: string | null }> {
+  async function makeMissingParents(
+    parent: string, runDir: string, checkExisting = false,
+  ): Promise<{ made: string[]; code: string | null }> {
     const missing: string[] = [];
     let current = parent;
     for (let step = 0; step < MAX_ANCESTOR_STEPS && isContainedIn(runDir, current); step++) {
       const probe = await lstatBig(current);
-      if (probe.ok) break;
-      if (probe.code !== 'ENOENT') return { made: [], code: probe.code };
-      missing.push(current);
+      if (probe.ok) {
+        if (!checkExisting) break;
+        if (!probe.stats.isDirectory()) return { made: [], code: 'ENOTDIR' };
+      } else {
+        if (probe.code !== 'ENOENT') return { made: [], code: probe.code };
+        missing.push(current);
+      }
       current = path.dirname(current);
     }
     const made: string[] = [];
@@ -594,6 +616,50 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     for (const folder of [...made].reverse()) {
       if (!(await removeEmptyFolder(folder))) return;
     }
+  }
+
+  async function copyChanged(file: string, bytes: Buffer): ReturnType<BackupSession['copyChanged']> {
+    const source = path.resolve(file);
+    if (!isContainedIn(claudeDir, source)) return { ok: false, path: source, code: 'outside-claude-dir' };
+    const ready = await ensureBackup(true);
+    if (ready === null) {
+      return { ok: false, path: rootRefusal?.path ?? backupRoot, code: rootRefusal?.reason ?? 'backup-unavailable' };
+    }
+    // Moves preserve the path directly below the run folder. Copies never take that slot.
+    const destination = path.join(ready.runFolder, 'copies', path.relative(claudeDir, source));
+    const parents = await makeMissingParents(path.dirname(destination), ready.runFolder, true);
+    let code = parents.code;
+    let created = false;
+    if (code === null) {
+      try {
+        const handle = await fs.open(destination, 'wx', 0o600);
+        created = true;
+        try {
+          await handle.writeFile(bytes);
+        } finally {
+          await handle.close();
+        }
+        const verified = await readRegularFileBytes(destination, MAX_INSTALL_FILE_BYTES);
+        if (!verified.ok) code = verified.code;
+        else if (!verified.bytes.equals(bytes)) code = 'copy-verification-failed';
+      } catch (error) {
+        code = errnoCode(error);
+      }
+    }
+    if (code !== null) {
+      if (created) {
+        try {
+          await fs.unlink(destination);
+        } catch (error) {
+          if (errnoCode(error) !== 'ENOENT') fail(destination, 'remove', errnoCode(error), false);
+        }
+      }
+      await removeMadeParents(parents.made);
+      await releaseEmptyRun();
+      return { ok: false, path: destination, code };
+    }
+    copied.push(Object.freeze({ original: source, backup: destination }));
+    return { ok: true };
   }
 
   async function placeInRun(source: string, kind: EntryKind, runDir: string): Promise<MoveOutcome> {
@@ -935,6 +1001,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       backupRoot,
       runFolder,
       moved: freezeList(moved),
+      copied: freezeList(copied),
       retiredRemoved: freezeList(retiredRemoved),
       failures: freezeList(failures),
       capHits: freezeList(capHits),
@@ -943,6 +1010,8 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   }
 
   return Object.freeze({
+    listedFiles: () => [...new Set([...sets.shipped.files, ...sets.retired.files])].sort(),
+    copyChanged,
     prepass,
     removeListed,
     moveWhole,

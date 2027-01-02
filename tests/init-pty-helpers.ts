@@ -20,6 +20,13 @@ export const trash = process.platform === 'darwin' ? 'trash' : 'trash-put';
 const MAX_OUTPUT = 256_000;
 const MAX_QUESTIONS = 64;
 
+function terminalEnv(home: string, bin: string, claudeCalls: string): NodeJS.ProcessEnv {
+  return sandboxEnv(home, {
+    PATH: bin, TERM: 'xterm-256color', SHELL: '/bin/bash', XDG_CONFIG_HOME: join(home, '.config'),
+    GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), DEVFLOW_TEST_CLAUDE_CALLS: claudeCalls,
+  });
+}
+
 export function createInitSandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-init-pty-')));
   const home = join(root, 'home');
@@ -41,15 +48,11 @@ export function createInitSandbox() {
       if (!target) throw new Error(`The terminal fixture needs ${tool}`);
       symlinkSync(target, join(bin, tool));
     }
-    const env = sandboxEnv(home, {
-      PATH: bin, TERM: 'xterm-256color', SHELL: '/bin/bash', XDG_CONFIG_HOME: join(home, '.config'),
-      GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), DEVFLOW_TEST_CLAUDE_CALLS: claudeCalls,
-    });
     const git = spawnSync(join(bin, 'git'), ['init', '-q', '-b', 'main'], {
-      cwd: repo, env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+      cwd: repo, env: terminalEnv(home, bin, claudeCalls), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     if (git.status !== 0) throw new Error(`Fixture git init failed: ${git.error?.message ?? git.stderr}`);
-    return { home, repo, env, claudeCalls, dispose };
+    return { home, repo, bin, claudeCalls, dispose };
   } catch (error) {
     dispose();
     throw error;
@@ -63,7 +66,7 @@ export async function runInitTerminal(
 ) {
   const bridge = join(import.meta.dirname, 'fixtures', 'terminal.py');
   const child = spawn('/usr/bin/python3', ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init', ...args])], {
-    cwd: sandbox.repo, env: sandbox.env, detached: true,
+    cwd: sandbox.repo, env: terminalEnv(sandbox.home, sandbox.bin, sandbox.claudeCalls), detached: true,
   });
   const decoder = new StringDecoder('utf8');
   const questions: string[] = [];

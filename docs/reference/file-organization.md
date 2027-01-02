@@ -213,7 +213,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
 | Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
 | Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
-| Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
+| Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
@@ -416,7 +416,16 @@ Devflow claims four namespaces inside `~/.claude/`:
 
 These four namespaces hold the installed asset files. `devflow init` also writes `~/.claude/settings.json` (hook registrations, flags — including the `view-mode` enum flag, whose `viewMode` settings key is written only when non-default; `neutralValue: 'default'` suppresses the key when view-mode is left at its default value) and `~/.devflow/` state files (manifest, migrations tracking, proxy config). The `devflow:` prefix on skills prevents collisions with other tool ecosystems.
 
-Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders). An install moves any other file in these namespaces to `~/.devflow/install-backups/`. A bare legacy skill folder in the shared `skills/` folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed (`src/targets/claude-code/legacy-skill-hashes.ts`). The Install backups paragraph of `docs/reference/architecture.md` states the rules.
+Do not keep your own files in Devflow install folders.
+Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.
+Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.
+Do not use the `devflow/` subfolders.
+
+With an install record, `init` replaces changed Devflow files without a copy.
+Without one, `init` can save and name copies before it changes the install.
+An install moves files with other names from these folders to `~/.devflow/install-backups/`.
+A bare legacy skill folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed.
+See [Files that devflow did not ship](../cli-reference.md#files-that-devflow-did-not-ship) for the backup rules.
 
 ### Orphan Sweep (install and selective uninstall)
 
