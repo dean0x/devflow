@@ -933,10 +933,7 @@ describe('capture hooks read the machine-wide memory and curation switches only'
   const curationQueue = () => path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
   const memoryQueue = () => path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl');
 
-  /**
-   * Manifests of a shape no writer produces. Each holds a `\u` escape, which sends
-   * the gate's fast path to the full parse, so the resolver's fold sees the shape.
-   */
+  /** Valid JSON with no boolean switch values. */
   const ODD_MANIFESTS: ReadonlyArray<readonly [string, string]> = [
     ['a manifest that is an array', '["\\u0041"]'],
     ['features set to a string', '{"features":"\\u0041"}'],
@@ -959,7 +956,67 @@ describe('capture hooks read the machine-wide memory and curation switches only'
     ],
   ];
 
+  const manifest = () => path.join(homeDir, '.devflow', 'manifest.json');
+  const noRows = () => {
+    for (const queue of [memoryQueue(), curationQueue()]) {
+      expect(readJsonl(queue)).toEqual([]);
+      expect(fs.existsSync(queue)).toBe(false);
+    }
+  };
+
   for (const [name, hook, input, rows] of HOOKS) {
+    it.each([
+      ['jq', 'exit 1'],
+      ['node', 'exit 1'],
+      ['jq', "printf 'true\\nunknown\\n'; exit 0"],
+      ['node', "printf 'true\\nunknown\\n'; exit 0"],
+    ])(`${name}: saves nothing (%#)`, (parser, response) => {
+      writeMachineFeatures(homeDir, { memory: false });
+      const basePath = process.env.PATH ?? '/usr/bin:/bin';
+      const real = resolveOnPath(parser, basePath);
+      expect(real).toBeDefined();
+      const shim = path.join(homeDir, parser);
+      writeFakeExecutable(shim, `#!/bin/bash
+if [ "\${!#}" = "$TEST_MANIFEST" ] || [ "\${4:-}" = "$TEST_MANIFEST" ]; then
+  printf 'called\\n' >> "$TEST_CALLS"
+  ${response}
+fi
+exec "$TEST_PARSER" "$@"
+`);
+      const calls = path.join(homeDir, 'gate-calls');
+      const env: Record<string, string> = {
+        PATH: `${homeDir}:${basePath}`, TEST_MANIFEST: manifest(), TEST_PARSER: real ?? '', TEST_CALLS: calls,
+      };
+      expect(resolveOnPath(parser, env.PATH)).toBe(shim);
+      if (parser === 'node') {
+        // Hide only jq's availability probe. Keep all other commands on PATH.
+        env.BASH_ENV = path.join(homeDir, 'bash-env');
+        fs.writeFileSync(env.BASH_ENV, `command() {
+  if [ "$#" -eq 2 ] && [ "$1" = "-v" ] && [ "$2" = "jq" ]; then return 1; fi
+  builtin command "$@"
+}\n`);
+      }
+
+      const { exitCode, stderr } = runHook(hook, input(), homeDir, env);
+
+      expect(exitCode, stderr).toBe(0);
+      noRows();
+      expect(fs.readFileSync(calls, 'utf8')).toBe('called\n');
+    }, NARROWING_TEST_BUDGET_MS);
+
+    it.each([
+      '', '{"features":{"memory":false}', null, '{"features":{"curation": fa', '{"features":{"curation":true}',
+    ])(`${name}: leaves both queues empty (%#)`, (text) => {
+      fs.mkdirSync(path.dirname(manifest()), { recursive: true });
+      if (text === null) fs.mkdirSync(manifest());
+      else fs.writeFileSync(manifest(), text);
+
+      const { exitCode, stderr } = runHook(hook, input(), homeDir, ENV);
+
+      expect(exitCode, stderr).toBe(0);
+      noRows();
+    }, NARROWING_TEST_BUDGET_MS);
+
     it(`${name}: switched off machine-wide → no curation append although the repo config says true`, () => {
       writeFeatureConfig(projectDir, { memory: true, learning: true });
       writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: false });

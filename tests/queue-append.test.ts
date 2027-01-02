@@ -1033,10 +1033,18 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         expect(gates(manifestWith({ ambient: true }))).toMatchObject({ memory: 'true', curation: 'true' });
       });
 
-      it('a malformed manifest fails open', () => {
-        for (const raw of ['{ not json', '[1, 2]', JSON.stringify({ features: 'nope' }), JSON.stringify({ features: [false] })]) {
+      it('a manifest with no switch to turn off leaves both switches on', () => {
+        for (const raw of ['[1, 2]', JSON.stringify({ features: 'nope' }), JSON.stringify({ features: [false] })]) {
           expect(gates(raw), raw).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
         }
+      });
+
+      it.each([
+        '{ not json',
+        '{"features":{"memory":false}',
+        '{"features":{"memory":false}} {}',
+      ])('leaves both switches off (%#)', (raw) => {
+        expect(gates(raw)).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
       });
 
       it('only an explicit boolean false is the switch (a string "false" is not)', () => {
@@ -1076,19 +1084,14 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         expect(gates('{"features":{"curation":true,"le\\u0061rning":false}}')).toMatchObject({ curation: 'false' });
       });
 
-      it('an escaped key still switches off (a \\u escape always takes the full parse)', () => {
-        // JSON.parse and jq decode "memory" to "memory"; the builtin fast
-        // path cannot see through an escape, so it must never decide such a file.
+      it('an escaped key still switches off', () => {
         const raw = '{"features":{"m\\u0065mory":false,"le\\u0061rning":false}}';
         expect(gates(raw)).toMatchObject({ memory: 'false', curation: 'false', exitCode: 0 });
         expect(gates('{"features":{"d\\u0065cisions":false}}')).toMatchObject({ memory: 'true', curation: 'false' });
       });
 
-      it('forks no parser when no switch can be off, and exactly one when one can (D-GATES-FAST-PATH)', () => {
-        // Every capture hook and session start pays this read. A manifest whose
-        // text holds no `"memory"|"curation"|"learning"|"decisions": false` cannot switch
-        // anything off, so it is answered by shell builtins alone. The parser is
-        // shadowed by a function that logs each call before running the real one.
+      it('reads the stored switches in one pass', () => {
+        // The parser logs each call before it runs the real command.
         const forkLog = path.join(tmpDir, 'forks.log');
         const manifestPath = path.join(tmpDir, 'manifest.json');
         const parser = backend.noJq ? 'node' : 'jq';
@@ -1111,7 +1114,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
           version: '2.0.0',
           features: { ambient: true, memory: true, curation: true, learning: true, proxy: false, compliance: { enabled: false } },
         }, null, 2));
-        expect(on).toMatchObject({ exitCode: 0, forks: 0 });
+        expect(on).toMatchObject({ exitCode: 0, forks: 1 });
         expect(on.stdout).toContain('MEMORY=true CURATION=true');
 
         const off = probe(JSON.stringify({ features: { memory: false } }, null, 2));
@@ -1137,6 +1140,26 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
       echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
     `);
     expect(stdout).toContain('MEMORY=true CURATION=true');
+  });
+
+  it('leaves both switches off with no manifest path', () => {
+    const { stdout, exitCode } = runWithQueueAppend(`
+      queue_read_gates ""
+      echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
+    `);
+    expect(stdout.trim()).toBe('MEMORY=false CURATION=false');
+    expect(exitCode).toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves both switches off for this directory', () => {
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(manifestPath, '{}');
+    fs.chmodSync(tmpDir, 0o600);
+    try {
+      expect(readGates(null)).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+    } finally {
+      fs.chmodSync(tmpDir, 0o700);
+    }
   });
 
   it('never exits non-zero (set -e safety)', () => {
@@ -1231,6 +1254,28 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('keeps the resume text without curation at session start', () => {
+    const home = path.join(tmpDir, 'home');
+    const hooks = path.join(tmpDir, 'hooks');
+    fs.mkdirSync(home);
+    fs.cpSync(HOOKS_DIR, hooks, { recursive: true });
+    fs.appendFileSync(path.join(hooks, 'queue-append'), '\nunset -f queue_read_gates\n');
+    execFileSync('git', ['-C', root, 'init', '-q'], { timeout: 60_000, killSignal: 'SIGKILL' });
+    const ledger = path.join(root, '.devflow', 'curation');
+    fs.mkdirSync(ledger);
+    fs.writeFileSync(path.join(ledger, '.pending-turns.jsonl'), '{"role":"user","content":"a turn","ts":1}\n');
+
+    const run = spawnSync('bash', [path.join(hooks, 'session-start-context')], {
+      env: { ...sandboxEnv(home), _QG_CURATION: 'true' }, input: JSON.stringify({ cwd: root, source: 'compact' }),
+      encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    });
+
+    expect(run.stdout).toContain('resume after last finished phase');
+    expect(run.stdout).not.toContain('CURATION MAINTENANCE');
+    expect(fs.readdirSync(ledger)).toEqual(['.pending-turns.jsonl']);
+    expect(run.status).toBe(0);
   });
 
   it('reads only the curation off switch at the ledger root', () => {
@@ -1353,12 +1398,23 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     expect(gatesAt()).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
   });
 
+  it.each(['{', '{"features":{"memory":false}'])('leaves both switches off for this checkout (%#)', (bytes) => {
+    writeLayers({ manifest: undefined, project: '{"features":{"memory":false}}', personal: null });
+    fs.writeFileSync(manifestPath, bytes);
+    expect(gatesAt()).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+  });
+
+  it.skipIf(process.getuid === undefined || process.getuid() === 0)('leaves both switches off for this file', () => {
+    fs.writeFileSync(manifestPath, '{}', { mode: 0o000 });
+    expect(gatesAt()).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+  });
+
   // TP-34 (AC-30): the fork budget. Every capture hook and session start pays
   // this read, so a repository file that cannot narrow must cost nothing. The
   // counter is a PATH shim: `node` and `jq` stand-ins that log each exec and hand
   // over to the real binary, so every parser fork is seen however it is spelled.
   // Each stand-in is a link to the warm dispatcher, so no test runs a new executable.
-  describe('TP-34 (AC-30): zero parser forks unless a file can narrow, exactly one when one can', () => {
+  describe('TP-34 (AC-30): at most one parser for both switches', () => {
     const writeFakeExecutable = useWarmFakeExecutables();
     let shimDir: string;
     let forkLog: string;
@@ -1380,17 +1436,37 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     const shimEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` });
     const MANIFEST = { version: '2.5.0', features: { memory: true, curation: true, learning: true, knowledge: true, proxy: false } };
 
+    it.each([
+      { parser: 'jq', project: null, response: 'exit 1' },
+      { parser: 'jq', project: null, response: "printf 'true\\nfalse\\n'; exit 1" },
+      { parser: 'node', project: '{"features":{"curation":false}}', response: 'exit 1' },
+      { parser: 'node', project: '{"features":{"curation":false}}', response: "printf 'true\\nunknown\\n'; exit 0" },
+    ])('leaves both switches off after one read (%#)', ({ parser, project, response }) => {
+      writeLayers({ manifest: { features: { memory: false } }, project, personal: null });
+      writeFakeExecutable(path.join(shimDir, parser), `#!/bin/bash\necho ${parser} >> "${forkLog}"\n${response}\n`);
+
+      const result = gatesAt({ env: shimEnv() });
+
+      expect(result).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+      expect(forks()).toEqual([parser]);
+    });
+
     for (const backend of [{ name: 'jq', noJq: false }, { name: 'node fallback', noJq: true }]) {
       describe(`${backend.name} backend`, () => {
         const probe = () => gatesAt({ noJq: backend.noJq, env: shimEnv() });
 
-        it('no repository files: zero forks', () => {
-          writeLayers({ manifest: MANIFEST, project: null, personal: null });
+        it('both switches default to on without a parser when all files are absent', () => {
           expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
-        it('repository files free of false: zero forks', () => {
+        it('reads both switches in one pass for a large manifest', () => {
+          writeLayers({ manifest: { ...MANIFEST, note: 'x'.repeat(300 * 1024) }, project: null, personal: null });
+          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(forks()).toEqual([backend.noJq ? 'node' : 'jq']);
+        });
+
+        it('reads both switches in one pass when the repository does not change them', () => {
           writeLayers({
             manifest: MANIFEST,
             project: JSON.stringify({
@@ -1401,14 +1477,14 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             personal: '{"reviewPublication":"full","tracker":"github"}',
           });
           expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
-          expect(forks()).toEqual([]);
+          expect(forks()).toEqual([backend.noJq ? 'node' : 'jq']);
         });
 
         it('a false that is not a memory or curation switch: zero forks', () => {
           // The legacy top-level keys sit before `features`, and knowledge and
           // decisions have no shell gate: none of them can narrow a queue.
           writeLayers({
-            manifest: MANIFEST,
+            manifest: undefined,
             project: '{"memory":false,"curation":false,"learning":false,"decisions":false,"features":{"knowledge":false,"decisions":false}}',
             personal: '{"memory":false,"features":{"knowledge":false}}',
           });
@@ -1448,7 +1524,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
         });
 
         it('a repository file with both keys true: zero forks', () => {
-          writeLayers({ manifest: MANIFEST, project: '{"version":1,"features":{"curation":true,"learning":true}}', personal: null });
+          writeLayers({ manifest: undefined, project: '{"version":1,"features":{"curation":true,"learning":true}}', personal: null });
           expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
@@ -1475,7 +1551,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
 
         it('an oversize or NUL-cut file: zero forks (the bounded read already knows it is invalid)', () => {
           writeLayers({
-            manifest: MANIFEST,
+            manifest: undefined,
             project: '{"features":{"memory":false},"pad":"' + 'x'.repeat(5000) + '"}',
             personal: '{"features":{"learning":false}}\u0000',
           });
@@ -1737,6 +1813,6 @@ describe('every gate caller hands queue_read_gates its checkout root', () => {
       .split('\n')
       .filter((l) => /^\s*queue_read_gates /.test(l));
     expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) expect(call.trim()).toMatch(/^queue_read_gates "[^"]+" "\$PROJECT_ROOT"$/);
+    for (const call of calls) expect(call.trim()).toMatch(/^queue_read_gates "[^"]+" "\$PROJECT_ROOT"(?: \|\| \{)?$/);
   });
 });
