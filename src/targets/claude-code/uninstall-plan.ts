@@ -5,7 +5,6 @@ import { rewriteAgentFrontmatter } from '../../core/agent-frontmatter.js';
 import { loadShippedAgentDefaults, readAgentMapping, resolveEffective } from '../../core/agent-models.js';
 import { agentSourceDirs } from '../../core/assets.js';
 import { machineSwitches } from '../../core/curation-variants.js';
-import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import { createPathSet } from '../../core/path-set.js';
@@ -233,11 +232,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
       }
     }
     try {
-      for (const file of wipePaths) {
-        const parents = path.relative(claudeDir, file).split(path.sep).slice(0, -1);
-        const chain = [claudeDir, ...parents.map((_, i) => path.join(claudeDir, ...parents.slice(0, i + 1)))];
-        if (await firstSymbolicLink(chain) || !await visit(file, 0)) return null;
-      }
+      for (const file of wipePaths) if (!await visit(file, 0)) return null;
       for (const file of userPaths) if (!await visit(file, 0, true)) return null;
       return JSON.stringify(entries.sort());
     } catch {

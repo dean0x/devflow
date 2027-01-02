@@ -3133,7 +3133,16 @@ describe('uninstall and the install backups', () => {
     else await expectSaved(files.changed, '# devflow file\n');
   });
 
-  it.each([true, false])('names the changed file and old folder before the wipe answer %s', async answer => {
+  it.each([
+    { answer: true, linked: false },
+    { answer: false, linked: false },
+    { answer: true, linked: true },
+  ])('names the changed file and old folder before a wipe (yes: $answer, linked: $linked)', async ({ answer, linked }) => {
+    if (linked) {
+      const target = path.join(home, 'linked-claude');
+      await fs.rename(claudeDir, target);
+      await fs.symlink(target, claudeDir, 'junction');
+    }
     const { changed, legacy } = await seedWipe();
     const { asked, out, outcome } = await run({ isTTY: true, answer });
 
