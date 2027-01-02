@@ -196,8 +196,8 @@ const pluginPrompts: PluginPromptIO = {
   warn: p.log.warn,
 };
 
-// Short descriptions for the box and multiselect hints.
-const pluginHints: Readonly<Record<string, string>> = {
+// Short descriptions for the workflow boxes.
+const workflowDescriptions: Readonly<Record<string, string>> = {
   'devflow-plan': 'writes a plan before the code changes',
   'devflow-implement': 'builds a task, tests it and opens a pull request',
   'devflow-code-review': 'reviews a branch with several agents',
@@ -208,18 +208,14 @@ const pluginHints: Readonly<Record<string, string>> = {
   'devflow-release': 'makes a release',
   'devflow-self-review': 'cleans up and checks your own changes',
   'devflow-bug-analysis': 'looks for bugs',
-  'devflow-typescript': 'TypeScript patterns',
-  'devflow-react': 'React patterns',
-  'devflow-accessibility': 'WCAG compliance',
-  'devflow-ui-design': 'typography, color, spacing',
-  'devflow-go': 'Go patterns',
-  'devflow-java': 'Java patterns',
-  'devflow-python': 'Python patterns',
-  'devflow-rust': 'Rust patterns',
 };
 
 function pluginChoice(plugin: PluginDefinition) {
-  return { value: plugin.name, label: plugin.name.replace('devflow-', ''), hint: pluginHints[plugin.name] ?? plugin.description };
+  return { value: plugin.name, label: plugin.name.replace('devflow-', '') };
+}
+
+function workflowDescription(plugin: PluginDefinition): string {
+  return workflowDescriptions[plugin.name] ?? plugin.description;
 }
 
 export function askNewFlagsQuestion(
@@ -238,7 +234,7 @@ export function askNewCommandsQuestion(
   commands: readonly PluginDefinition[],
   prompts = { note: clackNote, multiselect: pluginPrompts.multiselect },
 ): Promise<PromptOutcome<string[]>> {
-  const options = commands.map(pluginChoice);
+  const options = commands.map(plugin => ({ ...pluginChoice(plugin), hint: workflowDescription(plugin) }));
   const text = [...options.map(({ label, hint }) => `${label}: ${hint}`), '', 'Space selects. Enter continues.'].join('\n');
   prompts.note(formatQuestionBox({ text, current: 'not installed' }), 'New commands');
   return prompts.multiselect({ message: 'Which new commands?', options, initialValues: [], required: false });
@@ -279,7 +275,7 @@ async function selectPlugins(
   const maxAttempts = 3;
   const emptySelection: PromptOutcome<readonly string[]> = { kind: 'value', value: [] };
   const workflowText = [
-    ...workflowChoices.map(({ label, hint }) => `${label.padEnd(14)}${hint}`),
+    ...workflow.map(plugin => `${pluginChoice(plugin).label.padEnd(14)}${workflowDescription(plugin)}`),
     '', 'In Claude Code, each name starts with /devflow:', 'Space selects, Enter continues.',
   ].join('\n');
   const languageText = 'Each one adds a skill and a rule for files of that type, and a reviewer\n' +

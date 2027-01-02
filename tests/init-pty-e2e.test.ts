@@ -114,9 +114,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
-  it('shows the commands and languages boxes before their questions', async () => {
+  it('shows the commands and languages boxes before questions with no hints', async () => {
     const sandbox = sandboxForTest();
+    writeFileSync(join(sandbox.repo, 'sample.ts'), 'export const value = 1;');
     const result = await runInitTerminal(sandbox, answers('Recommended'));
+    expect.soft(result.output).not.toMatch(/◼ plan \(/u);
+    expect.soft(result.output).not.toMatch(/◼ typescript \(/u);
     expect(result.status, result.output.slice(-3000)).toBe(0);
     for (const [title, question, text] of [
       ['Workflow commands', WORKFLOWS, 'writes a plan before the code changes'],
