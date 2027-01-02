@@ -132,6 +132,21 @@ On a full install, `init` sets `env.TMPDIR` in `settings.json` to the resolved W
 
 Uninstall removes only the `TMPDIR` value that `init` saved. If you change it, uninstall keeps your value.
 
+This value has a limit for Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool. There, Git stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data. In Git Bash, the same commands work.
+
+To use these commands outside Git Bash too, set your own temporary folder:
+
+1. Make a folder that is not in the Windows temporary folder, for example `C:\Users\Name\claude-tmp`.
+2. In `~/.claude/settings.json`, change only the value of `TMPDIR` in `env`. Use the drive letter and `/`, and keep the other lines:
+
+   ```json
+   "TMPDIR": "C:/Users/Name/claude-tmp"
+   ```
+
+3. Start Claude Code again.
+
+`init` and `uninstall` keep your value. Do not delete the folder while the value is set: without it, commands that make temporary files fail. Devflow does not empty the folder.
+
 `init` leaves waiting memory prompts in place and reports what it finds. To remove the prompts, run `devflow memory --clear` or pass `--no-memory` to `init`. Without a terminal, `devflow memory --clear` clears all projects it finds.
 
 A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
