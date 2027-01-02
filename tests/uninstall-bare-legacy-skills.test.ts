@@ -39,6 +39,7 @@ describe('uninstall and the bare legacy skill folders', () => {
     home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
     assertTempHome(home);
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     claudeDir = path.join(home, '.claude');
     devflowDir = path.join(home, '.devflow');
     skillsDir = path.join(claudeDir, 'skills');

@@ -4,12 +4,12 @@
  * This file is the install check of the Windows CI job, so it uses nothing that only macOS or Linux
  * has. `install-snapshot.test.ts` pins every installed byte on those two systems; this file asks the
  * questions that a user asks: does init work, does it work again, does it repair a broken install,
- * do the hooks start, and does uninstall remove everything.
+ * do the hooks start, and does uninstall leave the user's files in place.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
@@ -47,6 +47,15 @@ const list = (...parts: string[]): string[] => {
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 };
 
+function tree(root: string): Map<string, string> {
+  return new Map(readdirSync(root, { recursive: true, withFileTypes: true }).map(entry => {
+    const file = join(entry.parentPath, entry.name);
+    const kind = entry.isDirectory() ? 'dir' : entry.isSymbolicLink() ? `link:${readlinkSync(file)}`
+      : `file:${readFileSync(file).toString('base64')}`;
+    return [file, kind];
+  }));
+}
+
 interface Hook { readonly event: string; readonly command: string }
 
 function installedHooks(): Hook[] {
@@ -83,6 +92,7 @@ beforeEach(() => {
   repo = join(base, 'repo');
   mkdirSync(join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
+  console.log(`Round-trip HOME: ${childEnv().HOME}`);
   for (const args of [['init', '-q', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']]) {
     const run = spawnSync('git', args, { cwd: repo, env: childEnv(), encoding: 'utf-8' });
     expect(run.status, run.stderr).toBe(0);
@@ -111,7 +121,7 @@ it('accepts a scratch home after Windows path expansion', () => {
 });
 
 describe('install, second install and uninstall', () => {
-  it('installs, starts its hooks, installs again with no change, and removes everything', () => {
+  it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
 
     const skills = list('.claude', 'skills');
@@ -129,9 +139,124 @@ describe('install, second install and uninstall', () => {
     expect(list('.claude', 'skills')).toEqual(skills);
     expect(readFileSync(join(home, '.claude', 'settings.json'), 'utf-8')).toBe(settings);
 
+    const generated = [
+      join('agents', 'devflow', 'setup.md'),
+      join('agents', 'devflow', 'track.md'),
+      join('skills', skillFolderName('compliance'), 'SKILL.md'),
+    ];
+    const before = tree(join(home, '.claude'));
     devflowOk('uninstall', '--yes');
     expect(leftovers()).toEqual([]);
     expect(installedHooks()).toEqual([]);
+    const [run, ...otherRuns] = list('.devflow', 'install-backups');
+    expect(otherRuns).toEqual([]);
+    const backup = join(home, '.devflow', 'install-backups', run);
+    const copies = [...tree(backup)].filter(([, kind]) => kind.startsWith('file:'));
+    expect(copies.map(([file, bytes]) => [relative(backup, file), bytes]).sort()).toEqual(generated.map(file =>
+      [join('copies', file), before.get(join(home, '.claude', file))]).sort());
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('uninstall preview and removal', () => {
+  const edited = join('commands', 'devflow', 'implement.md');
+  const ownSkill = join('skills', 'go', 'SKILL.md');
+  const prefixed = join('skills', skillFolderName('mine'), 'SKILL.md');
+  const ownCommand = join('commands', 'devflow', 'mine.md');
+  const own = [ownSkill, prefixed, join('agents', 'devflow', 'mine.md'), ownCommand,
+    join('rules', 'devflow', 'mine.md'), join('commands', 'devflow', 'notes.txt')];
+  const old = [join('skills', 'python'), join('skills', 'devflow')];
+  const put = (root: string, file: string, bytes: string | Buffer): void => {
+    const dest = join(root, file);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+  };
+
+  it.each([
+    { mode: 'full', args: [], removeHome: true, removeRepo: true },
+    { mode: 'plugin', args: ['--scope', 'user', '--plugin', 'implement'], removeHome: true, removeRepo: false },
+    { mode: 'local', args: ['--scope', 'local'], removeHome: false, removeRepo: true },
+  ])('$mode preview changes no bytes and names the assets the removal acts on', ({ mode, args, removeHome, removeRepo }) => {
+    devflowOk('init', '--recommended');
+    put(repo, join('.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', scope: 'local', plugins: ['devflow-implement'] }));
+    put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
+    const qa = join('skills', skillFolderName('qa'), 'SKILL.md');
+    put(join(repo, '.claude'), qa, readFileSync(join(home, '.claude', qa)));
+    const released = readFileSync(join(ROOT, 'tests', 'fixtures', 'released-legacy-skills', 'python.SKILL.md'));
+    for (const root of [home, repo]) {
+      const claude = join(root, '.claude');
+      for (const file of own) put(claude, file, `Own file in ${root}: ${file}\n`);
+      put(claude, edited, `Edited command in ${root}\n`);
+      put(claude, join(old[0], 'SKILL.md'), released);
+      for (const folder of old) put(claude, join(folder, 'nested', 'note.txt'), `Old note in ${root}: ${folder}\n`);
+    }
+    const before = tree(base);
+    const preview = devflowOk('uninstall', '--dry-run', ...args);
+    expect(tree(base)).toEqual(before);
+
+    const removed = devflowOk('uninstall', '--yes', '--keep-docs', ...args);
+    const after = tree(base);
+    const backup = join(home, '.devflow', 'install-backups') + sep;
+    const saved = [...after].filter(([file]) => file.startsWith(backup));
+    for (const [root, selected] of [[home, removeHome], [repo, removeRepo]] as const) {
+      const claude = join(root, '.claude');
+      const inScope = ([file]: readonly [string, string]): boolean => file.startsWith(claude + sep);
+      const scopeBefore = [...before].filter(inScope).sort();
+      const scopeAfter = [...after].filter(inScope).sort();
+      if (!selected) {
+        expect(scopeAfter).toEqual(scopeBefore);
+        continue;
+      }
+      const assets = scopeBefore.filter(([file]) => file !== join(claude, 'settings.json'));
+      expect(after.has(join(root, '.devflow', 'scripts'))).toBe(mode === 'plugin');
+      for (const file of own) {
+        const original = join(claude, file);
+        expect(after.get(original)).toBe(before.get(original));
+        // The plan does not inspect bare skill names during plugin removal.
+        if (mode === 'plugin' && file === ownSkill) continue;
+        const named = file === ownSkill || file === prefixed ? dirname(original) : original;
+        for (const out of [preview, removed]) expect(out).toContain(`${named} (kept:`);
+      }
+      const changed = join(claude, edited);
+      for (const out of [preview, removed]) expect(out).toContain(changed);
+      expect(after.has(changed)).toBe(false);
+      expect(saved.some(([file, bytes]) => file.endsWith(sep + join('copies', edited)) && bytes === before.get(changed))).toBe(true);
+      for (const folder of old) {
+        const original = join(claude, folder);
+        if (mode === 'plugin') expect(after.get(original)).toBe('dir');
+        else {
+          for (const out of [preview, removed]) expect(out).toContain(original);
+          expect(after.has(original)).toBe(false);
+          for (const [file, bytes] of assets.filter(([file]) => file.startsWith(original + sep))) {
+            expect(saved.some(([copy, content]) => copy.endsWith(sep + relative(claude, file)) && content === bytes)).toBe(true);
+          }
+        }
+      }
+      for (const [file, bytes] of assets) {
+        if (!bytes.startsWith('file:') || old.some(folder => file.startsWith(join(claude, folder) + sep))) continue;
+        if (!after.has(file)) expect(preview).toContain(file);
+        else expect(after.get(file)).toBe(bytes);
+      }
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names a blocked file and finishes on retry', () => {
+    devflowOk('init', '--recommended');
+    const blocked = join(home, '.claude', edited);
+    const keep = join(home, '.claude', ownCommand);
+    writeFileSync(keep, 'Mine.\n');
+    chmodSync(dirname(blocked), 0o555);
+    try {
+      const first = devflow('uninstall', '--yes');
+      expect(first.out).toContain(blocked);
+      expect(existsSync(blocked)).toBe(true);
+      expect(existsSync(join(home, '.claude', 'agents', 'devflow', 'git.md'))).toBe(false);
+      expect(readFileSync(keep, 'utf8')).toBe('Mine.\n');
+    } finally {
+      chmodSync(dirname(blocked), 0o755);
+    }
+    devflowOk('uninstall', '--yes');
+    expect(existsSync(blocked)).toBe(false);
+    expect(readFileSync(keep, 'utf8')).toBe('Mine.\n');
   }, TEST_TIMEOUT_MS);
 });
 
