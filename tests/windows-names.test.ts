@@ -13,6 +13,7 @@ import {
   devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher, type Settings,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
+import { checkWindowsGitBash, type WindowsGitBashIO } from '../src/targets/claude-code/windows-git-bash.js';
 import { copyPromptFile, installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
 import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
@@ -22,6 +23,94 @@ import { getClaudeDirectory, getDevFlowDirectory } from '../src/targets/claude-c
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
 const REFUSED_ON_WINDOWS = /[<>:"|?*]/;
+
+describe('Git Bash before init on Windows', () => {
+  const home = 'C:\\Users\\Long Name';
+  const configured = 'D:\\My Git\\bin\\bash.exe';
+  const standard = 'D:\\Programs\\Git\\bin\\bash.exe';
+  const portable = 'E:\\Portable Git\\bin\\bash.exe';
+  const env = { USERPROFILE: home, CLAUDE_CODE_GIT_BASH_PATH: configured,
+    ProgramFiles: 'D:\\Programs', PATH: '..\\Git\\cmd;\\Git\\cmd;"E:\\Portable Git\\cmd"' };
+  const execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  function probe(overrides: Partial<WindowsGitBashIO> = {}) {
+    const start = vi.fn<WindowsGitBashIO['start']>(() => ({ status: 0, stdout: JSON.stringify(home) }));
+    return {
+      start,
+      result: checkWindowsGitBash(home, {
+        env, execPath, isFile: file => file === configured,
+        realDirectory: file => file === 'C:\\Users\\LONGNA~1' ? home : file,
+        start, ...overrides,
+      }),
+    };
+  }
+
+  it.each([
+    { files: [configured, standard, portable], expected: configured },
+    { files: [standard, portable], expected: standard },
+    { files: ['E:\\Portable Git\\cmd\\git.exe', portable], expected: portable },
+    { files: ['E:\\Portable Git\\bin\\git.exe', portable], search: 'E:\\Portable Git\\bin', expected: portable },
+  ])('uses Git Bash at $expected in search order', ({ files, expected, search }) => {
+    const { result, start } = probe({ env: { ...env, PATH: search ?? env.PATH }, isFile: file => files.includes(file) });
+    expect(result.ok).toBe(true);
+    expect(start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledWith(expected,
+      ['--noprofile', '--norc', '-c', expect.stringContaining('"$HOME"'), expect.any(String), 'C:/Program Files/nodejs/node.exe'],
+      expect.objectContaining({ timeout: 30_000 }));
+  });
+
+  it('does not use bare Bash or Git in relative or drive-relative PATH entries', () => {
+    const { result, start } = probe({
+      env: { ...env, PATH: `..\\Git\\cmd;\\Git\\cmd;C:Git\\cmd;C:\\Windows\\System32` },
+      isFile: file => !file.startsWith('D:'),
+    });
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/Git for Windows.*CLAUDE_CODE_GIT_BASH_PATH/) });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('compares real home folders and ignores case and an absent home drive', () => {
+    const { result } = probe({
+      env: { ...env, USERPROFILE: home.toLowerCase(), HOMEDRIVE: 'Z:' },
+      start: () => ({ status: 0, stdout: JSON.stringify('C:\\Users\\LONGNA~1') }),
+    });
+    expect(result).toEqual({ ok: true, value: undefined });
+  });
+
+  it.each([
+    { bashHome: 'H:\\Company Home', profile: home, other: 'H:\\Company Home' },
+    { bashHome: home, profile: 'C:\\Other Profile', other: 'C:\\Other Profile' },
+  ])('names both homes when $other differs', ({ bashHome, profile, other }) => {
+    const { result } = probe({ env: { ...env, USERPROFILE: profile, CLAUDE_CONFIG_DIR: 'C:\\Settings' },
+      start: () => ({ status: 0, stdout: JSON.stringify(bashHome) }) });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain(home);
+    expect(result.error).toContain(other);
+    expect(result.error).toContain('HOME and USERPROFILE');
+  });
+
+  it.each(['/c/Users/Long Name', 'C:\\Missing', "C:\\Users\\O'Brien"])(
+    'stops when Git Bash cannot use %s', (bashHome) => {
+      const { result } = probe({
+        start: () => ({ status: 0, stdout: JSON.stringify(bashHome) }),
+        realDirectory: file => file === 'C:\\Missing' ? undefined : file,
+      });
+      expect(result).toEqual({ ok: false, error: expect.stringContaining('Git Bash cannot use') });
+    },
+  );
+
+  it.each([
+    { code: 'ETIMEDOUT', expected: { ok: true, value: expect.stringContaining('could not check the home folder') } },
+    { code: 'ENOENT', expected: { ok: false, error: expect.stringContaining('Git Bash could not start') } },
+  ])('reports $code from the home check', ({ code, expected }) => {
+    const { result } = probe({ start: () => ({ status: null, stdout: '', error: Object.assign(new Error(code), { code }) }) });
+    expect(result).toEqual(expected);
+  });
+
+  it('stops when Git Bash cannot start node', () => {
+    const { result } = probe({ start: () => ({ status: 127, stdout: '' }) });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('Git Bash could not start Node.js') });
+  });
+});
 
 describe('test environment names on Windows', () => {
   it('passes mixed-case system variables to the child and drops parent redirects', () => {

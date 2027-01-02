@@ -6,6 +6,7 @@ import { execSync } from 'child_process';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
+import { checkWindowsGitBash } from '../../targets/claude-code/windows-git-bash.js';
 import { getGitRoot } from '../../core/git.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
@@ -1273,6 +1274,15 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    if (path.sep === path.win32.sep) {
+      const check = checkWindowsGitBash(homeDir);
+      if (!check.ok) {
+        p.log.error(check.error);
+        process.exitCode = 1;
+        return;
+      }
+      if (check.value) p.log.warn(check.value);
+    }
     const target = getInstallTarget(claudeDir);
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 

@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
@@ -31,10 +31,10 @@ interface Run { readonly code: number | null; readonly out: string }
 
 const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
-function runDevflow(args: string[], preload?: string): Run {
+function runDevflow(args: string[], preload?: string, env = childEnv()): Run {
   const beforeCli = preload === undefined ? [] : ['--require', preload];
   const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
-    cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
+    cwd: repo, env, encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
 }
@@ -829,6 +829,56 @@ describe('waiting memory prompts', () => {
 });
 
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
+  const homeConfig = () => ({ ...childEnv(), CLAUDE_CONFIG_DIR: join(home, '.claude') });
+
+  it('stops before any write when HOME and USERPROFILE differ', () => {
+    const profile = join(base, 'profile');
+    const preload = join(base, 'profile.cjs');
+    mkdirSync(profile);
+    // Change the profile after the preload has checked the normal scratch home.
+    writeFileSync(preload, `process.env.USERPROFILE = ${JSON.stringify(sandboxEnv(profile).USERPROFILE)};`);
+    const before = tree(base);
+    const run = runDevflow(['init', '--recommended'], preload, homeConfig());
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(home);
+    expect(run.out).toContain(profile);
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('stops before any write when Git Bash cannot use a home with an apostrophe', () => {
+    home = join(base, "O'Brien");
+    mkdirSync(home);
+    const before = tree(base);
+    const run = devflow('init', '--recommended');
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain('Git Bash cannot use');
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('stops before any write when Git Bash is not installed', () => {
+    const env = { ...childEnv(), PATH: dirname(process.execPath), PROGRAMFILES: base,
+      'PROGRAMFILES(X86)': base, PROGRAMW6432: base };
+    const before = tree(base);
+    const run = runDevflow(['init', '--recommended'], undefined, env);
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain('Git for Windows');
+    expect(run.out).toContain('CLAUDE_CODE_GIT_BASH_PATH');
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('installs with Git Bash from the configured location', () => {
+    const gitBash = spawnSync('bash', ['-c', 'cygpath -w /bin/bash.exe'], {
+      env: childEnv(), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
+    });
+    expect(gitBash.status, gitBash.stderr).toBe(0);
+    const env = { ...childEnv(), PATH: [dirname(process.execPath), process.env.SYSTEMROOT].join(delimiter),
+      PROGRAMFILES: base, 'PROGRAMFILES(X86)': base, PROGRAMW6432: base,
+      CLAUDE_CODE_GIT_BASH_PATH: gitBash.stdout.trim() };
+    const run = runDevflow(['init', '--recommended'], undefined, env);
+    expect(run.code, run.out).toBe(0);
+    expect(list('.devflow')).toContain('manifest.json');
+  }, TEST_TIMEOUT_MS);
+
   it('leaves settings unchanged when the security command asks for managed settings', () => {
     const before = tree(home);
     const run = devflow('security', '--enable', '--managed');
