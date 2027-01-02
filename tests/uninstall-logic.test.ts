@@ -2469,7 +2469,7 @@ describe('full uninstall with a routing check', () => {
     for (const flag of ['--dry-run', '--yes'])
       expect(await runCommand(false, ['--scope', 'local', '--plugin', 'bug-analysis', flag], repo)).toBe(0);
     expect(warn.mock.calls.flat().filter(line => line.includes('is a link or not a folder.')))
-      .toEqual(Array(2).fill(expect.stringContaining(link.replace('\n', '\\x0a'))));
+      .toEqual(Array(2).fill(expect.stringContaining(link.replaceAll('\n', '\\x0a'))));
     await fs.readlink(link);
   });
 
