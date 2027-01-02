@@ -635,12 +635,13 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     }
   });
 
-  it('a cut-off manifest suppresses the decisions section but not tracker setup', () => {
+  it.each(['missing', 'cut off'])('a %s manifest hides the decisions section but not tracker setup', (state) => {
     seedTracker(homeDir, { provider: 'jira' });
     seedDecisionsTldr(tmpDir);
     expect(contextOf(run().stdout)).toContain('PROJECT DECISIONS');
 
-    fs.writeFileSync(manifestOf(homeDir), '{');
+    if (state === 'missing') fs.unlinkSync(manifestOf(homeDir));
+    else fs.writeFileSync(manifestOf(homeDir), '{');
     const { stdout, stderr, exitCode } = run();
     expect(exitCode).toBe(0);
     expect(stderr).toBe('');

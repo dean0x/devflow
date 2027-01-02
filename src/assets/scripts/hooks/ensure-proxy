@@ -97,7 +97,7 @@ if ! {
 } < <(proxy_state_fields); then
   NODE_TRUSTED="" CLI_TRUSTED=""
   if [ "$_JSON_AVAILABLE" = "false" ]; then exit 0; fi
-  PROXY_ENABLED=$(json_field_file "$PROXY_STATE_FILE" "enabled" "false")
+  PROXY_ENABLED=$(json_field_file "$PROXY_STATE_FILE" "enabled" "false") || { dbg "EXIT: could not read the proxy switch"; exit 0; }
   PROXY_PORT_RAW=$(json_field_file "$PROXY_STATE_FILE" "port" "4141")
   PROXY_BIN=$(json_field_file "$PROXY_STATE_FILE" "binPath" "")
   PROXY_CONFIG=$(json_field_file "$PROXY_STATE_FILE" "configPath" "")

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. On macOS and Linux, save a marked file as UTF-8 without a byte-order mark. Full uninstall and Ambient removal refuse an empty settings file before they save any copies.
 - **Init sets file modes only on its own scripts.** Your files in its scripts folder keep their modes.
 - **On Windows, init reports when it cannot load the selected settings template.** It gives the command to repair the install.
-- **Curation saves nothing if Devflow cannot read its own settings.** Before, it saved prompts when `~/.devflow/manifest.json` was missing or damaged, also if you had switched curation off.
+- **Curation saves nothing if Devflow cannot find or cannot read its own settings.** Working memory also saves nothing if the settings file is there but Devflow cannot read it.
 - **Init stops if it cannot install one of its scripts.** It shows the system error, names the file and exits with code 1.
 - **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
