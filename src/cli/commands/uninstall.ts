@@ -1416,6 +1416,10 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
+function removesAmbientPlugin(plugins: readonly PluginDefinition[]): boolean {
+  return plugins.some(plugin => plugin.name === 'devflow-ambient');
+}
+
 /** List on-disk assets through the same plan as the removal. */
 export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
@@ -1447,7 +1451,7 @@ export async function runDryRunPhase(opts: {
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');
-    } else if (selective === null || selectedPlugins.some(plugin => plugin.name === 'devflow-ambient')) {
+    } else if (selective === null || removesAmbientPlugin(selectedPlugins)) {
       const ok = await removeScopeSettings(scope, paths, false, {
         mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
       });
@@ -1633,7 +1637,7 @@ export async function runSelectivePhaseForScope(opts: {
   const { assets, selective: { links, retained } } = prepared;
   const mayChange: ChangeGuard = handle === undefined ? assets.mayRead : async (target, onError) =>
     await assets.mayRead(target, onError) && handle.stillHeld();
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient') &&
+  if (removesAmbientPlugin(selectedPlugins) &&
     !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange, stillHeld: handle?.stillHeld })) return null;
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   // Revert only the surviving agents, before the removal.
@@ -2782,8 +2786,9 @@ export const uninstallCommand = new Command('uninstall')
     let incomplete = false;
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
+    const allowEmpty = isSelectiveUninstall && !removesAmbientPlugin(selectedPlugins);
     for (const { claudeDir } of scopes) {
-      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { beforeChanges: true });
+      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { beforeChanges: true, allowEmpty });
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;

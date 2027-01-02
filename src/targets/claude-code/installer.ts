@@ -1888,9 +1888,18 @@ export async function installScripts(opts: InstallScriptsOptions): Promise<void>
   try {
     await composeScripts(opts.scriptsTarget);
   } catch (error) {
-    const failure = error as NodeJS.ErrnoException & { readonly dest?: string };
-    const file = escapeName(failure.dest ?? failure.path ?? opts.scriptsTarget);
-    throw new Error(`Could not install script file ${file}. Close the program that holds the file and run the same command again.`, { cause: error });
+    const failure = error instanceof Error ? error as NodeJS.ErrnoException & { readonly dest?: string } : undefined;
+    const file = escapeName(failure?.dest ?? failure?.path ?? opts.scriptsTarget);
+    const reason = escapeName(failure?.message ?? '');
+    let message = `Could not install script file ${file}.`;
+    if (reason !== '') {
+      message = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+      if (!reason.includes(file)) message += ` Script file: ${file}.`;
+    }
+    const advice = process.platform === 'win32' && (failure?.code === 'EBUSY' || failure?.code === 'EPERM')
+      ? 'Close the program that holds the file and run the same command again.'
+      : 'Correct the cause, then run the same command again.';
+    throw new Error(`${message} ${advice}`, { cause: error });
   }
   const state = await installTokenmeterState(opts.devflowDir);
   const warning = state.ok ? state.value.warning : state.error;

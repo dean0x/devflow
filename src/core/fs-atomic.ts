@@ -21,7 +21,7 @@ export async function readSettingsFile(
 /** Check settings before use or replacement. Keep empty files distinct from missing files. */
 export async function readSettingsForUpdate(
   filePath: string,
-  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number; readonly beforeChanges?: boolean } = {},
+  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number; readonly beforeChanges?: boolean; readonly allowEmpty?: boolean } = {},
 ): Promise<
   | { readonly ok: true; readonly text: string | null; readonly prefix: string }
   | { readonly ok: false; readonly error: string; readonly code?: string }
@@ -39,7 +39,7 @@ export async function readSettingsForUpdate(
   try {
     const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
     const text = jsonFileText(raw, platform);
-    if (text !== '') JSON.parse(text);
+    if (text !== '' || options.allowEmpty === false) JSON.parse(text);
     return { ok: true, text, prefix: text === raw ? '' : jsonBom(platform) };
   } catch {
     return { ok: false, error: `${label} is not valid JSON. Correct the file, then run the command again.${noChange}` };

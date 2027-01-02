@@ -191,6 +191,37 @@ for (const name of ['open', 'readFile']) {
     }, TEST_TIMEOUT_MS,
   );
 
+  const uninstallModes = [
+    { mode: 'full', args: ['--yes'], readsSettings: true },
+    { mode: 'ambient plugin', args: ['--plugin', 'ambient'], readsSettings: true },
+    { mode: 'implement plugin', args: ['--plugin', 'implement'], readsSettings: false },
+    { mode: 'full preview', args: ['--dry-run'], readsSettings: true },
+    { mode: 'ambient preview', args: ['--dry-run', '--plugin', 'ambient'], readsSettings: true },
+    { mode: 'implement preview', args: ['--dry-run', '--plugin', 'implement'], readsSettings: false },
+  ];
+
+  it.each(uninstallModes.flatMap(mode => [
+    { ...mode, form: 'empty', content: '' }, { ...mode, form: 'white space', content: ' \t\r\n' },
+  ]))('$mode uninstall leaves $form settings intact without a new backup', ({ args, readsSettings, content }) => {
+    devflowOk('init', '--recommended', '--ambient', '--security', 'none');
+    const settings = join(home, '.claude', 'settings.json');
+    writeFileSync(settings, content);
+    const preview = args.includes('--dry-run');
+    const refuses = readsSettings || (!preview && content !== '');
+    if (refuses) writeFileSync(join(home, '.claude', 'commands', 'devflow', 'implement.md'), 'Edited command\n');
+
+    const run = devflow('uninstall', ...args);
+
+    expect.soft(run.code, run.out).toBe(refuses ? 1 : 0);
+    expect.soft(readFileSync(settings, 'utf8')).toBe(content);
+    expect.soft(list('.devflow', 'install-backups')).toEqual([]);
+    expect.soft(list('.devflow')).not.toContain('uninstall-copy');
+    if (refuses) {
+      const message = preview ? 'settings.json (user)' : `${settings} is not valid JSON. Correct the file, then run the command again. No change was made.`;
+      expect.soft(run.out).toContain(message);
+    }
+  }, TEST_TIMEOUT_MS);
+
   it('reports invalid settings that arrive during proxy disable', () => {
     const settings = join(home, '.claude', 'settings.json');
     const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
@@ -1013,17 +1044,49 @@ fs.rename = async (from, to) => {
     expect(leftovers()).toEqual([]);
   }, TEST_TIMEOUT_MS);
 
-  function expectScriptInstallRefusal(file: string): void {
-    const failed = devflow('init', '--recommended');
+  const closeFile = 'Close the program that holds the file and run the same command again.';
+  const correctCause = 'Correct the cause, then run the same command again.';
+
+  function expectScriptInstallRefusal(failed: Run, file: string): void {
     expect(failed.code, failed.out).toBe(1);
-    expect(failed.out).toContain(`Could not install script file ${file}. Close the program that holds the file and run the same command again.`);
+    expect(failed.out).toContain(file);
     expect(failed.out).not.toContain('Ready!');
   }
+
+  it.each([
+    { platform: 'darwin', code: 'EACCES', reason: 'EACCES: permission denied', next: correctCause },
+    { platform: 'win32', code: 'EBUSY', reason: 'EBUSY: resource busy or locked', next: closeFile },
+    { platform: 'win32', code: 'EPERM', reason: 'EPERM: operation not permitted', next: closeFile },
+    { platform: 'win32', code: 'ENOSPC', reason: 'ENOSPC: no space left on device', next: correctCause },
+    { platform: 'darwin', code: 'EPERM', reason: 'EPERM: operation not permitted', next: correctCause },
+    { platform: 'win32', code: undefined, reason: 'Copy failed\u001b', next: correctCause },
+  ])('reports the script copy reason on $platform ($code)', ({ platform, code, reason, next }) => {
+    const file = join(home, '.devflow', 'scripts', 'hud', 'index.js');
+    const message = code === undefined ? reason : `${reason}, copyfile '${file}'`;
+    const preload = join(base, 'script-copy.cjs');
+    writeFileSync(preload, `const fs = require('node:fs').promises;
+const copy = fs.copyFile;
+fs.copyFile = async (from, to, ...args) => {
+  if (to !== ${JSON.stringify(file)}) return copy(from, to, ...args);
+  Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+  throw Object.assign(new Error(${JSON.stringify(message)}), ${JSON.stringify({ code, dest: file })});
+};`);
+
+    const failed = runDevflow(['init', '--recommended'], preload);
+
+    expectScriptInstallRefusal(failed, file);
+    const detail = code === undefined ? `Copy failed\\x1b. Script file: ${file}` : message;
+    expect(failed.out).toContain(`${detail}. ${next}`);
+    expect(failed.out.split(file)).toHaveLength(2);
+    if (next === correctCause) expect(failed.out).not.toContain(closeFile);
+  }, TEST_TIMEOUT_MS);
 
   it.each(['hooks/run-hook', 'hud/index.js', 'package.json'])('stops if it cannot install %s', relativeFile => {
     const file = join(home, '.devflow', 'scripts', relativeFile);
     mkdirSync(file, { recursive: true });
-    expectScriptInstallRefusal(file);
+    const failed = devflow('init', '--recommended');
+    expectScriptInstallRefusal(failed, file);
+    expect(failed.out).toMatch(/\bE[A-Z]+:/);
   }, TEST_TIMEOUT_MS);
 
   it.runIf(process.platform === 'win32')('stops if another program holds an installed script', async () => {
@@ -1040,7 +1103,9 @@ fs.rename = async (from, to) => {
       await once(lock, 'spawn', { signal });
       const [ready] = await once(lock.stdout, 'data', { signal });
       expect(String(ready)).toContain('ready');
-      expectScriptInstallRefusal(file);
+      const failed = devflow('init', '--recommended');
+      expectScriptInstallRefusal(failed, file);
+      expect(failed.out).toMatch(/\bE[A-Z]+:/);
     } finally {
       if (lock.exitCode === null && lock.signalCode === null && lock.pid !== undefined) {
         const closed = once(lock, 'close', { signal: AbortSignal.timeout(10_000) });
