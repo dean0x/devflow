@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, parse } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage } from '../../src/core/archive-bundle.js';
@@ -479,7 +479,7 @@ if (process.argv[2] === ${JSON.stringify(command)}) {
     const uninstall = await uninstallArchive();
     expect(uninstall.complete).toBe(false);
     expect(uninstall.output).toContain('Could not use the selected archive bundle');
-    expect(uninstall.output).toContain(`In ${present.repo}, run:`);
+    expect(uninstall.output).toContain(`In ${dirname(present.key)}, run:`);
     expect(uninstall.output).toContain(kind === 'store' ? `The store stays: ${gone.older}, 4 bytes.` : `The archive store folder cannot be checked: ${gone.folder}.`);
     expect(uninstall.output).toContain(`Keep the consent file at ${file}. Devflow needs it to find these stores.`);
     expect(uninstall.output).not.toContain(`delete ${file}`);
