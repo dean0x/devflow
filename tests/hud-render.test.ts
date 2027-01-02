@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { sandboxEnv } from './helpers.js';
 import { render } from '../src/hud/render.js';
 import {
   HUD_COMPONENTS,
@@ -16,9 +18,9 @@ import type { GatherContext, HudConfig, ComponentId, StdinData } from '../src/hu
 // The version badge asks npm for the latest devflow-kit version. Every npm call gets this
 // fixed answer, so a new release on the registry can not change the rendered output.
 // The default is older than any checkout, so the badge stays hidden unless a test sets it.
-const { DEFAULT_NPM_LATEST, npmLatest } = vi.hoisted(() => {
+const { DEFAULT_NPM_LATEST, npmLatest, npmCalls } = vi.hoisted(() => {
   const version = '0.0.0';
-  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } as { version: string | null } };
+  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } as { version: string | null }, npmCalls: [] as unknown[][] };
 });
 
 /** The processes that a draw starts and does not wait for. None of them runs. */
@@ -28,7 +30,8 @@ vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const execFile = (file: string, ...rest: unknown[]): unknown => {
     const callback = rest[rest.length - 1];
-    if (file === 'npm') {
+    if (file === 'npm' || /(?:^|[\\/])(?:npm\.cmd|cmd\.exe)$/i.test(file)) {
+      npmCalls.push([file, ...rest.slice(0, -1)]);
       const failure = npmLatest.version === null ? new Error('no registry') : null;
       if (typeof callback === 'function') callback(failure, JSON.stringify(npmLatest.version), '');
       return undefined;
@@ -44,6 +47,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 afterEach(() => {
   npmLatest.version = DEFAULT_NPM_LATEST;
+  npmCalls.length = 0;
   spawned.length = 0;
 });
 
@@ -402,15 +406,20 @@ describe('parts that are not ready (D-HUD-PART-LIMIT)', () => {
 });
 
 describe('version badge', () => {
+  let home: string;
   let devflowDir: string;
 
   beforeEach(() => {
-    devflowDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-hud-badge-'));
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-hud-badge-'));
+    devflowDir = path.join(home, '.devflow');
+    fs.mkdirSync(devflowDir);
     fs.writeFileSync(path.join(devflowDir, 'manifest.json'), JSON.stringify({ version: '3.0.0' }));
   });
 
   afterEach(() => {
-    fs.rmSync(devflowDir, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    fs.rmSync(home, { recursive: true, force: true });
   });
 
   const renderBadge = () => render(makeCtx({
@@ -424,6 +433,76 @@ describe('version badge', () => {
 
     expect(stripAnsi(await renderBadge())).toBe('\u2726 Devflow v3.1.0 \u00B7 update: npx devflow-kit@latest init');
   });
+
+  it('checks for updates from the Windows system folder', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('SystemRoot', 'C:/Windows');
+    npmLatest.version = '3.1.0';
+
+    await refreshLatestVersion(devflowDir);
+
+    expect(npmCalls).toEqual([[
+      'C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', 'npm.cmd view devflow-kit version --json'],
+      { cwd: 'C:\\Windows\\System32', windowsHide: true, timeout: 5000, killSignal: 'SIGKILL' },
+    ]]);
+    expect(stripAnsi(await renderBadge())).toContain('Devflow v3.1.0');
+  });
+
+  it('checks for updates with npm directly outside Windows', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+
+    await refreshLatestVersion(devflowDir);
+
+    expect(npmCalls).toEqual([[
+      'npm', ['view', 'devflow-kit', 'version', '--json'],
+      { cwd: os.homedir(), timeout: 5000, killSignal: 'SIGKILL' },
+    ]]);
+  });
+
+  it.each([undefined, 'C:Windows', '\\Windows', '\\\\server\\share', 'C:\\Win:dows'])(
+    'keeps the known update when the Windows system folder is invalid (%j)', async (systemRoot) => {
+      const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+      npmLatest.version = '3.1.0';
+      await refreshLatestVersion(devflowDir);
+      npmCalls.length = 0;
+      platform.mockReturnValue('win32');
+      vi.stubEnv('SystemRoot', systemRoot);
+      npmLatest.version = '3.2.0';
+
+      await refreshLatestVersion(devflowDir);
+
+      expect(npmCalls).toEqual([]);
+      expect(stripAnsi(await renderBadge())).toContain('Devflow v3.1.0');
+    },
+  );
+
+  it.runIf(process.platform === 'win32')('shows the update from npm.cmd on PATH', async () => {
+    const bin = path.join(home, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'npm.cmd'), [
+      '@echo off',
+      'if not "%*"=="view devflow-kit version --json" exit /b 1',
+      'echo "3.1.0"',
+      '',
+    ].join('\r\n'));
+    fs.writeFileSync(path.join(home, 'npm.cmd'), '@echo off\r\necho "3.2.0"\r\n');
+    const entry = path.join(import.meta.dirname, '..', 'dist', 'hud', 'index.js');
+
+    const result = spawnSync(process.execPath, [entry, REFRESH_VERSION_ARG], {
+      cwd: home,
+      env: sandboxEnv(home, { PATH: bin, npm_config_offline: 'true' }),
+      encoding: 'utf-8',
+      timeout: 15_000,
+      killSignal: 'SIGKILL',
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const cacheFile = path.join(devflowDir, 'cache', 'version-check.json');
+    expect(fs.existsSync(cacheFile)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(cacheFile, 'utf-8'))).toMatchObject({ data: { latest: '3.1.0' } });
+    expect(stripAnsi(await renderBadge())).toContain('Devflow v3.1.0');
+  }, 20_000);
 
   it('shows no badge when the install is the latest version', async () => {
     npmLatest.version = '3.0.0';

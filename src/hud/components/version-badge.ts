@@ -50,12 +50,29 @@ function getCurrentVersion(devflowDir: string): string | null {
   return null;
 }
 
+function versionCheckCommand() {
+  if (process.platform !== 'win32') {
+    return { file: 'npm', args: ['view', 'devflow-kit', 'version', '--json'], options: { cwd: homedir() } };
+  }
+
+  const root = process.env.SystemRoot;
+  if (!root || !/^[a-z]:[\\/][^<>:"|?*\x00-\x1f]*$/i.test(root)) return null;
+  const cwd = path.win32.join(root, 'System32');
+  return {
+    file: path.win32.join(cwd, 'cmd.exe'),
+    args: ['/d', '/s', '/c', 'npm.cmd view devflow-kit version --json'],
+    options: { cwd, windowsHide: true },
+  };
+}
+
 function fetchLatestVersion(): Promise<string | null> {
+  const command = versionCheckCommand();
+  if (!command) return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile(
-      'npm',
-      ['view', 'devflow-kit', 'version', '--json'],
-      { cwd: homedir(), timeout: 5000, killSignal: 'SIGKILL' },
+      command.file,
+      command.args,
+      { ...command.options, timeout: 5000, killSignal: 'SIGKILL' },
       (err, stdout) => {
         if (err) {
           resolve(null);
