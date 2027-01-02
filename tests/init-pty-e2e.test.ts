@@ -27,6 +27,7 @@ const NEW_FLAGS = 'Turn on the new settings?';
 const NEW_COMMANDS = 'Which new commands?';
 const ARCHIVE_NAME = 'Unified long-term memory';
 const ARCHIVE_COST = 'Cost on your Claude account, per project: at most one call in 30 minutes and ten in 24 hours, about 150,000 tokens a day.';
+const SPACE = ' ';
 const ARCHIVE_READY = { lessons: 'ready' } as const;
 const ARCHIVE_ON = { v: 1, all: true, bundle: '0.2.5', projects: {} };
 const ARCHIVE_OFF = { ...ARCHIVE_ON, all: false };
@@ -443,7 +444,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
   }, TIMEOUT + 5 * SUBPROCESS_TIMEOUT_MS);
 
-  it.each([true, false])('defers a new switch and records the new flag answer %s once', async enable => {
+  it.each([true, false])('defers a new switch and records the new flag and command answer %s once', async enable => {
     const sandbox = sandboxForTest();
     const first = await runInitTerminal(sandbox, answers('Recommended'));
     expect(first.status).toBe(0);
@@ -481,7 +482,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     const answer = await runInitTerminal(sandbox, question => {
       if (question === NEW_FLAGS) return enable ? ENTER : NEXT + ENTER;
-      return question === RULES || question === NEW_COMMANDS ? ENTER : undefined;
+      if (question === NEW_COMMANDS) return enable ? SPACE + ENTER : ENTER;
+      return question === RULES ? ENTER : undefined;
     }, [], variant);
     expect(answer.status, answer.output.slice(-3000)).toBe(0);
     expect(answer.questions).toEqual([NEW_FLAGS, NEW_COMMANDS, RULES]);
@@ -495,7 +497,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const env = JSON.parse(readFileSync(settingsPath, 'utf8')).env;
     if (enable) expect(env).toHaveProperty('ENABLE_TOOL_SEARCH', 'true');
     else expect(env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
-    const final = await runInitTerminal(sandbox, () => undefined);
+    expect(recorded.knownPlugins).toContain('devflow-research');
+    expect(recorded.plugins.includes('devflow-research')).toBe(enable);
+    expect(existsSync(join(sandbox.home, '.claude', 'commands', 'devflow', 'research.md'))).toBe(enable);
+    const final = await runInitTerminal(sandbox, () => undefined, [], variant);
     expect(final.status, final.output.slice(-3000)).toBe(0);
     expect(final.questions).toEqual([]);
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
@@ -852,6 +857,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const warning = result.output.indexOf('Could not read the saved settings');
     expect(warning).toBeGreaterThanOrEqual(0);
     expect(warning).toBeLessThan(result.output.indexOf(WORKFLOWS));
+  }, TIMEOUT);
+
+  it('cancels at the archive question without a file change on each supported Node', async () => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
+    const result = await runInitTerminal(sandbox, question =>
+      question === SETUP ? undefined : answers('Advanced', ARCHIVE)(question), ['--customize'], ARCHIVE_READY);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions.at(-1)).toBe(ARCHIVE);
+    expect(result.output).toContain('Installation cancelled.');
+    expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
   }, TIMEOUT);
 
   it.each([...BASELINE.Advanced, STANDARDS, NEW_FLAGS, NEW_COMMANDS])(

@@ -232,10 +232,11 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     const refs = installedRefs().length;
     expect(first.stdout).toContain(`Installed ${refs} generated skill reference(s)`);
     expect(first.stdout).toContain('Issue tracker: Jira.');
+    expect(first.stdout).toContain('Tracker assets:');
 
-    const second = init(['--tracker', 'jira']);
+    // Verbose: the short summary names none of these lines, also after a full rewrite.
+    const second = init(['--tracker', 'jira', '--verbose']);
     expect(second.status, `re-init failed:\n${second.stdout}\n${second.stderr}`).toBe(0);
-    expect(second.stdout, 'the provider stays out of the short summary').not.toContain('Tracker: jira');
     expect(
       second.stdout,
       'nothing was written, so the install line must not claim a reference was',
@@ -248,7 +249,11 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
       second.stdout,
       'the agent was already converged by the first run and is unchanged by this one',
     ).not.toContain('Setup agent');
-  }, SUBPROCESS_TIMEOUT_MS * 2);
+
+    const quiet = init(['--tracker', 'jira']);
+    expect(quiet.status, quiet.stderr).toBe(0);
+    expect(quiet.stdout, 'the provider stays out of the short summary').not.toContain('Issue tracker: Jira.');
+  }, SUBPROCESS_TIMEOUT_MS * 3);
 
   it('the summary names the active provider', () => {
     const result = init(['--tracker', 'linear']);

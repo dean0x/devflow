@@ -93,10 +93,15 @@ function refuseRename(target: string): string {
 }
 
 describe('init --recommended in a terminal', () => {
-  it.each([['--security', 'other'], ['--plugin', ''], ['--plugin', '   ']])(
-    'refuses an invalid %s value before a reset can change any file', (flag, value) => {
-      const result = runInTerminal('--recommended', '--reset', flag, value);
+  it.each([
+    [['--reset', '--security', 'other'], '--security'],
+    [['--plugin', ''], '--plugin requires a plugin name.'],
+    [['--plugin', '   '], '--plugin requires a plugin name.'],
+  ])(
+    'refuses the invalid value in %j before it changes any file', (args, message) => {
+      const result = runInTerminal('--recommended', ...args);
       expect(result.status).toBe(1);
+      expect(result.out).toContain(message);
       expect(result.out).not.toContain(QUESTION);
       expect(existsSync(manifestPath())).toBe(false);
       expect(existsSync(userSettingsPath())).toBe(false);

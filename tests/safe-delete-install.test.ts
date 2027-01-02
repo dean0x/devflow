@@ -201,7 +201,8 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     const before = Buffer.from([35, 32, 233, 13, 10, 13, 10]);
     const after = Buffer.from(' \t\r\n# user setting  ');
     const old = Buffer.from('# >>> Devflow safe-delete >>>\r\n# v2\r\nrm() { :; }\r\n# <<< Devflow safe-delete <<<\r\n');
-    await fs.writeFile(real, Buffer.concat([before, old, after]), { mode: 0o640 });
+    await fs.writeFile(real, Buffer.concat([before, old, after]));
+    await fs.chmod(real, 0o640);
     await fs.symlink('dotfiles-rc', link);
 
     expect(await setUpSafeDelete([target('zsh', link)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
