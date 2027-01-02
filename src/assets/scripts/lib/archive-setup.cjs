@@ -242,8 +242,8 @@ function canUseManagedStore(project, store) {
   if (store.before.uid !== process.getuid?.() || (store.before.mode & 0o7777) !== 0o700 ||
       !isPrivateArchiveFile(store.identity)) return false;
   if (!store.legacy) return true;
-  const tracked = git(project.root, ['--literal-pathspecs', 'ls-files', '-z', '--', '.archive'], 32768);
-  const ignored = git(project.root, ['check-ignore', '-q', '--', '.archive/archive'], 32768);
+  const tracked = git(project.root, ['-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', '.archive'], 32768);
+  const ignored = git(project.root, ['-c', 'core.fsmonitor=false', 'check-ignore', '-q', '--', '.archive/archive'], 32768);
   return !tracked.error && tracked.status === 0 && tracked.stdout.length === 0 &&
     !ignored.error && ignored.status === 0 && ignored.stdout.length === 0 && ignored.stderr.length === 0;
 }
