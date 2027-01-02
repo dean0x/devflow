@@ -24,7 +24,7 @@ function diagnose(devflowDir, project) {
 function recordCode(key, code) {
   if (code === 'LOCK_BUSY') return;
   const target = path.join(key, 'devflow-archive-code');
-  let temp;
+  let temp, ownTemp;
   try {
     if (!fs.lstatSync(key).isDirectory() || fs.realpathSync.native(key) !== key) return;
     const before = fs.lstatSync(target, IF_ABSENT);
@@ -42,14 +42,16 @@ function recordCode(key, code) {
       fs.writeFileSync(fd, `${code}\n`);
     } finally {
       fs.closeSync(fd);
+      ownTemp = runtime.watchPaths(key, next);
     }
-    runtime.whileBusy(() => fs.renameSync(next, target), key, next, target);
+    runtime.whileBusy(() => { if (ownTemp()) fs.renameSync(next, target); }, target);
     temp = undefined;
   } catch {
     // A blocked marker does not change consent or the module setup.
   } finally {
     if (temp !== undefined) {
-      try { fs.unlinkSync(temp); } catch { /* The temp file is gone or blocked. */ }
+      try { if (ownTemp?.() ?? !runtime.isWindows()) fs.unlinkSync(temp); }
+      catch { /* The temp file is gone or blocked. */ }
     }
   }
 }

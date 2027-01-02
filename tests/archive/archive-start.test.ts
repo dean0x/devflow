@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,8 +74,9 @@ function git(cwd: string, ...args: string[]): void {
   expect(result.status, result.stderr).toBe(0);
 }
 
-function start(cwd = repo, common = key): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const child = spawn(process.execPath, [helper, devflow, cwd, common], {
+function start(cwd = repo, common = key, preload?: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const nodeArgs = preload ? ['--require', preload] : [];
+  const child = spawn(process.execPath, [...nodeArgs, helper, devflow, cwd, common], {
     cwd: home, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT, killSignal: 'SIGKILL',
   });
   let stdout = '';
@@ -86,6 +87,23 @@ function start(cwd = repo, common = key): Promise<{ status: number | null; stdou
     child.once('error', reject);
     child.once('close', (status) => resolve({ status, stdout, stderr }));
   });
+}
+
+function windowsFileRules(extra = ''): string {
+  const preload = join(dirname(helper), 'windows-file-rules.cjs');
+  writeFileSync(preload, `
+const runtime = require('./lib/archive-runtime.cjs');
+for (const name of ['watchPaths', 'whileBusy']) {
+  const run = runtime[name];
+  runtime[name] = (...args) => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try { return run(...args); }
+    finally { Object.defineProperty(process, 'platform', { value: platform }); }
+  };
+}
+${extra}`);
+  return preload;
 }
 
 function ready(name: string): boolean { return existsSync(join(key, name)); }
@@ -174,6 +192,28 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     }
     expect(ready('module-hooks')).toBe(true);
     expect(ready(CODE)).toBe(false);
+  });
+
+  it('keeps the prior notice and the replacement file when a notice update is busy', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put(CODE, 'IO_ERROR\n');
+    put('doctor-code', 'GIT_FAILED');
+    put('replacement', 'Keep this file');
+    const preload = windowsFileRules(`
+const fs = require('node:fs');
+const path = require('node:path');
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (path.basename(to) !== '${CODE}') return rename(from, to);
+  rename(path.join(path.dirname(to), 'replacement'), from);
+  throw Object.assign(new Error('File is busy'), { code: 'EBUSY' });
+};`);
+
+    expect(await start(repo, key, preload)).toEqual(SILENT);
+    expect(get(CODE)).toBe('IO_ERROR');
+    const files = readdirSync(key).filter(name => name.startsWith(`${CODE}.`));
+    expect(files).toHaveLength(1);
+    expect(get(files.join(''))).toBe('Keep this file');
   });
 
   it('records a setup or curator code until setup and the curator work', async () => {
@@ -326,6 +366,29 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(ready('module-hooks')).toBe(false);
     expect(get('calls')).toBe('uninstall');
     expect(ready(CODE)).toBe(false);
+  });
+
+  it('keeps a replacement setup marker when setup finishes', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('hold');
+    const replacement = join(scratch, 'replacement');
+    writeFileSync(replacement, 'Keep this file');
+    const dir = join(devflow, 'archive');
+    const run = start(repo, key, windowsFileRules());
+    let marker: string;
+    try {
+      await vi.waitFor(() => expect(ready('entered')).toBe(true), { timeout: 15_000 });
+      const names = readdirSync(dir).filter(name => name.startsWith('setup.'));
+      expect(names).toHaveLength(1);
+      marker = join(dir, ...names);
+      renameSync(replacement, marker);
+    } finally {
+      put('release');
+      expect(await run).toEqual(SILENT);
+    }
+    expect(ready('module-hooks')).toBe(true);
+    expect(existsSync(marker)).toBe(true);
+    expect(readFileSync(marker, 'utf8')).toBe('Keep this file');
   });
 
   it('lists only real setup markers and separates live processes from stale markers', () => {

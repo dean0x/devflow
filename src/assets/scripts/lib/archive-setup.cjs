@@ -220,15 +220,17 @@ function listArchiveSetupMarkers(devflowDir) {
 function setupArchiveProject(devflowDir, project) {
   const dir = path.join(devflowDir, 'archive');
   const marker = path.join(dir, `setup.${process.pid}.${randomUUID()}`);
+  let ownMarker;
   try {
     if (!runtime.inspectBundlePath(devflowDir).ok) return { kind: 'busy' };
     const stat = fs.lstatSync(dir);
     if (!runtime.isPrivateDirectory(stat)) return { kind: 'busy' };
     fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
+    ownMarker = runtime.watchPaths(devflowDir, dir, marker);
   } catch { return { kind: 'busy' }; }
   try { return setupWithConsent(devflowDir, project); }
   finally {
-    try { runtime.whileBusy(() => { if (runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }, devflowDir, dir, marker); }
+    try { runtime.whileBusy(() => { if (ownMarker() && runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }); }
     catch { /* A marker that stays becomes stale. */ }
   }
 }
