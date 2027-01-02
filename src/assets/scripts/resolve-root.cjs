@@ -10,11 +10,12 @@
 // (hooks/resolve-project-root, and its TypeScript twin src/core/ledger-root.ts).
 // The script holds no other judgment.
 //
-// Usage: node resolve-root.cjs [<dir>]      (<dir> defaults to cwd)
+// Usage: node resolve-root.cjs [--ledger|--worktree] [<dir>]   (<dir> defaults to cwd)
 //
-// stdout on success is exactly two lines, each ended by "\n":
+// Without a flag, stdout on success is exactly two lines, each ended by "\n":
 //   WORKTREE=<absolute path>
 //   LEDGER=<absolute path>
+// With a flag, stdout is one line with only the selected path.
 // WORKTREE is git's toplevel for <dir>. LEDGER is the main worktree when <dir> is in
 // a linked worktree and the main worktree holds a `.devflow/` folder that is not the
 // home directory; otherwise it is the toplevel. When git does not know the ledger
@@ -25,7 +26,7 @@
 // exit code is not 0. The caller then uses its start directory for both roots.
 //
 // Exit codes:
-//   0  resolved — the two lines above
+//   0  resolved — the requested path or paths
 //   1  usage error — usage on stderr
 //   2  input unusable — <dir> is missing or not a directory, or a path holds a control
 //      character (any C0 character, such as CR, LF or NUL)
@@ -54,7 +55,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'Usage: node resolve-root.cjs [<dir>]';
+const USAGE = 'Usage: node resolve-root.cjs [--ledger|--worktree] [<dir>]';
 
 /** Any C0 control character: a path that holds one cannot be a one-line answer. */
 const CONTROL_RE = /[\x00-\x1f]/;
@@ -64,15 +65,25 @@ const OUTPUT_RE = process.platform === 'win32'
   ? /^WORKTREE=[A-Z]:\/[^\x00-\x1f]*\nLEDGER=[A-Z]:\/[^\x00-\x1f]*$/
   : /^WORKTREE=\/[^\x00-\x1f]*\nLEDGER=\/[^\x00-\x1f]*$/;
 
+const ROOT_LINE_RE = process.platform === 'win32' ? /^[A-Z]:\/[^\x00-\x1f]*$/ : /^\/[^\x00-\x1f]*$/;
+
 /**
  * @param {readonly string[]} argv  process.argv
- * @returns {{ kind: 'resolve', dir: string } | { kind: 'usage', usage: string }}
+ * @returns {{ kind: 'resolve', dir: string, selection: 'both' | '--ledger' | '--worktree' } | { kind: 'usage', usage: string }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
+  if (rest.length > 2) return { kind: 'usage', usage: USAGE };
+  /** @type {'both' | '--ledger' | '--worktree'} */
+  let selection = 'both';
   /** @type {string[]} */
   const positionals = [];
   for (const arg of rest) {
+    if (arg === '--ledger' || arg === '--worktree') {
+      if (selection !== 'both') return { kind: 'usage', usage: USAGE };
+      selection = arg;
+      continue;
+    }
     if (typeof arg !== 'string' || arg.startsWith('-')) {
       return {
         kind: 'usage',
@@ -82,7 +93,7 @@ function parseArgs(argv) {
     positionals.push(arg);
   }
   if (positionals.length > 1) return { kind: 'usage', usage: USAGE };
-  return { kind: 'resolve', dir: positionals.length === 1 ? positionals[0] : process.cwd() };
+  return { kind: 'resolve', dir: positionals[0] ?? process.cwd(), selection };
 }
 
 /**
@@ -142,6 +153,8 @@ function main(argv, deps) {
     if (CONTROL_RE.test(worktree) || CONTROL_RE.test(ledger)) {
       return fail(EXIT_CODES.INPUT_UNUSABLE, 'a root path holds a control character');
     }
+    if (args.selection === '--ledger') return { code: EXIT_CODES.RESOLVED, line: ledger };
+    if (args.selection === '--worktree') return { code: EXIT_CODES.RESOLVED, line: worktree };
     return { code: EXIT_CODES.RESOLVED, line: 'WORKTREE=' + worktree + '\nLEDGER=' + ledger };
   } catch (_) {
     return fail(EXIT_CODES.INTERNAL_ERROR, 'internal error');
@@ -161,7 +174,9 @@ function settleOutcome(outcome) {
     return { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }
   if (o.code === EXIT_CODES.RESOLVED) {
-    return OUTPUT_RE.test(o.line) ? { code: o.code, line: o.line } : { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
+    return OUTPUT_RE.test(o.line) || ROOT_LINE_RE.test(o.line)
+      ? { code: o.code, line: o.line }
+      : { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }
   return { code: o.code === EXIT_CODES.USAGE || o.code === EXIT_CODES.INPUT_UNUSABLE ? o.code : EXIT_CODES.INTERNAL_ERROR, line: '' };
 }

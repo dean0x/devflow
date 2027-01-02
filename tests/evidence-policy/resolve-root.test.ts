@@ -119,6 +119,17 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
     expect(r.stdout).toBe(answer(wt, main));
   });
 
+  it.each([['--ledger', () => main], ['--worktree', () => wt]] as const)(
+    '%s prints only the selected root, from cwd or from a folder argument', (flag, selectedRoot) => {
+      for (const [args, cwd] of [[[flag], wt], [[flag, wt], home]] as const) {
+        const r = runResolver({ home, args, cwd, script: ROOT_SCRIPT });
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stdout).toBe(`${selectedRoot()}\n`);
+        expect(r.stderr).toBe('');
+      }
+    },
+  );
+
   it('names the worktree for both roots when the main worktree holds no `.devflow/` folder', () => {
     const r = run(plainWt);
     expect(r.status).toBe(0);
@@ -214,12 +225,16 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
     });
 
     it('refuses two arguments and a flag, as a usage error', () => {
-      for (const args of [[main, sub], ['--help']]) {
+      for (const args of [[main, sub], ['--help'], ['--ledger', '--worktree'], ['--ledger', '--ledger']]) {
         const r = runResolver({ home, args, script: ROOT_SCRIPT });
         expect(r.stdout, args.join(' ')).toBe('');
         expect(r.status, args.join(' ')).toBe(1);
-        expect(r.stderr, args.join(' ')).toContain('Usage: node resolve-root.cjs [<dir>]');
+        expect(r.stderr, args.join(' ')).toContain('Usage: node resolve-root.cjs [--ledger|--worktree] [<dir>]');
       }
+    });
+
+    it.each(['--ledger', '--worktree'])('prints nothing with %s when the folder is absent', flag => {
+      expectClosed(runResolver({ home, args: [flag, path.join(base, 'missing')], script: ROOT_SCRIPT }), 2);
     });
 
     it('fails when git is not installed on the path', () => {

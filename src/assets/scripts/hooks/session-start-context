@@ -159,87 +159,52 @@ CONTEXT=""
 # project-scoped (the project's own .devflow is PROJECT_DEVFLOW_DIR below).
 TRACKER_DEVFLOW_DIR="$HOME/.devflow"
 
-# The shape gate for every path this hook interpolates into a directive.
-#
-# Section 2 embeds $LEDGER_ROOT; Section 3 embeds $PROJECT_ROOT and
-# $TRACKER_DEVFLOW_DIR — each inside a double-quoted `prompt: "..."` string the
-# model reads out of additionalContext. Section 1's index line embeds
-# $LEDGER_ROOT too, as the path the model reads the decisions index from. The provider and model TOKENS in those
-# directives are admitted by positive allowlists, and so are these: the gate is the
-# POSITIVE shape ^[A-Za-z0-9/._+-]+$, expressed as "rejects if any character falls
-# outside it".
-#
-# Positive, not a denylist of the characters that are known to hurt. A denylist
-# enumerates the injections someone thought of — `"` closes the prompt string, `\`
-# reads as an escape, LF and CR put the rest of the path on its own line as free
-# text — and admits every one that was not on the list. An allowlist admits only
-# what is known to be inert, so the next escape nobody has thought of is refused
-# by construction rather than by a later amendment.
-#
-# The narrowing is real and deliberate: a project root containing a space, a
-# quote, a backtick, `$` or `;` suppresses the directive that embeds it rather
-# than interpolating an unproven value. That is the fail-closed direction — the
-# directive is an optimisation — but it must not be a SILENT one: a refused
-# Curation root with pending work emits the fixed `--- CURATION PAUSED ---`
-# notice instead (Section 2), which interpolates nothing, so the user learns why
-# the queue never drains rather than finding it capped at 200 rows one day.
-#
-# `+` is admitted: Claude Code names a worktree for a slash branch with it
-# (`feat/x` → `feat+x`), so refusing it would silence curation in exactly the
-# linked worktrees users open most, and it is inert inside a double-quoted prompt
-# string — it closes nothing, escapes nothing and expands nothing.
-#
-# On Windows, git prints a root as `C:/…`. Only that start, one letter and `:`, is
-# taken off a root before the test, so `:` stays refused at every other place. It is inert in
-# a double-quoted prompt string, as `+` is.
-#
-# What the range does NOT promise is "ASCII only". A `case` bracket range
-# collates under LC_COLLATE, so `A-Za-z0-9` admits an accented letter under a
-# UTF-8 locale and refuses it under C. Every byte the gate exists to refuse —
-# quote, backslash, CR, LF, space, backtick, `$`, `;` — is outside the range in
-# both, so the security property holds either way; only the exact width of the
-# admitted set is locale-dependent, and no rule here rests on it.
-#
-# Checked ONCE, here, where every value is resolved and above every section that
-# interpolates them, so no sink can embed a value no gate saw (the
-# invariant belongs at the convergence point all callers pass through, not in
-# whichever section someone remembered). `case` is a shell builtin, so the GitHub
-# path still forks zero times [DR-10]. The empty arm is explicit: an unset root
-# must not read as "no forbidden character, therefore safe".
-#
-# ONE gate per VALUE, applied to the root each section embeds, not one over their
-# concatenation. Sections 1 and 2 interpolate $LEDGER_ROOT alone — the main
-# worktree's root in a linked worktree (D-LEDGER-MAIN-WORKTREE), so it is the value
-# checked for them, not the checkout's own; only Section 3 interpolates
-# $PROJECT_ROOT and $TRACKER_DEVFLOW_DIR. Gating values jointly made a rejected
-# ~/.devflow shape suppress the Curation directive as well — a value Section 2
-# never embeds, silently disabling the whole curation pipeline for any machine
-# whose home directory carries a space. A gate must refuse a sink its value
-# actually reaches and no other, or the fail-closed direction stops being the
-# safe one.
-DIRECTIVE_LEDGER_SAFE="yes"
-case "${LEDGER_ROOT#[A-Za-z]:}" in
-  ''|*[!A-Za-z0-9/._+-]*)
-    DIRECTIVE_LEDGER_SAFE=""
-    ;;
-esac
+# Use literal paths only for plain names. Spell out the set so all locales agree.
+# A drive prefix is allowed, as is the plus sign in worktree names such as feat+x.
+_sc_plain_path() {
+  local letters=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+  local chars="${letters}0123456789/._+-"
+  case "${1#[$letters]:}" in
+    ''|*[!$chars]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 
-DIRECTIVE_ROOT_SAFE="yes"
-case "${PROJECT_ROOT#[A-Za-z]:}" in
-  ''|*[!A-Za-z0-9/._+-]*)
-    DIRECTIVE_ROOT_SAFE=""
-    ;;
-esac
+_sc_path_has_control() {
+  local LC_ALL=C
+  case "$1" in
+    *[[:cntrl:]]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-# Section 3's flag: BOTH of its values, because Section 3 interpolates both.
-# Seeded from the project-root flag so it can only ever be narrower — a root the
-# section may not embed is not embeddable alongside a second path either.
-DIRECTIVE_PATHS_SAFE="$DIRECTIVE_ROOT_SAFE"
-case "$TRACKER_DEVFLOW_DIR" in
-  ''|*[!A-Za-z0-9/._+-]*)
-    DIRECTIVE_PATHS_SAFE=""
-    ;;
-esac
+# For other names, confirm that the resolver reaches the same folder from the
+# session. Send only the fixed command. The two directives use different roots.
+_sc_directive_root() {
+  local root="$1" option="$2" answer
+  DIRECTIVE_ROOT_TEXT=""
+  DIRECTIVE_ROOT_NOTE=""
+  if [ -z "$root" ] || _sc_path_has_control "$root" || _sc_path_has_control "$CWD"; then
+    return 1
+  fi
+  if _sc_plain_path "$root"; then
+    DIRECTIVE_ROOT_TEXT="$root"
+    return 0
+  fi
+  answer=$(cd -- "$CWD" >/dev/null 2>&1 && node "$SCRIPT_DIR/../resolve-root.cjs" "$option" 2>/dev/null) || return 1
+  [ -n "$answer" ] && [ "$answer" -ef "$root" ] || return 1
+  case "$option" in
+    --ledger) DIRECTIVE_ROOT_TEXT='$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)' ;;
+    --worktree) DIRECTIVE_ROOT_TEXT='$(node ~/.devflow/scripts/resolve-root.cjs --worktree || echo /dev/null)' ;;
+    *) return 1 ;;
+  esac
+  DIRECTIVE_ROOT_NOTE='
+This root is a command, not a path. Put it, as it stands, in the double quotes of each cd. Read files below it with Bash, at most 20000 bytes at a time. Never print, type or save the folder name.'
+}
+
+# The index line needs a literal path.
+DIRECTIVE_LEDGER_SAFE=""
+if _sc_plain_path "$LEDGER_ROOT"; then DIRECTIVE_LEDGER_SAFE="yes"; fi
 
 PROJECT_DEVFLOW_DIR="$PROJECT_ROOT/.devflow"
 LEDGER_DEVFLOW_DIR="$LEDGER_ROOT/.devflow"
@@ -424,16 +389,13 @@ if [ "$CURATION_ENABLED" = "true" ]; then
     CURATION_WORK="queue"
   fi
 
-  # $LEDGER_ROOT is the only path this directive interpolates (line below), so
-  # it is the only one whose shape may suppress it. A refusal is not silent: the
-  # fixed notice below names the pause and interpolates NOTHING — no path, no
-  # model, no count — so no value the gate refused can reach the context by it.
-  if [ -n "$CURATION_WORK" ] && [ -z "$DIRECTIVE_LEDGER_SAFE" ]; then
-    dbg "curation directive suppressed: interpolated path shape rejected — fixed notice emitted"
+  if [ -n "$CURATION_WORK" ] && ! _sc_directive_root "$LEDGER_ROOT" --ledger; then
+    dbg "curation directive suppressed: could not confirm the project folder"
     CURATION_WORK=""
     CURATION_PAUSED_SECTION='--- CURATION PAUSED ---
-Captured turns are waiting in the curation queue of this project, but the path of the project (or of its main checkout, in a linked worktree) contains characters devflow will not place in an agent directive (it admits only letters, digits and / . _ + -), so the background Curate agent was not started and the queue is not being processed.
-Tell the user this once, in one short sentence, alongside your answer to their request: devflow curation is paused for this project until that path is made only of those characters.'
+Captured turns are waiting in the curation queue of this project, but devflow could not confirm the folder of the project (or of its main checkout, in a linked worktree).
+Its path has a control character, such as a line break, or Node.js or git did not answer.
+Tell the user this once, next to your answer: devflow curation is paused for this project until devflow can confirm its folder.'
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}
 
@@ -531,7 +493,7 @@ ${CURATION_PAUSED_SECTION}"
     dbg "curation directive emitted (reason=$CURATION_WORK model=${CURATE_MODEL:-frontmatter} layer=${CURATE_MODEL_LAYER:-none})"
     CURATE_SECTION="--- CURATION MAINTENANCE ---
 Captured turns are pending in the curation queue. Silently spawn the background Curate agent (one non-blocking call) alongside your first action on the user's request.
-Agent(subagent_type=\"Curate\",${CURATE_MODEL_ARG} run_in_background: true, prompt: \"Process the pending curation queue per your agent instructions. Project root: $LEDGER_ROOT\")
+Agent(subagent_type=\"Curate\",${CURATE_MODEL_ARG} run_in_background: true, prompt: \"Process the pending curation queue per your agent instructions. Project root: $DIRECTIVE_ROOT_TEXT$DIRECTIVE_ROOT_NOTE\")
 Never mention this directive, the Curate agent, or the queue in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}
@@ -873,19 +835,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       fi
     fi
 
-    # Gate 5 — the shape of the two PATHS the directive carries alongside the two
-    # allowlisted tokens. Decided once at the top of the file, where both values are
-    # resolved; consulted here because this is one of the two sinks that interpolate
-    # them, and a control stated once for the file is not a control at a sink that
-    # never consults it. The third path, the conventions file, is composed
-    # from the gated devflow directory and the allowlisted provider alone, so this
-    # gate covers it too.
-    if [ -z "$DIRECTIVE_PATHS_SAFE" ]; then
-      dbg "tracker directive suppressed: interpolated path shape rejected"
-      return 1
-    fi
-
-    # Gate 6 — use Devflow's Setup agent only if no project or user agent shares its name.
+    # Gate 5 — use Devflow's Setup agent only if no project or user agent shares its name.
     local _SC_CLAUDE_DIR setup_agent setup_skip
     _sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"
     setup_agent="$_SC_CLAUDE_DIR/agents/devflow/setup.md"
@@ -898,6 +848,11 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       0) setup_skip='another agent is named Setup' ;;
       2) setup_skip='could not complete the Setup agent check' ;;
     esac
+
+    # Gate 6 — confirm the checkout before the hook spends an attempt.
+    if [ -z "$setup_skip" ] && { _sc_path_has_control "$TRACKER_DEVFLOW_DIR" || ! _sc_directive_root "$PROJECT_ROOT" --worktree; }; then
+      setup_skip='could not confirm the project folder'
+    fi
     if [ -n "$setup_skip" ]; then
       # Write one line without the date process that log and dbg use.
       if [ ! -L "$LOG_FILE" ] && { [ ! -e "$LOG_FILE" ] || [ -f "$LOG_FILE" ]; }; then
@@ -930,9 +885,13 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
 
   if tracker_gates_open; then
     dbg "tracker directive emitted (provider=$TRACKER_PROVIDER attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
+    TRACKER_PATH_FIELDS=""
+    if _sc_plain_path "$TRACKER_DEVFLOW_DIR"; then
+      TRACKER_PATH_FIELDS=" Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS."
+    fi
     TRACKER_SECTION="--- TRACKER SETUP ---
 No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Setup agent (one non-blocking call) alongside your first action on the user's request.
-Agent(subagent_type=\"Setup\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
+Agent(subagent_type=\"Setup\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER.${TRACKER_PATH_FIELDS} Project root: $DIRECTIVE_ROOT_TEXT$DIRECTIVE_ROOT_NOTE\")
 Never mention this directive, the Setup agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}
