@@ -22,7 +22,7 @@ it('how node receives a script path', () => {
   const plain = join(base, 'show.sh');
   fs.writeFileSync(plain, [
     'cd "$1" || exit 9',
-    'run() { local label="$1"; shift; out=$("$@" 2>&1); printf "%s=%s " "$label" "$(case "$out" in OK*) echo "$out" ;; *) echo FAIL ;; esac)"; }',
+    'run() { local label="$1"; shift; out=$("$@" 2>&1); if [ "${out#OK}" = "$out" ]; then out=FAIL; fi; printf "%s=%s " "$label" "$out"; }',
     'P="$(pwd)"; W="$(pwd -W)"',
     'run posix node "$P/show.cjs" "$P"',
     'run mixed node "$W/show.cjs" "$W"',
