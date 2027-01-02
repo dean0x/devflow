@@ -213,6 +213,59 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(real)).toEqual(Buffer.concat([before, after]));
   });
 
+  it.each(['upgrade', 'remove'] as const)('restores the profile owner and group before the final mode on %s', async action => {
+    const file = path.join(dir, 'rc');
+    await fs.writeFile(file, '# user bytes\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    await fs.chmod(file, 0o640);
+    const original = await fs.lstat(file);
+    const uid = original.uid + 1;
+    const gid = original.gid + 1;
+    const lstat = vi.spyOn(fs, 'lstat').mockResolvedValueOnce(Object.assign(original, { uid, gid }));
+    const modes: number[] = [];
+    const chown = vi.spyOn(fs, 'chown').mockImplementation(async tmp => {
+      modes.push((await fs.stat(tmp)).mode & 0o777);
+    });
+    try {
+      const result = action === 'upgrade' ? await setUpSafeDelete([target('bash', file)], 'trash') : await removeSafeDelete([file]);
+      expect(result).toMatchObject([{ kind: action === 'upgrade' ? 'upgraded' : 'removed' }]);
+      expect(chown).toHaveBeenCalledExactlyOnceWith(`${file}.tmp.${process.pid}`, uid, gid);
+      expect(modes).toEqual([0o600 & ~process.umask()]);
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    } finally {
+      chown.mockRestore();
+      lstat.mockRestore();
+    }
+  });
+
+  it('keeps the profile when it cannot restore the owner and group', async () => {
+    const file = path.join(dir, 'rc');
+    const body = '# user bytes\n';
+    await fs.writeFile(file, body);
+    const original = await fs.lstat(file);
+    const lstat = vi.spyOn(fs, 'lstat').mockResolvedValueOnce(Object.assign(original, { gid: original.gid + 1 }));
+    const chown = vi.spyOn(fs, 'chown').mockRejectedValueOnce(new Error('Cannot restore group'));
+    try {
+      expect(await setUpSafeDelete([target('bash', file)], 'trash')).toMatchObject([{ kind: 'failed', reason: 'Cannot restore group' }]);
+      expect(await fs.readFile(file, 'utf8')).toBe(body);
+      expect(await fs.readdir(dir)).toEqual(['rc']);
+    } finally {
+      chown.mockRestore();
+      lstat.mockRestore();
+    }
+  });
+
+  it('leaves a profile larger than 16 MiB unchanged', async () => {
+    const file = path.join(dir, 'rc');
+    const size = 16 * 1024 * 1024 + 1;
+    await fs.writeFile(file, '# user bytes\n');
+    await fs.truncate(file, size);
+    expect(await readSafeDeleteState(file)).toBe('unreadable');
+    expect(await setUpSafeDelete([target('bash', file)], 'trash')).toMatchObject([{ kind: 'failed' }]);
+    expect(await removeSafeDelete([file])).toMatchObject([{ kind: 'failed' }]);
+    expect((await fs.stat(file)).size).toBe(size);
+    expect(await fs.readdir(dir)).toEqual(['rc']);
+  });
+
   it.each(['upgrade', 'remove'] as const)('keeps the original when the atomic %s fails', async action => {
     const file = path.join(dir, 'rc');
     const original = Buffer.from('# user bytes\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');

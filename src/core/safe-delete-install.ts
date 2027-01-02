@@ -1,10 +1,12 @@
 import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { readRegularFileBytes } from './read-file-bytes.js';
 import type { SafeDeleteTarget, Shell } from './safe-delete.js';
 
 const START_MARKER = '# >>> Devflow safe-delete >>>';
 const END_MARKER = '# <<< Devflow safe-delete <<<';
+const MAX_PROFILE_BYTES = 16 * 1024 * 1024;
 
 /** Bump this when the safe-delete block, or its place in the file, changes. */
 export const SAFE_DELETE_BLOCK_VERSION = 3;
@@ -149,7 +151,7 @@ export async function isAlreadyInstalled(profilePath: string): Promise<boolean> 
 interface Profile {
   readonly file: string;
   readonly content: string;
-  readonly mode?: number;
+  readonly metadata?: { readonly mode: number; readonly uid: number; readonly gid: number };
 }
 
 async function readProfile(profilePath: string): Promise<Profile> {
@@ -162,8 +164,10 @@ async function readProfile(profilePath: string): Promise<Profile> {
     if (stat === undefined) return { file, content: '' };
     if (!stat.isSymbolicLink()) {
       if (!stat.isFile()) throw new Error('not a regular file');
+      const result = await readRegularFileBytes(file, MAX_PROFILE_BYTES);
+      if (!result.ok) throw new Error(result.code === 'EFBIG' ? 'profile exceeds 16 MiB' : `cannot read profile (${result.code})`);
       // Map each byte to one code unit. The markers and line breaks use ASCII.
-      return { file, content: await fs.readFile(file, 'latin1'), mode: stat.mode & 0o7777 };
+      return { file, content: result.bytes.toString('latin1'), metadata: { mode: stat.mode & 0o7777, uid: stat.uid, gid: stat.gid } };
     }
     file = await fs.realpath(file).catch(async (error: unknown) => {
       if (!isMissingFile(error)) throw error;
@@ -174,10 +178,11 @@ async function readProfile(profilePath: string): Promise<Profile> {
 }
 
 async function writeProfile(profilePath: string, profile: Profile, content: string): Promise<void> {
-  if (profile.mode === undefined) await fs.mkdir(path.dirname(profilePath), { recursive: true });
+  const { metadata } = profile;
+  if (metadata === undefined) await fs.mkdir(path.dirname(profilePath), { recursive: true });
   // A rename needs directory access, but must not override a read-only profile.
   else await fs.access(profile.file, constants.W_OK);
-  const mode = profile.mode === undefined ? undefined : { exactMode: profile.mode };
+  const mode = metadata === undefined ? undefined : { exactMode: metadata.mode, owner: metadata };
   await writeFileAtomicExclusive(profile.file, Buffer.from(content, 'latin1'), mode);
 }
 
