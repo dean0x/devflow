@@ -1,4 +1,4 @@
-import fs, { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import Module, { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { Interface } from 'node:readline/promises';
@@ -10,10 +10,26 @@ if (TEST_ARCHIVE_RUNTIME === 'old-node') Object.defineProperty(process.versions,
 const wizard = new URL('./archive-wizard.mjs', import.meta.url).href;
 if (TEST_ARCHIVE_SETUP_MODE) Object.defineProperty(process.stdin, 'isTTY', { value: true });
 
+const cleanupLog = join(process.env.HOME, 'cleanup-order');
+if (existsSync(cleanupLog)) {
+  const write = process.stdout.write;
+  process.stdout.write = function (chunk, ...args) {
+    if (String(chunk).includes('format 1 to format 2')) appendFileSync(cleanupLog, 'format notice\n');
+    return write.call(this, chunk, ...args);
+  };
+}
+
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (specifier, ...args) {
   if (specifier !== '@dean0x/archive/package.json') return resolveFilename.call(this, specifier, ...args);
-  if (!TEST_ARCHIVE_MANIFEST) throw new Error('Optional package is absent in this test.');
+  if (!TEST_ARCHIVE_MANIFEST) {
+    const log = process.env.TEST_ARCHIVE_RESOLUTION_LOG;
+    if (log) {
+      const consent = JSON.parse(readFileSync(join(process.env.HOME, '.devflow', 'archive', 'consent.json'), 'utf8'));
+      appendFileSync(log, `${consent.projects[join(process.cwd(), '.git')]?.state}\n`);
+    }
+    throw new Error('Optional package is absent in this test.');
+  }
   if (TEST_ARCHIVE_RECORD) {
     mkdirSync(dirname(TEST_ARCHIVE_RECORD), { recursive: true });
     writeFileSync(TEST_ARCHIVE_RECORD, '{"schema":1,"project_id":"stand-alone"}\n');

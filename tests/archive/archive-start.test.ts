@@ -11,6 +11,7 @@ import { sandboxEnv } from '../helpers.js';
 const TIMEOUT = 60_000;
 const VERSION = '0.2.5';
 const NEW_VERSION = '0.4.0';
+const UNKNOWN_VERSION = '0.3.0';
 const PROJECT_RECORD = {
   schema: 1, project_id: '00000000-0000-4000-8000-000000000001', created_at: '2026-12-01T00:00:00Z', remote: null,
 };
@@ -152,7 +153,7 @@ beforeEach(() => {
   cpSync(scriptsDir(), dirname(helper), { recursive: true });
   git(repo, 'init', '-q');
   git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
-  for (const version of [VERSION, NEW_VERSION]) {
+  for (const version of [VERSION, NEW_VERSION, UNKNOWN_VERSION]) {
     const bundle = join(devflow, 'archive', version);
     mkdirSync(bundle, { recursive: true, mode: 0o700 });
     writeFileSync(join(bundle, 'package.json'), '{"type":"module"}');
@@ -181,8 +182,11 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
   });
 
-  it.each(['format 2', 'bad magic', 'short header', 'unreadable file', 'linked file'])('does not set up an older Archive with %s', async issue => {
-    makeStore(true);
+  it.for([
+    ...['format 2', 'bad magic', 'short header', 'unreadable file', 'linked file'].map(issue => ({ issue, version: VERSION })),
+    { issue: 'format 2', version: UNKNOWN_VERSION },
+  ])('does not set up Archive $version with $issue', async ({ issue, version }, { skip }) => {
+    const record = makeStore(true);
     const file = join(key, 'archive-store', 'curation', 'curation.db');
     mkdirSync(dirname(file));
     const header = Buffer.alloc(100);
@@ -193,13 +197,27 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
       writeFileSync(outside, header);
       symlinkSync(outside, file);
     } else writeFileSync(file, issue === 'short header' ? header.subarray(0, 64) : header, { mode: issue === 'unreadable file' ? 0 : 0o600 });
-    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    if (issue === 'unreadable file') {
+      let readable = false;
+      try { readFileSync(file); readable = true; }
+      catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        if (code !== 'EACCES' && code !== 'EPERM') throw error;
+      }
+      if (readable) skip();
+    }
+    expect(consent.machineYes(devflow, version).ok).toBe(true);
+    const recordBytes = readFileSync(record);
+    const consentFile = consent.consentPath(devflow);
+    const consentBytes = readFileSync(consentFile);
 
     expect(await start()).toEqual(SILENT);
 
     expect(calls()).toEqual([]);
-    expect(latestConsent().projects).toEqual({});
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+    expect(readFileSync(consentFile).equals(consentBytes), 'consent changed').toBe(true);
+    expect(readFileSync(record).equals(recordBytes), 'store record changed').toBe(true);
+    if (issue === 'format 2') expect(readFileSync(file).equals(header), 'store header changed').toBe(true);
   });
 
   it('sets up an older Archive with store format 1', async () => {
@@ -229,6 +247,25 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(latestConsent().projects[key]?.state).toBe('on');
     expect(ready('module-hooks')).toBe(true);
     expect(readFileSync(join(month, 'other.jsonl'), 'utf8')).toBe('Other session');
+  });
+
+  it('turns off an unknown Archive version for a store with other sessions', async () => {
+    const month = makeSessionFolder();
+    const data = [['other.jsonl', 'Other session'], ['other.agent.json', '{}']] as const;
+    for (const [name, bytes] of data) writeFileSync(join(month, name), bytes);
+    const record = join(key, 'archive-store', 'project.json');
+    const before = readFileSync(record);
+    put('module-hooks');
+    expect(consent.projectYes(devflow, key, UNKNOWN_VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(calls()).toEqual([{ args: ['uninstall'], state: 'no' }]);
+    expect(get(CODE)).toBe('ARCHIVE_OTHER_SESSIONS');
+    expect(latestConsent()).toMatchObject({ bundle: UNKNOWN_VERSION, projects: { [key]: { state: 'no' } } });
+    expect(ready('module-hooks')).toBe(false);
+    expect(readFileSync(record).equals(before), 'store record changed').toBe(true);
+    for (const [name, bytes] of data) expect(readFileSync(join(month, name), 'utf8') === bytes, name).toBe(true);
   });
 
   it('keeps the stand-alone archive hooks when the project does not permit the Devflow archive', async () => {

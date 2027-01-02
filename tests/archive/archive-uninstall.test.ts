@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,17 +143,29 @@ function replaceArchiveWithLink(): string {
 }
 
 describe('full archive uninstall', () => {
-  it('leaves the stand-alone store and its hooks on full uninstall', async () => {
+  it.each([false, true])('leaves the stand-alone store and its hooks on full uninstall (purge accepted: %s)', async accepted => {
     installBundle();
-    const key = makeProject('one');
-    const record = join(key, 'archive-store', 'project.json');
-    const before = '{"schema":1,"project_id":"stand-alone"}';
-    writeFileSync(record, before);
+    const store = join(makeProject('stand-alone'), 'archive-store');
+    writeFileSync(join(store, 'project.json'), '{"schema":1,"project_id":"stand-alone"}');
+    const settingsDir = join(home, 'stand-alone', '.claude');
+    mkdirSync(settingsDir);
+    const hooks = join(settingsDir, 'settings.local.json');
+    writeFileSync(hooks, '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"archive sync"}]}]}}\n');
+    const files = readdirSync(store).sort();
+    const before = [...files.map(file => join(store, file)), hooks].map(file => [file, readFileSync(file)] as const);
+    const managed = accepted ? makeProject('managed') : undefined;
+    const confirm = vi.fn<ConfirmPrompt>().mockResolvedValue(true);
 
-    expect(await run()).toBe('complete');
+    expect(await run({ isTTY: accepted, confirm })).toBe('complete');
 
-    neverRun();
-    expect(readFileSync(record, 'utf8')).toBe(before);
+    expect(existsSync(store), 'stand-alone store is present').toBe(true);
+    expect(readdirSync(store).sort()).toEqual(files);
+    for (const [file, bytes] of before) expect(readFileSync(file).equals(bytes), file).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    if (managed !== undefined) {
+      expect(calls()).toEqual([['managed', 'uninstall', '--purge']]);
+      expect(existsSync(join(managed, 'archive-store'))).toBe(false);
+    } else neverRun();
   });
 
   it('completes after the consent writer refuses another project yes', async () => {
@@ -269,10 +281,15 @@ describe('full archive uninstall', () => {
     installBundle();
     const key = makeProject('one');
     rmSync(selectedBin());
-    vi.spyOn(bundleSource, 'resolveArchivePackage').mockResolvedValue({ ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' });
+    const statesAtResolution: unknown[] = [];
+    vi.spyOn(bundleSource, 'resolveArchivePackage').mockImplementation(async () => {
+      statesAtResolution.push(readEntry(key).state);
+      return { ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' };
+    });
 
     expect(await run()).toBe('failed');
 
+    expect(statesAtResolution).toEqual(['off']);
     neverRun();
     expect(readEntry(key).state).toBe('off');
     expect(output.join('')).toContain('ARCHIVE_CONSENT_FILE=');
