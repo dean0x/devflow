@@ -111,9 +111,11 @@ function source(key, pkg) {
   return undefined;
 }
 const equalsPackage = (key, file, side) => { const want = source(key, PKG[side]); try { return want !== undefined && want.equals(fs.readFileSync(file)); } catch { return false; } };
+/** Files that the old package has too, but only the new version installs. */
+const ADDED = new Set(['.devflow/scripts/core/echo-value.js']);
 /** A changed file of the package itself: each side has exactly the file of its own package (or none, if the package has none), with the same mode. */
 function shipped(k, a, b) {
-  const ok = (t, side) => t.res.has(k) ? t.own.has(k) : source(k, PKG[side]) === undefined;
+  const ok = (t, side) => t.res.has(k) ? t.own.has(k) : source(k, PKG[side]) === undefined || side === 'old' && ADDED.has(k);
   const mode = t => t.res.get(k)?.split(' ')[1];
   return (a.own.has(k) || b.own.has(k)) && ok(a, 'old') && ok(b, 'new') && (!a.res.has(k) || !b.res.has(k) || mode(a) === mode(b));
 }

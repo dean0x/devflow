@@ -53,7 +53,7 @@ const compare = (seen) => {
   const diffs = []; let text = 0, files = 0, said = 0; const codes = {};
   seen.old.forEach((a, i) => { const b = seen.new[i]; text += a.out.length + a.err.length; if (a.out) said++; codes[a.code] = (codes[a.code] ?? 0) + 1;
     if (a.code !== b.code) diffs.push(`${a.label}: exit ${a.code} | ${b.code}`);
-    for (const k of ['out', 'err']) if (a[k] !== b[k]) diffs.push(`${a.label}: std${k}`, ...lineDiff(a[k], b[k], 4));
+    for (const k of ['out', 'err']) if (a[k] !== b[k]) diffs.push(`${a.label}: std${k}`, ...lineDiff(a[k], b[k]));
     if (a.t) { files = Math.max(files, a.t.res.size); const d = treeDiff(a.t, b.t, allowed); if (d.length) diffs.push(`${a.label}: files`, ...d); } });
   return { diffs, proof: `runs=${seen.old.length} with-output=${said} exits=${JSON.stringify(codes)} text=${text} files=${files}` };
 };

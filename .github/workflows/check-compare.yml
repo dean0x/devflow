@@ -18,6 +18,7 @@ jobs:
           - { id: cli-2, run: "cli.mjs --only ^[23]-" }
           - { id: cli-4, run: "cli.mjs --only ^4-" }
           - { id: cli-5, run: "cli.mjs --only ^5-" }
+          - { id: cli-7, run: "cli.mjs --only ^7-" }
           - { id: proxy, run: "cli.mjs --only ^6- --with-proxy" }
           - { id: noise, run: "cli.mjs --only default --old-old" }
           - { id: hooks-jq, run: "hooks.mjs --only ^hooks.*\\sjq$" }
@@ -29,6 +30,7 @@ jobs:
           - { base: 3.40.0-beta.2, id: beta2-cli-2, run: "cli.mjs --only ^[23]-" }
           - { base: 3.40.0-beta.2, id: beta2-cli-4, run: "cli.mjs --only ^4-" }
           - { base: 3.40.0-beta.2, id: beta2-cli-5, run: "cli.mjs --only ^5-" }
+          - { base: 3.40.0-beta.2, id: beta2-cli-7, run: "cli.mjs --only ^7-" }
           - { base: 3.40.0-beta.2, id: beta2-hooks-jq, run: "hooks.mjs --only ^hooks.*\\sjq$" }
           - { base: 3.40.0-beta.2, id: beta2-hooks-nojq, run: "hooks.mjs --only ^hooks.*nojq$" }
           - { base: 3.40.0-beta.2, id: beta2-hooks-rest, run: "hooks.mjs --only ^(env|stdin|shell)" }

@@ -1,68 +1,8 @@
 // The CLI of two versions with the same inputs: files, exit code and printed text after each step.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { PKG, SIDES, WORK, add, clean, envFor, has, lineDiff, main, run, systemHash, tree, treeDiff } from './lib.mjs';
-import { project } from './project.mjs';
-
-const SYSTEM = has('system-settings'), PROXY = has('with-proxy'), SELF = has('self-check'), SAME_SIDE = has('old-old');
-if (SAME_SIDE) PKG.new = PKG.old;
-const before = systemHash();
-const allowed = new Set(); const shippedBad = []; const intended = new Map(); let shippedOk = 0;
-
-const node = process.execPath;
-/** The packaged files that an install may copy, by name, to prove that each installed script is the one of its own package. */
-const packaged = {};
-for (const side of SIDES) { packaged[side] = new Map(); for (const top of ['src/assets/scripts', 'dist']) for (const e of fs.readdirSync(path.join(PKG[side], top), { recursive: true, withFileTypes: true })) if (e.isFile()) {
-  const list = packaged[side].get(e.name) ?? []; list.push(fs.readFileSync(path.join(e.parentPath ?? e.path, e.name))); packaged[side].set(e.name, list); } }
-
-function checkShipped(home, side) {
-  const root = path.join(home, '.devflow/scripts'); if (!fs.existsSync(root)) return;
-  for (const e of fs.readdirSync(root, { recursive: true, withFileTypes: true })) if (e.isFile()) {
-    const file = path.join(e.parentPath ?? e.path, e.name); const bytes = fs.readFileSync(file);
-    if ((packaged[side].get(e.name) ?? []).some(b => b.equals(bytes))) shippedOk++; else shippedBad.push(`${side} ${path.relative(home, file)}`);
-  }
-}
-
-/** steps: an argument list, or {pkg, argv, cwd}, or a function (home, proj, side). */
-function scenario(name, steps, { homeName = 'home', setup, env: extra = {}, tolerate = [] } = {}) {
-  add(name, async () => {
-    const seen = {};
-    await Promise.all(SIDES.map(async side => {
-      const home = path.join(WORK, side, name.replace(/[^A-Za-z0-9.-]/g, '_'), homeName); fs.mkdirSync(home, { recursive: true });
-      const env = envFor(home, typeof extra === 'function' ? extra(home) : extra); const proj = await project(home, env);
-      fs.mkdirSync(path.join(home, '.claude'), { recursive: true }); if (setup) await setup(home, proj, side);
-      seen[side] = [];
-      for (const step of steps) {
-        if (typeof step === 'function') { await step(home, proj, side); continue; }
-        const { pkg = side, cwd = proj, argv = step.argvOf?.(side) } = Array.isArray(step) ? { argv: step } : step;
-        const r = await run(node, [path.join(PKG[pkg], 'dist/cli.js'), ...argv], { cwd, env });
-        if (SELF && side === 'new') r.out += 'planted\n';
-        const t = tree(home, side, undefined, pkg);
-        if (pkg === side) checkShipped(home, side);
-        seen[side].push({ label: clean(`${pkg === side ? '' : `[${pkg}] `}${argv.join(' ')}`, side, home), code: r.code, out: clean(r.out, side, home, pkg), err: clean(r.err, side, home, pkg), t });
-      }
-    }));
-    const diffs = []; let files = 0, bytes = 0; const codes = [];
-    seen.old.forEach((a, i) => {
-      const b = seen.new[i]; files = Math.max(files, a.t.res.size); bytes += a.out.length + a.err.length; codes.push(a.code === b.code ? a.code : `${a.code}/${b.code}`);
-      const at = `step ${i + 1} (${a.label})`;
-      if (a.code !== b.code) diffs.push(`${at}: exit ${a.code} | ${b.code}`);
-      for (const k of ['out', 'err']) if (a[k] !== b[k]) {
-        const d = lineDiff(a[k], b[k]); const plus = d.filter(l => l.startsWith('+')).join(' ');
-        if (tolerate.some(x => x.test(plus)) && !d.some(l => l.startsWith('-') && l.length > 6)) { intended.set(plus.slice(0, 1200), (intended.get(plus.slice(0, 1200)) ?? 0) + 1); continue; }
-        diffs.push(`${at}: std${k}`, ...d);
-      }
-      const d = treeDiff(a.t, b.t, allowed); if (d.length) diffs.push(`${at}: files`, ...d);
-    });
-    return { diffs, proof: `exit=${codes.join(',')} files=${files} text=${bytes}` };
-  });
-}
-
-const R = 'init --recommended'.split(' ');
-const w = s => s.split(' ');
-const OFF = w('init --recommended --no-ambient --no-memory --no-hud --no-knowledge --no-curation --no-rules --no-behavior --no-compliance --no-archive --no-proxy');
-const ON = w('init --recommended --ambient --memory --hud --knowledge --curation --rules --behavior --compliance gdpr,hipaa --archive --security user');
-const STATES = { default: R, on: ON, off: OFF, comp: [...R, '--compliance', 'gdpr,hipaa', '--tracker', 'jira'], plugin: w('init --plugin=implement,code-review') };
+import { WORK, tree } from './lib.mjs';
+import { OFF, ON, PROXY, R, STATES, SYSTEM, finish, own, scenario, settings, w } from './scenario.mjs';
 
 // 1. fresh installs
 const one = ['--ambient', '--no-ambient', '--memory', '--no-memory', '--hud', '--no-hud', '--knowledge', '--no-knowledge', '--curation', '--no-curation', '--rules', '--no-rules',
@@ -107,10 +47,6 @@ scenario('4-cmd proxy-read', [R, w('proxy --status'), w('proxy --provider codex'
 // 5. hard places
 scenario('5-space home', [ON, ON, w('hud --status'), w('memory --disable'), w('memory --enable'), w('skills list'), w('uninstall --yes')], { homeName: 'my home' });
 scenario('5-colon home', [ON, w('hud --status'), w('skills list'), w('uninstall --yes')], { homeName: 'a:b' });
-const settings = (home, value) => fs.writeFileSync(path.join(home, '.claude/settings.json'), typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-const own = (home, line) => ({ model: 'opus', permissions: { allow: ['Bash(ls:*)'], deny: ['Read(x)'] }, env: { A: 'b' }, statusLine: { type: 'command', command: line },
-  hooks: { Stop: [{ hooks: [{ type: 'command', command: `bash "${home}/my/scripts/hooks/run-hook" capture-turn` }, { type: 'command', command: 'echo user' }] }],
-    SessionStart: [{ hooks: [{ type: 'command', command: `bash "${home}/.devflow/scripts/hooks/run-hook" session-start-context` }, { type: 'command', command: 'C:\\me\\scripts\\hooks\\run-hook session-start-memory' }] }] } });
 const lines = { mine: () => '~/.claude/statusline.sh', wrapped: h => `bash "${h}/.devflow/scripts/hud.sh"`, plain: h => `${h}/.devflow/scripts/hud.sh`, back: () => 'C:\\x\\.devflow\\scripts\\hud.sh', other: h => `bash "${h}/.devflow/scripts/hud.sh" --x` };
 for (const [k, f] of Object.entries(lines)) scenario(`5-settings ${k}`, [R, w('hud --status'), w('hud --disable'), w('hud --enable'), w('memory --disable'), w('ambient --disable'), w('uninstall --yes')], { setup: home => settings(home, own(home, f(home))) });
 scenario('5-settings broken', [R, w('memory --enable'), w('hud --status'), w('uninstall --yes')], { setup: h => settings(h, '{ "a": ') });
@@ -126,6 +62,33 @@ scenario('5-config-dir drive', [R, w('skills list'), w('uninstall --yes')], { en
 scenario('5-nogit', [R, w('memory --status'), w('knowledge --status'), w('uninstall --yes')], { setup: (h, p) => fs.renameSync(`${p}/.git`, `${h}/.t/moved`) });
 scenario('5-nojq', [R], { env: () => ({ PATH: path.join(WORK, 'bin-nojq') }) });
 
+// 7. an install with a wrong name, a file that can not be read, settings that are not complete
+const shadow = (home, name) => `${home}/.devflow/skills/${name}/SKILL.md`;
+const mine = home => { for (const n of ['security', 'testing']) fs.appendFileSync(shadow(home, n), '\nMY TEXT\n'); };
+const left = home => { const ok = ['security', 'testing'].filter(n => { try { return fs.readFileSync(shadow(home, n), 'utf8').includes('MY TEXT'); } catch { return false; } });
+  return { label: 'shadows', out: `left: ${ok.join(', ') || 'none'}`, must: [[ok.length === 2, 'both shadows are left']] }; };
+const TWO = [R, w('skills shadow security'), w('skills shadow testing'), mine];
+for (const [k, name] of Object.entries({ unknown: 'nope', part: 'secur' })) scenario(`7-unshadow ${k}`, [...TWO, { argv: w(`skills unshadow ${name}`), want: 1 }, left, w('skills list')]);
+scenario('7-unshadow right name', [...TWO, { argv: w('skills unshadow testing'), want: 0 }, w('skills list')]);
+scenario('7-shadow not readable', [...TWO, home => fs.chmodSync(shadow(home, 'security'), 0o000), { argv: R, want: 1 }, home => fs.chmodSync(shadow(home, 'security'), 0o644), left, { argv: R, want: 0 }]);
+
+// Settings with only the first half of the lines, with a byte-order mark, or with no text: exit 1, the file is named, its text stays, nothing else changes.
+const SET = home => path.join(home, '.claude/settings.json'), was = new Map();
+const KINDS = { half: t => { const l = t.split('\n'); return l.slice(0, Math.floor(l.length / 2)).join('\n'); }, mark: t => `\uFEFF${t}`, empty: () => '' };
+const change = kind => (home, proj, side) => { const text = KINDS[kind](fs.readFileSync(SET(home), 'utf8')); fs.writeFileSync(SET(home), text); was.set(home, { text, res: tree(home, side).res }); };
+const stays = (home, proj, side) => {
+  const { text, res } = was.get(home), now = tree(home, side).res; const changed = [...new Set([...res.keys(), ...now.keys()])].filter(k => res.get(k) !== now.get(k)).sort(); const same = fs.readFileSync(SET(home), 'utf8') === text;
+  return { label: 'settings', out: `same text: ${same}, changed entries: ${changed.length}`, must: [[same, 'settings.json stays as it is'], [changed.length === 0, `nothing else changes (${changed.length}: ${changed.slice(0, 8).join(', ')})`]] };
+};
+const REMOVAL = { uninstall: [w('uninstall --yes')], 'uninstall ambient': [w('uninstall --plugin ambient')] };
+const USES = { init: [R], 'init hud-only': [w('init --hud-only')], 'hud enable': [w('hud --enable'), w('hud --disable')], 'flags enable': [w('flags --enable tool-search'), w('flags --disable tool-search')],
+  'memory disable': [w('memory --disable')], 'ambient status': [w('ambient --status')], ...REMOVAL };
+for (const kind of Object.keys(KINDS)) for (const [k, [argv, first]] of Object.entries(kind === 'empty' ? REMOVAL : USES)) {
+  const setup = home => settings(home, own(home, '~/.claude/statusline.sh')), last = [change(kind), { argv, want: 1, says: ['settings.json'] }, stays];
+  scenario(`7-settings ${kind}, ${k}`, [[...R, '--ambient'], ...first ? [first] : [], ...last], { setup });
+  if (k.startsWith('init')) scenario(`7-settings ${kind}, first ${k}`, last, { setup });
+}
+
 // 6. routing: only on a machine with no real relay
 if (PROXY) {
   const steps = ports => [R, 'enable', w('proxy --status'), w('agents --set code --model sol --provider codex'), w('agents --list'), R, w('proxy --provider codex --off'), w('proxy --status'), w('proxy --disable'), w('proxy --status'), w('uninstall --yes')]
@@ -133,10 +96,4 @@ if (PROXY) {
   scenario('6-proxy', steps({ old: '4977', new: '4978' })); scenario('6-proxy left-on', [...steps({ old: '4987', new: '4988' }).slice(0, 3), w('uninstall --yes')]);
 }
 
-await main(() => {
-  const res = ['', `shipped scripts: ${shippedOk} installed files equal the file of their own package; not equal: ${shippedBad.length}`, ...[...new Set(shippedBad)].slice(0, 20)];
-  res.push(`script paths that differ between the versions (${allowed.size}): ${[...allowed].join(' ')}`);
-  for (const [t, n] of intended) res.push(`intended text, ${n} times: ${t}`);
-  const after = systemHash(); res.push(`system settings file unchanged: ${before === after}`); if (!SYSTEM && before !== after) process.exitCode = 2;
-  return res;
-});
+await finish();
