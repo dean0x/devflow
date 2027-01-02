@@ -104,7 +104,7 @@ afterEach(async () => {
 });
 
 function runInit(...complianceFlags: string[]): string {
-  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_FLAGS, '--verbose', ...complianceFlags]), {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_FLAGS, ...complianceFlags]), {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',
@@ -129,9 +129,9 @@ async function recordOnDisk(): Promise<unknown> {
 }
 
 describe('devflow init prints the posting notice once', () => {
-  it('prints it on the first compliance-off install, records the variant, and prints nothing on the next init', async () => {
-    const first = runInit('--no-compliance');
-    expect(noticeCount(first), first).toBe(1);
+  it.each([{ flags: ['--verbose'], count: 1 }, { flags: [], count: 0 }])('prints it $count times on a first compliance-off install with flags $flags, and nothing on the next init', async ({ flags, count }) => {
+    const first = runInit('--no-compliance', ...flags);
+    expect(noticeCount(first), first).toBe(count);
     expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
 
     const second = runInit('--no-compliance');

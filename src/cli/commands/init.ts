@@ -2702,9 +2702,10 @@ export const initCommand = new Command('init')
       else if (showDetails) p.log.info(msg.text);
     }
 
-    // The verbose notice follows a saved change to the non-posting build.
+    // The notice follows a saved change to the non-posting build. A person who had an
+    // install must see that posts stop. On a first install it is a detail for --verbose.
     if (
-      verbose && trackerLifecycle.manifestWritten &&
+      (verbose || overSaved) && trackerLifecycle.manifestWritten &&
       installRecord !== null &&
       postingNoticeDue(readInstalledVariants(existingManifest?.installedVariants), answers.compliance.enabled)
     ) {
