@@ -933,10 +933,7 @@ describe('capture hooks read the machine-wide memory and curation switches only'
   const curationQueue = () => path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
   const memoryQueue = () => path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl');
 
-  /**
-   * Manifests of a shape no writer produces. Each holds a `\u` escape, which sends
-   * the gate's fast path to the full parse, so the resolver's fold sees the shape.
-   */
+  /** Valid JSON with no boolean switch values. */
   const ODD_MANIFESTS: ReadonlyArray<readonly [string, string]> = [
     ['a manifest that is an array', '["\\u0041"]'],
     ['features set to a string', '{"features":"\\u0041"}'],
@@ -1007,7 +1004,9 @@ exec "$TEST_PARSER" "$@"
       expect(fs.readFileSync(calls, 'utf8')).toBe('called\n');
     }, NARROWING_TEST_BUDGET_MS);
 
-    it.each(['', '{"features":{"memory":false}', null])(`${name}: leaves both queues empty (%#)`, (text) => {
+    it.each([
+      '', '{"features":{"memory":false}', null, '{"features":{"curation": fa', '{"features":{"curation":true}',
+    ])(`${name}: leaves both queues empty (%#)`, (text) => {
       fs.mkdirSync(path.dirname(manifest()), { recursive: true });
       if (text === null) fs.mkdirSync(manifest());
       else fs.writeFileSync(manifest(), text);
