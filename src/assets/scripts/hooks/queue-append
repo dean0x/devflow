@@ -560,7 +560,7 @@ _qg_repo_file_can_narrow() {
 # prove that the writer finished. Leave all other shapes to the JSON parser.
 _qg_simple_manifest() {
   local LC_ALL=C gap=$'[ \t\r\n]*' word='"[-A-Za-z0-9_.:/]*"' bom=$'\xef\xbb\xbf'
-  local value="($word|true|false|null|[[]$gap($word($gap,$gap$word)*)?$gap[]])"
+  local value="($word|true|false|null|-?(0|[1-9][0-9]*)|[[]$gap($word($gap,$gap$word)*)?$gap[]])"
   local pair object level
   for level in 1 2 3; do
     pair="$word$gap:$gap$value"

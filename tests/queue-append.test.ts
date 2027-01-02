@@ -17,6 +17,9 @@ import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { getDefaultFlagsRecord } from '../src/core/flags.js';
+import { writeManifest } from '../src/core/manifest.js';
+import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { SETTINGS_SWITCH_TABLE, type SwitchRow } from './fixtures/settings-switch-table.js';
 import { sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
@@ -1107,6 +1110,34 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
 
   const manifestWith = (features: Record<string, unknown>): string =>
     JSON.stringify({ version: '2.0.0', features });
+
+  it.skipIf(process.platform === 'win32')('reads the installed manifest without jq or node', async () => {
+    const devflowDir = path.join(tmpDir, '.devflow');
+    await writeManifest(devflowDir, {
+      version: '3.40.0', plugins: ['devflow-core-skills'], scope: 'user', knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
+      features: {
+        ambient: true, memory: true, hud: true, knowledge: true, curation: true, rules: true,
+        flags: { ...getDefaultFlagsRecord(), 'max-concurrent-subagents': 40, 'view-mode': null },
+        security: 'user', proxy: true,
+        behavior: true, tdd: true, design: true, compliance: { enabled: true, frameworks: ['soc2'] },
+        tracker: { provider: 'github', servers: ['github'] }, gateLevel: 'full',
+      },
+      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      installedVariants: { curation: true, compliance: true, tdd: true, design: true },
+    });
+    const script = path.join(tmpDir, 'read-gates');
+    fs.symlinkSync(onRunPath('dirname'), path.join(tmpDir, 'dirname'));
+    fs.writeFileSync(script, withQueueAppend(`
+      queue_read_gates "$1"
+      printf '%s %s\\n' "$_QG_MEMORY" "$_QG_CURATION"
+    `));
+    const run = spawnSync(HOOK_BASH, [script, path.join(devflowDir, 'manifest.json')], {
+      env: sandboxEnv(tmpDir, { PATH: tmpDir }), encoding: 'utf8', timeout: HOOK_RUN_ALLOWANCE_MS,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toBe('');
+    expect(run.stdout.trim()).toBe('true true');
+  });
 
   for (const backend of [{ name: 'jq', noJq: false }, { name: 'node fallback', noJq: true }]) {
     describe(`${backend.name} backend`, () => {
