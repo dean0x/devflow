@@ -3280,12 +3280,17 @@ describe('uninstall and the install backups', () => {
     expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
   });
 
-  it('keeps a file that cannot be read during the wipe check', async () => {
+  it.each([false, true])('keeps a file when the wipe check read fails (after the first byte: %s)', async late => {
     await seedBackups();
     const open = fs.open.bind(fs);
     const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
       const handle = await open(file, flags, mode);
-      if (file === backupFile) vi.spyOn(handle, 'read').mockRejectedValueOnce(Object.assign(new Error(), { code: 'EIO' }));
+      if (file === backupFile) {
+        const read = handle.read.bind(handle);
+        const fault = vi.spyOn(handle, 'read');
+        if (late) fault.mockImplementationOnce(() => read(Buffer.alloc(1), 0, 1, 0));
+        fault.mockRejectedValueOnce(Object.assign(new Error(), { code: 'EIO' }));
+      }
       return handle;
     });
     try {

@@ -23,9 +23,9 @@ export async function readFileBytes(
   }
 }
 
-/** Check that a regular file can be read, without a full copy. */
+/** Check that a regular file can be read to EOF with a fixed buffer. */
 export async function probeRegularFile(filePath: string): Promise<string | null> {
-  const result = await readRegularFileBytes(filePath, 1, { noFollow: true, firstByteOnly: true });
+  const result = await readRegularFileBytes(filePath, Number.MAX_SAFE_INTEGER - 1, { noFollow: true, probe: true });
   return result.ok ? null : result.code;
 }
 
@@ -33,7 +33,7 @@ export async function probeRegularFile(filePath: string): Promise<string | null>
 export async function readRegularFileBytes(
   filePath: string,
   maxBytes: number,
-  options?: { readonly noFollow?: boolean; readonly firstByteOnly?: boolean },
+  options?: { readonly noFollow?: boolean; readonly probe?: boolean },
 ): Promise<{ readonly ok: true; readonly bytes: Buffer } | { readonly ok: false; readonly code: string }> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return { ok: false, code: 'EINVAL' };
   try {
@@ -44,20 +44,18 @@ export async function readRegularFileBytes(
     try {
       const opened = await file.stat();
       if (!opened.isFile()) return { ok: false, code: 'EINVAL' };
-      if (options?.firstByteOnly) {
-        const bytes = Buffer.alloc(1);
-        const { bytesRead } = await file.read(bytes, 0, 1, 0);
-        return { ok: true, bytes: bytes.subarray(0, bytesRead) };
-      }
-      if (opened.size > maxBytes) return { ok: false, code: 'EFBIG' };
-      const bytes = Buffer.alloc(opened.size + 1);
+      if (!Number.isSafeInteger(opened.size) || opened.size > maxBytes) return { ok: false, code: 'EFBIG' };
+      const limit = opened.size + 1;
+      const probe = options?.probe === true;
+      const bytes = Buffer.alloc(probe ? Math.min(limit, 64 * 1024) : limit);
       let total = 0;
-      for (let pass = 0; pass < bytes.length && total < bytes.length; pass++) {
-        const { bytesRead } = await file.read(bytes, total, bytes.length - total, null);
+      for (let pass = 0; pass < limit && total < limit; pass++) {
+        const offset = probe ? 0 : total;
+        const { bytesRead } = await file.read(bytes, offset, Math.min(bytes.length, limit - total), null);
         if (bytesRead === 0) break;
         total += bytesRead;
       }
-      return total > opened.size ? { ok: false, code: 'EFBIG' } : { ok: true, bytes: bytes.subarray(0, total) };
+      return total > opened.size ? { ok: false, code: 'EFBIG' } : { ok: true, bytes: bytes.subarray(0, probe ? 0 : total) };
     } finally {
       await file.close();
     }
