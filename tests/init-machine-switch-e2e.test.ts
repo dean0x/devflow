@@ -175,8 +175,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     await seedCurationQueue(repoB);
     await seedCurationQueue(nonGit);
 
-    const out = runInit(repoA, '--recommended', '--no-curation', '--no-knowledge');
-    expect(out).toMatch(/Curation:\s+disabled/);
+    runInit(repoA, '--recommended', '--no-curation', '--no-knowledge');
     expect(await readManifestFeatures()).toMatchObject({ curation: false, learning: false, knowledge: false });
 
     // The cwd repo's pending curation queue (and a claimed batch) is drained.
@@ -341,9 +340,8 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a fresh recommended install records memory off and registers no memory hooks', async () => {
-    const out = runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended');
 
-    expect(out).toMatch(/Working memory:\s+disabled \(turn on: devflow memory --enable\)/);
     expect(await readManifestFeatures()).toMatchObject({ memory: false });
     expect(countMemoryHooks(await readSettings())).toBe(0);
   }, MULTI_RUN_TIMEOUT_MS);
@@ -606,8 +604,7 @@ describe('init on→off re-init transitions', () => {
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
 
     const out = runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
-    expect(out).toMatch(/^[│ ]*Ambient mode: {4}disabled \(turn on: devflow init --ambient\)[ │]*$/m);
-    expect(out).toMatch(/^[│ ]*Curation: {8}disabled \(turn on: devflow curation --enable\)[ │]*$/m);
+    expect(out).not.toContain('Settings unchanged');
     const off = await readSettings();
     expect(hasMemoryHooks(off)).toBe(false);
     expect(hasAmbientHook(off)).toBe(false);

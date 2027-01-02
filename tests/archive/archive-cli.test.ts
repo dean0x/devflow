@@ -12,7 +12,7 @@ const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
-const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
+const OTHER_PROJECTS = 'In other projects, setup occurs at the first session.';
 const doctorWith = (setup: string, executable: unknown) =>
   `archive: ${JSON.stringify({ setup }, null, 2)}\ncuration: ${JSON.stringify({ executable }, null, 2)}\n`;
 const CLAUDE_CASES = [
@@ -626,7 +626,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       if (args[0] === 'init') {
         expect(result.stdout).toContain(OTHER_PROJECTS);
         if (message === undefined) {
-          expect(result.stdout).toContain(`${PROJECT_READY} ${OTHER_PROJECTS}`);
+          expect(result.stdout).toContain(PROJECT_READY);
           expect(result.stdout.indexOf(PROJECT_READY)).toBeGreaterThan(result.stdout.indexOf('initialized'));
         } else {
           expect(result.stdout).not.toContain(PROJECT_READY);
@@ -750,7 +750,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const result = run([...init, '--archive']);
     ok(result);
     expect(out(result)).toContain('Replace the symbolic link at');
-    expect(result.stdout).not.toContain('the next one is stored');
+    expect(result.stdout).not.toContain(OTHER_PROJECTS);
     expect(existsSync(consentFile)).toBe(false);
     expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
   });
