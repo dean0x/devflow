@@ -226,9 +226,11 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
     }
   });
 
-  it('a missing manifest reads as on', async () => {
-    expect(await readMachineFeature(devflowDir, 'memory')).toBe(true);
-  });
+  it.each([['memory', true], ['curation', false], ['knowledge', true]] as const)(
+    'with no manifest, %s reads as %s, as in the hooks', async (feature, on) => {
+      expect(await readMachineFeature(devflowDir, feature)).toBe(on);
+    },
+  );
 
   it('a manifest holding only the legacy kb:false reads knowledge as off', async () => {
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true, kb: false } }));
