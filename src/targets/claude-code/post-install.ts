@@ -1022,7 +1022,10 @@ export async function applyUserSecurityDenyList(
   currentTemplateDeny: string[],
 ): Promise<string> {
   const read = await readSettingsForUpdate(settingsPath);
-  if (!read.ok) throw new Error(read.error);
+  if (!read.ok) {
+    if (read.code === undefined) throw new SyntaxError(read.error);
+    throw Object.assign(new Error(read.error), { code: read.code });
+  }
   const merged = mergeDenyList(read.text ?? '{}', currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
   await writeSettingsFileAtomic(settingsPath, merged);
   return merged;

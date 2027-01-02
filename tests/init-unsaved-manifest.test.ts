@@ -117,7 +117,9 @@ describe('settleManifestStep', () => {
     expect(run.log.warn.mock.calls).toEqual([[warning]]);
     expect(run.log.setExitCode).not.toHaveBeenCalled();
     expect(step.value.messages).toEqual([
-      { level: 'warn', text: 'Failed to write installation manifest (install succeeded): write failed' },
+      { level: 'warn', text: process.platform === 'win32'
+        ? 'Failed to write installation manifest: ' + path.join('/devflow', 'manifest.json') + ' (UNKNOWN)'
+        : 'Failed to write installation manifest (install succeeded): write failed' },
       { level: 'warn', text: 'Tracker selection (github) was not persisted — the sentinel and attempt counters are unchanged. Re-run devflow init, or devflow tracker --set github.' },
     ]);
     expect(run.captureIO.writeSettings).not.toHaveBeenCalled();

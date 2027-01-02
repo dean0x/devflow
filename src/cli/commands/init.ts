@@ -580,8 +580,7 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
+  // The tracker depends on a saved selection. An unpersisted selection converges none
   // of them, so the on-disk state stays internally consistent and the next
   // `devflow init` retries the whole transition from an unchanged starting point.
   try {
@@ -589,7 +588,9 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: process.platform === 'win32'
+        ? `Failed to write installation manifest: ${fileFailureDetails(path.join(devflowDir, 'manifest.json'), error)}`
+        : `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -1177,6 +1178,14 @@ export async function hasJqOnWindows(
   return false;
 }
 
+function fileFailureDetails(file: string, error: unknown): string {
+  if (process.platform !== 'win32') return error instanceof Error ? error.message : String(error);
+  const label = escapeName(file);
+  if (error instanceof SyntaxError) return `${label} is not valid JSON`;
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return `${label} (${typeof code === 'string' && /^E[A-Z0-9_]{1,24}$/.test(code) ? code : 'UNKNOWN'})`;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1307,7 +1316,7 @@ export const initCommand = new Command('init')
         const updated = addHudStatusLine(earlySettingsJson ?? '{}', devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
-        p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
+        p.log.error(`Failed to update settings: ${fileFailureDetails(settingsPath, error)}`);
         process.exit(1);
       }
 
@@ -2410,6 +2419,12 @@ export const initCommand = new Command('init')
         try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
           p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
         }
+      } else if (process.platform === 'win32' && securityMode !== 'none') {
+        s.stop('Installation failed');
+        p.log.error('Could not read the settings template or it is empty.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
       } else if (verbose) {
         p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
@@ -2443,14 +2458,14 @@ export const initCommand = new Command('init')
               ? 'Security deny list written to ~/.claude/settings.json (declined managed)'
               : 'Security deny list applied to ~/.claude/settings.json');
           } catch (e) {
-            const message = e instanceof Error ? e.message : e;
             if (process.platform === 'win32') {
               s.stop('Installation failed');
-              p.log.error(`Could not update ${userSettingsPath}: ${message}`);
+              p.log.error(`Could not update settings: ${fileFailureDetails(userSettingsPath, e)}`);
               p.log.info(INCOMPLETE_INSTALL_HELP);
               process.exitCode = 1;
               return;
             }
+            const message = e instanceof Error ? e.message : e;
             if (declinedManaged) p.log.warn(`Could not write deny list to user settings: ${message}`);
             else if (verbose) p.log.warn(`Could not apply security deny list: ${message}`);
           }
@@ -2688,7 +2703,7 @@ export const initCommand = new Command('init')
         settingsFailed = true;
         // The manifest records the intended state for the next install attempt.
         p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
+          `Could not configure settings.json: ${fileFailureDetails(settingsPath, err)}. ` +
           'Manifest records intended state; run devflow init again to retry.',
         );
       }

@@ -810,7 +810,7 @@ describe('curation after an install', () => {
 });
 
 describe('an install that stopped in the middle', () => {
-  it('on Windows, asks the user to run init again when a settings update fails', () => {
+  it.each(['EPERM', 'JSON'])('on Windows, reports the result of a settings update without its contents (%s)', code => {
     const settings = join(home, '.claude', 'settings.json');
     const preload = windowsPreload(`const fs = require('node:fs');
 const rename = fs.promises.rename;
@@ -818,7 +818,8 @@ let refused = false;
 fs.promises.rename = async (from, to) => {
   if (!refused && to === ${JSON.stringify(settings)} && JSON.parse(fs.readFileSync(from, 'utf8')).permissions?.deny?.length) {
     refused = true;
-    throw Object.assign(new Error('Could not write settings'), { code: 'EPERM' });
+    if ('${code}' === 'JSON') throw new SyntaxError('example file contents');
+    throw Object.assign(new Error('example file contents'), { code: 'EPERM' });
   }
   return rename(from, to);
 };
@@ -826,9 +827,32 @@ fs.promises.rename = async (from, to) => {
     const run = runDevflow(['init', '--recommended', '--security', 'user'], preload);
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain(settings);
+    expect(run.out).toContain(code === 'JSON' ? 'is not valid JSON' : '(EPERM)');
+    expect(run.out).not.toContain('example file contents');
     expect(run.out).toContain('npx devflow-kit init');
     expect(run.out).not.toContain('Ready!');
   }, TEST_TIMEOUT_MS);
+
+  it.each(['user', 'managed'].flatMap(mode => ['unreadable', 'empty'].map(template => ({ mode, template }))))(
+    'stops Windows init for $mode settings when the template is $template', ({ mode, template }) => {
+      const file = join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'managed-settings.json');
+      const preload = windowsPreload(`const { promises: fs } = require('node:fs');
+const read = fs.readFile;
+fs.readFile = async (file, ...args) => {
+  if (file !== ${JSON.stringify(file)}) return read(file, ...args);
+  if ('${template}' === 'empty') return '';
+  throw Object.assign(new Error('Cannot read template'), { code: 'EACCES' });
+};`);
+
+      const run = runDevflow(['init', '--recommended', '--security', mode], preload);
+
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain('settings template');
+      expect(run.out).toContain('npx devflow-kit init');
+      expect(run.out).not.toMatch(/Installation complete|Ready!/);
+      expect(list('.devflow')).not.toContain('manifest.json');
+    }, TEST_TIMEOUT_MS,
+  );
 
   it.each(['--recommended', '--hud-only'])('reports an incomplete Windows install if it cannot save the record (%s)', option => {
     const manifest = join(home, '.devflow', 'manifest.json');
