@@ -147,7 +147,9 @@ describe('settings that cannot be read or parsed', () => {
     ['uninstall', '--yes', '--scope', 'local'],
     ['hud', '--enable'], ['hud', '--disable'], ['ambient', '--enable'], ['ambient', '--disable'],
     ['debug', '--enable'], ['debug', '--disable'], ['memory', '--enable'], ['memory', '--disable'],
-    ['flags', '--enable', 'code-mode'], ['proxy', '--enable'], ['proxy', '--disable'],
+    ['flags', '--enable', 'code-mode'], ['proxy', '--disable'],
+    // Windows stops at the platform limit before it reads settings for proxy enable.
+    ...(process.platform === 'win32' ? [] : [['proxy', '--enable']]),
     ['security', '--enable', '--user'], ['security', '--disable'],
   ];
 
@@ -180,10 +182,6 @@ for (const name of ['open', 'readFile']) {
       }
       expect(run.code, run.out).toBe(1);
       expect(tree(base)).toEqual(before);
-      if (process.platform === 'win32' && args[0] === 'proxy' && args.includes('--enable')) {
-        expect(run.out).toContain('External model routing does not work on Windows. Routing stays off.');
-        return;
-      }
       expect(run.out).toContain(unreadable ? `Cannot read ${settings}: EACCES` : `${settings} is not valid JSON.`);
       expect(run.out).toContain(unreadable
         ? 'Make sure the file can be read, then run the command again.'

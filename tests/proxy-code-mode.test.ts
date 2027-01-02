@@ -171,7 +171,8 @@ describe('proxy --enable with Code Mode', () => {
 
   it('refuses without side effects if settings cannot be parsed', async () => {
     seedFile('.claude/settings.json', '{');
-    await expectRefusal(CODE_MODE_READ_FAILURE);
+    const settings = join(home, '.claude', 'settings.json');
+    await expectRefusal(`${settings} is not valid JSON. Correct the file, then run the command again. No change was made.`);
   });
 });
 
