@@ -276,14 +276,18 @@ function windowsArchiveStorePaths(folder: string, key: string): ArchiveStoreScan
   const unavailable: ArchiveStoreScan<never> = Object.assign([], { problem: `The archive store folder cannot be checked: ${echo(folder)}.` });
   const stores: ArchiveStorePath[] = [];
   try {
-    for (let dir = folder, depth = 0; depth < 4; dir = dirname(dir), depth++) {
-      const stat = lstatSync(dir, IF_ABSENT);
-      if (!stat?.isDirectory()) return stat === undefined ? [] : unavailable;
-    }
+    const ready = inspectArchiveProjectPath(key) === 'ready';
     const lib = loadProjectConfigLib();
-    const anchor = lib.ok && inspectArchiveProjectPath(key) === 'ready'
-      ? lib.value.readBoundedRegularFile(join(key, 'archive-anchor'), 38, false) : undefined;
+    const anchor = lib.ok && ready ? lib.value.readBoundedRegularFile(join(key, 'archive-anchor'), 38, false) : undefined;
     const id = anchor?.kind === 'ok' ? anchor.bytes.toString('utf8').replace(/\r?\n$/u, '') : undefined;
+    if (ready && anchor?.kind !== 'absent' && (id === undefined || !STORE_ID.test(id))) {
+      Object.assign(stores, { problem: `The active archive store cannot be checked: ${echo(folder)}.` });
+    }
+    const local = dirname(dirname(folder));
+    for (const dir of [dirname(local), local, dirname(folder), folder]) {
+      const stat = lstatSync(dir, IF_ABSENT);
+      if (!stat?.isDirectory()) return stat === undefined ? stores : unavailable;
+    }
     const list = opendirSync(folder);
     try {
       for (let i = 0; i < MAX_KEY_ENTRIES; i++) {
@@ -394,6 +398,10 @@ export function archiveStoreExists(key: string, runtime: ArchiveRuntimeModule, n
     (store.active && (!runtime.isWindows() || store.path === named)));
 }
 
+export function archivePurgeChange(key: string, runtime: ArchiveRuntimeModule, named?: string): string | undefined {
+  return runtime.isWindows() && (named === undefined || !archiveStoreExists(key, runtime, named)) ? PURGE_CHANGED : undefined;
+}
+
 export const ARCHIVE_CODE = 'devflow-archive-code';
 
 /** The next session reads this notice before it can check project consent. */
@@ -427,17 +435,21 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: Arch
   if (!options.retainedStoreMessage && !clearArchiveNotice(key)) {
     ctx.error(`Could not clear the archive notice for ${echo(root)}.\n`);
   }
+  const changed = purge && archivePurgeChange(key, ctx.runtime, options.purgeProjects?.get(key));
+  if (changed) return problem(ctx, changed);
   const run = ctx.setup.uninstallArchiveProject(ctx.dir, project.value, purge);
   const stores = retainedArchiveStores(project.value, ctx.runtime);
   // A project can have a consent entry without a store, for example after purge.
   if (stores.problem) ctx.out(`${stores.problem}\n`);
-  if (!purge && run.code === 'NOT_ACTIVE' && stores.length === 0) {
+  const windows = ctx.runtime.isWindows();
+  const inactive = !purge && run.code === 'NOT_ACTIVE' && (windows ? !stores.problem && !stores.some(store => store.active) : stores.length === 0);
+  if (inactive && stores.length === 0) {
     if (options.retainedStoreMessage !== undefined) showRun(ctx, run);
     return 0;
   }
   showRun(ctx, run);
-  for (const store of stores) ctx.out(`${options.retainedStoreMessage?.(store) ?? storeStaysAfterDisable(store, ctx.runtime.isWindows())}\n`);
-  if (run.status === 0) return 0;
+  for (const store of stores) ctx.out(`${options.retainedStoreMessage?.(store) ?? storeStaysAfterDisable(store, windows)}\n`);
+  if (inactive || run.status === 0) return 0;
   if (run.code === 'NO_ANSWER') checkSelectedBundle(ctx);
   return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
 }
@@ -476,8 +488,7 @@ export function cleanDisabledArchiveProjects(
   // The consent file bounds the number of projects. A failure does not stop the loop.
   for (const key of project ? [project.key] : projects.value.map(([listed]) => listed)) {
     const named = options.purgeProjects?.get(key);
-    const purgeProject = purge || (named !== undefined && archiveStoreExists(key, ctx.runtime, named));
-    if (named !== undefined && !purgeProject && ctx.runtime.isWindows()) ctx.out(`${PURGE_CHANGED}\n`);
+    const purgeProject = purge || (named !== undefined && (ctx.runtime.isWindows() || archiveStoreExists(key, ctx.runtime, named)));
     if (cleanup(ctx, key, purgeProject, options) !== 0) status = 1;
   }
   if (project || projects.value.length > 0) ctx.out(`${OLD_ENTRIES_STAY}\n`);
@@ -516,15 +527,15 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
 async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promise<number> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
   const stores = retainedArchiveStores(project, ctx.runtime, !ctx.runtime.isWindows());
-  if (stores.problem) return problem(ctx, stores.problem);
   const active = stores.find(store => store.active);
   if (active !== undefined) {
     ctx.out(`Store for this purge: ${formatArchiveStore(active)}. All worktrees of this clone share it.\n`);
-  } else if (stores.length === 0) ctx.out('No archive store was found.\n');
+  } else if (stores.length === 0 && !stores.problem) ctx.out('No archive store was found.\n');
   for (const store of stores) {
     if (store.active) continue;
     ctx.out(ctx.runtime.isWindows() ? `${formatArchivePurgeStore(store)}\n` : 'The older store in .archive/ stays.\n');
   }
+  if (stores.problem) return problem(ctx, stores.problem);
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
   const action = active === undefined ? 'continue archive cleanup' : 'delete the archive store';
   let yes = false;
@@ -533,10 +544,8 @@ async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promi
   finally { input.close(); }
   if (!yes) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
   if (!ctx.runtime.isWindows()) return disableArchive(ctx, project, true);
-  const current = retainedArchiveStorePaths(project, ctx.runtime);
-  if (current.problem) return problem(ctx, current.problem);
-  if (current.find(store => store.active)?.path !== active?.path) return problem(ctx, PURGE_CHANGED);
-  return disableArchive(ctx, project, true);
+  if (active !== undefined) return disableArchive(ctx, project, true, { purgeProjects: new Map([[project.key, active.path]]) });
+  return selectedBundleProblem(ctx) === undefined ? disableArchive(ctx, project, false) : purgeByHand(ctx, project);
 }
 
 const SWITCHES = ['--enable', '--disable', '--status', '--purge'] as const;

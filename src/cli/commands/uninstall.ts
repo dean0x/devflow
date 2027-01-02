@@ -60,7 +60,7 @@ import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { ARCHIVE_PACKAGE, installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
-  ARCHIVE_CODE, WINDOWS_STORE_RETENTION, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice,
+  ARCHIVE_CODE, WINDOWS_STORE_RETENTION, archivePurgeChange, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice,
   formatArchiveError, formatArchivePurgeStore, formatArchiveStore, goneWindowsArchiveStores, inspectArchiveProjectPath,
   loadArchiveContext, retainedArchiveStores, type ArchiveContext, type RetainedArchiveStore,
 } from './archive.js';
@@ -1994,7 +1994,12 @@ async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): P
   if (purges.size === 0) return purges;
   p.log.info('All worktrees of each clone share its stores.');
   const answer = await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false });
-  return answer === true ? purges : new Map();
+  if (answer !== true) return new Map();
+  for (const [key, named] of purges) {
+    const changed = archivePurgeChange(key, runtime, named);
+    if (changed) { p.log.warn(changed); purges.delete(key); }
+  }
+  return purges;
 }
 
 async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: string[]; keepsScripts: boolean }> {
