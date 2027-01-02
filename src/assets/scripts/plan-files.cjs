@@ -272,7 +272,8 @@ const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Pla
 /** A line that opens or closes a code fence. */
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 
-const REPORT_PREFIX_MARKER_RE = /```|~~~|<!--|\[I[0-9]+\]|\b[Cc][Oo][Nn][Ff][Ii][Dd][Ee][Nn][Cc][Ee]\b/;
+/** A line above a title that can hold a finding, a code block, a report marker or a hidden row. */
+const REPORT_PREFIX_MARKER_RE = /```|~~~|<!--|\r|\[I[0-9]+\]|confidence/i;
 
 // Match the anchor and line count that /resolve gets from grep.
 const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;

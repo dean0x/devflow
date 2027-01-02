@@ -1376,6 +1376,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['a tilde fence', '- ~~~md\n'],
       ['a finding label', '- [I1] HIGH: Drops updates\n'],
       ['a confidence line', 'Proof (98% cOnFiDeNcE, Functional)\n'],
+      ['a confidence word in underscores', 'Drops updates \u2014 _Confidence: 99%_\n'],
+      ['rows with a bare carriage return', 'Intro.\r# Performance Review Report\rDraft.\n'],
       ['an end line of another kind with trailing spaces', '<!-- end of bug analysis report -->  \n'],
       ['another focus title with trailing spaces', '# Performance Review Report  \n'],
       ['two lines of plain text', 'Report follows.\nDetails below.\n'],
