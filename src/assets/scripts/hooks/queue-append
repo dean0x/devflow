@@ -619,7 +619,7 @@ queue_read_gates() {
       const S = require(path.resolve(process.argv[1], 'resolve-settings.cjs'));
       let m;
       if (process.argv[2] !== '') {
-        try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, '')); } catch (_) { m = undefined; }
+        try { m = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(require('fs').readFileSync(process.argv[2]))); } catch (_) { m = undefined; }
       }
       const w = S.foldSettings(Object.assign({ manifest: m }, S.readRepoLayers(process.argv[3]))).switches;
       const curation = m != null && typeof m === 'object' && !Array.isArray(m) && w.curation.on;
@@ -636,7 +636,8 @@ queue_read_gates() {
   fi
 
   # When no repository fold gives an answer, use the manifest alone.
-  if [ -z "$_qg_fields" ] && [ "$_qg_parse" = "true" ]; then
+  if [ -z "$_qg_fields" ] && [ -n "$_qg_manifest" ] \
+    && { [ "$_qg_parse" = "true" ] || [ "$_qg_repo" = "true" ]; }; then
     if [ "$_HAS_JQ" = "true" ]; then
       # Read exactly one object. An odd `features` value sets no switch.
       # Curation is off if either current key is false. If neither key is a
@@ -655,7 +656,7 @@ queue_read_gates() {
       # so the machine rule is not copied here. One node fork, as for jq's one process.
       _qg_fields=$(node -e "
         const S = require(require('path').resolve(process.argv[2], 'resolve-settings.cjs'));
-        const m = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\uFEFF/, ''));
+        const m = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(require('fs').readFileSync(process.argv[1])));
         if (m != null && typeof m === 'object' && !Array.isArray(m)) {
           process.stdout.write([String(S.machineSwitchOn(m, 'memory')), String(S.machineSwitchOn(m, 'curation'))].join(String.fromCharCode(10)));
         }

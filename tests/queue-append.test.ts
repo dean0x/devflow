@@ -1139,6 +1139,40 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     expect(run.stdout.trim()).toBe('true true');
   });
 
+  it.each([false, true])('keeps only memory on for a manifest with invalid UTF-8 (repository: %s)', (repository) => {
+    const manifest = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(manifest, Buffer.concat([Buffer.from('{"features":{"memory":false},"name":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+    if (repository) {
+      fs.mkdirSync(path.join(tmpDir, '.devflow'));
+      fs.writeFileSync(path.join(tmpDir, '.devflow', 'project.json'), '{"features":{"\\u006demory":true}}');
+    }
+    const { stdout, exitCode } = runWithQueueAppend(`
+      _HAS_JQ=false
+      queue_read_gates "${manifest}" "${repository ? tmpDir : ''}"
+      printf '%s %s\\n' "$_QG_MEMORY" "$_QG_CURATION"
+    `);
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe('true false');
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the manifest switches when jq is present but Node is not', () => {
+    const manifest = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(manifest, '{"features":{"memory":true,"curation":true}}');
+    fs.mkdirSync(path.join(tmpDir, '.devflow'));
+    fs.writeFileSync(path.join(tmpDir, '.devflow', 'project.json'), '{"features":{"memory":false}}');
+    for (const tool of ['dirname', 'jq']) fs.symlinkSync(onRunPath(tool), path.join(tmpDir, tool));
+    const script = path.join(tmpDir, 'read-gates');
+    fs.writeFileSync(script, withQueueAppend(`
+      queue_read_gates "$1" "$2"
+      printf '%s %s\\n' "$_QG_MEMORY" "$_QG_CURATION"
+    `));
+    const run = spawnSync(HOOK_BASH, [script, manifest, tmpDir], {
+      env: sandboxEnv(tmpDir, { PATH: tmpDir }), encoding: 'utf8', timeout: HOOK_RUN_ALLOWANCE_MS,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim()).toBe('true true');
+  });
+
   for (const backend of [{ name: 'jq', noJq: false }, { name: 'node fallback', noJq: true }]) {
     describe(`${backend.name} backend`, () => {
       const gates = (manifest: Raw) => readGates(manifest, { noJq: backend.noJq });
