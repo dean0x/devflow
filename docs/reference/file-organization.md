@@ -452,7 +452,7 @@ The copy has the original bytes and relative path. Some copies are of files that
 If a copy fails, uninstall stops before it changes the install.
 
 The backup is not encrypted. Delete a run folder to remove that backup.
-Only a confirmed full wipe removes the previous backups. The prompt lists them before the wipe.
+It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 The wipe does not remove new copies from a separate local install.
 
 If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.

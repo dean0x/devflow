@@ -74,7 +74,7 @@ Devflow creates a backup folder only for a copy or a move.
 If a file cannot move, it stays with its folder, and the output names it.
 A file that you put back into a Devflow folder moves again on the next `init`.
 
-The backup is not encrypted. Only a confirmed full wipe removes it on uninstall. The prompt lists it.
+The backup is not encrypted. It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 To delete a backup, delete its run folder.
 Relative links in a moved folder can break.
 Concurrent devflow runs are not supported.

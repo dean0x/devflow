@@ -81,7 +81,7 @@ If `init` cannot read the compliance skill's shadow, it names the file and conti
 - Devflow creates a backup folder only for a copy or a move. Two `init` runs on a clean home make none.
 - A file that cannot move stays where it is. The output names it, and the command still finishes.
 - A file that you put back into a devflow folder moves again on the next `init`. To restore a file, copy it from the backup folder to one of its stable homes.
-- The backup is not encrypted. Only a confirmed full wipe removes it on uninstall. The prompt lists it.
+- The backup is not encrypted. It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 - Relative links in a moved folder can break.
 - Concurrent devflow runs are not supported.
 - A bare legacy skill folder, such as `skills/python` (a name from releases before v2), moves whole and is named only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays, and the output names it.
