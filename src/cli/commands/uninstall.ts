@@ -1732,7 +1732,7 @@ export async function runFullPhaseForScope(opts: {
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
   const purgeProjects = scope === 'user' && isTTY && !keepDocs
     ? await chooseArchivePurge(devflowDir, confirm)
-    : new Set<string>();
+    : new Map<string, string>();
   // D-CLI-NO-SYMLINK: a legacy local install's removals and rewrites pass this first.
   const mayChange = scopeChangeGuard(scope, { claudeDir, devflowDir });
 
@@ -1977,23 +1977,24 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
 }
 
 /** The projects whose stores to delete. Ask only when a store exists; the default keeps them. */
-async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlySet<string>> {
+async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlyMap<string, string>> {
   const inspection = await inspectArchiveUninstall(devflowDir);
-  if (inspection.kind !== 'plan') return new Set();
+  if (inspection.kind !== 'plan') return new Map();
   const { projects, runtime } = inspection.plan;
-  const purges = new Set<string>();
+  const purges = new Map<string, string>();
   for (const key of projects) {
     if (inspectArchiveProjectPath(key) !== 'ready') continue;
     const stores = retainedArchiveStores({ key, root: path.dirname(key) }, runtime);
+    if (stores.problem) p.log.warn(stores.problem);
     for (const store of stores) {
-      if (store.active) purges.add(key);
+      if (store.active) purges.set(key, store.path);
       p.log.info(formatArchivePurgeStore(store));
     }
   }
   if (purges.size === 0) return purges;
   p.log.info('All worktrees of each clone share its stores.');
   const answer = await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false });
-  return answer === true ? purges : new Set();
+  return answer === true ? purges : new Map();
 }
 
 async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: string[]; keepsScripts: boolean }> {
@@ -2022,7 +2023,8 @@ async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: str
     const code = path.join(key, ARCHIVE_CODE);
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
     const stores = retainedArchiveStores({ key, root }, plan.runtime);
-    storesStay ||= stores.length > 0;
+    storesStay ||= stores.problem !== undefined || stores.length > 0;
+    if (stores.problem) lines.push(stores.problem);
     lines.push(...stores.map(archiveStoreStays(plan.runtime.isWindows())));
   }
   const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
@@ -2041,6 +2043,7 @@ interface ArchiveUninstallReady {
   readonly staleMarkers: readonly string[];
 }
 
+export { chooseArchivePurge, beginArchiveUninstall, cleanArchiveProjects, removeArchiveInstall };
 async function beginArchiveUninstall(
   devflowDir: string, stillHeld?: () => boolean,
 ): Promise<ArchiveUninstallReady | { kind: 'none' } | { kind: 'failed' }> {
@@ -2062,7 +2065,7 @@ async function beginArchiveUninstall(
 }
 
 async function cleanArchiveProjects(
-  { ctx, plan }: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlySet<string>, stillHeld: () => boolean,
+  { ctx, plan }: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlyMap<string, string>, stillHeld: () => boolean,
 ): Promise<boolean> {
   try {
     const lib = path.join(scripts, 'lib');

@@ -1,4 +1,16 @@
 import Module, { registerHooks } from 'node:module';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+if (process.env.TEST_ARCHIVE_SELECT_ID) {
+  const write = process.stdout.write;
+  process.stdout.write = function (chunk, ...args) {
+    if (String(chunk).startsWith('To delete the archive store, type yes:')) {
+      writeFileSync(join(process.cwd(), '.git', 'archive-anchor'), process.env.TEST_ARCHIVE_SELECT_ID);
+    }
+    return write.call(this, chunk, ...args);
+  };
+}
 
 // Resolve the test package even when the real optional package is installed.
 const { TEST_ARCHIVE_MANIFEST, TEST_ARCHIVE_RUNTIME, TEST_ARCHIVE_SETUP_MODE } = process.env;
