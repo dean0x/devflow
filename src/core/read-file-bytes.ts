@@ -16,11 +16,26 @@ export async function readFileBytes(
     }
     if (!stat.isFile() || stat.size > maxBytes) return 'unreadable';
 
-    // A pipe substituted after the stat must not block the open.
+    const result = await readRegularFileBytes(filePath, maxBytes);
+    return result.ok ? result.bytes : 'unreadable';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+/** Read at most the checked size plus one byte. Refuse growth rather than expand the buffer. */
+export async function readRegularFileBytes(
+  filePath: string,
+  maxBytes: number,
+): Promise<{ readonly ok: true; readonly bytes: Buffer } | { readonly ok: false; readonly code: string }> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return { ok: false, code: 'EINVAL' };
+  try {
+    // A pipe substituted after the path check must not block the open.
     const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
     try {
       const opened = await file.stat();
-      if (!opened.isFile() || opened.size > maxBytes) return 'unreadable';
+      if (!opened.isFile()) return { ok: false, code: 'EINVAL' };
+      if (opened.size > maxBytes) return { ok: false, code: 'EFBIG' };
       const bytes = Buffer.alloc(opened.size + 1);
       let total = 0;
       for (let pass = 0; pass < bytes.length && total < bytes.length; pass++) {
@@ -28,12 +43,12 @@ export async function readFileBytes(
         if (bytesRead === 0) break;
         total += bytesRead;
       }
-      return total > opened.size ? 'unreadable' : bytes.subarray(0, total);
+      return total > opened.size ? { ok: false, code: 'EFBIG' } : { ok: true, bytes: bytes.subarray(0, total) };
     } finally {
-      // A close failure returns 'unreadable', the conservative result.
       await file.close();
     }
-  } catch {
-    return 'unreadable';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { ok: false, code: typeof code === 'string' ? code : 'UNKNOWN' };
   }
 }

@@ -1,8 +1,7 @@
-import { promises as fs } from 'fs';
-import { existsSync } from 'fs';
+import { constants, existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -23,8 +22,8 @@ import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
-import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
+import { clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { DEFAULT_ENTRY_CAP, escapeName, type BackupSession, type BackupSnapshot, type EntryKind, type PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent, stripGitTrackerStamp } from './tracker-servers.js';
@@ -345,6 +344,49 @@ export interface Spinner {
 // Directory utilities
 // ---------------------------------------------------------------------------
 
+interface CopySourceVisitor {
+  enterDirectory(source: string, relative: string): Promise<boolean>;
+  file(source: string, relative: string): Promise<void>;
+}
+
+class CopySourceLimitError extends Error {
+  constructor(readonly code: 'copy-source-depth-limit' | 'copy-source-entry-limit', readonly path: string) {
+    super(`Could not read ${escapeName(path)} (${code}).`);
+  }
+}
+
+/** Walk the source once per operation. A link is a leaf, not a directory to enter. */
+async function walkCopySource(
+  src: string,
+  exclude: ReadonlySet<string> | undefined,
+  visitor: CopySourceVisitor,
+): Promise<void> {
+  let entriesSeen = 0;
+  async function walk(folder: string, relative: string, depth: number): Promise<void> {
+    if (depth > MAX_REFERENCE_SWEEP_DEPTH) throw new CopySourceLimitError('copy-source-depth-limit', folder);
+    if (!(await visitor.enterDirectory(folder, relative))) return;
+    const dir = await fs.opendir(folder);
+    try {
+      for (; entriesSeen <= DEFAULT_ENTRY_CAP;) {
+        const entry = await dir.read();
+        if (entry === null) break;
+        if (++entriesSeen > DEFAULT_ENTRY_CAP) throw new CopySourceLimitError('copy-source-entry-limit', folder);
+        const source = path.join(folder, entry.name);
+        if (exclude?.has(source)) continue;
+        const child = path.join(relative, entry.name);
+        if (entry.isDirectory()) {
+          await walk(source, child, depth + 1);
+        } else {
+          await visitor.file(source, child);
+        }
+      }
+    } finally {
+      await dir.close();
+    }
+  }
+  await walk(src, '', 0);
+}
+
 /**
  * Recursively copy a directory tree. `exclude` holds absolute SOURCE paths that the copy
  * skips (a file, or a directory with everything below it); omitted, everything is copied.
@@ -362,22 +404,19 @@ export async function copyDirectory(
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
 ): Promise<void> {
-  if (links !== undefined && !(await clearLinkForWrite(dest, links))) return;
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-    if (exclude?.has(srcPath)) continue;
-
-    if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath, exclude, links);
-    } else {
-      if (links !== undefined && !(await clearLinkForWrite(destPath, links))) continue;
-      await copyPromptFile(srcPath, destPath);
-    }
-  }
+  await walkCopySource(src, exclude, {
+    async enterDirectory(_source, relative) {
+      const target = relative === '' ? dest : path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return false;
+      await fs.mkdir(target, { recursive: true });
+      return true;
+    },
+    async file(source, relative) {
+      const target = path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return;
+      await copyPromptFile(source, target);
+    },
+  });
 }
 
 /**
@@ -2056,6 +2095,106 @@ export async function resolveSkillSource(
   return { dir: shadow === 'valid' ? shadowDir : skillSource, shadow };
 }
 
+function skillCopyExclusions(skill: string, source: string, switches: VariantSwitches): ReadonlySet<string> | undefined {
+  return switches.compliance ? undefined : complianceOffCopyExclusions(skill, source);
+}
+
+function requireRegularShadowFile(stat: Awaited<ReturnType<typeof fs.stat>>): void {
+  if (!stat.isFile()) {
+    throw Object.assign(new Error('Not a regular file'), { code: stat.isDirectory() ? 'EISDIR' : 'EINVAL' });
+  }
+}
+
+/** Read the source bytes without keeping a copy of the file in memory. */
+async function readShadowFile(source: string): Promise<void> {
+  requireRegularShadowFile(await fs.stat(source));
+  // A pipe substituted after stat must not block the open.
+  const file = await fs.open(source, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
+  try {
+    const stat = await file.stat();
+    requireRegularShadowFile(stat);
+    if (!Number.isSafeInteger(stat.size) || stat.size < 0) {
+      throw Object.assign(new Error('File size is out of range'), { code: 'EFBIG' });
+    }
+    const buffer = Buffer.alloc(Math.min(stat.size || 1, 64 * 1024));
+    for (let remaining = stat.size || 1; remaining > 0;) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, remaining), null);
+      if (bytesRead === 0) break;
+      remaining -= bytesRead;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+export type SkillShadowReadResult =
+  | { readonly ok: true; readonly skillsRefused: boolean }
+  | { readonly ok: false; readonly kind: 'inspection'; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'read'; readonly skill: string; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'install-target'; readonly skill: string; readonly path: string };
+
+/** Full installs replace a skill link. A partial install only replaces it for a gated skill at converge. */
+async function willCopyShadow(root: string, skill: string, partial: boolean): Promise<boolean> {
+  if (VARIANT_AXES.some(axis => AXIS_GATED_SKILLS[axis].includes(skill))) return true;
+  const target = path.join(root, skillFolderName(skill));
+  if (!partial) return (await directoryState(target)) !== 'unusable';
+  if (skill === SKILL_REFS_SKILL_NAME) return (await referencesHostState(target)).kind !== 'refused';
+  return !(await isUnrealFolder(target));
+}
+
+/** Check the shadows init will use, after the backup session has listed them and before any write. */
+export async function checkSkillShadowReads(
+  options: Pick<FileCopyOptions, 'claudeDir' | 'devflowDir' | 'skillsMap' | 'switches' | 'isPartialInstall' | 'backups'>,
+): Promise<SkillShadowReadResult> {
+  const { claudeDir, devflowDir, skillsMap, switches, isPartialInstall, backups } = options;
+  const root = path.join(claudeDir, 'skills');
+  // Neither the install nor the converge writes through a link at the shared skills folder.
+  const inspected = await inspectDirectory(root);
+  if (!inspected.ok) return { ok: false, kind: 'inspection', path: root, code: inspected.code };
+  if (inspected.state === 'link' || inspected.state === 'unusable') return { ok: true, skillsRefused: true };
+
+  const listed = new Set(backups.listedFiles());
+  let realClaudeDir: string | undefined;
+  for (const skill of omitGatedSkills(skillsMap, switches).keys()) {
+    const shadowDir = path.join(devflowDir, 'skills', skill);
+    if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
+    if (!(await willCopyShadow(root, skill, isPartialInstall))) continue;
+
+    let current = claudeDir;
+    try {
+      realClaudeDir ??= await fs.realpath(claudeDir);
+    } catch (error) {
+      return { ok: false, kind: 'inspection', path: claudeDir, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+    }
+    const realRoot = realClaudeDir;
+    let conflict: string | undefined;
+    try {
+      await walkCopySource(shadowDir, skillCopyExclusions(skill, shadowDir, switches), {
+        async enterDirectory(source) {
+          current = source;
+          return true;
+        },
+        async file(source) {
+          current = source;
+          await readShadowFile(source);
+          const target = await fs.realpath(source);
+          const relative = path.relative(realRoot, target).split(path.sep).join('/');
+          // Apply the full install's list to partial installs too.
+          if (isContainedIn(realRoot, target) && listed.has(relative)) conflict ??= source;
+        },
+      });
+    } catch (error) {
+      return {
+        ok: false, kind: 'read', skill,
+        path: error instanceof CopySourceLimitError ? error.path : current,
+        code: (error as NodeJS.ErrnoException).code ?? 'unknown error',
+      };
+    }
+    if (conflict !== undefined) return { ok: false, kind: 'install-target', skill, path: conflict };
+  }
+  return { ok: true, skillsRefused: false };
+}
+
 /**
  * Registry skills that have a shadow directory under `~/.devflow/skills/`.
  *
@@ -2943,7 +3082,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     await copyDirectory(
       resolved.dir,
       skillTarget,
-      switches.compliance ? undefined : complianceOffCopyExclusions(skillName, resolved.dir),
+      skillCopyExclusions(skillName, resolved.dir, switches),
       report,
     );
     if (resolved.shadow === 'valid') {

@@ -345,7 +345,7 @@ export interface ScriptedShim {
   /** Prepend this to PATH. */
   readonly dir: string;
   /** Merge this into the child env: it names the scenario table. */
-  readonly env: Readonly<Record<string, string>>;
+  readonly env: Readonly<Record<typeof TABLE_ENV, string>>;
   readonly logPath: string;
   /** Every logged call as [tool, ...argv], decoded from the `%q` log. */
   readLog(): string[][];
@@ -580,7 +580,7 @@ const SPAWN_RE = /(?:spawnSync|execFileSync|execSync)\(/g;
 
 /**
  * Named collector: every spawn call in a source whose argument list does not
- * pass through scopedEnv() or does not name a `cwd` (an inherited cwd is the
+ * pass through scopedEnv() or sandboxEnv(), or does not name a `cwd` (an inherited cwd is the
  * developer's repository). The argument list is taken paren-balanced from the
  * call site, bounded to 2000 characters; comment lines are stripped first.
  */
@@ -599,7 +599,7 @@ export function collectUnscopedSpawns(source: string): string[] {
       if (depth === 0) { close = i; break; }
     }
     const call = code.slice(m.index, close === -1 ? open + 2000 : close + 1);
-    if (!call.includes('scopedEnv(') || !/\bcwd\b/.test(call)) offenders.push(call.split('\n')[0].trim());
+    if (!/\b(?:scopedEnv|sandboxEnv)\(/.test(call) || !/\bcwd\b/.test(call)) offenders.push(call.split('\n')[0].trim());
   }
   return offenders;
 }
