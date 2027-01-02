@@ -1351,7 +1351,7 @@ export async function enumerateDryRunExtras(
   const archive = scope === 'user' && showScripts ? await previewArchiveUninstall(devflowDir) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
   if (prepared === undefined) {
-    if (!await assets.copy()) return [];
+    if (!await assets.saveCopies()) return [];
     await assets.remove(mayRead);
     extras.push(...assets.lines());
   }
@@ -1398,7 +1398,7 @@ export async function runDryRunPhase(opts: {
   for (const paths of scopes) {
     const { scope, claudeDir, devflowDir } = paths;
     const prepared = plans.get(scope);
-    if (prepared === undefined || !await prepared.assets.copy()) return false;
+    if (prepared === undefined || !await prepared.assets.saveCopies()) return false;
     const { assets, selective } = prepared;
     await assets.remove(assets.mayRead);
     extras.push(...assets.lines());
@@ -1587,7 +1587,7 @@ export async function runSelectivePhaseForScope(opts: {
   const scope = opts.scope ?? 'user';
   const prepared = opts.prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], false,
     selectedPlugins, opts.workflowFolders))?.get(scope);
-  if (prepared?.selective == null || (opts.prepared === undefined && !await prepared.assets.copy())) return null;
+  if (prepared?.selective == null || (opts.prepared === undefined && !await prepared.assets.saveCopies())) return null;
   const { assets, selective: { links, retained } } = prepared;
   const mayChange = assets.mayRead;
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
@@ -1808,7 +1808,7 @@ export async function runFullPhaseForScope(opts: {
   const deferRemoval = async (
     handle?: ProxyUpdateLock, state: 'busy' | 'unknown' = 'busy', archiveChecked = false,
   ): Promise<FullUninstallOutcome> => {
-    if (!archiveChecked && (await opts.localAssets?.copy() === false || !await assets.copy(assetGuard(handle, true)))) return 'failed';
+    if (!archiveChecked && (await opts.localAssets?.saveCopies() === false || !await assets.saveCopies(assetGuard(handle, true)))) return 'failed';
     if (!archiveChecked && (await beginArchiveUninstall(devflowDir, handle?.stillHeld)).kind === 'failed') return 'failed';
     await remove(handle, true);
     p.log.warn(state === 'unknown' ? DOCTOR_UNKNOWN_MESSAGE :
@@ -1826,7 +1826,7 @@ export async function runFullPhaseForScope(opts: {
 
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
     // The wipe covers only the user scope, never edits from a separate local install.
-    if (await opts.localAssets?.copy() === false || (!wipe && !await assets.copy(assetGuard(handle)))) return 'failed';
+    if (await opts.localAssets?.saveCopies() === false || (!wipe && !await assets.saveCopies(assetGuard(handle)))) return 'failed';
     let copyDir: string | null = null;
     if (!wipe) {
       try {
@@ -1853,7 +1853,7 @@ export async function runFullPhaseForScope(opts: {
   };
 
   if (scope === 'local') {
-    if (opts.localAssets === undefined && !await assets.copy()) return 'failed';
+    if (opts.localAssets === undefined && !await assets.saveCopies()) return 'failed';
     if (!await removeSettings()) return 'failed';
     await remove();
     p.log.info('Local project data (memory, curation, features, docs) preserved');
@@ -2669,7 +2669,7 @@ export const uninstallCommand = new Command('uninstall')
     }
     if (isSelectiveUninstall) {
       for (const { assets } of plans.values()) {
-        if (!await assets.copy()) {
+        if (!await assets.saveCopies()) {
           process.exitCode = 1;
           return;
         }

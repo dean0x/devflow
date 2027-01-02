@@ -39,7 +39,7 @@ type Options = {
 
 export type UninstallPlan = {
   readonly mayRead: UninstallGuard;
-  readonly copy: (guard?: UninstallGuard) => Promise<boolean>;
+  readonly saveCopies: (guard?: UninstallGuard) => Promise<boolean>;
   readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
   readonly lines: () => readonly string[];
   readonly backupRun: () => string | null;
@@ -245,7 +245,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const savedCopies = new Set<string>();
   let copiedBytes = 0;
   const chargeCopy = opts.chargeCopy ?? ((size: number) => (copiedBytes += size) <= MAX_INSTALL_COPY_BYTES);
-  const copies = async (guard?: UninstallGuard): Promise<boolean> => {
+  const saveCopies = async (guard?: UninstallGuard): Promise<boolean> => {
     for (const [file, { digest, copy }] of checked) {
       if (!copy || savedCopies.has(file) || await guard?.(file) === false) continue;
       const source = await read(file);
@@ -333,7 +333,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   }
 
   return { ok: true, plan: {
-    mayRead, copy: copies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
+    mayRead, saveCopies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),

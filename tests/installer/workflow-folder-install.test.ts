@@ -517,7 +517,7 @@ describe('the uninstall knows the folder', () => {
       packageRoot: getPackageRoot(), hashes: new Set(), manifest: null, preview, mayRead, workflowFolders,
     }, () => undefined);
     if (!result.ok) throw new Error(result.reason);
-    expect(await result.plan.copy()).toBe(true);
+    expect(await result.plan.saveCopies()).toBe(true);
     await result.plan.remove(mayRead);
     return result.plan.lines();
   }
