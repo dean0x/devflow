@@ -288,6 +288,28 @@ describe('uninstall preview and removal', () => {
     expect(tree(base)).toEqual(before);
   }, TEST_TIMEOUT_MS);
 
+  it.each(['scripts', 'manifest.json', 'logs'])('reports a partial uninstall when Windows keeps %s', file => {
+    devflowOk('init', '--recommended');
+    put(home, join('.devflow', 'logs', 'sample.log'), 'example');
+    const kept = join(home, '.devflow', file);
+    const preload = windowsPreload(`const fs = require('node:fs/promises');
+const rm = fs.rm;
+fs.rm = async (path, options) => {
+  if (path === ${JSON.stringify(kept)}) throw Object.assign(new Error('Busy'), { code: 'EBUSY' });
+  return rm(path, options);
+};`);
+    const args = ['uninstall', '--yes', '--scope', 'user'];
+    const run = runDevflow(args, preload);
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(kept);
+    expect(run.out).toContain('Devflow uninstall did not complete.');
+    expect(run.out).not.toContain('No change was made');
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(join(home, '.claude', edited))).toBe(false);
+    devflowOk(...args);
+    expect(existsSync(kept)).toBe(false);
+  }, TEST_TIMEOUT_MS);
+
   it('removes a plugin when Windows cannot verify the update lock', () => {
     devflowOk('init', '--plugin', 'implement', '--recommended');
     const lock = join(home, '.devflow', '.proxy-update.lock');

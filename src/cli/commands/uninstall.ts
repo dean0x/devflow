@@ -1165,7 +1165,8 @@ export async function removeDevFlowInstallArtifacts(
   verbose: boolean,
   mayChange: ChangeGuard = changeUserOwned,
   handle?: ProxyUpdateLock,
-): Promise<void> {
+): Promise<boolean> {
+  let complete = true;
   const manifestPath = path.join(devflowDir, 'manifest.json');
   if (await mayChange(manifestPath)) {
     try {
@@ -1174,12 +1175,15 @@ export async function removeDevFlowInstallArtifacts(
         p.log.success('Removed manifest.json');
       }
     } catch (error) {
-      p.log.warn(`Could not remove manifest.json: ${error}`);
+      if (process.platform === 'win32') {
+        p.log.warn(`Could not remove ${escapeName(manifestPath)}.`);
+        complete = false;
+      } else p.log.warn(`Could not remove manifest.json: ${error}`);
     }
   }
 
   // Read the port from proxy.json before the sweep removes that file.
-  if (!await mayChange(devflowDir)) return;
+  if (!await mayChange(devflowDir)) return complete;
   const keepRelayRecord = await reportRecordedRelay(devflowDir, mayChange);
 
   // All install artifacts removed non-fatally. Resolved against
@@ -1205,8 +1209,14 @@ export async function removeDevFlowInstallArtifacts(
     try {
       await fs.rm(fullPath, { force: true, recursive: artifact.isDir === true });
       if (verbose) p.log.success(`Removed ${artifact.relPath}`);
-    } catch { /* absent or unreadable — non-fatal */ }
+    } catch {
+      if (process.platform === 'win32') {
+        p.log.warn(`Could not remove ${escapeName(fullPath)}.`);
+        complete = false;
+      }
+    }
   }
+  return complete;
 }
 
 type PlannedScope = ScopeInstallPaths & { readonly scope: UninstallScope };
@@ -1847,14 +1857,13 @@ export async function runFullPhaseForScope(opts: {
       try {
         await fs.rm(devflowScriptsDir, { recursive: true, force: true });
         if (verbose) p.log.success('Removed Devflow scripts');
-      } catch { p.log.warn(`Could not remove ${escapeName(devflowScriptsDir)}.`); }
+      } catch {
+        p.log.warn(`Could not remove ${escapeName(devflowScriptsDir)}.`);
+        if (process.platform === 'win32') return false;
+      }
     }
-    if (wipe && handle !== undefined) {
-      await wipeDevflowChildren(handle, opts.localAssets?.backupRun());
-    } else {
-      await removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
-    }
-    return true;
+    if (wipe && handle !== undefined) return wipeDevflowChildren(handle, opts.localAssets?.backupRun());
+    return removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
   };
 
   const saveLocalCopies = async (handle?: ProxyUpdateLock): Promise<boolean> => {
@@ -1935,23 +1944,46 @@ export async function runFullPhaseForScope(opts: {
     userContentPaths(devflowDir).map(({ relPath }) => path.join(devflowDir, relPath)), opts.wipeEntryCap,
   );
 
-  const confirmWipe = async (userContent: readonly string[]): Promise<boolean | symbol> => {
-    p.log.info(`User-authored content in ${devflowDir}:`);
-    for (const item of userContent) p.log.info(`  ${item}`);
-    if (assets.wipePaths.length > 0) {
-      p.log.info('A yes also deletes these, with no copy:');
-      for (const file of assets.wipePaths) p.log.info(`  ${escapeName(file)}`);
+  // An install may have assets but no state directory. Use the same lock even then.
+  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+  const plan = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+    // Inspect without deleting. A full wipe needs confirmation and a fresh check.
+    const marker = peekDoctorMarker(devflowDir);
+    if (marker !== 'free') return { status: reportLoss(handle, await deferRemoval(handle, marker)) };
+    const userContent = await enumerateUserDevFlowContent(devflowDir);
+    if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
+      const { dev, ino } = await fs.lstat(devflowDir);
+      return { status: 'confirm' as const, userContent, dev, ino, inventory: await wipeInventory() };
     }
-    return confirm({
-      message: `Remove entire ${devflowDir}? This deletes everything in this folder, even items not listed above.`,
-      initialValue: false,
-    });
-  };
-  const applyWipe = async (handle: ProxyUpdateLock, answer: boolean | symbol, proposal: {
-    userContent: readonly string[]; dev: number; ino: number; inventory: Awaited<ReturnType<typeof wipeInventory>>;
-  }): Promise<{ status: FullUninstallOutcome; wipe: boolean }> => {
-    if (process.platform === 'win32' && !handle.stillHeld()) return { status: reportLoss(handle, 'failed'), wipe: false };
-    const { userContent, dev, ino, inventory } = proposal;
+    const status = reportLoss(handle, await applyRemoval(handle, false));
+    if (status === 'complete' && !isTTY && userContent.length > 0) {
+      p.log.info(`${devflowDir} preserved (non-interactive mode — removing scripts and install artifacts only)`);
+    }
+    return { status };
+  });
+  if (!plan.ok) {
+    const status = await lockFailure(plan);
+    if (created && status === 'failed') await removeEmptyDevflowRoot(devflowDir);
+    return status;
+  }
+  if (plan.value.status !== 'confirm') {
+    if (created && plan.value.status !== 'deferred') await removeEmptyDevflowRoot(devflowDir);
+    return plan.value.status;
+  }
+
+  const { userContent, dev, ino, inventory } = plan.value;
+  p.log.info(`User-authored content in ${devflowDir}:`);
+  for (const item of userContent) p.log.info(`  ${item}`);
+  if (assets.wipePaths.length > 0) {
+    p.log.info('A yes also deletes these, with no copy:');
+    for (const file of assets.wipePaths) p.log.info(`  ${escapeName(file)}`);
+  }
+  const answer = await confirm({
+    message: `Remove entire ${devflowDir}? This deletes everything in this folder, even items not listed above.`,
+    initialValue: false,
+  });
+
+  const applied = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
     let wipe = false;
     if (answer === true) {
       const current = await fs.lstat(devflowDir).catch(() => null);
@@ -1970,52 +2002,13 @@ export async function runFullPhaseForScope(opts: {
       p.log.info(`${devflowDir} preserved (${reason}removing scripts and install artifacts only)`);
     }
     return { status, wipe };
-  };
-  const finishWipe = async ({ status, wipe }: { status: FullUninstallOutcome; wipe?: boolean }): Promise<void> => {
-    if (status === 'complete' && wipe && !opts.localAssets?.backupRun() &&
-      !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) &&
-      !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
-      p.log.success(`${devflowDir} removed`);
-    }
-  };
-
-  // An install may have assets but no state directory. Use the same lock even then.
-  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
-  const plan = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    // Inspect without deleting. A full wipe needs confirmation and a fresh check.
-    const marker = peekDoctorMarker(devflowDir);
-    if (marker !== 'free') return { status: reportLoss(handle, await deferRemoval(handle, marker)) };
-    const userContent = await enumerateUserDevFlowContent(devflowDir);
-    if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
-      const { dev, ino } = await fs.lstat(devflowDir);
-      const proposal = { userContent, dev, ino, inventory: await wipeInventory() };
-      if (process.platform === 'win32') return applyWipe(handle, await confirmWipe(userContent), proposal);
-      return { status: 'confirm' as const, ...proposal };
-    }
-    const status = reportLoss(handle, await applyRemoval(handle, false));
-    if (status === 'complete' && !isTTY && userContent.length > 0) {
-      p.log.info(`${devflowDir} preserved (non-interactive mode — removing scripts and install artifacts only)`);
-    }
-    return { status };
   });
-  if (!plan.ok) {
-    const status = await lockFailure(plan);
-    if (created && status === 'failed') await removeEmptyDevflowRoot(devflowDir);
-    return status;
-  }
-  if (plan.value.status !== 'confirm') {
-    if (created && plan.value.status !== 'deferred' && !('wipe' in plan.value && plan.value.wipe)) {
-      await removeEmptyDevflowRoot(devflowDir);
-    }
-    await finishWipe(plan.value);
-    return plan.value.status;
-  }
-
-  const answer = await confirmWipe(plan.value.userContent);
-  const proposal = plan.value;
-  const applied = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, handle => applyWipe(handle, answer, proposal));
   if (!applied.ok) return lockFailure(applied);
-  await finishWipe(applied.value);
+  if (applied.value.status === 'complete' && applied.value.wipe && !opts.localAssets?.backupRun() &&
+    !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) &&
+    !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
+    p.log.success(`${devflowDir} removed`);
+  }
   return applied.value.status;
 }
 
@@ -2319,11 +2312,12 @@ async function removeArchiveFiles(
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep the lock's parent until all recursive removals finish. */
-async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | null): Promise<void> {
+async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | null): Promise<boolean> {
   const keepRelayRecord = await reportRecordedRelay(handle.devflowDir);
+  let complete = true;
   try {
     for (const name of await fs.readdir(handle.devflowDir)) {
-      if (!handle.stillHeld()) return;
+      if (!handle.stillHeld()) return false;
       if (name === PROXY_UPDATE_LOCK_NAME || name === DOCTOR_MARKER_NAME || name === ARCHIVE_DIR) continue;
       if (name === RELAY_PID_FILE && keepRelayRecord) continue;
       if (name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) && !canRemoveMovedProxyLock(handle, name)) continue;
@@ -2333,13 +2327,22 @@ async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | 
           // This run did not exist when the user chose to wipe the old backups.
           if (path.dirname(localRun) !== target || !await isRealDirectory(handle.devflowDir, name)) continue;
           for (const run of await fs.readdir(target)) {
-            if (!handle.stillHeld()) return;
+            if (!handle.stillHeld()) return false;
             if (run !== path.basename(localRun)) await fs.rm(path.join(target, run), { recursive: true, force: true });
           }
         } else await fs.rm(target, { recursive: true, force: true });
-      } catch { p.log.warn('Could not remove an item from the Devflow folder.'); }
+      } catch {
+        if (process.platform === 'win32') {
+          p.log.warn(`Could not remove ${escapeName(path.join(handle.devflowDir, name))}.`);
+          complete = false;
+        } else p.log.warn('Could not remove an item from the Devflow folder.');
+      }
     }
-  } catch { p.log.warn('Could not list the Devflow folder for removal.'); }
+  } catch {
+    p.log.warn('Could not list the Devflow folder for removal.');
+    if (process.platform === 'win32') return false;
+  }
+  return complete;
 }
 
 async function removeEmptyDevflowRoot(devflowDir: string): Promise<boolean> {
@@ -2766,13 +2769,14 @@ export const uninstallCommand = new Command('uninstall')
       process.exitCode = 1;
       return;
     }
+    let copyFailed = false;
     const apply = async (handle?: ProxyUpdateLock): Promise<void> => {
       if (isSelectiveUninstall) {
         for (const { assets } of plans.values()) {
           const guard: ChangeGuard | undefined = handle === undefined ? undefined : async (file, onError) =>
             await assets.mayRead(file, onError) && handle.stillHeld();
           if (!await assets.saveCopies(guard)) {
-            incomplete = true;
+            copyFailed = true;
             return;
           }
         }
@@ -2856,9 +2860,9 @@ export const uninstallCommand = new Command('uninstall')
     }
 
     // === CLEANUP EXTRAS (only for full uninstall) ===
-    if (incomplete) {
+    if (incomplete || copyFailed) {
       process.exitCode = 1;
-      p.outro(color.yellow('Devflow uninstall did not complete.'));
+      if (incomplete) p.outro(color.yellow('Devflow uninstall did not complete.'));
       return;
     }
     if (!isSelectiveUninstall) {

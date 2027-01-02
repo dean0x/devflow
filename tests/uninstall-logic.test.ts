@@ -2676,7 +2676,9 @@ describe('full uninstall with a routing check', () => {
     const args = ['--scope', local ? 'local' : 'user', '--yes'];
     const selective = mode.startsWith('plugin');
     if (selective) args.push('--plugin', 'bug-analysis,ambient');
+    const outro = vi.spyOn(clack, 'outro');
     expect(await runCommand(false, args, repo)).toBe(1);
+    if (selective) expect(outro).not.toHaveBeenCalled();
     expect(copies).toHaveLength(2);
     await expect(fs.readFile(copies[0], 'utf8')).resolves.toBe('agent edit');
     expect(error).toHaveBeenCalledWith(expect.stringContaining(`Could not save ${command} in ${copies[1]} (EACCES)`));
@@ -3232,7 +3234,7 @@ describe('uninstall and the install backups', () => {
     ['commands', 'devflow', 'implement.md'],
     ['agents', 'devflow', 'code.md'],
     ['rules', 'devflow', 'typescript.md'],
-    ['skills', 'devflow:typescript', 'SKILL.md'],
+    ['skills', skillFolderName('typescript'), 'SKILL.md'],
   ];
   let home: string;
   let claudeDir: string;
@@ -3246,6 +3248,7 @@ describe('uninstall and the install backups', () => {
     console.log(`uninstall backups test home: ${home}`);
     // The prompt gate needs a devflow dir named .devflow inside the home os.homedir() reports.
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     claudeDir = path.join(home, 'claude');
     devflowDir = path.join(home, '.devflow');
     backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
@@ -3363,6 +3366,26 @@ describe('uninstall and the install backups', () => {
     expect(await fs.readFile(backupFile, 'utf-8')).toBe(BACKUP_BYTES);
   });
 
+  it('reports a partial uninstall on Windows when a backup cannot be removed', async () => {
+    await seedBackups();
+    const remove = fs.rm.bind(fs);
+    const fault = vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      if (file === backupRoot) throw Object.assign(new Error('Busy'), { code: 'EBUSY' });
+      return remove(file, options);
+    });
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const { outcome, out } = await run({ isTTY: true, answer: true });
+      expect(outcome).toBe('incomplete');
+      expect(out).toContain(backupRoot);
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      fault.mockRestore();
+    }
+  });
+
   it('the full-wipe prompt lists the backup root before anything is wiped', async () => {
     await seedBackups();
     await fs.mkdir(path.join(devflowDir, 'skills', 'my-skill'), { recursive: true });
@@ -3467,8 +3490,11 @@ describe('uninstall and the install backups', () => {
     const time = new Date('2027-01-01T00:00:00Z');
     if (before !== null) await fs.utimes(file, time, time);
     const { outcome, asked, out } = await run({ isTTY: true, answer: true, whileWaiting: async () => {
-      await fs.writeFile(file, bytes);
-      if (before !== null) await fs.utimes(file, time, time);
+      const edit = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async () => {
+        await fs.writeFile(file, bytes);
+        if (before !== null) await fs.utimes(file, time, time);
+      });
+      expect(edit.ok, 'Another writer can make an edit while the prompt waits').toBe(true);
     } });
 
     expect(asked).toHaveLength(1);
