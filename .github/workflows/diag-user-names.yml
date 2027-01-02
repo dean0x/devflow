@@ -33,4 +33,8 @@ jobs:
           git status --short | wc -l
       - run: npm run build
       - name: Names
+        timeout-minutes: 12
         run: npx vitest run --no-file-parallelism --disable-console-intercept tests/diag-user-names.test.ts
+      - name: Result
+        if: always()
+        run: cat diag-out.txt
