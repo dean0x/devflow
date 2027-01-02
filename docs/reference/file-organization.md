@@ -15,7 +15,7 @@ devflow/
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
 │   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,
 │   │   │                             #   compliance-prompts.ts, tracker-prompts.ts, gate-level-prompts.ts,
-│   │   │                             #   prompt-io.ts, proxy.ts, agents.ts, gates.ts, knowledge/
+│   │   │                             #   prompt-io.ts, install-report.ts, archive-copy.ts, proxy.ts, agents.ts, gates.ts, knowledge/
 │   │   ├── tui/                      # Generic TUI shell — runTui<S,A> driver, normalizeKey, cell helpers
 │   │   ├── flags-view/               # Claude Code flags editor TUI — standalone `devflow flags` command, inline screen mode (state.ts, render.ts, terminal.ts, index.ts)
 │   │   └── agents-view/              # Per-agent model config TUI (state.ts, render.ts, terminal.ts)
@@ -304,7 +304,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 ## Settings
 
-`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
+`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file if init can read and parse it. If init cannot read or parse a user or managed settings file, it leaves that file alone and reports what it could not apply. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
@@ -312,7 +312,9 @@ Included settings:
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)
-- `permissions.deny` - Security deny list: 170 entries (145 blocked `Bash` operations + 25 sensitive-file `Read` patterns)
+- `permissions.deny` - Optional deny list with `Bash` and `Read` rules. A fresh Recommended install leaves it off. Init keeps any existing list in its current place unless you choose to change it.
+
+The package does not ship a `.claudeignore` template. Init does not create or edit that file.
 
 ## Capture + Curation Hooks
 
