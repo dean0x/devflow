@@ -314,6 +314,38 @@ describe('atomic writers', () => {
     expect(fs.readdirSync(tmp)).toEqual(['out.txt']);
   });
 
+  it.each(['write', 'close'])('keeps a new temporary file if removal has to wait after a failed %s', fault => {
+    const target = path.join(tmp, 'out.txt');
+    const stage = `${target}.tmp.${process.pid}`;
+    fs.writeFileSync(target, 'old');
+    const error = Object.assign(new Error(`failed ${fault}`), { code: 'EIO' });
+    const write = fsCalls.writeFileSync;
+    const close = fsCalls.closeSync;
+    if (fault === 'write') vi.spyOn(fsCalls, 'writeFileSync').mockImplementationOnce(file => {
+      write(file, 'partial');
+      throw error;
+    });
+    else vi.spyOn(fsCalls, 'closeSync').mockImplementationOnce(fd => { close(fd); throw error; });
+    vi.spyOn(fsCalls, 'unlinkSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('file held'), { code: 'EBUSY' });
+    });
+    const wait = () => {
+      fs.renameSync(stage, path.join(tmp, 'first-stage'));
+      fs.writeFileSync(stage, 'new external bytes');
+    };
+
+    try {
+      expect(() => store.writeFileAtomic(target, 'new', { platform: 'win32', wait })).toThrow(expect.objectContaining({
+        cause: error, code: 'EIO', message: expect.stringMatching(new RegExp(`^failed ${fault};`)),
+      }));
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fs.existsSync(stage)).toBe(true);
+    expect(fs.readFileSync(stage, 'utf8')).toBe('new external bytes');
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+  });
+
   it.each([
     { platform: 'win32', code: 'EPERM', tries: 5, succeeds: true },
     { platform: 'win32', code: 'EBUSY', tries: 5, succeeds: false },

@@ -1287,6 +1287,32 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
     expectOneNumber();
   });
 
+  it.each([true, false])('keeps the correct body after a later file fails (published bytes still match: %s)', sameBytes => {
+    seedAssignment(true);
+    const body = path.join(paths.curationDir, 'decisions.md');
+    const oldBody = fs.readFileSync(body);
+    const movedBody = path.join(dir, 'first-body.md');
+    const rename = fsCalls.renameSync;
+    const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (to === path.join(paths.curationDir, 'index.md')) throw new Error('cannot publish the index');
+      rename(from, to);
+      if (to === body && String(from).endsWith(`.tmp.${process.pid}`)) {
+        rename(body, movedBody);
+        fs.copyFileSync(movedBody, body);
+        if (!sameBytes) fs.writeFileSync(body, Buffer.alloc(fs.statSync(body).size, 'x'));
+      }
+    });
+
+    try {
+      expect(() => assign('decision', 'obs_store_one')).toThrow(/^cannot publish the index/);
+    } finally {
+      spy.mockRestore();
+    }
+    const expected = sameBytes ? oldBody : Buffer.alloc(fs.statSync(movedBody).size, 'x');
+    expect(fs.readFileSync(body)).toEqual(expected);
+    expect(fs.readFileSync(paths.ledger, 'utf8')).toBe('');
+  });
+
   it('returns the saved number with a warning when only recovery cleanup fails', () => {
     seedAssignment(true);
     const unlink = fsCalls.unlinkSync;

@@ -564,7 +564,9 @@ function writeExclusive(tmp, content, { retry, prior, restoreTimes = false, repl
     fd = open();
   }
   const errors = [];
+  let owned;
   try {
+    owned = fs.fstatSync(fd, { bigint: true });
     fs.writeFileSync(fd, content);
     if (prior?.isFile()) {
       if (process.platform !== 'win32') {
@@ -579,7 +581,12 @@ function writeExclusive(tmp, content, { retry, prior, restoreTimes = false, repl
   }
   try { fs.closeSync(fd); } catch (err) { errors.push(err); }
   if (errors.length > 0) {
-    removeAfterFailure(tmp, errors, retry);
+    removeAfterFailure(tmp, errors, retry, () => {
+      const current = fs.lstatSync(tmp, { bigint: true });
+      if (!owned || current.dev !== owned.dev || current.ino !== owned.ino) {
+        throw new Error(`${tmp} changed during the write`);
+      }
+    });
     throwFileFailures(errors);
   }
 }
@@ -2887,6 +2894,25 @@ function savePriorFile(entry, prior, suffix) {
   entry.backup = backup;
 }
 
+/** A rename can change the inode. Use the new identity only if the file still has the staged bytes. */
+function publishedFileInfo(file, staged, content) {
+  const current = fileInfo(file);
+  if (!current?.isFile() || (current.dev === staged.dev && current.ino === staged.ino)) return staged;
+  const bytes = Buffer.from(content);
+  if (current.size !== bytes.length) return staged;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+    try {
+      requireSameFile(file, current, fs.fstatSync(fd));
+      return readOpenedBytes(fd, bytes.length).equals(bytes) ? current : staged;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return staged;
+  }
+}
+
 /** Undo only completed renames. Keep the recovery copy if its restore fails. */
 function restorePublished(entry, errors, retry) {
   const check = () => requireSameFile(entry.file, entry.next);
@@ -2912,7 +2938,7 @@ function publishFiles(files, retry) {
   const suffix = files.length > 1 ? '.recovery.' + crypto.randomUUID() : undefined;
   try {
     for (const { path: file, content } of files) {
-      const entry = { file, prior: fileInfo(file) };
+      const entry = { file, content, prior: fileInfo(file) };
       entries.push(entry);
       if (entries.length < files.length) {
         savePriorFile(entry, entry.prior, suffix);
@@ -2929,7 +2955,7 @@ function publishFiles(files, retry) {
         requireSameFile(entry.file, entry.prior);
       });
       entry.published = true;
-      if (entry !== entries.at(-1)) entry.next = fs.lstatSync(entry.file);
+      if (entry !== entries.at(-1)) entry.next = publishedFileInfo(entry.file, entry.next, entry.content);
     }
   } catch (err) {
     errors.push(err);
