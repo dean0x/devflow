@@ -270,8 +270,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     return store;
   }
 
-  function writeSessions(other: boolean): void {
-    const month = join(writeStore(true), 'archive', 'sessions', '2026', '12');
+  function writeSessions(other: boolean, store = writeStore(true)): void {
+    const month = join(store, 'archive', 'sessions', '2026', '12');
     mkdirSync(month, { recursive: true });
     writeFileSync(join(month, 'claude.jsonl'), 'Claude Code session');
     writeFileSync(join(month, 'other.agent.json'), '{}');
@@ -337,21 +337,89 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls()).toEqual([]);
   });
 
-  it('saves the project refusal and reports the sessions of other agents', () => {
-    writeSessions(true);
+  it.each([
+    { managed: false, cause: 'stand-alone archive', next: 'devflow archive --status' },
+    { managed: true, cause: 'sessions of other agents', next: 'npx devflow-kit archive forget <session id>' },
+  ])('names the $cause when the package is absent', ({ managed, cause, next }) => {
+    if (managed) writeSessions(true);
+    else writeStore(false);
+
+    const result = archiveWith(yes, { runtime: 'missing' });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain(cause);
+    expect(out(result)).toContain(next);
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('names the stand-alone archive when project settings cannot be read', () => {
+    writeStore(false);
     mkdirSync(join(repo, '.devflow'));
-    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{');
     git(repo, 'add', '-f', '.devflow/project.json');
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
 
     const result = archive(...yes);
 
     expect(result.status).toBe(1);
+    expect(out(result)).toContain('stand-alone archive');
+    expect(out(result)).toContain('devflow archive --status');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('sets up the Git store and keeps sessions in the older store', () => {
+    writeSessions(false);
+    const older = join(repo, '.archive');
+    writeSessions(true, older);
+    writeFileSync(join(older, 'project.json'), MANAGED_RECORD);
+    writeFileSync(join(repo, '.git', 'archive-anchor'), `${PROJECT_RECORD.project_id}\n`, { mode: 0o600 });
+
+    ok(archive(...yes));
+
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+    expect(readFileSync(join(older, 'archive', 'sessions', '2026', '12', 'other.jsonl'), 'utf8')).toBe('Other session');
+  });
+
+  it.each(['with an anchor', 'without an anchor'])('checks the older store only if it is in use (%s)', anchor => {
+    const older = join(repo, '.archive');
+    writeSessions(true, older);
+    writeFileSync(join(older, 'project.json'), MANAGED_RECORD);
+    if (anchor === 'with an anchor') {
+      writeFileSync(join(repo, '.git', 'archive-anchor'), `${PROJECT_RECORD.project_id}\n`, { mode: 0o600 });
+    }
+
+    const result = archive(...yes);
+
+    if (anchor === 'with an anchor') {
+      expect(result.status).toBe(1);
+      expect(out(result)).toContain('sessions of other agents');
+      expect(existsSync(consentFile)).toBe(false);
+    } else {
+      ok(result);
+      expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
+    }
+  });
+
+  it.each(['available', 'missing'])('saves the project refusal and names the other sessions with the package %s', runtime => {
+    if (runtime === 'missing') ok(archive(...yes));
+    const before = calls();
+    writeSessions(true);
+    mkdirSync(join(repo, '.devflow'), { recursive: true });
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+
+    const result = archiveWith(yes, { runtime });
+
+    expect(result.status).toBe(1);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
     expect(out(result)).toContain('Leave the archive off');
     expect(out(result)).toContain('npx devflow-kit archive forget <session id>');
-    expect(calls()).toEqual([]);
+    expect(calls()).toEqual(before);
   });
 
   it('names the sessions of other agents in status after a project off', () => {

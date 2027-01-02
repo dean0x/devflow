@@ -162,32 +162,43 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   readonly source?: ArchivePackage;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
-  const source = options.source === undefined
-    ? await resolveArchivePackage()
-    : { ok: true, value: options.source } as const;
-  if (!source.ok) return notEnabled(archiveError(ctx, source.error));
   const { projectOnly } = options;
+  const resolveSource = () => options.source === undefined
+    ? resolveArchivePackage()
+    : { ok: true, value: options.source } as const;
+  const machineSource = projectOnly ? undefined : await resolveSource();
+  if (machineSource?.ok === false) return notEnabled(archiveError(ctx, machineSource.error));
   const project = options.machineOnly
     ? { ok: false, error: 'NO_PROJECT' } as const
     : ctx.setup.resolveArchiveProject(ctx.cwd);
   if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return notEnabled(noProject(ctx, project.error));
+  const projectStore = projectOnly && project.ok ? ctx.setup.checkArchiveStore(project.value) : undefined;
+  const projectBlock = projectStore?.kind === 'ready' ? undefined : projectStore;
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
-  if (!policy.ok) return notEnabled(problem(ctx, `Could not read archive settings (${policy.error}).`));
-  const store = project.ok && policy.value === 'allowed' ? ctx.setup.checkArchiveStore(project.value) : undefined;
-  const block = store?.kind === 'ready' ? undefined : store;
-  if (block && projectOnly) {
-    showArchiveStoreBlock(ctx, block);
-    return notEnabled(1);
+  if (projectBlock) {
+    showArchiveStoreBlock(ctx, projectBlock);
+    if (!policy.ok || policy.value === 'allowed') return notEnabled(1);
   }
+  if (!policy.ok) return notEnabled(problem(ctx, `Could not read archive settings (${policy.error}).`));
+  const source = machineSource ?? await resolveSource();
+  if (!source.ok) {
+    if (projectBlock && project.ok && policy.value === 'forbidden') {
+      if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key))) return notEnabled(1);
+      ctx.out(FORBIDDEN_BY_PROJECT);
+    }
+    return notEnabled(archiveError(ctx, source.error));
+  }
+  const store = projectStore ?? (project.ok && policy.value === 'allowed' ? ctx.setup.checkArchiveStore(project.value) : undefined);
+  const block = store?.kind === 'ready' ? undefined : store;
   const version = installArchiveBundle(ctx.dir, source.value);
   if (!version.ok) return notEnabled(archiveError(ctx, version.error));
   if (project.ok && policy.value === 'forbidden') {
     if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
-    const blockedStore = ctx.setup.checkArchiveStore(project.value);
+    const blockedStore = projectStore ?? ctx.setup.checkArchiveStore(project.value);
     if (blockedStore.kind === 'ready') return notReady(0);
-    showArchiveStoreBlock(ctx, blockedStore);
+    if (!projectStore) showArchiveStoreBlock(ctx, blockedStore);
     return notReady(projectOnly ? 1 : 0);
   }
   const keepOff = block && project.ok ? { keepProjectOff: project.value.key } : undefined;
