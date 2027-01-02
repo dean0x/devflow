@@ -137,6 +137,14 @@ await all({
     const c = curationRepo('d14');
     op(c, ['put-observation', '--create'], obs('obs_w3_one', 0)); const a = op(c, ['assign-anchor', 'decision', 'obs_w3_one']);
     note('D14', `control: assign-anchor exit ${a.code} ${a.all.slice(0, 200)}; files ${filesBelow(c.cur).join(' ')}`);
+    {
+      op(c, ['put-observation', '--create'], obs('obs_w3_half', 9)); const ix = path.join(c.cur, 'index.md'), k = await hold(ix, 'Read', 60000);
+      const r = op(c, ['assign-anchor', 'decision', 'obs_w3_half']); await k.end();
+      const id = /ADR-\d+/.exec(op(c, ['show', 'obs_w3_half']).out)?.[0] ?? 'none', has = f => id !== 'none' && fs.readFileSync(path.join(c.cur, f), 'utf8').includes(id);
+      const before = `ledger ${has('decisions-ledger.jsonl')}, decisions.md ${has('decisions.md')}, index.md ${has('index.md')}`;
+      op(c, ['put-observation', '--create'], obs('obs_w3_later', 10)); const mid = has('index.md'); op(c, ['assign-anchor', 'decision', 'obs_w3_later']);
+      say('D14-half', r.code !== 0 && id !== 'none' ? 'true' : 'false', `index.md held, assign-anchor exit ${r.code}, but the entry has the number ${id}: ${before}; index.md after the next create: ${mid}; after the next assign-anchor: ${has('index.md')}`);
+    }
     for (const f of ['decisions-log.jsonl', 'decisions-ledger.jsonl', 'index.md']) {
       const full = path.join(c.cur, f); if (!fs.existsSync(full)) { note('D14', `${f} is not there`); continue; }
       const old = fs.readFileSync(full, 'utf8'), id = `obs_w3_${f.replace(/\W/g, '_')}`.toLowerCase();

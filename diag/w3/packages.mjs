@@ -8,7 +8,7 @@ const P = 'C:\\w3pkg', W = 'C:\\w3\\pkg';
 const bin = name => { const d = path.join(P, 'node_modules', ...name.split('/')); const j = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')); return path.join(d, typeof j.bin === 'string' ? j.bin : Object.values(j.bin)[0]); };
 const node = (name, args, o) => run(process.execPath, [bin(name), ...args], o);
 const listen = port => run('netstat', ['-ano', '-p', 'tcp']).out.split('\n').filter(l => l.includes(`:${port} `) && /LISTENING/.test(l)).map(l => l.trim().split(/\s+/).at(-1));
-const health = async port => { try { const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000) }); return `${r.status} ${(await r.text()).slice(0, 200)}`; } catch (e) { return e.cause?.code ?? e.message; } };
+const health = async port => { try { const r = await fetch(`http://127.0.0.1:${port}/__subswitch/health`, { signal: AbortSignal.timeout(3000) }); return `${r.status} ${(await r.text()).slice(0, 200)}`; } catch (e) { return e.cause?.code ?? e.message; } };
 function start(args, env) { const c = spawn(process.execPath, [bin('subswitch'), ...args], { cwd: W, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); const s = { c, text: '', code: undefined }; c.stdout.on('data', d => { s.text += d; }); c.stderr.on('data', d => { s.text += d; }); c.on('exit', x => { s.code = x; }); return s; }
 fs.mkdirSync(W, { recursive: true });
 
@@ -29,18 +29,18 @@ await all({
     const h = await health(4998), pid = listen(4998);
     const stop = node('subswitch', ['stop', '--port', '4998'], { cwd: W, env }), re = node('subswitch', ['restart', '--port', '4998'], { cwd: W, env }); await sleep(1500);
     const still = listen(4998).length > 0, det = node('subswitch', ['serve', '--detach', '--port', '4997'], { cwd: W, env, timeout: 30000 });
-    say('C-P6', /relay record unavailable/.test(s.text) && h.startsWith('200') ? 'true' : 'false', `serve prints: ${s.text.slice(0, 260)}; health ${h}; the port belongs to the process that we started: ${pid[0] === String(s.c.pid)}; health names it: ${h.includes(String(s.c.pid))}`);
+    say('C-P6', /relay record unavailable/.test(s.text) && /^200/.test(h) ? 'true' : 'false', `serve prints: ${s.text.slice(0, 260)}; health ${h}; the port belongs to the process that we started: ${pid[0] === String(s.c.pid)}; health names it: ${h.includes(String(s.c.pid))}`);
     say('D6', stop.code !== 0 && still ? 'true' : 'false', `stop exit ${stop.code} ${stop.all.slice(0, 160)}; restart exit ${re.code} ${re.all.slice(0, 160)}; the relay still runs: ${still}; serve --detach exit ${det.code} ${det.all.slice(0, 160)}`);
     s.c.kill();
   },
   async 'D5'() {
     const got = {};
-    for (const v of [1, 2]) {
-      const env = userEnv(`${W}\\v${v}-home`); env.SUBSWITCH_CONFIG = `${W}\\v${v}.json`; fs.writeFileSync(env.SUBSWITCH_CONFIG, JSON.stringify({ configVersion: v }));
-      const s = start(['serve', '--port', String(4990 + v)], env); await sleep(6000);
-      got[v] = { up: listen(4990 + v).length > 0, code: s.code, text: s.text.slice(0, 260) }; s.c.kill();
+    for (const v of ['none', 2]) {
+      const env = userEnv(`${W}\\v${v}-home`); env.SUBSWITCH_CONFIG = `${W}\\v${v}.json`; fs.writeFileSync(env.SUBSWITCH_CONFIG, JSON.stringify(v === 2 ? { configVersion: 2 } : {}));
+      const s = start(['serve', '--port', v === 2 ? '4992' : '4991'], env); await sleep(6000);
+      got[v] = { up: listen(v === 2 ? 4992 : 4991).length > 0, code: s.code, text: s.text.slice(0, 260) }; s.c.kill();
     }
-    say('D5', got[2].up ? 'false' : got[1].up ? 'true' : 'unclear', `config version 2: ${JSON.stringify(got[2])}; control, version 1: ${JSON.stringify(got[1])}`);
+    say('D5', got[2].up ? 'false' : got.none.up ? 'true' : 'unclear', `config version 2: ${JSON.stringify(got[2])}; control, no version: ${JSON.stringify(got.none)}`);
   },
   async 'D8'() {
     const env = userEnv(`${W}\\i-home`), dir = `${W}\\i`; fs.mkdirSync(dir);
@@ -71,12 +71,12 @@ await all({
     devflow(['init', '--recommended'], { cwd: repo, env });
     const s = filesBelow(`${home}\\.devflow\\scripts\\hooks`).includes('ensure-proxy'); const slash = p => p.replaceAll('\\', '/');
     for (const [name, b] of [['mac', '/Users/x/.devflow/node_modules/subswitch/dist/cli.js'], ['here', slash(bin('subswitch'))]]) {
-      const cfg = `${home}\\.devflow\\relay.json`; fs.writeFileSync(cfg, '{"configVersion":1,"port":4977}');
+      const cfg = `${home}\\.devflow\\relay.json`; fs.writeFileSync(cfg, '{"port":4977}');
       fs.writeFileSync(`${home}\\.devflow\\proxy.json`, JSON.stringify({ enabled: true, port: 4977, binPath: b, configPath: slash(cfg), nodePath: slash(process.execPath), cliPath: slash(path.resolve(process.env.W3_CLI)) }));
-      const r = hook(`bash "${slash(home)}/.devflow/scripts/hooks/run-hook" ensure-proxy`, 'SessionStart', repo, { ...env }, { prompt: undefined }); await sleep(1500);
+      const t0 = Date.now(); const r = hook(`bash "${slash(home)}/.devflow/scripts/hooks/run-hook" ensure-proxy`, 'SessionStart', repo, { ...env }, { prompt: undefined }); await sleep(1500);
       const pid = listen(4977);
       const log = `${home}\\.devflow\\logs\\proxy.log`;
-      say(`C-P10-${ref}-${name}`, pid.length > 0 ? 'true' : 'false', `a proxy.json with ${name === 'mac' ? 'paths of a Mac' : 'paths that are right here'}: a relay listens: ${pid.length > 0}; hook installed: ${s}; exit ${r.code} ${r.all.slice(0, 260)}; log: ${fs.existsSync(log) ? fs.readFileSync(log, 'utf8').slice(-260) : 'none'}`);
+      say(`C-P10-${ref}-${name}`, pid.length > 0 ? 'true' : 'false', `a proxy.json with ${name === 'mac' ? 'paths of a Mac' : 'paths that are right here'}: a relay listens: ${pid.length > 0}; hook installed: ${s}; the hook took ${Math.round((Date.now() - t0) / 1000)} s; exit ${r.code} ${r.all.slice(0, 260)}; log: ${fs.existsSync(log) ? fs.readFileSync(log, 'utf8').slice(-260) : 'none'}`);
       for (const p of pid) process.kill(Number(p));
     }
   },

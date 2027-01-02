@@ -22,13 +22,13 @@ await all({
       const line = linesOf(settingsOf(home)).find(([, l]) => l.includes('capture-prompt'))[1];
       const h = hook(line, 'UserPromptSubmit', repo, env);
       const row = fs.existsSync(path.join(repo, '.devflow', 'curation', '.pending-turns.jsonl'));
-      got[name] = { rc: /rc=(\d+)/.exec(jq.out)?.[1], row, init: init.code, jqWord: /jq/i.test(init.all) };
+      got[name] = { rc: /rc=(\d+)/.exec(jq.out)?.[1], row, init: init.code, jqWord: /jq[^\n]{0,80}/i.exec(init.all)?.[0] ?? 'no' };
       note('B5', `${name}: ${jq.all}; init exit=${init.code}, names jq: ${got[name].jqWord}; capture-prompt exit=${h.code} output=${h.all.slice(0, 200)}; row in the queue: ${row}`);
     }
     say('B5', !got.control.row ? 'unclear' : !got['1.6'].row && got['1.6'].rc !== '0' ? 'true' : 'false', `control: jq -b exit ${got.control.rc}, row ${got.control.row}; jq 1.6: exit ${got['1.6'].rc}, row ${got['1.6'].row}, init names jq: ${got['1.6'].jqWord}`);
   },
   async 'B1-left'() {
-    run('subst', ['H:', 'D:\\home']);
+    fs.mkdirSync('D:\\home', { recursive: true }); run('subst', ['H:', 'D:\\home']); note('B1-left', `H: is there: ${fs.existsSync('H:\\')}`);
     for (const [name, drive] of [['control', null], ['drive', 'H:']]) {
       const home = `C:\\w3\\left-${name}\\home`, repo = `C:\\w3\\left-${name}\\repo`, env = userEnv(home, drive ? { HOMEDRIVE: drive, HOMEPATH: '\\' } : {});
       gitRepo(repo, env);

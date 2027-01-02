@@ -56,7 +56,7 @@ await all({
     show('A-P5', ref, a.all.slice(-1800));
     const c = userEnv(`${home}-c`); fs.writeFileSync(`${home}-c\\.claude\\settings.json`, '{"model":"opus"}');
     const ok = init(c), okLines = linesOf(settingsOf(`${home}-c`)).length, okHud = devflow(['hud', '--enable'], { cwd: repo, env: c });
-    say('A-P5', hooks === 0 && h.code === 1 ? 'true' : 'false', `${ref}: with the mark: init exit ${a.code}, says Ready: ${/ready/i.test(a.all)}, names settings.json: ${/settings\.json/.test(a.all)}, lines in the file: ${hooks}, mark still there: ${mark}, model kept: ${settingsOf(home).model}; hud --enable exit ${h.code}: ${h.all.slice(-200)}; control without the mark: init ${ok.code}, lines ${okLines}, hud ${okHud.code}`);
+    say('A-P5', hooks === 0 && h.code === 1 ? 'true' : 'false', `${ref}: with the mark: init exit ${a.code}, says Ready: ${/Ready!/.test(a.all)}, error text: ${/[^\n]*(Could not|Cannot|not valid|invalid|byte-order)[^\n]*/i.exec(a.all)?.[0] ?? 'none'}, names settings.json: ${/settings\.json/.test(a.all)}, lines in the file: ${hooks}, mark still there: ${mark}, model kept: ${settingsOf(home).model}; hud --enable exit ${h.code}: ${h.all.slice(-200)}; control without the mark: init ${ok.code}, lines ${okLines}, hud ${okHud.code}`);
   },
   async 'A-P9'() {
     const home = `${W}\\p9`, env = userEnv(home);
@@ -122,19 +122,19 @@ await all({
     init(env);
     const good = tree(S);
     const stale = () => { for (const f of good.keys()) fs.writeFileSync(path.join(S, f), 'old version\n'); };
-    const differs = () => { const now = tree(S); return [...good].filter(([f, h]) => now.get(f) !== h).map(([f]) => f); };
+    const differs = () => { const now = tree(S); return [...good].filter(([f, h]) => f !== 'package.json' && now.get(f) !== h).map(([f]) => f); };
     const files = { hook: `${S}\\hooks\\run-hook`, lib: `${S}\\resolve-settings.cjs`, skill: `${home}\\.claude\\skills\\devflow.git\\SKILL.md`, settings: `${home}\\.claude\\settings.json` };
     stale();
     const c = init(env);
-    note('B-P11', `control, old scripts and no hold: init exit ${c.code}, Ready ${/ready/i.test(c.all)}, old files left ${differs().length} of ${good.size}`);
+    note('B-P11', `control, old scripts and no hold: init exit ${c.code}, Ready ${/Ready!/.test(c.all)}, old files left ${differs().length} of ${good.size}`);
     for (const [name, f] of Object.entries(files)) for (const ms of [120000]) for (const share of ['Read', 'None']) {
       init(env); stale();
       const k = await hold(f, share, ms);
       const r = init(env);
       await k.end();
       const bad = differs();
-      const good2 = r.code === 0 && /ready/i.test(r.all);
-      say(`B-P11-${name}-${ms}-${share}`, name === 'hook' || name === 'lib' ? (good2 && bad.length > 0 ? 'true' : 'false') : r.code !== 0 ? 'true' : 'false', `init exit ${r.code}, says Ready: ${/ready/i.test(r.all)}, old scripts left: ${bad.length} of ${good.size}${bad.length ? ` (${bad.slice(0, 3).join(', ')})` : ''}; names the held file: ${r.all.includes(path.basename(f))}; text: ${/(EPERM|EBUSY|EACCES|could not|failed)[^\n]{0,160}/i.exec(r.all)?.[0] ?? 'no error text'}`);
+      const good2 = r.code === 0 && /Ready!/.test(r.all);
+      say(`B-P11-${name}-${ms}-${share}`, name === 'hook' || name === 'lib' ? (good2 && bad.length > 0 ? 'true' : 'false') : r.code !== 0 ? 'true' : 'false', `init exit ${r.code}, says Ready: ${/Ready!/.test(r.all)}, lines in settings.json: ${linesOf(settingsOf(home)).length}, old scripts left: ${bad.length} of ${good.size}${bad.length ? ` (${bad.slice(0, 3).join(', ')})` : ''}; names the held file: ${r.all.includes(path.basename(f))}; text: ${/(EPERM|EBUSY|EACCES|could not|failed)[^\n]{0,160}/i.exec(r.all)?.[0] ?? 'no error text'}`);
       const again = init(env);
       if (again.code !== 0) note(`B-P11-${name}`, `the next init after release: exit ${again.code} ${again.all.slice(-300)}`);
     }

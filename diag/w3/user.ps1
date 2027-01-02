@@ -1,5 +1,6 @@
 # Makes a user with no administrator right and starts user-cases.mjs as this user with a scheduled task.
 param([string]$Product, [string]$Scripts)
+New-Item -ItemType Directory C:\w3 -Force | Out-Null
 node "$Scripts\user-cases.mjs" control
 $bytes = [byte[]]::new(18); [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
 $word = 'Aa1!' + [Convert]::ToBase64String($bytes)

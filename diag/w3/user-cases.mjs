@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { devflow, gitRepo, hook, linesOf, note, run, say, settingsOf } from './lib.mjs';
 const id = process.argv[2], home = os.homedir(), env = { ...process.env, USERPROFILE: home, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) };
-delete env.HOME;
+delete env.HOME; fs.mkdirSync(`${home}\\.claude`, { recursive: true });
 for (const k of Object.keys(env)) if (/^(CI$|GITHUB_|RUNNER_|ACTIONS_)/.test(k)) delete env[k];
 try {
   const g = run('whoami', ['/groups'], { env }).out;

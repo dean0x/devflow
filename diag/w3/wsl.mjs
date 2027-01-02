@@ -29,7 +29,7 @@ await all({
   async B13() {
     if (up.code !== 0) { say('B13', 'unclear', 'no distribution'); return; }
     const p = process.env.W3_PRODUCT.replace(/^([A-Z]):/i, (_, l) => `/mnt/${l.toLowerCase()}`).replaceAll('\\', '/');
-    const n = wsl('apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq nodejs git jq >/dev/null 2>&1; node --version');
+    const n = wsl('apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq xz-utils curl git jq >/dev/null 2>&1; curl -fsSL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1; node --version; git --version');
     const before = fs.readdirSync(`${home}\\.claude\\skills`).length;
     const r = wsl(`cd /mnt/c/w3/wsl/repo && CLAUDE_CONFIG_DIR=/mnt/c/w3/wsl/home/.claude node ${p}/dist/cli.js init --recommended; echo rc=$?`);
     const names = fs.readdirSync(`${home}\\.claude\\skills`), lines = linesOf(settingsOf(home)).map(([, l]) => l);

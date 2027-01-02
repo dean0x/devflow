@@ -21,20 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: shells, ref: main, run: 'node scripts/diag/w3/shells.mjs', claude: true, jq: true }
-          - { n: init-main, ref: main, id: main, run: 'node scripts/diag/w3/init.mjs' }
-          - { n: init-1008, ref: fix/1001-uninstall-and-init-must-keep-the-user-s, id: '1008', run: 'node scripts/diag/w3/init.mjs' }
-          - { n: init-1009, ref: feat/init-asks-only-new, id: '1009', run: 'node scripts/diag/w3/init.mjs A-P4 A-P5 C-P11' }
-          - { n: places, ref: main, run: 'node scripts/diag/w3/places.mjs B-P3 B-P8 B-P9 B-P10', claude: true }
+          - { n: shells, ref: main, run: 'node scripts/diag/w3/shells.mjs B5 B1-left', claude: true, jq: true }
+          - { n: init-main, ref: main, id: main, run: 'node scripts/diag/w3/init.mjs A-P5 B-P11' }
+          - { n: init-1009, ref: feat/init-asks-only-new, id: '1009', run: 'node scripts/diag/w3/init.mjs A-P5' }
+          - { n: places, ref: main, run: 'node scripts/diag/w3/places.mjs B-P3 B-P9 B-P10', claude: true }
           - { n: knowledge-1006, ref: fix/1004-knowledge-line-endings, id: '1006', run: 'node scripts/diag/w3/places.mjs A-P8' }
           - { n: user, ref: main, run: './scripts/diag/w3/user.ps1 $env:W3_PRODUCT "$env:GITHUB_WORKSPACE\scripts\diag\w3"' }
-          - { n: memory, ref: main, run: 'node scripts/diag/w3/memory.mjs', claude: true }
-          - { n: data-22, ref: main, run: 'node scripts/diag/w3/data.mjs' }
-          - { n: data-24, ref: main, node: 24, run: 'node scripts/diag/w3/data.mjs W1 D3d W2 W4 W5 W6 W9' }
-          - { n: packages, ref: main, id: main, packages: true, run: 'node scripts/diag/w3/packages.mjs' }
+          - { n: data-22, ref: main, run: 'node scripts/diag/w3/data.mjs D14' }
+          - { n: packages, ref: main, id: main, packages: true, run: 'node scripts/diag/w3/packages.mjs D6 D5 C-P10' }
           - { n: relay-hook-1005, ref: fix/1001-windows-parts, id: '1005', packages: true, run: 'node scripts/diag/w3/packages.mjs C-P10' }
-          - { n: v4, ref: v4, id: v4, run: 'node scripts/diag/w3/v4.mjs' }
-          - { n: v4-control-main, ref: main, id: main, run: 'node scripts/diag/w3/v4.mjs' }
           - { n: wsl, ref: main, run: './scripts/diag/w3/wsl.ps1 $env:W3_PRODUCT "$env:GITHUB_WORKSPACE\scripts\diag\w3"', claude: true }
           - { n: terminal, ref: main, run: './scripts/diag/w3/tty.ps1' }
     env:
@@ -67,26 +62,6 @@ jobs:
           npm init -y > $null; npm install @dean0x/archive@0.2.5 subswitch@0.19.0 '@dean0x/tokenmeter@0.9.0' rskim@3.21.0 > $null
           if (-not (Test-Path node_modules/subswitch)) { exit 1 }
       - run: ${{ matrix.run }}
-  arm:
-    name: arm
-    runs-on: windows-11-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: scripts
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: product
-          ref: main
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - working-directory: product
-        run: npm ci; "CASE B-P4 info npm ci exit $LASTEXITCODE on $(node -p process.arch)"; npm run build > $null; "CASE B-P4 info build exit $LASTEXITCODE"
-      - run: node scripts/diag/w3/arm.mjs
   archive-tests:
     name: archive-tests
     runs-on: windows-latest

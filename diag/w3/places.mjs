@@ -25,6 +25,8 @@ await all({
       const top = run('git', ['rev-parse', '--show-toplevel'], { cwd: repo, env });
       const root = script(home, 'resolve-root.cjs', [], { cwd: repo, env });
       const claim = script(home, 'plan-files.cjs', ['claim', 'reviews', 'main'], { cwd: repo, env });
+      const same = run(BASH, ['-c', 'W="$(pwd -W)"; test "$(git -C "$W" rev-parse --show-toplevel)" = "$W"; echo "$W $?"'], { cwd: repo, env });
+      note('B-P3', `${name}: the folder test of implement with the start folder: ${same.all}`);
       const line = linesOf(settingsOf(home)).find(([, l]) => l.includes('capture-prompt'))[1];
       const h = hook(line, 'UserPromptSubmit', repo, env);
       const row = fs.existsSync(path.join(repo, '.devflow', 'curation', '.pending-turns.jsonl'));
@@ -65,6 +67,12 @@ await all({
       const hud = res.find(([ev]) => ev === 'StatusLine')?.[1].out ?? '';
       const claim = script(home, 'plan-files.cjs', ['claim', 'reviews', 'main'], { cwd: repo, env });
       const root = script(home, 'resolve-root.cjs', [], { cwd: repo, env });
+      const inBash = run(BASH, ['-c', 'node "$HOME/.devflow/scripts/resolve-root.cjs"; echo "rc=$?"'], { cwd: repo, env });
+      say(`B-P9-script-${name}`, /rc=0/.test(inBash.out) ? 'true' : 'false', `a prompt line in Git Bash, node "$HOME/.devflow/scripts/resolve-root.cjs": ${/rc=\d+/.exec(inBash.out)?.[0]} ${/Error:[^\n]*/.exec(inBash.all)?.[0] ?? ''}`);
+      if (name === "O'Brien" || name === 'plain') {
+        const r = await ask({ cwd: repo, env, args: ['--allowedTools', 'Bash'], calls: [['Bash', { command: 'node "$HOME/.devflow/scripts/resolve-root.cjs"; echo "rc=$?"', description: 'x' }]] });
+        say(`B-P9-tool-${name}`, /rc=0/.test(r.results[0].text) ? 'true' : 'false', `the same line in the Bash tool of Claude Code: ${/Error:[^\n]*/.exec(r.results[0].text)?.[0] ?? ''} ${/rc=\d+/.exec(r.results[0].text)?.[0]}`);
+      }
       const u = devflow(['uninstall', '--yes'], { cwd: repo, env });
       const good = a.code === 0 && bad.length === 0 && text.includes(name) && u.code === 0;
       cli.push(good);
@@ -85,8 +93,8 @@ await all({
     fs.writeFileSync(`${src}\\.devflow\\conventions.md`, '# Conventions\n\n- one\n');
     fs.writeFileSync(`${src}\\.devflow\\features\\index.md`, '# Index\n\n- [alpha](alpha/KNOWLEDGE.md): one\n');
     fs.writeFileSync(`${src}\\.devflow\\features\\alpha\\KNOWLEDGE.md`, '---\ntitle: alpha\n---\n\n# Alpha\n');
-    for (const f of ['lint-pack.sh']) fs.copyFileSync(`${product}\\templates\\lint-pack\\${f}`, `${src}\\scripts\\${f}`);
-    fs.copyFileSync(`${product}\\templates\\lint-pack\\.lint-pack.conf`, `${src}\\.lint-pack.conf`);
+    for (const f of ['lint-pack.sh']) fs.writeFileSync(`${src}\\scripts\\${f}`, fs.readFileSync(`${product}\\templates\\lint-pack\\${f}`, 'utf8').replaceAll('\r', ''));
+    fs.writeFileSync(`${src}\\.lint-pack.conf`, fs.readFileSync(`${product}\\templates\\lint-pack\\.lint-pack.conf`, 'utf8').replaceAll('\r', '').replace('ids.enabled=false', 'ids.enabled=true'));
     g(src, 'add', '-f', '.gitignore', '.devflow/project.json', '.devflow/conventions.md', '.devflow/features', 'scripts', '.lint-pack.conf'); g(src, 'commit', '-q', '-m', 'b');
     for (const crlf of ['false', 'true']) {
       const c = `${W}\\crlf-clone-${crlf}`;
@@ -97,7 +105,7 @@ await all({
       const tr = devflow(['tracker', '--status'], { cwd: c, env });
       const hooks = [0, 1].flatMap(() => ss.map(([e, l]) => hook(l, e, c, env).code));
       const d = g(c, 'diff', '--stat'), st = g(c, 'status', '--short');
-      fs.appendFileSync(path.join(c, 'a.txt'), 'b\n'); g(c, 'commit', '-q', '-am', 'c');
+      fs.appendFileSync(path.join(c, 'a.txt'), 'b TP-12\n'); g(c, 'commit', '-q', '-am', 'c');
       const base = g(c, 'rev-parse', 'HEAD~1').out.trim();
       const lp = run(BASH, ['scripts/lint-pack.sh', base], { cwd: c, env });
       say(`B-P10-autocrlf-${crlf}`, d.out === '' ? 'true' : 'false', `no change of a tracked file: ${d.out === ''} ${d.out.slice(0, 120)}; status: ${st.out.slice(0, 120) || 'clean'}; CR counts: ${before}; resolve-settings ${set.code} ${set.out.slice(0, 120)}; tracker --status ${tr.code}; session start ${hooks.join(' ')}`);
@@ -122,10 +130,10 @@ await all({
       const k = run(process.execPath, [script6, 'check', 'alpha'], { cwd: repo, env });
       // A copy that goes past the two missing constants, to see the next answer. Only for this measuring.
       const copy = path.join(path.dirname(script6), 'knowledge-w3.cjs');
-      fs.writeFileSync(copy, fs.readFileSync(script6, 'utf8').replace('!fs.constants.O_NOFOLLOW || !fs.constants.O_NONBLOCK || ', ''));
+      fs.writeFileSync(copy, fs.readFileSync(script6, 'utf8').replace('!fs.constants.O_NOFOLLOW || !fs.constants.O_NONBLOCK || ', '').replace('return root === cwd ? { ok: true, root, repo: true }', 'return path.resolve(root) === cwd ? { ok: true, root: cwd, repo: true }'));
       const k2 = run(process.execPath, [copy, 'check', 'alpha'], { cwd: repo, env });
       fs.rmSync(copy);
-      say(`C-P7-autocrlf-${crlf}`, crlf === 'true' ? (/unsupported git transform/.test(k2.all) ? 'true' : 'unclear') : 'info', `1006 as it is: exit ${k.code} ${k.all.slice(0, 200)}; past the constants: exit ${k2.code} ${k2.all.slice(0, 250)}`);
+      say(`C-P7-autocrlf-${crlf}`, crlf === 'true' ? (/unsupported git transform/.test(k2.all) ? 'true' : 'unclear') : 'info', `1006 as it is: exit ${k.code} ${k.all.slice(0, 200)}; past the constants and the compare of C:/ with C:\\: exit ${k2.code} ${k2.all.slice(0, 250)}`);
     }
   },
 });
