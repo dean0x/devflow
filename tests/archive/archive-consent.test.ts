@@ -44,6 +44,10 @@ function saved() {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+function expectSavedConsentKeys() {
+  expect(Object.keys(saved()).sort()).toEqual(['all', 'bundle', 'projects', 'v']);
+}
+
 function writer(op: 'projectYes' | 'automaticYes', project: string, barrier: string) {
   const fixture = fileURLToPath(new URL('./consent-writer.cjs', import.meta.url));
   const child = spawn(process.execPath, [fixture, modulePath, op, root, project, version, barrier], {
@@ -149,16 +153,21 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   });
 
   it('rotates off entries after machine yes and retains no entries', () => {
-    consent().machineYes(root, version, deps);
-    consent().automaticYes(root, a, deps);
-    consent().automaticYes(root, b, deps);
-    consent().projectOff(root, b, next);
+    expect(consent().machineYes(root, version, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().automaticYes(root, a, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().automaticYes(root, b, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().projectOff(root, b, next)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
     consent().projectForbidden(root, c, version, deps);
     consent().projectYes(root, a, version, next);
     expect(saved().projects[a]).toEqual(entry);
     expect(consent().machineOff(root).ok).toBe(true);
     expect(saved().projects[a]).toEqual({ ...entry, state: 'off' });
     expect(consent().machineYes(root, version, next).ok).toBe(true);
+    expectSavedConsentKeys();
     expect(saved().projects).toEqual({
       [a]: { state: 'on', at: next.now().toISOString(), id: next.randomId() },
       [b]: { ...entry, state: 'no' }, [c]: { ...entry, state: 'no' },
@@ -207,10 +216,12 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('accepts a missing file or an unchanged reset choice without project entries', () => {
     const api = consent();
     expect(api.recommendedYes(root, version, { kind: 'missing' }).ok).toBe(true);
+    expectSavedConsentKeys();
     expect(api.machineOff(root).ok).toBe(true);
     const prior = api.readConsentSnapshot(root);
     if (!prior.ok) throw new Error('Could not read saved consent');
     expect(api.recommendedYes(root, version, prior.value).ok).toBe(true);
+    expectSavedConsentKeys();
     expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
   });
 
@@ -287,6 +298,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     const prior = { ...model, bundle: '0.4.0', projects: { [a]: entry, [b]: entry } };
     put(JSON.stringify(prior));
     expect(api.projectOff(root, a, next).ok).toBe(true);
+    expectSavedConsentKeys();
     expect(api.projectForbidden(root, b, version, next).ok).toBe(true);
     expect(saved()).toEqual({ ...prior, projects: { [a]: { ...entry, state: 'no' }, [b]: { ...entry, state: 'no' } } });
   });

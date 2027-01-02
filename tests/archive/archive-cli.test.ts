@@ -1220,9 +1220,15 @@ esac
   const installedBin = (version = VERSION): string => join(devflow, 'archive', version, 'bin.js');
   const manualCommand = (version: string): string => `ARCHIVE_CONSENT_FILE='${consentFile}' npx @dean0x/archive@${version} uninstall`;
 
-  it('leaves consent unchanged on a refused enable for an unlisted project with a damaged saved bundle', () => {
+  const missingSavedCopy = [
+    { missing: 'bin.js', wholeCopy: false },
+    { missing: 'version folder', wholeCopy: true },
+  ];
+
+  it.each(missingSavedCopy)('leaves consent unchanged on a refused enable for an unlisted project without its saved $missing', ({ wholeCopy }) => {
     seedSavedArchive('0.5.0', true);
-    rmSync(installedBin('0.5.0'));
+    const bin = installedBin('0.5.0');
+    rmSync(wholeCopy ? dirname(bin) : bin, { recursive: wholeCopy });
     writePackage(VERSION);
     const unlisted = makeRepo('unlisted');
     expect(stored().projects[join(unlisted, '.git')]).toBeUndefined();
@@ -1238,9 +1244,10 @@ esac
     expect(calls()).toHaveLength(callCount);
   });
 
-  it('keeps a damaged newer selection and saves the off without an older package call', () => {
+  it.each(missingSavedCopy)('keeps the newer selection and saves the off without its saved $missing', ({ wholeCopy }) => {
     seedSavedArchive('0.5.0', true);
-    rmSync(installedBin('0.5.0'));
+    const bin = installedBin('0.5.0');
+    rmSync(wholeCopy ? dirname(bin) : bin, { recursive: wholeCopy });
     writePackage(VERSION);
     const before = calls();
 
@@ -1659,15 +1666,19 @@ esac
     expect(stored().all).toBe(false);
   });
 
-  it.each(['full', 'HUD-only'])('keeps a project bundle when its replacement has no consent (%s)', mode => {
+  it.each(['full', 'HUD-only'].flatMap(mode => [
+    { mode, saved: VERSION, packaged: '2.0.0' },
+    { mode, saved: '2.0.0', packaged: VERSION },
+  ]))('keeps the saved version when $saved to $packaged has unknown terms ($mode)', ({ mode, saved, packaged }) => {
     mkdirSync(join(home, '.claude'));
+    writePackage(saved);
     ok(archive(...yes));
     const before = readFileSync(consentFile, 'utf8');
-    const newer = '2.0.0';
-    writePackage(newer);
+    writePackage(packaged);
     ok(run(mode === 'full' ? init : ['init', '--hud-only']));
+    expect(stored().bundle).toBe(saved);
     expect(readFileSync(consentFile, 'utf8')).toBe(before);
-    expect(existsSync(join(devflow, 'archive', newer))).toBe(false);
+    expect(existsSync(join(devflow, 'archive', packaged))).toBe(false);
   });
 
   const passiveInitModes = [
@@ -1708,6 +1719,7 @@ esac
     expect(keptLines(result)).toEqual([
       'Unified long-term memory keeps Archive 0.4.0. This DevFlow has the older Archive 0.2.5. To update DevFlow: npx devflow-kit@latest init',
     ]);
+    expect(out(result).split('npx devflow-kit@latest init')).toHaveLength(2);
     expect(out(result)).not.toContain('Turn on Unified long-term memory?');
     expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
     expect(readFileSync(consentFile).equals(before)).toBe(true);

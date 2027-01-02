@@ -63,21 +63,28 @@ it('assigns a terms number to the pinned archive package', () => {
   expect(runtime.value.archiveTermsNumber?.(pin)).toBeTypeOf('number');
 });
 
-it('compares every ordered pair of archive versions by terms number', () => {
+const supported = process.platform === 'darwin' || process.platform === 'linux';
+const versionPairs = versionTerms.flatMap(([saved, savedTerms]) =>
+  versionTerms.map(([packaged, packagedTerms]) => ({ saved, savedTerms, packaged, packagedTerms })),
+);
+
+it.each(versionPairs)('compares and updates Archive from $saved to $packaged by terms number', async ({ saved, savedTerms, packaged, packagedTerms }) => {
   const runtime = loadArchiveRuntime();
   if (!runtime.ok) throw new Error('Cannot load the archive runtime');
-  for (const [saved, savedTerms] of versionTerms) {
-    expect(runtime.value.archiveTermsNumber?.(saved), saved).toBe(savedTerms);
-    for (const [packaged, packagedTerms] of versionTerms) {
-      let comparison = 'unknown';
-      if (saved === packaged || (savedTerms !== undefined && savedTerms === packagedTerms)) comparison = 'same';
-      else if (savedTerms !== undefined && packagedTerms !== undefined) comparison = packagedTerms > savedTerms ? 'higher' : 'lower';
-      expect(runtime.value.compareArchiveTerms?.(saved, packaged), `${saved} to ${packaged}`).toBe(comparison);
-    }
-  }
+  expect(runtime.value.archiveTermsNumber?.(saved)).toBe(savedTerms);
+  let comparison = 'unknown';
+  if (saved === packaged || (savedTerms !== undefined && savedTerms === packagedTerms)) comparison = 'same';
+  else if (savedTerms !== undefined && packagedTerms !== undefined) comparison = packagedTerms > savedTerms ? 'higher' : 'lower';
+  expect(runtime.value.compareArchiveTerms?.(saved, packaged)).toBe(comparison);
+  if (!supported) return;
+
+  await seed(saved);
+  const result = await updateArchiveBundle(devflow, { packageDir: fixture(packaged) });
+  const expected = comparison === 'same' || comparison === 'higher' ? packaged : saved;
+  expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { bundle: expected } } });
+  expect(result).toMatchObject({ ok: true, value: { updated: expected !== saved } });
 });
 
-const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive bundle', () => {
   it('checks the platform, minimum Node version, and regular bin with one function', () => {
     const loaded = loadArchiveRuntime();
@@ -141,7 +148,11 @@ describe.skipIf(!supported)('archive bundle', () => {
       }
       copyFileSync(from, to, flags);
     };
-    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2), copyFile })).toEqual({ ok: true, value: { updated: false } });
+    const result = await updateArchiveBundle(devflow, { packageDir: fixture(V2), copyFile });
+    expect(api.readConsent(devflow)).toMatchObject({
+      ok: true, value: { consent: { bundle: V1, projects: { '/example/.git': { state: 'off' } } } },
+    });
+    expect(result).toEqual({ ok: true, value: { updated: false } });
     expect(stopped !== undefined && readFileSync(file).equals(stopped)).toBe(true);
   });
 
