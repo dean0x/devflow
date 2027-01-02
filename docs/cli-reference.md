@@ -151,7 +151,9 @@ To use these commands outside Git Bash too, set your own temporary folder:
 
 A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
 
-If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
+Curation and tracker setup work in project folders with spaces or letters such as `é` or `Д` on all systems. User names with those letters work on all systems. User names with spaces work only on Windows. If a project path has a line break or another control character, curation pauses there.
+
+If the path of your user folder has `'`, `;`, `[`, `]` or a backtick, Git Bash cannot start the Node.js scripts of Devflow. Then curation pauses with no notice, the setup of the issue tracker does not start, and other parts of Devflow can fail. A project folder can have these characters, but curation pauses if a folder above the project has `;` in its name. These limits are only on Windows.
 
 In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
 

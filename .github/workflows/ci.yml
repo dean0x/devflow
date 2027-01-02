@@ -72,7 +72,7 @@ jobs:
           DEVFLOW_RUN_LINE_STRESS: "1"
         run: |
           # tests/install-snapshot.test.ts carries the installed-hook matrix.
-          suites="tests/shell-hooks.test.ts tests/shell-hooks-helpers.test.ts tests/shell-hooks-tracker.test.ts tests/windows-names.test.ts tests/capture-hooks.test.ts tests/queue-append.test.ts tests/lint-pack-template.test.ts tests/install-snapshot.test.ts tests/memory-worker-run-line.test.ts tests/tracked-area-capture.test.ts tests/decisions/tracked-area-parity.test.ts tests/tracked-area-session-start.test.ts tests/tracked-area-memory.test.ts"
+          suites="tests/shell-hooks.test.ts tests/shell-hooks-helpers.test.ts tests/shell-hooks-tracker.test.ts tests/session-start-paths.test.ts tests/windows-names.test.ts tests/capture-hooks.test.ts tests/queue-append.test.ts tests/lint-pack-template.test.ts tests/install-snapshot.test.ts tests/memory-worker-run-line.test.ts tests/tracked-area-capture.test.ts tests/decisions/tracked-area-parity.test.ts tests/tracked-area-session-start.test.ts tests/tracked-area-memory.test.ts"
           # One file at a time: these suites spawn hundreds of hook processes, and in
           # parallel on a 3-core runner the load alone times tests out (5 s default).
           npx vitest run --no-file-parallelism $suites
@@ -179,7 +179,7 @@ jobs:
               if (( bail <= 0 )); then exit 1; fi
             fi
           }
-          run_cases tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts \
+          run_cases tests/install-round-trip.test.ts tests/session-start-paths.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts \
             tests/init-saved-models.test.ts tests/init-seed.test.ts tests/init-review-publication.test.ts \
             tests/init-unsaved-manifest.test.ts tests/install-targets.test.ts tests/post-install-merge.test.ts \
             tests/installer/explore-no-clobber.test.ts tests/installer/setup-no-clobber.test.ts tests/installer/track-no-clobber.test.ts \

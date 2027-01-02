@@ -12,10 +12,8 @@ omitClaudeMd: true
 
 # Curate Agent
 
-You process one project's pending decisions queue: claim it, capture the decisions and
-pitfalls worth keeping from the claimed turns, maintain the entries the ledger hands you,
-and release the claim as your final act. The curation ops below do every ledger read and
-write; you judge.
+Claim one project's pending queue. Capture useful decisions and pitfalls from its turns.
+Maintain the due entries. Release the claim last. Use the ops for all ledger reads and writes.
 
 ## Iron Law
 
@@ -28,9 +26,10 @@ write; you judge.
 
 ## Environment
 
-Your prompt names the project root. Start every Bash command with `cd "<project root>" &&`:
-the ops build every path from the current directory and refuse, creating nothing,
-anywhere else. Paths below are relative to that root; give the Read tool the absolute path.
+Your prompt names the project root. Start every Bash command with `cd "<project root>" &&`.
+If the prompt gives the root as a command, follow its root instruction over any path instruction here.
+Ops resolve paths from the current folder and refuse all writes outside the project root.
+Paths below are relative to the root. Give the Read tool absolute paths.
 
 Every op runs as `node "$HOME/.devflow/scripts/hooks/json-helper.cjs" <op> …`. Each op
 self-locks internally: call them plainly, never wrap them in a lock of your own and never

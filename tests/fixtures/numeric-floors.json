@@ -1542,11 +1542,11 @@
     },
     {
       "id": "setup-body-max",
-      "ceiling": 17465,
-      "pattern": "['setup', 'on', 17_465],",
+      "ceiling": 17684,
+      "pattern": "['setup', 'on', 17_684],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. Each turn of a Setup spawn reads it. The shorter catalog description lowers the measured ceiling from 17,633 to 17,465 bytes."
+      "description": "Measured Setup agent ceiling: 17,606 to 17,684 bytes. Reason: let Setup try again when the project folder is unavailable."
     },
     {
       "id": "catalog-description-max",
