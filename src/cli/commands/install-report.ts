@@ -19,7 +19,8 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import { TRACKER_PROVIDERS, type TrackerProvider } from '../../core/tracker.js';
 import { detectUpgrade, type ManifestData } from '../../core/manifest.js';
-import type { ArchiveBundleError } from '../../core/archive-bundle.js';
+import type { ArchiveBundleError, KeptArchiveBundle } from '../../core/archive-bundle.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
 import { ARCHIVE_LESSONS_LINE, ARCHIVE_NAME, ARCHIVE_STORAGE_LINE } from './archive-copy.js';
 import { DEFAULT_GATE_LEVEL, MALFORMED_GATE_LEVEL_READS_AS, parseGateLevel } from '../../core/gate-level.js';
 import { formatArchiveError } from './archive.js';
@@ -36,6 +37,12 @@ export interface SummaryLine {
 }
 
 const archiveOffLine = `${ARCHIVE_NAME}: off.`;
+
+export function formatArchiveBundleKept({ saved, packaged, comparison }: KeptArchiveBundle, damaged: boolean): string {
+  return `${ARCHIVE_NAME} keeps Archive ${describeEchoedValue(saved)}. ` +
+    `Packaged Archive ${describeEchoedValue(packaged)} has ${comparison} terms. ` +
+    `${damaged ? 'The saved copy is damaged. ' : ''}Run npx devflow-kit@latest init.`;
+}
 
 export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn: boolean): SummaryLine[] {
   let reason: string;

@@ -7,7 +7,7 @@ import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { resolveArchivePackage, sameArchiveConsentTerms, updateArchiveBundle, type ArchivePackage } from '../../core/archive-bundle.js';
+import { archiveBundleHold, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle, type ArchivePackage } from '../../core/archive-bundle.js';
 import { cleanDisabledArchiveProjects, enableArchive, formatArchiveError, loadArchiveContext, recordMachineArchiveOff } from './archive.js';
 import { ARCHIVE_NAME } from './archive-copy.js';
 import {
@@ -28,7 +28,7 @@ import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
 import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeletePath, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatArchiveBundleKept, formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeletePath, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -916,9 +916,10 @@ async function refreshArchiveBundle(devflowDir: string, warn: (message: string) 
     warn(typeof updated.error === 'object' ? formatArchiveError(updated.error) : `Could not update ${ARCHIVE_NAME} (${updated.error}).`);
     return false;
   }
-  if (updated.value.requiresConsent) {
-    warn(`${ARCHIVE_NAME}: kept the saved version. To accept the new version: ${INIT_SETTINGS.archive.command}`);
-    return false;
+  if (updated.value.kept !== undefined) {
+    const runtime = loadArchiveRuntime();
+    const damaged = runtime.ok && !runtime.value.checkInstalledArchive(devflowDir, updated.value.kept.saved).ok;
+    warn(formatArchiveBundleKept(updated.value.kept, damaged));
   }
   return true;
 }
@@ -1398,7 +1399,7 @@ export const initCommand = new Command('init')
     const consentApi = loadArchiveConsent();
     const savedArchive = consentApi.ok ? consentApi.value.readConsentSnapshot(devflowDir) : undefined;
     const priorArchive = savedArchive?.ok && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
-    const archiveWasOn = priorArchive?.all === true || Object.values(priorArchive?.projects ?? {}).some(({ state }) => state === 'on');
+    const archiveWasOn = consentApi.ok && priorArchive !== undefined && consentApi.value.archiveConsentIsOn(priorArchive);
     const askPlugins = isTTY && !options.recommended && options.plugin === undefined &&
       (customize || installSource.kind === 'new' || installSource.kind === 'rejected');
     const plugins = await askPluginQuestion({
@@ -1426,10 +1427,14 @@ export const initCommand = new Command('init')
     };
     const archivePackage = archiveOverride === false ? undefined : await resolveArchivePackage();
     const archiveSource = archivePackage?.ok ? archivePackage.value : undefined;
-    const archiveNeedsYes = archiveSource !== undefined && archiveWasOn && priorArchive !== undefined &&
-      !sameArchiveConsentTerms(priorArchive.bundle, archiveSource.version);
+    const archiveRuntime = archiveSource === undefined ? undefined : loadArchiveRuntime();
+    const archiveBlocked = archiveRuntime?.ok === true && priorArchive !== undefined && archiveSource !== undefined &&
+      archiveBundleHold(archiveRuntime.value, priorArchive.bundle, archiveSource.version) !== undefined;
+    const archiveRefresh = !options.reset && archiveWasOn && archiveSource !== undefined && priorArchive?.bundle !== archiveSource.version;
+    const skipArchivePrompt = archiveBlocked || archiveRefresh;
     const archiveRecommendation = resolveArchiveRecommendation({
-      ...askInput, reset: options.reset, override: archiveOverride, consent: savedArchive, available: archiveSource !== undefined,
+      ...askInput, reset: options.reset, override: archiveOverride, consent: savedArchive,
+      available: archiveSource !== undefined && !skipArchivePrompt,
     }, ARCHIVE_LESSONS_VERSION);
     if (archiveRecommendation?.kind === 'notice') showRecommendedArchiveNotice();
     const firstFullInstall = existingManifest === null || isHudOnlyManifest(existingManifest);
@@ -1481,7 +1486,7 @@ export const initCommand = new Command('init')
     const profile = resolveInitProfile(mode);
     const newItems = resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS, { storedFeatures, unavailableSettings });
     const newSettingIds = new Set(newItems.settings.map(({ id }) => id));
-    const savedMachineYes = priorArchive?.all === true && !archiveNeedsYes;
+    const savedMachineYes = priorArchive?.all === true;
     const overridesBySetting: Partial<Record<keyof typeof INIT_SETTINGS, unknown>> = {
       archive: archiveOverride, hud: options.hud, knowledge: options.knowledge, rules: options.rules,
       proxy: options.proxy, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel,
@@ -1494,7 +1499,8 @@ export const initCommand = new Command('init')
       const { id, question } = INIT_SETTINGS[key];
       const hasCliOverride = overridesBySetting[key] !== undefined;
       const available = !unavailableSettings.has(id);
-      const canRunHere = available && question && !(key === 'archive' && ask === 'new' && savedMachineYes);
+      const skipQuestion = key === 'archive' && (skipArchivePrompt || (ask === 'new' && savedMachineYes));
+      const canRunHere = available && question && !skipQuestion;
       const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere });
       if (asks) settingQuestions.add(id);
       if (asks || (available && hasCliOverride)) answeredSettings.add(id);
@@ -1503,9 +1509,7 @@ export const initCommand = new Command('init')
     const newFlags = installSource.kind === 'new' ? [] : newItems.flags;
     const askNewFlags = ask !== 'none' && newFlags.length > 0;
     if (ask === 'new') {
-      // A renewed archive consent is a question, not a new setting.
-      const repeatedArchive = priorArchive?.all === true && askSetting('archive');
-      const count = settingQuestions.size + newFlags.length - Number(repeatedArchive);
+      const count = settingQuestions.size + newFlags.length;
       if (count > 0) p.log.info(`${count} new ${count === 1 ? 'setting' : 'settings'} since your last install`);
     }
     const featureSeed = profile === 'recommended' ? recommendation : startSeed.features;
@@ -1518,12 +1522,15 @@ export const initCommand = new Command('init')
       knowledge: keepNewSwitchOff('knowledge'), tdd: keepNewSwitchOff('tdd'),
       curation: keepNewSwitchOff('curation'), memory: keepNewSwitchOff('memory'),
     };
-    if (savedMachineYes && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
-    const archive = await askArchiveQuestion({
-      source: archiveSource, current: priorArchive?.all, ask: askSetting('archive'), isTTY,
-      reset: options.reset, recommended: options.recommended, recommendedAnswer,
-      recommendation: archiveRecommendation, hasConsent: archiveWasOn, override: archiveOverride,
-    });
+    if (priorArchive !== undefined && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
+    const skippedArchiveChoice = options.reset ? 'disable' : 'keep';
+    const archive = skipArchivePrompt
+      ? { kind: skippedArchiveChoice } as const
+      : await askArchiveQuestion({
+        source: archiveSource, current: priorArchive?.all, ask: askSetting('archive'), isTTY,
+        reset: options.reset, recommended: options.recommended, recommendedAnswer,
+        recommendation: archiveRecommendation, hasConsent: archiveWasOn, override: archiveOverride,
+      });
     if (archivePackage !== undefined && !archivePackage.ok && deferArchiveWarning && archive.kind !== 'disable') {
       logSummaryLines(formatInitArchiveUnavailable(archivePackage.error, true));
     }
@@ -2457,7 +2464,7 @@ export const initCommand = new Command('init')
         const covered = installSource.kind === 'new' || answeredSettings.has(id) ||
           (seedManifest !== null && (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id));
         if (!covered) return false;
-        if (id === INIT_SETTINGS.archive.id) return archiveSucceeded && (!archiveNeedsYes || answers.archive.kind === 'enable');
+        if (id === INIT_SETTINGS.archive.id) return archiveSucceeded;
         if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
         if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
             id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;

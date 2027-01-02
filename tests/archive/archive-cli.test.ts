@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { scriptsDir } from '../../src/core/assets.js';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
@@ -183,7 +184,7 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; wizard?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
@@ -192,6 +193,8 @@ function run(args: string[], opts: { cwd?: string; mode?: string; input?: string
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
+      TEST_ARCHIVE_SETUP_MODE: opts.wizard ?? '',
+      TEST_ARCHIVE_ANSWER: 'yes',
       PATH: opts.path ?? '/usr/bin:/bin',
       ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
     }),
@@ -696,6 +699,117 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(run(mode === 'full' ? init : ['init', '--hud-only']));
     expect(readFileSync(consentFile, 'utf8')).toBe(before);
     expect(existsSync(join(devflow, 'archive', newer))).toBe(false);
+  });
+
+  const initModes = [
+    { mode: 'full', args: ['init'] },
+    { mode: 'Recommended', args: init },
+    { mode: 'plugin', args: ['init', '--plugin', 'code-review'] },
+    { mode: 'HUD-only', args: ['init', '--hud-only'] },
+    { mode: 'archive flag', args: [...init, '--archive'] },
+    { mode: 'Customize', args: ['init', '--customize'], wizard: 'advanced' },
+  ];
+
+  function seedSavedArchive(bundle: string, all: boolean) {
+    mkdirSync(join(home, '.claude'));
+    writePackage(bundle);
+    ok(archive('--enable'));
+    const prior = { ...stored(), all, v: 1, bundle };
+    writeFileSync(consentFile, JSON.stringify(prior));
+    return prior;
+  }
+
+  const keptLines = (result: ReturnType<typeof run>) => stripVTControlCharacters(out(result)).split('\n')
+    .flatMap(line => {
+      const start = line.indexOf('Unified long-term memory keeps Archive');
+      return start < 0 ? [] : [line.slice(start).trimEnd()];
+    });
+
+  it.each(initModes)('keeps lower terms without a question or a new yes in $mode', ({ args, wizard }) => {
+    seedSavedArchive('0.4.0', true);
+    writePackage('0.2.5');
+    const before = readFileSync(consentFile);
+    const callsBefore = calls().length;
+    const result = run(args, { wizard });
+    ok(result);
+    expect(keptLines(result)).toEqual([
+      'Unified long-term memory keeps Archive 0.4.0. Packaged Archive 0.2.5 has lower terms. Run npx devflow-kit@latest init.',
+    ]);
+    expect(out(result)).not.toContain('Turn on Unified long-term memory?');
+    expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
+    expect(readFileSync(consentFile).equals(before)).toBe(true);
+    expect(calls()).toHaveLength(callsBefore);
+  });
+
+  it.each(initModes)('updates only the version when terms are higher in $mode', ({ args, wizard }) => {
+    const prior = seedSavedArchive('0.2.5', true);
+    const other = join(makeRepo('other'), '.git');
+    const stopped = { ...prior, projects: { ...prior.projects, [other]: { ...prior.projects[join(repo, '.git')], state: 'off' } } };
+    writeFileSync(consentFile, JSON.stringify(stopped));
+    writePackage('0.4.0');
+    const result = run(args, { wizard: wizard ?? (args === init ? 'recommended' : undefined) });
+    ok(result);
+    expect(out(result)).not.toContain('Turn on Unified long-term memory?');
+    expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
+    expect(stored()).toEqual({ ...stopped, bundle: '0.4.0' });
+  });
+
+  it.each(['0.2.5', '0.3.0', '0.5.0'])('keeps off without a terms notice or a repeat question from %s', saved => {
+    const prior = seedSavedArchive(saved, true);
+    writeFileSync(consentFile, JSON.stringify({ ...prior, all: false, projects: {} }));
+    const before = readFileSync(consentFile);
+    writePackage(saved === '0.2.5' ? '0.4.0' : '0.2.5');
+    const first = run([...init, ...(saved === '0.2.5' ? [] : ['--archive'])]);
+    ok(first);
+    const repeat = run(['init'], { wizard: 'advanced' });
+    ok(repeat);
+    for (const result of [first, repeat]) {
+      expect(keptLines(result)).toEqual([]);
+      expect(out(result)).not.toContain('Turn on Unified long-term memory?');
+      expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
+    }
+    expect(readFileSync(consentFile).equals(before)).toBe(true);
+    const manifest = JSON.parse(readFileSync(join(devflow, 'manifest.json'), 'utf8'));
+    expect(manifest.knownSettings.archive).toBeDefined();
+  });
+
+  it('reports damaged saved Archive and unknown terms on one line', () => {
+    seedSavedArchive('0.3.0', true);
+    rmSync(join(devflow, 'archive', '0.3.0', 'bin.js'));
+    writePackage('0.2.5');
+    const result = run(init);
+    ok(result);
+    expect(keptLines(result)).toEqual([
+      'Unified long-term memory keeps Archive 0.3.0. Packaged Archive 0.2.5 has unknown terms. The saved copy is damaged. Run npx devflow-kit@latest init.',
+    ]);
+  });
+
+  it.each(['--no-archive', '--reset'])('turns off the saved Archive with %s even when the packaged terms are lower', flag => {
+    seedSavedArchive('0.4.0', true);
+    writePackage('0.2.5');
+    const result = run([...init, flag]);
+    ok(result);
+    expect(stored()).toMatchObject({ all: false, bundle: '0.4.0' });
+    expect(keptLines(result)).toEqual([]);
+  });
+
+  it('leaves invalid consent byte for byte on HUD-only init', () => {
+    seedSavedArchive('0.4.0', true);
+    writeFileSync(consentFile, '{');
+    const result = run(['init', '--hud-only']);
+    ok(result);
+    expect(readFileSync(consentFile, 'utf8')).toBe('{');
+  });
+
+  it('keeps the saved bundle after a committed project refusal', () => {
+    seedSavedArchive('0.4.0', true);
+    writePackage('0.2.5');
+    mkdirSync(join(repo, '.devflow'), { recursive: true });
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    ok(archive(...yes));
+    expect(stored()).toMatchObject({ bundle: '0.4.0', projects: { [join(repo, '.git')]: { state: 'no' } } });
   });
 
   it('completes init without a promise of storage after an off during setup', () => {

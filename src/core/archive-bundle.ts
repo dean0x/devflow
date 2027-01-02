@@ -181,37 +181,34 @@ export interface ArchiveBundleOptions {
   readonly source?: ArchivePackage;
 }
 
-type PinConsentDecision = 'same' | 'new-yes';
-
-// Devflow already moved users between these released pins without a new Yes.
-// Add a pin as 'same' only if what the archive keeps, sends and costs stays the same.
-const RELEASED_PIN_CONSENT: ReadonlyMap<string, PinConsentDecision> = new Map([
-  ['0.2.0', 'same'], ['0.2.2', 'same'], ['0.2.3', 'same'], ['0.2.5', 'same'],
-]);
-
-export function archivePinConsentDecision(pin: string): PinConsentDecision | undefined {
-  return RELEASED_PIN_CONSENT.get(pin);
+export interface KeptArchiveBundle {
+  readonly saved: string;
+  readonly packaged: string;
+  readonly comparison: Extract<ArchiveTermsComparison, 'lower' | 'unknown'>;
 }
 
-export function sameArchiveConsentTerms(selected: string, candidate: string): boolean {
-  return selected === candidate || (archivePinConsentDecision(selected) === 'same' && archivePinConsentDecision(candidate) === 'same');
+export function archiveBundleHold(runtime: ArchiveRuntimeModule, saved: string, packaged: string): KeptArchiveBundle | undefined {
+  const comparison = runtime.compareArchiveTerms(saved, packaged);
+  return comparison === 'lower' || comparison === 'unknown' ? { saved, packaged, comparison } : undefined;
 }
 
 /** Refresh only a bundle that the saved consent covers. */
 export async function updateArchiveBundle(
   devflowDir: string, options: ArchiveBundleOptions = {},
-): Promise<Result<{ readonly updated: boolean; readonly requiresConsent?: true }, ArchiveBundleUpdateError>> {
+): Promise<Result<{ readonly updated: boolean; readonly kept?: KeptArchiveBundle }, ArchiveBundleUpdateError>> {
   const consent = loadArchiveConsent();
   if (!consent.ok) return { ok: false, error: 'ARCHIVE_CONSENT_UNAVAILABLE' };
   const previous = consent.value.readConsent(devflowDir);
   if (!previous.ok || previous.value.kind !== 'valid') return { ok: true, value: { updated: false } };
   const prior = previous.value.consent;
+  if (!consent.value.archiveConsentIsOn(prior)) return { ok: true, value: { updated: false } };
   const source = options.source ?? (await resolveArchivePackage(options.packageDir));
   if ('ok' in source && !source.ok) return source;
   const candidate = 'ok' in source ? source.value : source;
-  if (!sameArchiveConsentTerms(prior.bundle, candidate.version)) {
-    return { ok: true, value: { updated: false, requiresConsent: true } };
-  }
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) return { ok: false, error: 'ARCHIVE_RUNTIME_UNAVAILABLE' };
+  const kept = archiveBundleHold(runtime.value, prior.bundle, candidate.version);
+  if (kept !== undefined) return { ok: true, value: { updated: false, kept } };
   const install = installArchiveBundle(devflowDir, candidate, options.copyFile);
   if (!install.ok) return install;
   const saved = consent.value.setBundleVersion(devflowDir, install.value, prior.bundle);
