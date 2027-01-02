@@ -9,11 +9,21 @@
 | Commands, agents, skills and rules | Folders with the name `devflow` in `~/.claude/` (or `$CLAUDE_CONFIG_DIR`), and skills with the prefix `devflow:` | `devflow uninstall` |
 | Scripts, settings and logs | `~/.devflow/` | `devflow uninstall`. It keeps a copy of your choices and of your Claude Code settings file in `~/.devflow/uninstall-copy/`. Delete the folder if you do not want it. If the relay for external models still runs, it also keeps `~/.devflow/proxy.pid`. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
-| Deny list | 170 entries in `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns for files that can hold secrets. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
-| Safe-delete | An `rm` function that moves files to the trash, in the startup file of your login shell and in the one that Claude Code reads (`~/.zshrc` or `~/.bashrc`). Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |
+| Deny list | Off on a new install with Recommended. The start choice is user settings. An existing list stays in place unless you choose a change. Run `devflow security --enable` to add 170 entries to `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
+| Safe-delete | An `rm` function that moves files to the trash. On a new install, Recommended adds it to your shell startup files if Devflow finds a supported trash command. Without a terminal and without `--recommended`, a new install does not add it. | `devflow safe-delete --disable` |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
 Ambient mode, curation, working memory (`devflow memory`), Unified long-term memory (`devflow archive`), compliance and the model proxy are off until you turn them on.
+
+The shipped `Read` rules do not cover these files and folders:
+
+- `*.env` with a name before the dot, and `.envrc`.
+- `*.cer`, `*.crt`, `*.der`, `*.ppk`, `*_rsa` and `*_dsa`. The rules do cover `id_rsa` and `id_dsa`.
+- Names that contain `secret`, `password` or `credential` by name alone. The rules do cover files in `secrets/` and `credentials/` folders.
+- `.aws`, `.gcp` and `.azure` folders in a project.
+- `.npmrc`, `.pypirc`, `.gem/credentials`, `pip.conf` and database files.
+
+Add `Read` rules for the paths that you want to block. Claude Code does not read `.claudeignore`.
 
 ## Your data
 
@@ -49,7 +59,9 @@ If Git ignores the folder `.devflow` already, Devflow changes no ignore file. Th
 
 ## Unified long-term memory
 
-**Unified long-term memory, opt-in.** It is off by default. On supported systems, init asks for consent when you choose each setting. Recommended asks no archive question and leaves it off on a new install. Init keeps your saved consent unless you change it or reset with Recommended. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. Unified long-term memory needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Unified long-term memory](cli-reference.md#unified-long-term-memory).
+**Unified long-term memory, opt-in only.** It is off by default. On supported systems, init asks for consent when you choose each setting. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task.
+
+Unified long-term memory needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Unified long-term memory](cli-reference.md#unified-long-term-memory).
 
 **Version 4.0.0 removes working memory, curation and ambient mode.** The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
 

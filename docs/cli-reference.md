@@ -8,7 +8,7 @@ npx devflow-kit init
 
 On a first install in a terminal, init asks for commands, languages, and whether to use the recommended settings. Yes skips the individual settings. No opens each applicable setting. On a later run, init asks only about new settings.
 
-For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--customize` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
+Use `--recommended` for a setup with no questions. Without a terminal, init also asks nothing. Use `--customize` in a terminal to answer all applicable settings questions. A repeat install starts from the saved choices. Use `--reset` for factory defaults. See [Devflow Init](reference/init.md).
 
 ### Init Options
 
@@ -23,17 +23,17 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--knowledge` / `--no-knowledge` | Turn feature knowledge on or off. On a new install, it starts off. Recommended turns it on where available. |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
-| `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
-| `--behavior` / `--no-behavior` | Enable/disable the opt-in behavior rule — agents reply in ASD-STE100 Simplified Technical English (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value) |
-| `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
-| `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
-| `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Skips the gate level question. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
+| `--proxy` / `--no-proxy` | Turn external model routing on or off. It is off by default. See [provider setup](reference/proxy.md#provider-setup). |
+| `--behavior` / `--no-behavior` | Turn the behavior rule on or off. It is off by default. With it on, agents reply in ASD-STE100 Simplified Technical English. Init keeps the saved choice and does not ask. |
+| `--compliance <list>` / `--no-compliance` | Enable compliance with framework IDs such as `gdpr,hipaa`, or turn it off and keep the saved frameworks. It is off by default. These flags skip the compliance questions. |
+| `--tracker <id>` | Set the default issue tracker to `github`, `jira` or `linear` without a question. It starts on `github`. A repository can choose its own tracker in `.devflow/project.json`. |
+| `--gate-level <full\|standard\|lean>` | Set the machine gate level without a question. Recommended sets `lean` on a new install. In other runs, `standard` applies if there is no saved choice. A personal `gateLevel` in `.devflow/config.json` still takes priority in its repository. Init refuses a missing or invalid level and the use of this flag with `--hud-only`. |
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras). With `--reset` or `--gate-level`, init exits 1 before anything is written |
-| `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
-| `--customize` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Use the same choices as a new install. Ambient mode, curation and working memory start off. Pass a feature flag to set a different value. Init refuses `--reset` with `--plugin` or `--hud-only`. |
-| `--security <user\|managed\|none>` | Set the deny list location. A new install starts with user settings. Recommended keeps the list off if there is no list to keep. |
-| `--verbose` | Show detailed output |
+| `--recommended` | Ask no questions. Keep saved settings and plugins. On a new install, select Plan, Implement, Code Review, Resolve and the language plugins that fit the project. Use the [Recommended values](reference/init.md#defaults-for-a-new-install). |
+| `--customize` | Ask about commands, languages and all applicable settings. Needs an interactive terminal. |
+| `--reset` | Start from new install choices. Pass a feature flag to set a different value. Init refuses `--reset` with `--plugin` or `--hud-only`. |
+| `--security <user\|managed\|none>` | Set the deny list location. The start choice is `user`. Recommended leaves the deny list off on a new install unless a list is already present. An existing list stays in place unless you choose a change. |
+| `--verbose` | Show the details of a repeat install. Warnings and next steps appear without this flag. |
 
 ### Install location
 
@@ -172,7 +172,7 @@ When git tracks a file in a curation data folder at the ledger root (the curatio
 
 ## Unified long-term memory
 
-Unified long-term memory keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Recommended leaves it off on a new install. Choose each setting in `devflow init` and say Yes, or run `npx devflow-kit archive --enable`. Devflow sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
+Unified long-term memory keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Choose each setting in `npx devflow-kit init` and say Yes, or run `npx devflow-kit archive --enable`. Devflow sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
 
 | Command | Result |
 |---|---|
@@ -354,14 +354,12 @@ The machine default is stored in `~/.devflow/manifest.json` under `features.trac
 |---|---|
 | `--customize` in a terminal | Yes |
 | First install in a terminal, with No to the recommended settings | Yes |
-| First install in a terminal, with Yes to the recommended settings | No — records `lean` |
-| Plain re-init in a terminal | Only if the setting is new |
-| `--plugin` | No |
-| `--recommended` flag | No — applies the seeded value silently |
-| Non-TTY / piped | No |
-| Any run passing `--tracker <id>` | No — the flag is honoured on both paths |
+| First install in a terminal, with Yes to the recommended settings | No. The provider starts on `github`. |
+| Plain repeat install in a terminal | Only if the setting is new |
+| `--plugin`, `--recommended`, or no terminal | No |
+| Any run with `--tracker <id>` | No. The flag sets the provider. |
 
-`--reset` collapses the provider back to `github`.
+`--reset` starts the provider on `github`.
 
 ### Learned conventions
 
@@ -611,7 +609,7 @@ A `statusLine` is devflow's only when its command ends in `/.devflow/scripts/hud
 | `npx devflow-kit security --enable --managed` | Install into system managed settings |
 | `npx devflow-kit security --disable` | Remove the deny list from all locations |
 
-The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, `mkfs` or a recursive delete of your home folder, and 25 `Read` patterns for files that can hold secrets, such as `.env` and private keys. Claude Code refuses these calls. Init installs the list into your user settings by default.
+The deny list holds 170 entries: 145 blocked `Bash` operations and 25 `Read` patterns. Claude Code refuses matching calls. The start choice is user settings. Recommended leaves the list off on a new install. An existing list stays in place unless you choose a change. See [Privacy](privacy.md#what-init-sets-up) for the limits of the shipped `Read` rules.
 
 ## Safe-Delete
 

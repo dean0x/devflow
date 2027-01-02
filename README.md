@@ -19,7 +19,7 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 npx devflow-kit init --recommended
 ```
 
-On a new install, this adds `/devflow:plan`, `/devflow:implement`, `/devflow:code-review` and `/devflow:resolve`. It sets the gate level to `lean`. The deny list is off. To turn it on, run `npx devflow-kit security --enable`. Unified long-term memory is off by default.
+On a new install, Recommended adds `/devflow:plan`, `/devflow:implement`, `/devflow:code-review` and `/devflow:resolve`. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. In other runs, `standard` applies if there is no saved choice. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`. Unified long-term memory is opt-in only.
 
 If you have an open branch and installed `/devflow:code-review`, run it in a new Claude Code session.
 

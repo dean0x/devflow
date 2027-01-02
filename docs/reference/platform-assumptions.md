@@ -115,7 +115,7 @@ Working practice that follows from it:
 
 | Assumption | Date verified | Observable symptom if it drifts |
 |---|---|---|
-| Claude Code does not read `.claudeignore`. To limit file reads, use `Read` deny rules in the Claude Code settings. | 2027-01-01 | A path listed only in `.claudeignore` stays readable. If Claude Code starts to read this file, review the init notice. |
+| Claude Code does not read `.claudeignore`. Use `Read` rules in `permissions.deny` in the Claude Code settings to limit file reads. | 2027-01-01 | If Claude Code starts to apply `.claudeignore` entries, review the init notice and the [deny list guidance](../privacy.md#what-init-sets-up). |
 
 ## Running commands and the stall watchdog
 

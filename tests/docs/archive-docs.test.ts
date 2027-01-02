@@ -18,6 +18,7 @@ import { readFileSync } from 'fs';
 import * as path from 'path';
 
 import { archiveCommand } from '../../src/cli/commands/archive.js';
+import { ARCHIVE_LESSONS_VERSION } from '../../src/cli/commands/init-seed.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8');
@@ -37,8 +38,7 @@ const ARCHIVE_SECTION = cliSection('Unified long-term memory');
 const PRIVACY = read('docs/privacy.md');
 const PRIVACY_SECTION = sectionOf(PRIVACY, '## Unified long-term memory', /^## /);
 const PRIVACY_ARCHIVE = [
-  sectionOf(PRIVACY_SECTION, '**Unified long-term memory, opt-in.**', /^$/),
-  sectionOf(PRIVACY_SECTION, '**Version 4.0.0 removes', /^$/),
+  PRIVACY_SECTION,
   sectionOf(PRIVACY, '**Unified long-term memory.**', /^$/),
 ].join('\n');
 const CHANGELOG = read('CHANGELOG.md');
@@ -125,6 +125,16 @@ describe('session archive docs', () => {
     ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
     expect(missing(text, facts)).toEqual([]);
+  });
+
+  it('the privacy page states the consent policy for this release', () => {
+    const optInOnly = /\bopt-in only\b/i;
+    if (ARCHIVE_LESSONS_VERSION === '') {
+      expect(PRIVACY_SECTION).toMatch(optInOnly);
+    } else {
+      expect(PRIVACY_SECTION, 'Describe when Recommended can turn Unified long-term memory on').not.toMatch(optInOnly);
+      expect(PRIVACY_SECTION).toMatch(/\bRecommended\b[^.\n]*\bturns? it on\b/i);
+    }
   });
 
   it.each(['Working Memory', 'Curation', 'Ambient Mode'])('the %s section says that 4.0.0 removes it', name => {

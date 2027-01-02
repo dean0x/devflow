@@ -13,12 +13,24 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
+- **Settings files stay intact.** If `init` or `devflow security` cannot read a settings file or finish a write, that file stays as it was.
+- **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
+- **Cancel stops init at every question.**
 - **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory (`devflow memory`), the update of feature knowledge and Unified long-term memory (`devflow archive`) do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
-- **Init leaves `.claudeignore` alone.** Existing files stay. Claude Code does not read this file. Move your entries to Read deny rules in the Claude Code settings.
+- **A second init asks only what is new.** A first init asks for commands, languages and “Use the recommended settings?”. Yes skips the settings questions. No asks about each available setting. Use `--customize` to answer all applicable settings questions again.
+- **Recommended on a new install** adds four commands: Plan, Implement, Code Review and Resolve. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`.
+- **Init keeps Claude Code settings that you set by hand.** Use `--reset` to restore the factory defaults.
+- **`--customize` is the new name for `--advanced`.** The old name still works.
+- **Init leaves `.claudeignore` alone.** Existing files stay. If you wrote your own entries in `.claudeignore`, move them to `permissions.deny` in your Claude Code settings as `Read` rules, for example `Read(./private/**)`. Claude Code does not read `.claudeignore`.
 - **Unified long-term memory** is the new name for the session archive. The command stays `devflow archive`.
+
+### Changes for scripts
+
+- On a new machine with no terminal, init installs four workflow commands instead of ten. Without `--recommended`, it uses the start values. The gate level is `standard`, feature knowledge and safe-delete are off, and the deny list goes in user settings.
+- After an update, init with no terminal names each new command or setting that needs a choice. It leaves that command or setting off. To restore a choice, use `--plugin` or the flag for the setting. To keep the earlier setup behavior, use the older Devflow version.
 
 ---
 
