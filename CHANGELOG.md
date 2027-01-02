@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Curation saves nothing if Devflow cannot read its own settings.** Before, it saved prompts when `~/.devflow/manifest.json` was missing or damaged, also if you had switched curation off.
 - If init cannot install a script, it stops and names the file.
 - On Windows, `devflow debug --status` shows the same log folder that hooks use.
 - On Windows, devflow starts Git and the GitHub program from the system path only.

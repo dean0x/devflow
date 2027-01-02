@@ -77,17 +77,15 @@
 #   strings "true"/"false", never arbitrary content, so a plain newline split is
 #   unambiguous and easy to review (no invisible bytes hiding in the source).
 #
-#   D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): a switch is on iff the
-#   machine switch is on AND neither repository file sets `features.<name>` to
-#   the literal `false` -- the rule resolve-settings.cjs folds, held to the same
-#   answers by the shared table tests/fixtures/settings-switch-table.ts (TP-49).
+#   On a valid manifest, the hook uses the same switch rules as the settings
+#   resolver. A repository file narrows a switch with a literal `false`.
 #   A repository can switch memory or curation off for itself, never back on.
 #     machine   <manifest_path>, the ~/.devflow/manifest.json `devflow init` and
 #               `devflow memory|curation --enable/--disable` write. Only an
-#               explicit boolean `false` switches a feature off -- an absent,
-#               unreadable or malformed manifest, a missing key, or a non-boolean
-#               value leaves it ON (fail-open), the rule
-#               isMachineFeatureOn() applies in the CLI.
+#               explicit boolean `false` switches a feature off in a valid
+#               manifest; a missing key or a non-boolean value leaves it on.
+#               A missing, unreadable or damaged manifest leaves memory on
+#               but turns curation off.
 #     project   <root>/.devflow/project.json (team-committed) and
 #     personal  <root>/.devflow/config.json (this worktree's own), read ONLY under
 #               `features.memory` and, for curation, `features.curation` or
@@ -562,20 +560,18 @@ queue_read_gates() {
   local _qg_manifest="${1:-}" _qg_root="${2:-}" _qg_text="" _qg_parse="false" _qg_repo="false" _qg_fields=""
   local _qg_scripts="${BASH_SOURCE[0]%/*}/.." _qg_ledger="${DF_LEDGER_ROOT:-}"
   _QG_MEMORY="true"
-  _QG_CURATION="true"
+  _QG_CURATION="false"
 
-  if [ -n "$_qg_manifest" ] && [ -f "$_qg_manifest" ]; then
-    # D-GATES-FAST-PATH: new installs set memory to false, so each hook pays
-    # one parser fork for the gate. Only a JSON boolean `false` under a
-    # "memory", "curation", "learning" or "decisions" key can switch a feature
-    # off. With no `\u` escape, such a key appears literally. With no escape
-    # and no key followed by `false`, builtins can settle the gate as both-on.
-    # `read -d ''` succeeds when it stops at a NUL byte. In that case, use the
-    # full parser too. An unreadable file reads as empty and leaves both on.
+  if [ -f "$_qg_manifest" ] && [ -r "$_qg_manifest" ]; then
+    # With no Unicode escape and no switch followed by `false`, builtins can
+    # decide the manifest gate. A successful read stopped at a NUL byte, so
+    # use the parser in that case too.
     local _qg_re='"(memory|curation|learning|decisions)"[[:space:]]*:[[:space:]]*false'
     IFS= read -r -d '' _qg_text 2>/dev/null < "$_qg_manifest" && _qg_parse="true"
     case "$_qg_text" in *'\u'*) _qg_parse="true" ;; esac
     if [[ $_qg_text =~ $_qg_re ]]; then _qg_parse="true"; fi
+  else
+    _qg_manifest=""
   fi
 
   if [ -n "$_qg_root" ]; then
@@ -598,21 +594,19 @@ queue_read_gates() {
     # readRepoLayers + foldSettings (resolve-settings.cjs, a sibling of this
     # hooks/ directory), so every file rule -- symlink, size, BOM, fatal UTF-8,
     # duplicate keys -- is the parser's, not a shell copy of it. It folds the
-    # manifest too, read only when the fast path above flagged it (an unflagged
-    # manifest is both-on), so a false in all three layers still costs one fork.
+    # manifest too, so a false in all three layers still costs one fork.
     # jq cannot see duplicate keys, so this path is node whatever _HAS_JQ says.
-    local _qg_manifest_arg=""
-    [ "$_qg_parse" = "true" ] && _qg_manifest_arg="$_qg_manifest"
     _qg_fields=$(node -e "
       const S = require(require('path').resolve(process.argv[1], 'resolve-settings.cjs'));
       let m;
       if (process.argv[2] !== '') {
-        try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8')); } catch (_) { m = undefined; }
+        try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, '')); } catch (_) { m = undefined; }
       }
       const w = S.foldSettings(Object.assign({ manifest: m }, S.readRepoLayers(process.argv[3]))).switches;
-      const shared = w.curation.on && process.argv[4] !== '' ? S.readLedgerCuration(process.argv[4]) : { off: false };
-      process.stdout.write([String(w.memory.on), String(w.curation.on && !shared.off), shared.area ?? ''].join(String.fromCharCode(10)));
-    " -- "$_qg_scripts" "$_qg_manifest_arg" "$_qg_root" "$_qg_ledger" 2>/dev/null) || _qg_fields=""
+      const curation = m != null && typeof m === 'object' && !Array.isArray(m) && w.curation.on;
+      const shared = curation && process.argv[4] !== '' ? S.readLedgerCuration(process.argv[4]) : { off: false };
+      process.stdout.write([String(w.memory.on), String(curation && !shared.off), shared.area ?? ''].join(String.fromCharCode(10)));
+    " -- "$_qg_scripts" "$_qg_manifest" "$_qg_root" "$_qg_ledger" 2>/dev/null) || _qg_fields=""
     case "${_qg_fields##*$'\n'}" in
       tracked|untracked|unknown)
         DF_TRACKED_AREA_CURATION="${_qg_fields##*$'\n'}"
@@ -622,17 +616,14 @@ queue_read_gates() {
     esac
   fi
 
-  # The manifest-only parse: when no repository file can narrow, or when the
-  # fork above failed (the manifest's answer still stands; the repository's is
-  # lost, which fails open like every other unreadable layer).
+  # When no repository fold gives an answer, use the manifest alone.
   if [ -z "$_qg_fields" ] && [ "$_qg_parse" = "true" ]; then
     if [ "$_HAS_JQ" = "true" ]; then
-      # `try` covers a manifest whose top level or `features` is not an object; a
-      # parse failure empties the output, which reads as "not switched off". The
-      # comma produces two raw-output lines (newline-separated) in one jq process.
-      # Curation (#529): off when a boolean curation or learning is false; else,
-      # when neither is a boolean, off when decisions is false (isMachineFeatureOn).
-      _qg_fields=$(jq -r '
+      # Read exactly one object. An odd `features` value sets no switch.
+      # Curation is off if either current key is false. If neither key is a
+      # boolean, the legacy `decisions` key decides.
+      _qg_fields=$(jq -sr '
+        select(length == 1 and (.[0] | type == "object")) | .[0] |
         (if (try .features.memory catch null) == false then "false" else "true" end),
         (if (try (.features
             | ([.curation, .learning] | map(select(type == "boolean"))) as $c
@@ -645,17 +636,26 @@ queue_read_gates() {
       # so the machine rule is not copied here. One node fork, as for jq's one process.
       _qg_fields=$(node -e "
         const S = require(require('path').resolve(process.argv[2], 'resolve-settings.cjs'));
-        const m = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
-        process.stdout.write(String(S.machineSwitchOn(m, 'memory')) + String.fromCharCode(10) + String(S.machineSwitchOn(m, 'curation')));
+        const m = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\uFEFF/, ''));
+        if (m != null && typeof m === 'object' && !Array.isArray(m)) {
+          process.stdout.write([String(S.machineSwitchOn(m, 'memory')), String(S.machineSwitchOn(m, 'curation'))].join(String.fromCharCode(10)));
+        }
       " -- "$_qg_manifest" "$_qg_scripts" 2>/dev/null) || _qg_fields=""
     fi
   fi
 
-  # Only the four well-formed answers are taken; anything else is fail-open.
+  # Without a parser answer, memory keeps its default. Only the builtin path
+  # can enable curation: require object braces after a BOM and whitespace.
   case "$_qg_fields" in
     true$'\n'true|true$'\n'false|false$'\n'true|false$'\n'false)
       _QG_MEMORY="${_qg_fields%%$'\n'*}"
       _QG_CURATION="${_qg_fields#*$'\n'}"
+      ;;
+    '')
+      local _qg_bom=$'\xef\xbb\xbf' _qg_object='^[[:space:]]*[{].*[}][[:space:]]*$'
+      if [ "$_qg_parse" = "false" ] && [[ ${_qg_text#"$_qg_bom"} =~ $_qg_object ]]; then
+        _QG_CURATION="true"
+      fi
       ;;
   esac
 

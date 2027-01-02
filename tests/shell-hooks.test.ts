@@ -716,6 +716,10 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
  * A real repository with no commit, in a folder that is its own realpath. git answers every
  * question about it, so the session start hook can tell that git tracks nothing there.
  */
+function seedMachineManifest(home: string): void {
+  fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{}');
+}
+
 function initEmptyRepo(dir: string): void {
   execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
 }
@@ -777,6 +781,7 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-gitonly-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
   });
 
   afterEach(() => {
@@ -877,6 +882,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ledger-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     wt = path.join(base, 'wt');
@@ -924,6 +930,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     const dotHome = path.join(base, 'dothome');
     initCommittedRepo(dotHome);
     fs.mkdirSync(path.join(dotHome, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(dotHome);
     const dotWt = path.join(base, 'dotwt');
     execFileSync('git', ['worktree', 'add', '-q', dotWt, '-b', 'dots'], { cwd: dotHome, stdio: 'pipe' });
     const dotWtReal = fs.realpathSync(dotWt);
@@ -4353,6 +4360,7 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
     initEmptyRepo(tmpDir);
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-curation-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
   });
 
@@ -4371,6 +4379,19 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
   function contextOf(stdout: string): string {
     return JSON.parse(stdout).hookSpecificOutput.additionalContext;
   }
+
+  it.each([undefined, '{"features":{"curation":false'])('does not ask for Curate with an unavailable manifest (%j)', (manifest) => {
+    seedQueue(tmpDir);
+    const file = path.join(homeDir, '.devflow', 'manifest.json');
+    if (manifest === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, manifest);
+
+    const { stdout, stderr, exitCode } = runHook(CONTEXT_HOOK, { cwd: tmpDir }, homeDir);
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
+    expect(stdout).not.toContain('CURATION MAINTENANCE');
+    expect(fs.existsSync(queuePath(tmpDir))).toBe(true);
+  });
 
   it('emits the directive when the queue is non-empty: Curate agent, background, no model argument when nothing configures one', () => {
     seedQueue(tmpDir);
@@ -4956,6 +4977,7 @@ describe('session-start-context never reads through a symbolic link under .devfl
     initEmptyRepo(tmpDir);
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-nolink-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     curationDir = path.join(tmpDir, '.devflow', 'curation');
     fs.mkdirSync(curationDir, { recursive: true });
     outsideDir = path.join(homeDir, 'outside');
@@ -7165,6 +7187,7 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-hooks-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     execFileSync('git', ['worktree', 'add', '-q', path.join(base, 'wt'), '-b', 'feat'], { cwd: main, stdio: 'pipe' });
@@ -7468,6 +7491,7 @@ describe('session-start-context: the notice of a skipped move', { timeout: GIT_F
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-notice-')));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     fs.mkdirSync(path.join(main, '.devflow', OLD), { recursive: true });

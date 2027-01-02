@@ -152,6 +152,7 @@ describe('capture-prompt', () => {
   beforeEach(() => {
     projectDir = makeGitProject('cap-prompt-');
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-prompt-home-'));
+    writeMachineFeatures(homeDir, {});
   });
 
   afterEach(() => {
@@ -217,6 +218,7 @@ describe('capture-turn', () => {
   beforeEach(() => {
     projectDir = makeGitProject('cap-turn-');
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-turn-home-'));
+    writeMachineFeatures(homeDir, {});
   });
 
   afterEach(() => {
@@ -318,6 +320,7 @@ describe('capture-question', () => {
   beforeEach(() => {
     projectDir = makeGitProject('cap-question-');
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-question-home-'));
+    writeMachineFeatures(homeDir, {});
   });
 
   afterEach(() => {
@@ -832,6 +835,7 @@ describe('capture-prompt + capture-turn integration', () => {
   beforeEach(() => {
     projectDir = makeGitProject('cap-integ-');
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-integ-home-'));
+    writeMachineFeatures(homeDir, {});
   });
 
   afterEach(() => {
@@ -937,11 +941,24 @@ describe('capture hooks read the machine-wide memory and curation switches only'
    * Manifests of a shape no writer produces. Each holds a `\u` escape, which sends
    * the gate's fast path to the full parse, so the resolver's fold sees the shape.
    */
-  const ODD_MANIFESTS: ReadonlyArray<readonly [string, string]> = [
-    ['a manifest that is an array', '["\\u0041"]'],
-    ['features set to a string', '{"features":"\\u0041"}'],
-    ['an object-valued gateLevel', '{"features":{"gateLevel":{"level":"\\u0041"}}}'],
-  ];
+  const ODD_MANIFESTS = [
+    ['a manifest that is an array', '["\\u0041"]', 0],
+    ['features set to a string', '{"features":"\\u0041"}', 1],
+    ['an object-valued gateLevel', '{"features":{"gateLevel":{"level":"\\u0041"}}}', 1],
+  ] as const;
+  const DAMAGED_MANIFESTS = [
+    ['an empty manifest', ''],
+    ['a cut-off manifest', '{"version":"2.0.0"'],
+    ['a manifest with no JSON', 'no JSON'],
+  ] as const;
+
+  function writeRawManifest(text: string): string {
+    const dir = path.join(homeDir, '.devflow');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'manifest.json');
+    fs.writeFileSync(file, text);
+    return file;
+  }
 
   const HOOKS: ReadonlyArray<readonly [string, string, () => object, number]> = [
     ['capture-prompt', CAPTURE_PROMPT, () => ({ cwd: projectDir, prompt: 'we chose X over Y' }), 1],
@@ -1022,30 +1039,53 @@ describe('capture hooks read the machine-wide memory and curation switches only'
       expect(readJsonl(memoryQueue())).toHaveLength(rows);
     });
 
-    it(`${name}: no config and no manifest → both queues capture (fail-open)`, () => {
-      runHook(hook, input(), homeDir, ENV);
+    const expectMemoryOnly = () => {
+      expect(runHook(hook, input(), homeDir, ENV)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
       expect(readJsonl(memoryQueue())).toHaveLength(rows);
-      expect(readJsonl(curationQueue())).toHaveLength(rows);
+      expect(fs.existsSync(curationQueue())).toBe(false);
+    };
+
+    it(`${name}: no config and no manifest → only memory captures`, expectMemoryOnly);
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      `${name}: an unreadable manifest → only memory captures`, () => {
+        const file = writeRawManifest('{}');
+        fs.chmodSync(file, 0o000);
+        expectMemoryOnly();
+      },
+    );
+
+    it.each(DAMAGED_MANIFESTS)(`${name}: %s → only memory captures`, (_label, text) => {
+      writeRawManifest(text);
+      expectMemoryOnly();
     });
 
-    // The gate folds the repository's files and the manifest through the settings
-    // resolver, whose fold now also computes the gate level. It must stay total for
-    // the odd manifest shapes below: a repository file that narrows memory forces that
-    // fold, so memory stays off (the fold ran, not the manifest-only fallback) and
-    // curation keeps capturing.
-    for (const [label, manifestText] of ODD_MANIFESTS) {
-      it(`${name}: ${label} → the repository still narrows memory and curation keeps capturing`, () => {
+    // A repository file that narrows memory uses the parser even if the manifest
+    // has no boolean false. In that case, braces alone do not make it valid.
+    it.each([...ODD_MANIFESTS, ['invalid JSON inside braces', '{no JSON}', 0] as const])(
+      `${name}: %s → the repository still narrows memory`, (_label, text, curationRows) => {
         writeRepoFile(projectDir, 'config.json', '{"features":{"memory":false}}');
-        fs.mkdirSync(path.join(homeDir, '.devflow'), { recursive: true });
-        fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), manifestText);
+        writeRawManifest(text);
 
-        const { exitCode } = runHook(hook, input(), homeDir, ENV);
-        expect(exitCode).toBe(0);
+        expect(runHook(hook, input(), homeDir, ENV)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
         expect(fs.existsSync(memoryQueue())).toBe(false);
-        expect(readJsonl(curationQueue())).toHaveLength(rows);
-      }, NARROWING_TEST_BUDGET_MS);
-    }
+        expect(readJsonl(curationQueue())).toHaveLength(curationRows);
+      }, NARROWING_TEST_BUDGET_MS,
+    );
   }
+
+  it('does not save a prompt for curation after its off setting is cut off', () => {
+    writeMachineFeatures(homeDir, { memory: false, curation: false });
+    const capture = () => runHook(CAPTURE_PROMPT, { cwd: projectDir, prompt: 'we chose X over Y' }, homeDir, ENV);
+    expect(capture().exitCode).toBe(0);
+    expect(fs.existsSync(curationQueue())).toBe(false);
+    expect(fs.existsSync(memoryQueue())).toBe(false);
+
+    writeRawManifest('{"version":"2.0.0","features":{"memory":false,"curation":fal');
+    expect(capture()).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+    expect(fs.existsSync(curationQueue())).toBe(false);
+    expect(readJsonl(memoryQueue())).toHaveLength(1);
+  }, NARROWING_TEST_BUDGET_MS);
 
   it('the manifest is read from $HOME/.devflow; an exported DEVFLOW_DIR is ignored and stays empty (D-ONE-HOME, AC-10)', () => {
     const overrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-switch-override-'));
@@ -1209,7 +1249,7 @@ describe('capture hooks never write through a symbolic link under .devflow (D-HO
     outsideDir = path.join(tmp, 'outside');
     fs.mkdirSync(projectDir, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: projectDir, stdio: 'ignore' });
-    fs.mkdirSync(homeDir);
+    writeMachineFeatures(homeDir, {});
     fs.mkdirSync(outsideDir);
     fs.writeFileSync(outsideFile, UNTOUCHED);
   });
@@ -1397,7 +1437,7 @@ describe('capture hooks while the ledger move is held (TP-30)', { timeout: 2 * (
     homeDir = path.join(tmp, 'home');
     fs.mkdirSync(projectDir, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: projectDir, stdio: 'ignore' });
-    fs.mkdirSync(homeDir);
+    writeMachineFeatures(homeDir, {});
     fs.mkdirSync(path.join(projectDir, '.devflow', 'learning'), { recursive: true });
     fs.writeFileSync(path.join(projectDir, '.devflow', 'learning', '.pending-turns.jsonl'), `${SEED_ROW}\n`, { mode: 0o600 });
   });

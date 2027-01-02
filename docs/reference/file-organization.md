@@ -317,7 +317,7 @@ Included settings:
 
 ## Capture + Curation Hooks
 
-After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. At run time, the capture hooks treat a missing manifest or switch as on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
+After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. If the hooks cannot read a valid manifest, they save no prompts for curation. Memory keeps its usual behavior. In a valid manifest, a missing switch means on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
 
 Working memory and curation are off on new installs and after `devflow init --reset` without feature overrides. When both are off, the capture hooks run but add no queue rows. With working memory on and curation off, the hooks can still add memory rows. Use `devflow memory --enable/--disable/--status` or `devflow init --memory/--no-memory` for memory. Use `devflow curation --enable/--disable/--status` or `devflow init --curation/--no-curation` for curation.
 

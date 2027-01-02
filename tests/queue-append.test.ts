@@ -1127,18 +1127,29 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         expect(gates(manifestWith({ memory: false }))).toMatchObject({ memory: 'false', curation: 'true' });
       });
 
-      it('no manifest file → both on (fail-open)', () => {
-        expect(gates(null)).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
+      it('no manifest file → only memory stays on', () => {
+        expect(gates(null)).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
       });
 
-      it('a manifest without the keys → both on (fail-open)', () => {
+      it('a valid manifest without the keys leaves both on', () => {
         expect(gates(manifestWith({ ambient: true }))).toMatchObject({ memory: 'true', curation: 'true' });
       });
 
-      it('a malformed manifest fails open', () => {
-        for (const raw of ['{ not json', '[1, 2]', JSON.stringify({ features: 'nope' }), JSON.stringify({ features: [false] })]) {
-          expect(gates(raw), raw).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
-        }
+      it.each(['{ not json', '[1, 2]', '[{"memory":false}]', '{"memory":false,}', '{"memory":false} {}'])(
+        'a damaged manifest (%s) leaves only memory on', (raw) => {
+          expect(gates(raw)).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
+        },
+      );
+
+      it.each(['{"features":"nope"}', '{"features":[false]}', '{"features":"\\u0041"}'])(
+        'an odd features value in a valid manifest (%s) leaves both on', (raw) => {
+          expect(gates(raw)).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
+        },
+      );
+
+      it.each(['', '\uFEFF'])('accepts leading marker %j and CRLF on both read paths', (marker) => {
+        expect(gates(`${marker} \r\n{}\r\n`)).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+        expect(gates(`${marker}{"features":{"memory":false}}\r\n`)).toEqual({ memory: 'false', curation: 'true', exitCode: 0 });
       });
 
       it('only an explicit boolean false is the switch (a string "false" is not)', () => {
@@ -1232,6 +1243,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     // The pre-#378 signature took the repo config first. A stale
     // `.devflow/config.json` saying false must not switch anything off — and
     // passing its path where the manifest belongs must not either.
+    fs.writeFileSync(path.join(tmpDir, 'manifest.json'), '{}');
     const configPath = path.join(tmpDir, 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ memory: false, learning: false }));
     const { stdout } = runWithQueueAppend(`
@@ -1298,7 +1310,7 @@ describe('queue_read_gates without jq: the manifest read is the resolver machine
 
     expect(gatesFrom(HOOKS_DIR)).toEqual({
       memory: String(resolver.machineSwitchOn(row.manifest, 'memory')),
-      curation: String(resolver.machineSwitchOn(row.manifest, 'curation')),
+      curation: String(row.manifest !== undefined && resolver.machineSwitchOn(row.manifest, 'curation')),
     });
   });
 
@@ -1342,6 +1354,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
       timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
     });
     git('init', '-q');
+    fs.writeFileSync(manifestPath, '{}');
     const config = path.join(ledger, '.devflow', 'config.json');
     fs.writeFileSync(config, '{"features":{"curation":false,"memory":false}}');
     const script = withQueueAppend(`
@@ -1421,7 +1434,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
         writeLayers(row);
         expect(gatesAt({ noJq: backend.noJq })).toEqual({
           memory: String(row.expect.memory),
-          curation: String(row.expect.curation),
+          curation: String(row.manifest !== undefined && row.expect.curation),
           exitCode: 0,
         });
       });
@@ -1429,6 +1442,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
   }
 
   it('a symlinked project.json narrows nothing (the parser never follows one)', () => {
+    fs.writeFileSync(manifestPath, '{}');
     const target = path.join(tmpDir, 'elsewhere.json');
     fs.writeFileSync(target, '{"features":{"memory":false,"learning":false}}');
     fs.symlinkSync(target, path.join(root, '.devflow', 'project.json'));
@@ -1436,13 +1450,14 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
   });
 
   it('a directory or FIFO where a file belongs is skipped without blocking', () => {
+    fs.writeFileSync(manifestPath, '{}');
     fs.mkdirSync(path.join(root, '.devflow', 'project.json'));
     execSync(`mkfifo "${path.join(root, '.devflow', 'config.json')}"`);
     expect(gatesAt()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
   });
 
   it('an empty <root> reads no repository file', () => {
-    writeLayers({ manifest: undefined, project: '{"features":{"memory":false}}', personal: null });
+    writeLayers({ manifest: {}, project: '{"features":{"memory":false}}', personal: null });
     const { stdout } = runWithQueueAppend(`
       queue_read_gates "${manifestPath}" ""
       echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"

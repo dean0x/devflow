@@ -240,6 +240,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
   });
 
   it('outputs decisions TL;DR when curation is enabled and decisions.md exists', () => {
+    writeManifest(tmpHome, { learning: true });
     mkMemoryDir(tmpDir);
     const decisionsDir = path.join(tmpDir, '.devflow', 'curation');
     fs.writeFileSync(path.join(decisionsDir, 'decisions.md'), '<!-- TL;DR: 1 decisions. Key: ADR-001 -->\n# Decisions\n');
