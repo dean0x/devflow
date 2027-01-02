@@ -42,7 +42,7 @@ If the install record is absent or is for the HUD only, init can reuse the choic
 
 If init cannot use the install record, it warns and does not offer Recommended. In a terminal it asks the applicable questions. If it cannot ask, it uses the start values when it has no saved value. It keeps a stored gate level that it can read unless you replace it. An invalid stored gate level applies as `full`. See [Gate level](../cli-reference.md#gate-level).
 
-Use `--reset` to start again from the defaults. It ignores the saved Devflow choices and the copy from uninstall. It cannot be used with `--plugin` or `--hud-only`. A reset does not remove an existing deny list unless you choose to remove it. A reset with Recommended turns Unified long-term memory off. With no terminal, `--reset` alone keeps saved archive consent.
+Use `--reset` to start again from the defaults. It ignores the saved Devflow choices and the copy from uninstall. It cannot be used with `--plugin` or `--hud-only`. A reset does not remove an existing deny list unless you choose to remove it. A reset with Recommended turns Unified long-term memory off unless you pass `--archive`. If the packaged Archive does not fit your saved terms, `--archive` keeps your saved choice and tells you how to update Devflow. With no terminal, `--reset` alone keeps saved archive consent if the packaged terms fit.
 
 ## Install results
 

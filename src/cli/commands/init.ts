@@ -1536,7 +1536,7 @@ export const initCommand = new Command('init')
       curation: keepNewSwitchOff('curation'), memory: keepNewSwitchOff('memory'),
     };
     if (priorArchive !== undefined && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
-    const skippedArchiveChoice = options.reset ? 'disable' : 'keep';
+    const skippedArchiveChoice = options.reset && !archiveEnableBlocked ? 'disable' : 'keep';
     const archive = archiveBlocked
       ? { kind: skippedArchiveChoice } as const
       : await askArchiveQuestion({

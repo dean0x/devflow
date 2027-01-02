@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 export * from '@clack/prompts';
 
 export async function select({ message, initialValue, options }) {
@@ -13,4 +16,15 @@ export async function select({ message, initialValue, options }) {
 
 export async function multiselect({ initialValues = [] }) { return initialValues; }
 export async function confirm({ initialValue = false }) { return initialValue; }
-export function spinner() { return { start() {}, message() {}, stop() {} }; }
+export function spinner() {
+  return {
+    start(message) {
+      const saved = process.env.TEST_ARCHIVE_CONSENT_AT_INSTALL;
+      if (message === 'Installing' && saved) {
+        writeFileSync(join(process.env.HOME, '.devflow', 'archive', 'consent.json'), saved);
+      }
+    },
+    message() {},
+    stop() {},
+  };
+}

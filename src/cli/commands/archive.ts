@@ -196,14 +196,14 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   readonly expectedConsent?: ArchiveConsentSnapshot;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
-  const { projectOnly } = options;
+  const { projectOnly, expectedConsent } = options;
+  const machineEnable = !projectOnly && expectedConsent === undefined;
   const source = options.source === undefined ? await resolveArchivePackage() : { ok: true, value: options.source } as const;
   const snapshot = ctx.consent.readConsent(ctx.dir);
   const saved = snapshot.ok && snapshot.value.kind === 'valid' ? snapshot.value.consent : undefined;
   if (source.ok && saved !== undefined) {
     const kept = archiveBundleHold(ctx.runtime, saved.bundle, source.value.version);
     if (kept !== undefined) {
-      if (!options.showDisclosure) return notEnabled(1);
       const damaged = !ctx.runtime.checkInstalledArchive(ctx.dir, saved.bundle).ok;
       return notEnabled(problem(ctx, formatArchiveBundleKept(kept, damaged, ctx.consent.archiveConsentIsOn(saved))));
     }
@@ -216,7 +216,7 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   const store = project.ok ? ctx.setup.checkArchiveStore(project.value, candidate) : undefined;
   const block = store?.kind === 'ready' ? undefined : store;
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
-  if (block && project.ok && (projectOnly || !source.ok || !policy.ok || policy.value === 'forbidden')) {
+  if (block && project.ok && (projectOnly || !source.ok || !policy.ok || (policy.value === 'forbidden' && !machineEnable))) {
     stopForOtherSessions(ctx, project.value, block);
   }
   if (projectOnly && block) {
@@ -236,22 +236,25 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     return notEnabled(archiveError(ctx, source.error));
   }
   const version = installArchiveBundle(ctx.dir, source.value);
-  if (!version.ok) return notEnabled(archiveError(ctx, version.error));
+  if (!version.ok) {
+    if (block && project.ok && policy.value === 'forbidden' && machineEnable) stopForOtherSessions(ctx, project.value, block);
+    return notEnabled(archiveError(ctx, version.error));
+  }
   if (options.showDisclosure && (!projectOnly || policy.value !== 'forbidden')) {
     ctx.out(`${ARCHIVE_NAME}\n${archiveDisclosure(projectOnly ? 'project' : 'machine')}\n`);
   }
-  const { expectedConsent } = options;
   if (expectedConsent !== undefined) {
     if (!showChange(ctx, ctx.consent.recommendedYes(ctx.dir, version.value, expectedConsent))) return notEnabled(1);
   }
   if (project.ok && policy.value === 'forbidden') {
     const key = project.value.key;
-    if (!projectOnly && expectedConsent === undefined) {
+    if (machineEnable) {
       const change = ctx.consent.machineYes(ctx.dir, version.value, {
         projectGrant: { key, check: () => false },
         keepProjectOff: () => true,
       });
       if (!showChange(ctx, change)) return notEnabled(1);
+      if (block) stopForOtherSessions(ctx, project.value, block, undefined, true);
     } else {
       const forbiddenVersion = expectedConsent === undefined ? version.value : undefined;
       if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, key, forbiddenVersion))) return notEnabled(1);
@@ -553,6 +556,10 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
     ctx.out(`${await manual()}\n`);
     return problem(ctx, `Archive cleanup stopped for ${echo(root)}. ${reason}`);
   };
+  const confirmedPurgePath = purge && options.retainedStoreMessage === undefined ? options.confirmedPurgePath : undefined;
+  const failedToStart = async (reason: string) => confirmedPurgePath === undefined
+    ? failed(reason)
+    : purgeByHand(ctx, project.value, confirmedPurgePath, await manual());
   const finish = () => {
     // Full uninstall clears the notices together after every project succeeds.
     if (!options.retainedStoreMessage && !clearArchiveNotice(key)) {
@@ -567,9 +574,7 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
   }
   const version = await selectCleanupVersion(ctx, saved, store, packaged);
   if (purge && options.retainedStoreMessage === undefined) {
-    if (!version.ok && options.confirmedPurgePath !== undefined) {
-      return purgeByHand(ctx, project.value, options.confirmedPurgePath, await manual());
-    }
+    if (!version.ok && confirmedPurgePath !== undefined) return failedToStart(version.reason);
     if (options.confirmedPurgePath !== retainedArchiveStorePaths(project.value)[0]) {
       return problem(ctx, NO_PURGE_TARGET);
     }
@@ -583,12 +588,12 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
   }
   const override = version.version !== saved ? version.version : undefined;
   if (!ctx.setup.checkArchiveCleanupLauncher(ctx.dir, override !== undefined)) {
-    return failed(override === undefined ? 'The installed archive launcher is not available.' :
+    return failedToStart(override === undefined ? 'The installed archive launcher is not available.' :
       'The installed archive launcher cannot use a one-time cleanup version.');
   }
   if (version.source !== undefined) {
     const repaired = options.repair?.(version.source) ?? installArchiveBundle(ctx.dir, version.source);
-    if (!repaired.ok) return failed(formatArchiveError(repaired.error));
+    if (!repaired.ok) return failedToStart(formatArchiveError(repaired.error));
   }
   if (store === 'legacy' && (ctx.runtime.archiveTermsNumber(version.version) ?? 0) >= 2) {
     ctx.out(`${ARCHIVE_NAME} cleanup changes this archive store from format 1 to format 2.\n`);
