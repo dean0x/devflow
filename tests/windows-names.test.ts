@@ -14,6 +14,7 @@ import {
 import { limitHere } from '../src/core/windows-limits.js';
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
+import { removeHudStatusLine } from '../src/cli/commands/hud.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
@@ -273,10 +274,32 @@ describe('script commands on Windows', () => {
     expect(scriptCommand('/home/ada/.devflow/scripts/hud.sh', '', 'linux')).toBe('/home/ada/.devflow/scripts/hud.sh');
   });
 
-  it.runIf(process.platform === 'win32')('recognises its own hook and no other hook', () => {
-    const owns = devflowHookOwner(['preamble']);
-    expect(owns({ type: 'command', command })).toBe(true);
-    expect(owns({ type: 'command', command: 'echo "C:/x/.devflow/scripts/hooks/run-hook" preamble' })).toBe(false);
+  it.each([
+    [devflowDir, true],
+    ['D:/tools/.devflow', false],
+    [`${devflowDir}-old`, false],
+    [devflowDir.toUpperCase(), true],
+    [`${devflowDir}/../.devflow`, false],
+  ])('matches hooks and the status line by their folder (%s)', (folder, owned) => {
+    const hook = scriptCommand(`${folder}/scripts/hooks/run-hook`, 'preamble', 'win32');
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect.soft(owns({ type: 'command', command: hook })).toBe(owned);
+    const settings = JSON.stringify({ statusLine: { type: 'command', command:
+      scriptCommand(`${folder}/scripts/hud.sh`, '', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir) === settings).toBe(!owned);
+  });
+
+  it('keeps commands with a shell variable in the folder', () => {
+    const folder = `${devflowDir.replaceAll('\\', '/')}/$folder`;
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect.soft(owns({ type: 'command', command: `bash "${folder}/scripts/hooks/run-hook" preamble` })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: `bash "${folder}/.devflow/scripts/hud.sh"` } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
+  });
+
+  it('does not claim a command that prints a script path', () => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect(owns({ type: 'command', command: command.replace('bash', 'echo') })).toBe(false);
   });
 
   it('removes its wrapper only on Windows', () => {

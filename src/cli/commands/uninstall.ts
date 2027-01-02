@@ -50,7 +50,7 @@ import {
 } from '../../core/tracker.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
 import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
-import type { Settings } from '../../targets/claude-code/hooks.js';
+import { hooksOf, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
@@ -1373,13 +1373,20 @@ export async function runDryRunPhase(opts: {
   const scopes = await resolveScopes(scopesToUninstall, gitRoot);
   const plans = await prepareScopes(scopes, true, isSelectiveUninstall ? selectedPlugins : undefined);
   if (plans === null) return false;
-  for (const { scope, claudeDir, devflowDir } of scopes) {
+  for (const paths of scopes) {
+    const { scope, claudeDir, devflowDir } = paths;
     const prepared = plans.get(scope);
     if (prepared === undefined || !await prepared.assets.copy()) return false;
-    await prepared.assets.remove(prepared.assets.mayRead);
-    extras.push(...prepared.assets.lines());
-    if (prepared.selective !== null) logLinkReport(prepared.selective.links);
-    else extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared.assets));
+    const { assets, selective } = prepared;
+    await assets.remove(assets.mayRead);
+    extras.push(...assets.lines());
+    if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, assets));
+    else logLinkReport(selective.links);
+    if (selective === null || selectedPlugins.some(plugin => plugin.name === 'devflow-ambient')) {
+      await removeScopeSettings(scope, paths, false, {
+        mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
+      });
+    }
   }
   if (!isSelectiveUninstall) {
     // Project data under <gitRoot>/.devflow — the same plan the real cleanup phase
@@ -1401,7 +1408,6 @@ export async function runDryRunPhase(opts: {
       const skipped = formatProjectDataSkip(projectData.reason, projectRoot);
       if (skipped !== null) extras.push(skipped);
     }
-    extras.push('hooks removed from settings.json');
   }
   for (const line of extras) p.log.info(`  ${line}`);
   return true;
@@ -1601,35 +1607,61 @@ export async function runSelectivePhaseForScope(opts: {
   }
 
   if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    try {
-      if (!await mayChange(settingsPath)) {
-        logLinkReport(links);
-        return links;
-      }
-      const settings = await fs.readFile(settingsPath, 'utf-8');
-      const updated = await removeAmbientHook(settings, { purgeLegacyRule: false });
-      if (updated !== settings && await mayChange(settingsPath)) {
-        await writeSettingsFileAtomic(settingsPath, updated);
-        if (verbose) {
-          p.log.success('Ambient mode hooks removed from settings.json');
-        }
-      }
-    } catch { /* settings.json may not exist */ }
+    await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange });
   }
 
   logLinkReport(links);
   return links;
 }
 
+type SettingsRemoval = 'full' | 'hooks' | 'ambient';
+
+async function stripScopeSettings(original: string, mode: SettingsRemoval, managedPort?: number): Promise<string> {
+  let content = await removeAmbientHook(original, { purgeLegacyRule: false });
+  if (mode === 'ambient') return content;
+  content = removeMemoryHooks(content);
+  content = removeCaptureHooks(content);
+  content = removeDreamHook(content);
+  content = removeHudStatusLine(content);
+  content = removeContextHook(content);
+  content = stripFlags(content);
+  content = stripDevflowTeammateModeFromJson(content);
+  if (mode === 'full') {
+    const settings = JSON.parse(content) as Settings;
+    if (applyProxyTeardownToSettings(settings, managedPort)) return JSON.stringify(settings, null, 2) + '\n';
+  }
+  return content;
+}
+
+function settingsRemovalLines(original: string, content: string, scope: UninstallScope): string[] {
+  type Snapshot = Settings & { statusLine?: { command?: unknown } };
+  const { hooks: before, statusLine: oldStatus, ...oldRest }: Snapshot = JSON.parse(original);
+  const { hooks: after, statusLine: newStatus, ...newRest }: Snapshot = JSON.parse(content);
+  const prefix = `settings.json (${scope}): `;
+  const lines: string[] = [];
+  const commands = (matchers: HookMatcher[] | undefined) => Array.isArray(matchers)
+    ? matchers.flatMap(hooksOf).map(hook => hook?.command).filter(command => typeof command === 'string') : [];
+  for (const [event, matchers] of Object.entries(before ?? {})) {
+    const kept = new Set(commands(after?.[event]));
+    for (const command of commands(matchers)) {
+      if (!kept.has(command)) lines.push(`${prefix}${escapeName(event)} hook: ${escapeName(command)}`);
+    }
+  }
+  if (typeof oldStatus?.command === 'string' && newStatus === undefined) {
+    lines.push(`${prefix}status line: ${escapeName(oldStatus.command)}`);
+  }
+  if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) lines.push(`${prefix}other Devflow settings`);
+  return lines;
+}
+
 async function removeScopeSettings(
   scope: UninstallScope,
   paths: ScopeInstallPaths,
   verbose: boolean,
-  proxy?: { managedPort: number | undefined; stillHeld?: () => boolean },
-  mayChange: ChangeGuard = scope === 'local'
-    ? legacyLocalChangeGuard(paths, 'settings.json not edited')
-    : changeUserOwned,
+  {
+    mode = 'hooks', preview, stillHeld,
+    mayChange = scope === 'local' ? legacyLocalChangeGuard(paths, 'settings.json not edited') : changeUserOwned,
+  }: { mode?: SettingsRemoval; preview?: string[]; stillHeld?: () => boolean; mayChange?: ChangeGuard } = {},
 ): Promise<boolean> {
   const { settingsPath } = getInstallTarget(paths.claudeDir);
   if (!await mayChange(settingsPath)) return true;
@@ -1642,25 +1674,18 @@ async function removeScopeSettings(
     return false;
   }
   try {
-    let content = await removeAmbientHook(original, { purgeLegacyRule: false });
-    content = removeMemoryHooks(content);
-    content = removeCaptureHooks(content);
-    content = removeDreamHook(content);
-    content = removeHudStatusLine(content);
-    content = removeContextHook(content);
-    content = stripFlags(content);
-    content = stripDevflowTeammateModeFromJson(content);
-    if (proxy !== undefined) {
-      const settings = JSON.parse(content) as Settings;
-      // Hooks are ours. Strip env only if the saved port matches the settings.
-      if (applyProxyTeardownToSettings(settings, proxy.managedPort)) {
-        content = JSON.stringify(settings, null, 2) + '\n';
-      }
-    }
-    if (content !== original && await mayChange(settingsPath)) {
-      if (proxy?.stillHeld?.() === false) return false;
+    const { devflowDir } = paths;
+    const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
+      ? await readProxyState(devflowDir) : undefined;
+    const content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    if (content === original) return true;
+    if (preview !== undefined) {
+      for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
+    } else if (await mayChange(settingsPath)) {
+      if (stillHeld?.() === false) return false;
       await writeTargetSettings(settingsPath, content);
-      if (verbose) p.log.success(`Devflow hooks removed from settings.json (${scope})`);
+      if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
+        : `Devflow hooks removed from settings.json (${scope})`);
     }
     return true;
   } catch {
@@ -1719,15 +1744,8 @@ export async function runFullPhaseForScope(opts: {
     '.proxy-spawn.lock', PROVIDER_STATE_FILE, RELAY_HOLD_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 
-  const paths = { claudeDir, devflowDir };
-  const removeSettings = async (handle?: ProxyUpdateLock): Promise<boolean> => {
-    const state = await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
-      ? await readProxyState(devflowDir) : undefined;
-    return removeScopeSettings(scope, paths, verbose, {
-      managedPort: state?.ok ? state.value.port : undefined,
-      stillHeld: handle?.stillHeld,
-    }, mayChange);
-  };
+  const removeSettings = (handle?: ProxyUpdateLock): Promise<boolean> =>
+    removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'full', stillHeld: handle?.stillHeld, mayChange });
 
   /** @D-PROVIDER-CLEANUP-OWNER A deferred uninstall must not touch the live writer's inputs or outputs. */
   const assetGuard = (handle?: ProxyUpdateLock, defer = false): ChangeGuard => async target => {

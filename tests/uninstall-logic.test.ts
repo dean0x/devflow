@@ -25,7 +25,7 @@ import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-u
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { addProxyHooks } from '../src/cli/commands/proxy.js';
-import type { Settings } from '../src/targets/claude-code/hooks.js';
+import { runHookCommand, scriptCommand, type Settings } from '../src/targets/claude-code/hooks.js';
 import { getDevFlowDirectory, getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import { getPackageRoot } from '../src/core/paths.js';
 import { rewriteAgentFrontmatter } from '../src/core/agent-frontmatter.js';
@@ -2241,6 +2241,55 @@ describe('full uninstall with a routing check', () => {
       else Reflect.deleteProperty(process.stdin, 'isTTY');
     }
   }
+
+  it.each(['full', 'foreign', 'ambient', 'other'] as const)('previews only settings that go (%s)', async mode => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const proxy = runHookCommand(devflowDir, 'ensure-proxy');
+    const ambient = runHookCommand(devflowDir, 'preamble');
+    const hud = scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
+    const group = (...commands: string[]) => [{ hooks: commands.map(command => ({ type: 'command', command })) }];
+    const own = { hooks: { SessionStart: group('own-hook') }, model: 'opus' };
+    const env = { ENABLE_TOOL_SEARCH: '1' };
+    const statusLine = { type: 'command', command: hud };
+    const seeded = {
+      ...own, hooks: { SessionStart: group('own-hook', proxy), UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
+    };
+    const before = JSON.stringify(mode === 'foreign' ? own : seeded);
+    await fs.writeFile(settingsPath, before);
+    const args = ['--scope', 'user', '--yes', ...(mode === 'ambient' ? ['--plugin', 'devflow-ambient'] :
+      mode === 'other' ? ['--plugin', 'code-review'] : [])];
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    expect(await runCommand(false, [...args, '--dry-run'])).toBe(0);
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(before);
+    const lines = log.mock.calls.flat().filter(line => line.includes('settings.json')).map(line => line.trim());
+    const ambientLine = `settings.json (user): UserPromptSubmit hook: ${ambient}`;
+    expect(lines).toEqual(mode === 'full' ? [
+      `settings.json (user): SessionStart hook: ${proxy}`,
+      `settings.json (user): UserPromptSubmit hook: ${proxy}`,
+      ambientLine,
+      `settings.json (user): status line: ${hud}`,
+      'settings.json (user): other Devflow settings',
+    ] : mode === 'ambient' ? [ambientLine] : []);
+    expect(await runCommand(false, args)).toBe(0);
+    const after: unknown = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+    expect(after).toEqual(mode === 'ambient' ? {
+      ...seeded, hooks: { ...seeded.hooks, UserPromptSubmit: group(proxy) },
+    } : mode === 'other' ? seeded : own);
+  });
+
+  it.each([false, true])('gives the same settings warning in both modes (unreadable: %s)', async unreadable => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    if (unreadable) await fs.mkdir(settingsPath);
+    else await fs.writeFile(settingsPath, '{');
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    const args = ['--scope', 'user', '--plugin', 'devflow-ambient'];
+    await runCommand(false, [...args, '--dry-run']);
+    await runCommand(false, args);
+    expect(warn.mock.calls.flat().filter(line => line.includes('settings.json'))).toEqual([
+      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
+      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
+    ]);
+  });
 
   async function seedLocalCommand() {
     const repo = path.join(home, 'project');

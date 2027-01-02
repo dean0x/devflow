@@ -3,10 +3,10 @@
  * Used by every module that registers or removes a devflow hook (ambient.ts,
  * capture.ts, memory.ts, context.ts, proxy.ts, legacy-hooks.ts).
  *
- * NOTE: hud.ts uses a structurally different Settings type (statusLine, not hooks)
- * and is intentionally excluded from this shared module.
+ * The HUD uses the same command ownership check.
  */
 import * as path from 'path';
+import { getDevFlowDirectory } from './claude-paths.js';
 
 export interface HookEntry {
   type: string;
@@ -64,17 +64,33 @@ export function runHookCommand(devflowDir: string, marker: string): string {
 }
 
 /**
- * A predicate matching a hook whose command ends in any of `suffixes`, read with
- * {@link normalizeScriptCommand}.
- * A missing or non-string command — a hand-edited settings.json — matches nothing.
+ * A quoted Windows command must name a script in this machine's Devflow folder.
+ * Older command forms keep their suffix match so uninstall can remove old installs.
  */
-export function endsWithAny(suffixes: readonly string[]): HookPredicate {
-  return (hook) => {
-    const raw = (hook as { command?: unknown }).command;
-    if (typeof raw !== 'string') return false;
-    const command = normalizeScriptCommand(raw);
-    return suffixes.some((suffix) => command.endsWith(suffix));
-  };
+export function matchesScriptCommand(
+  command: unknown, suffixes: readonly string[], platform = process.platform, devflowDir?: string,
+): boolean {
+  if (typeof command !== 'string') return false;
+  const text = command.trim();
+  if (platform === 'win32' && text.startsWith('bash "')) {
+    const quoted = /^bash "((?:\\.|[^"\\$`])*)"/.exec(text);
+    if (quoted === null) return false;
+    const file = quoted[1].replace(/\\(["$`])/g, '$1').replaceAll('\\', '/').toLowerCase();
+    const folder = (devflowDir ?? getDevFlowDirectory()).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+    if (!file.startsWith(`${folder}/`) || file.split('/').includes('..')) return false;
+    const args = text.slice(quoted[0].length);
+    return suffixes.some(suffix => {
+      const space = suffix.indexOf(' ');
+      return space < 0 ? args === '' && file.endsWith(suffix.toLowerCase())
+        : args === suffix.slice(space) && file.endsWith(suffix.slice(0, space).toLowerCase());
+    });
+  }
+  const bare = normalizeScriptCommand(text, platform);
+  return suffixes.some(suffix => bare.endsWith(suffix));
+}
+
+export function endsWithAny(suffixes: readonly string[], platform = process.platform, devflowDir?: string): HookPredicate {
+  return hook => matchesScriptCommand(hook?.command, suffixes, platform, devflowDir);
 }
 
 /**
@@ -82,9 +98,8 @@ export function endsWithAny(suffixes: readonly string[]): HookPredicate {
  *
  * D-EXACT-HOOK-OWNER: a hook is devflow's when its command ENDS in
  * `/scripts/hooks/run-hook <marker>` for one of `markers`, or in one of the
- * module's named `legacySuffixes` (a form an earlier release registered, such as
- * `/scripts/hooks/session-start-memory.sh`), under any directory — so installs made
- * under a custom or retired devflow directory are still recognised. It is never
+ * module's named `legacySuffixes` (such as `/scripts/hooks/session-start-memory.sh`).
+ * Only the quoted Windows form must point into this machine's Devflow folder. It is never
  * devflow's because it merely CONTAINS a marker word: a user's `~/bin/memory-worker`,
  * `echo capture-turn` or `/opt/tools/run-hook preamble` is theirs
  * (remove only what devflow can prove it wrote). Removal goes through `removeHooks`,
@@ -94,12 +109,14 @@ export function endsWithAny(suffixes: readonly string[]): HookPredicate {
 export function devflowHookOwner(
   markers: readonly string[],
   legacySuffixes: readonly string[] = [],
+  platform = process.platform,
+  devflowDir?: string,
 ): HookPredicate {
-  return endsWithAny([...markers.map(runHookSuffix), ...legacySuffixes]);
+  return endsWithAny([...markers.map(runHookSuffix), ...legacySuffixes], platform, devflowDir);
 }
 
 /** A matcher group's hooks, or an empty list for a hand-edited group of another shape. */
-function hooksOf(matcher: HookMatcher): readonly HookEntry[] {
+export function hooksOf(matcher: HookMatcher): readonly HookEntry[] {
   return Array.isArray(matcher?.hooks) ? matcher.hooks : [];
 }
 
