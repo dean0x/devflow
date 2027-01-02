@@ -441,28 +441,35 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     }
   });
 
-  it.each(['separate folder', 'unavailable folder'])(
-    'leaves the sessions as they are with a store that has a %s', async issue => {
-      const folder = makeSessionFolder();
-      if (issue === 'separate folder') {
-        rmdirSync(folder);
-        symlinkSync(scratch, folder);
-      } else chmodSync(folder, 0o000);
-      expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
-      const file = join(devflow, 'archive', 'consent.json');
-      const before = readFileSync(file);
+  async function expectStartLeavesStore(): Promise<void> {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    const file = join(devflow, 'archive', 'consent.json');
+    const before = readFileSync(file);
 
-      try {
-        expect(await start()).toEqual(SILENT);
-      } finally {
-        if (issue === 'unavailable folder') chmodSync(folder, 0o700);
-      }
+    expect(await start()).toEqual(SILENT);
 
-      expect(readFileSync(file)).toEqual(before);
-      expect(ready('calls')).toBe(false);
-      expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
-    },
-  );
+    expect(readFileSync(file)).toEqual(before);
+    expect(ready('calls')).toBe(false);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  }
+
+  it('leaves the sessions as they are with a linked folder', async () => {
+    const folder = makeSessionFolder();
+    rmdirSync(folder);
+    symlinkSync(scratch, folder);
+
+    await expectStartLeavesStore();
+  });
+
+  it.skipIf(process.getuid?.() === 0)('leaves the sessions as they are with an unavailable folder', async () => {
+    const folder = makeSessionFolder();
+    chmodSync(folder, 0o000);
+    try {
+      await expectStartLeavesStore();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+  });
 
   it('does not set up a repository at HOME', async () => {
     const homeKey = join(home, '.git');
