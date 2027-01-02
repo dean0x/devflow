@@ -32,10 +32,24 @@ interface Run { readonly code: number | null; readonly out: string }
 
 const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
-function runDevflow(args: string[], preload?: string, env = childEnv()): Run {
+function runDevflow(args: string[], preload?: string, options?: {
+  readonly claudeDir?: string;
+  readonly gitSearch?: { readonly path: string; readonly bash?: string };
+  readonly temp?: { readonly folder: string; readonly tmpdir: string };
+}): Run {
   const beforeCli = preload === undefined ? [] : ['--require', preload];
   const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
-    cwd: repo, env, encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
+    cwd: repo, encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
+    env: sandboxEnv(home, {
+      ...(options?.claudeDir === undefined ? {} : { CLAUDE_CONFIG_DIR: options.claudeDir }),
+      ...(options?.gitSearch === undefined ? {} : {
+        PATH: options.gitSearch.path, PROGRAMFILES: base, 'PROGRAMFILES(X86)': base, PROGRAMW6432: base,
+        CLAUDE_CODE_GIT_BASH_PATH: options.gitSearch.bash ?? '',
+      }),
+      ...(options?.temp === undefined ? {} : {
+        TEMP: options.temp.folder, TMP: options.temp.folder, TMPDIR: options.temp.tmpdir,
+      }),
+    }),
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
 }
@@ -867,7 +881,7 @@ describe('waiting memory prompts', () => {
 });
 
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
-  const homeConfig = () => ({ ...childEnv(), CLAUDE_CONFIG_DIR: join(home, '.claude') });
+  const homeConfig = () => ({ claudeDir: join(home, '.claude') });
 
   it('stops before any write when HOME and USERPROFILE differ', () => {
     const profile = join(base, 'profile');
@@ -894,10 +908,8 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
   }, TEST_TIMEOUT_MS);
 
   it('stops before any write when Git Bash is not installed', () => {
-    const env = { ...childEnv(), PATH: dirname(process.execPath), PROGRAMFILES: base,
-      'PROGRAMFILES(X86)': base, PROGRAMW6432: base };
     const before = tree(base);
-    const run = runDevflow(['init', '--recommended'], undefined, env);
+    const run = runDevflow(['init', '--recommended'], undefined, { gitSearch: { path: dirname(process.execPath) } });
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain('Git for Windows');
     expect(run.out).toContain('CLAUDE_CODE_GIT_BASH_PATH');
@@ -909,10 +921,8 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
       env: childEnv(), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
     });
     expect(gitBash.status, gitBash.stderr).toBe(0);
-    const env = { ...childEnv(), PATH: [dirname(process.execPath), process.env.SYSTEMROOT].join(delimiter),
-      PROGRAMFILES: base, 'PROGRAMFILES(X86)': base, PROGRAMW6432: base,
-      CLAUDE_CODE_GIT_BASH_PATH: gitBash.stdout.trim() };
-    const run = runDevflow(['init', '--recommended'], undefined, env);
+    const gitSearch = { path: [dirname(process.execPath), process.env.SYSTEMROOT].join(delimiter), bash: gitBash.stdout.trim() };
+    const run = runDevflow(['init', '--recommended'], undefined, { gitSearch });
     expect(run.code, run.out).toBe(0);
     expect(list('.devflow')).toContain('manifest.json');
   }, TEST_TIMEOUT_MS);
@@ -921,23 +931,22 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
   const settingsEnv = (): Record<string, string> => JSON.parse(readFileSync(settingsPath(), 'utf8')).env ?? {};
   const bashPath = (folder: string) => realpathSync.native(folder).replaceAll('\\', '/')
     .replace(/^([A-Z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`);
-  const tempEnv = (folder: string) => ({ ...childEnv(), TEMP: folder, TMP: folder, TMPDIR: '' });
+  const installTemp = (folder: string, tmpdir = ''): Run => runDevflow(['init', '--recommended'], undefined, { temp: { folder, tmpdir } });
 
   it('sets a temporary folder that Git Bash can use and replaces it when Windows uses another folder', () => {
-    const install = (env: NodeJS.ProcessEnv) => {
-      const run = runDevflow(['init', '--recommended'], undefined, env);
+    const install = (folder: string) => {
+      const run = installTemp(folder);
       expect(run.code, run.out).toBe(0);
     };
-    const env = tempEnv(base);
-    install(env);
+    install(base);
     const first = settingsEnv().TMPDIR;
     expect(first).toBe(bashPath(base));
     const bytes = readFileSync(settingsPath(), 'utf8');
-    install(env);
+    install(base);
     expect(readFileSync(settingsPath(), 'utf8')).toBe(bytes);
 
     const file = spawnSync('bash', ['--noprofile', '--norc', '-c', 'mktemp'], {
-      env: { ...env, TMPDIR: first }, cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
+      env: sandboxEnv(home, { TEMP: base, TMP: base, TMPDIR: first }), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
     });
     expect(file.status, file.stderr).toBe(0);
     expect(file.stdout.trim().startsWith(`${first}/`)).toBe(true);
@@ -945,19 +954,17 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(existsSync(nativeFile)).toBe(true);
     rmSync(nativeFile);
 
-    install(tempEnv(dirname(base)));
+    install(dirname(base));
     expect(settingsEnv().TMPDIR).toBe(bashPath(dirname(base)));
-    const uninstall = runDevflow(['uninstall', '--yes'], undefined, env);
+    const uninstall = devflow('uninstall', '--yes');
     expect(uninstall.code, uninstall.out).toBe(0);
     expect(settingsEnv()).not.toHaveProperty('TMPDIR');
   }, TEST_TIMEOUT_MS);
 
   it.each(['settings', 'environment', 'edit after install'] as const)('keeps a user TMPDIR from %s', (source) => {
-    const env = tempEnv(base);
     const ownedByUser = 'D:/My Temp';
     if (source === 'settings') writeFileSync(settingsPath(), JSON.stringify({ env: { TMPDIR: ownedByUser } }));
-    if (source === 'environment') env.TMPDIR = ownedByUser;
-    const run = runDevflow(['init', '--recommended'], undefined, env);
+    const run = installTemp(base, source === 'environment' ? ownedByUser : '');
     expect(run.code, run.out).toBe(0);
     if (source === 'environment') {
       expect(run.out).toContain('environment');

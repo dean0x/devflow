@@ -83,6 +83,8 @@ describe('Git Bash before init on Windows', () => {
   it.each([
     { bashHome: 'H:\\Company Home', profile: home, other: 'H:\\Company Home' },
     { bashHome: home, profile: 'C:\\Other Profile', other: 'C:\\Other Profile' },
+    { bashHome: home, profile: `${home}\\${'Long folder name\\'.repeat(8)}Profile`,
+      other: `${home}\\${'Long folder name\\'.repeat(8)}Profile` },
   ])('names both homes when $other differs', ({ bashHome, profile, other }) => {
     const { result } = probe({ env: { ...env, USERPROFILE: profile, CLAUDE_CONFIG_DIR: 'C:\\Settings' },
       start: () => ({ status: 0, stdout: JSON.stringify(bashHome) }) });

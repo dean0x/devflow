@@ -2,6 +2,9 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import { realpathSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { describeEchoedValue } from '../../core/echo-value.js';
+import { escapeName } from './install-backup.js';
+
+const describeHome = (value: unknown): string => typeof value === 'string' ? escapeName(value) : describeEchoedValue(value);
 type HomeCheck = { readonly ok: true; readonly value: string | undefined }
   | { readonly ok: false; readonly error: string };
 
@@ -82,14 +85,14 @@ export function checkWindowsGitBash(home: string, io: WindowsGitBashIO = {
   const gitHome = typeof bashHome === 'string' && absoluteWindowsPath(bashHome) ? io.realDirectory(bashHome) : undefined;
   // Git Bash does not convert script paths with an apostrophe for Windows Node.js.
   if (!gitHome || gitHome.includes("'")) {
-    return { ok: false, error: `Git Bash cannot use this home folder: ${describeEchoedValue(bashHome)}. Set HOME to an existing Windows folder without an apostrophe that matches USERPROFILE.` };
+    return { ok: false, error: `Git Bash cannot use this home folder: ${describeHome(bashHome)}. Set HOME to an existing Windows folder without an apostrophe that matches USERPROFILE.` };
   }
 
   const initHome = absoluteWindowsPath(home) ? io.realDirectory(home)?.toLowerCase() : undefined;
   const profile = env.get('USERPROFILE');
   const profileHome = profile && absoluteWindowsPath(profile) ? io.realDirectory(profile)?.toLowerCase() : undefined;
   if (gitHome.toLowerCase() !== initHome || (profile && profileHome !== initHome)) {
-    return { ok: false, error: `Init uses ${describeEchoedValue(home)}. Git Bash uses ${describeEchoedValue(bashHome)}. USERPROFILE is ${describeEchoedValue(profile)}. Set HOME and USERPROFILE to the same folder, then run init again.` };
+    return { ok: false, error: `Init uses ${describeHome(home)}. Git Bash uses ${describeHome(bashHome)}. USERPROFILE is ${describeHome(profile)}. Set HOME and USERPROFILE to the same folder, then run init again.` };
   }
   return { ok: true, value: undefined };
 }
