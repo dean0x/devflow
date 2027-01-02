@@ -336,6 +336,12 @@ describe('private report copies', () => {
     expect(fs.readdirSync(copies)).toEqual([]);
   }, childTestTimeout(1));
 
+  it('does not store a reply with a finding label before its title', () => {
+    arm();
+    send(handback(`- [I1] HIGH: Drops updates\r\n${report}`));
+    expect(fs.readdirSync(copies)).toEqual([]);
+  }, childTestTimeout(1));
+
   it('ignores inputs outside both event shapes', () => {
     arm();
     const invalid = [stop('auto'), stop(), stop(['default']), handback(report, ['agent-1']), handback(report, '../other'),

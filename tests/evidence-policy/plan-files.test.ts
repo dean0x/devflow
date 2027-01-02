@@ -1213,13 +1213,13 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(fs.readFileSync(final, 'utf8') === text, 'the promoted bytes must match').toBe(true);
       expect(fs.existsSync(file)).toBe(false);
     };
-    const expectKept = (text: string, reason = 'check failed'): void => {
-      const file = stageAt(claimRun());
+    const expectKept = (text: string, reason = 'check failed', family = 'reviews', name = 'security'): void => {
+      const file = stageAt(claimRun(family), name);
       fs.writeFileSync(file, text);
       const result = promote(file);
       const cut = file.replace(/\.part$/, '.cut');
-      expectRefusal(result, 'security', reason);
-      expect(result.stderr).toContain(`plan-files: KEPT security: ${JSON.stringify(cut)}\n`);
+      expectRefusal(result, name, reason);
+      expect(result.stderr).toContain(`plan-files: KEPT ${name}: ${JSON.stringify(cut)}\n`);
       expect(fs.existsSync(cut)).toBe(true);
       expect(fs.readFileSync(cut, 'utf8') === text, 'the staging bytes must match').toBe(true);
       expect(fs.existsSync(file)).toBe(false);
@@ -1366,6 +1366,46 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['an end line of another kind before the title', `Report follows.\n<!-- end of bug analysis report -->\n${cleanReview}`],
     ])('keeps the exact source with %s', (_reason, text) => {
       expectKept(text, 'no start line');
+    });
+
+    it.each([
+      ['a plain finding label after an introduction', 'Intro.\n- [I1] HIGH: Drops updates\n'],
+      ['an indented finding label after an introduction', 'Intro.\n - **[I1] HIGH: Drops updates**\n'],
+      ['a draft for another focus', '# Performance Review Report  \nDraft.\n'],
+      ['a list fence', '- ```md\n'],
+      ['a tilde fence', '- ~~~md\n'],
+      ['a finding label', '- [I1] HIGH: Drops updates\n'],
+      ['a confidence line', 'Proof (98% cOnFiDeNcE, Functional)\n'],
+      ['an end line of another kind with trailing spaces', '<!-- end of bug analysis report -->  \n'],
+      ['another focus title with trailing spaces', '# Performance Review Report  \n'],
+      ['two lines of plain text', 'Report follows.\nDetails below.\n'],
+    ])('keeps the exact source before %s', (_reason, prefix) => {
+      expectKept(prefix + cleanReview, 'no start line');
+    });
+
+    it('keeps the exact source when a list fence contains the report title', () => {
+      expectKept(`Here is an example:\n- \`\`\`md\n${frame(cleanReview)}`, 'no start line');
+    });
+
+    it('keeps the exact source when a bug finding precedes the summary', () => {
+      const text = '## Critical & High Bugs\n**Drops updates** — `file.js:9` (98% confidence, Functional)\n'
+        + '# Bug Analysis Summary\nNo findings.\n<!-- end of bug analysis summary -->\n';
+      expectKept(text, 'no start line', 'bug-analysis', 'bug-analysis-summary');
+    });
+
+    it.each([
+      ['a draft of another trust tier', 'Report follows.\n<!-- trust: untrusted -->  \n# External Research\nDraft.\n'],
+      ['a trust line with trailing spaces', '<!-- trust: untrusted -->  \n'],
+    ])('keeps the exact research source with %s before it', (_reason, prefix) => {
+      const text = prefix + '<!-- trust: trusted -->\n# Codebase Research\nOK\n<!-- end of research report -->\n';
+      expectKept(text, 'no start line', 'research', 'codebase');
+    });
+
+    it('saves after one line of text with blank lines around it', () => {
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, ` \t\r\n\nReport follows.\n\n \t\n${cleanReview}`);
+      expectPromoted(file, cleanReview,
+        'plan-files: NOTE security: 20 characters before the start line were left out: Report follows.\n');
     });
 
     it('keeps a second title when the report starts at the first title', () => {

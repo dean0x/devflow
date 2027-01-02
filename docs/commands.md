@@ -278,7 +278,9 @@ Each group can wait up to 60 minutes for replies. If the timer expires, the comm
 
 `collect` saves [temporary copies](reference/hooks.md#temporary-report-copies) from agent hooks without a second write of the reply by the model. It returns `saved`, `saved (format fault)`, `no copy`, or `not saved`. A label order or count fault alone does not prevent a save. Only `no copy` permits a fallback: the command writes the exact reply once to a `.md.part` file. `collect` checks the staged file before it gives it the final name. The command uses this route for replies with a Claude Code warning. If the exact reply is not available, the command cannot use the fallback.
 
-Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It can omit text before the first report start line, such as a mode heading. Before that line, it does not allow code fences, finding labels, confidence lines or report end lines. If it omits text, a second report start line outside a code fence prevents the save. On a save, it prints one note for the text before the start line.
+Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It can omit one non-blank line before the first report start line, such as a mode heading.
+
+It does not omit a line with three backticks, three tildes, `<!--`, or a finding label such as `[I1]`. It also rejects the word `confidence` in any letter case. It does not omit a line that matches a report start after it removes white space at both ends. If it omits text, a second report start line outside a code fence prevents the save. On a save, it prints one note for the text before the start line.
 
 `collect` drops text after the end line and can print a note or reject extra report structure. A copy with the title of another report gives `no copy`. A staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
 

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has text before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
 
 ---
 
