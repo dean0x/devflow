@@ -5,7 +5,7 @@ import { Command } from 'commander';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
-import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
+import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule, type ArchiveStoreBlock } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
 import { loadProjectConfigLib } from '../../core/evidence-policy.js';
 
@@ -61,6 +61,45 @@ function showExecutableIssue(io: ArchiveOutput, issue: ArchiveExecutableIssue | 
   io.error(`${message} Then run devflow archive --enable.\n`);
 }
 
+function showForgetStep(ctx: ArchiveContext, store: Extract<ArchiveStoreBlock, { kind: 'other-sessions' }>): void {
+  const bundleIssue = selectedBundleProblem(ctx);
+  let cause: string;
+  if (bundleIssue === 'NO_BUNDLE') cause = 'No archive bundle is selected.';
+  else if (bundleIssue !== undefined) cause = 'The selected archive bundle is not available.';
+  else if (store.forgetProblem === 'anchor') cause = 'The store has no matching archive anchor.';
+  else if (store.forgetProblem === 'session-id') cause = 'The archive does not accept all these session names.';
+  else if (store.forgetId === undefined) cause = 'The archive cannot use this store for forget.';
+  else {
+    ctx.out('To turn the archive on here, remove each of these sessions first.\n' +
+      `For example, run \`npx devflow-kit archive forget ${store.forgetId}\`.\n` +
+      'Then run `npx devflow-kit archive --enable --project`.\n');
+    return;
+  }
+  ctx.out(`${cause} The archive stays off for this project.\n`);
+}
+
+function showArchiveStoreBlock(ctx: ArchiveContext, store: ArchiveStoreBlock, fromStatus = false): void {
+  switch (store.kind) {
+    case 'stand-alone':
+      ctx.out(`This project uses the stand-alone archive. Devflow leaves it as it is. (${store.code})\n`);
+      if (fromStatus) ctx.out('Use its existing setup in this project.\n');
+      break;
+    case 'store-unavailable':
+      ctx.out(`Devflow cannot check the archive store. It leaves the store as it is. (${store.code})\n`);
+      if (fromStatus) ctx.out('Check the archive store. Then run devflow archive --status again.\n');
+      break;
+    case 'other-sessions':
+      ctx.out(`This store holds sessions of other agents. Devflow keeps the store. (${store.code})\n`);
+      showForgetStep(ctx, store);
+      return;
+    default: {
+      const exhaustive: never = store;
+      return exhaustive;
+    }
+  }
+  if (!fromStatus) ctx.out('Run: devflow archive --status\n');
+}
+
 function problem(io: ArchiveOutput, message: string): 1 {
   io.error(`${message}\n`);
   return 1;
@@ -89,6 +128,20 @@ function showChange(io: ArchiveOutput, change: ArchiveConsentChange): change is 
   }
   if (change.value.resetInvalid) io.error('Warning: The archive consent file was invalid. Earlier project choices are lost.\n');
   return true;
+}
+
+function stopForOtherSessions(ctx: ArchiveContext, project: ArchiveProject, block: ArchiveStoreBlock, grantId?: string): void {
+  if (block.kind !== 'other-sessions') return;
+  const selected = ctx.consent.readConsent(ctx.dir);
+  if (!selected.ok || selected.value.kind !== 'valid') return;
+  const entry = selected.value.consent.projects[project.key];
+  if (entry?.state !== 'on') return;
+  const code = ctx.setup.recordStoreBlock(ctx.dir, project, block, grantId ?? entry.id);
+  if (code === 'ARCHIVE_CLEANUP_PENDING') {
+    ctx.error(`Devflow could not remove the archive hooks. The next session start tries again. (${code})\n`);
+  } else if (code !== undefined && code !== block.code && code !== 'ARCHIVE_NEEDS_UPDATE') {
+    problem(ctx, `Could not save archive consent (${echo(code)}).`);
+  }
 }
 
 function checkArchiveLocation(ctx: ArchiveContext): boolean {
@@ -139,36 +192,101 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   readonly source?: ArchivePackage;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
-  const source = options.source === undefined
-    ? await resolveArchivePackage()
-    : { ok: true, value: options.source } as const;
-  if (!source.ok) return notEnabled(archiveError(ctx, source.error));
   const { projectOnly } = options;
+  const resolveSource = () => options.source === undefined
+    ? resolveArchivePackage()
+    : { ok: true, value: options.source } as const;
   const project = options.machineOnly
     ? { ok: false, error: 'NO_PROJECT' } as const
     : ctx.setup.resolveArchiveProject(ctx.cwd);
   if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return notEnabled(noProject(ctx, project.error));
+  const store = project.ok ? ctx.setup.checkArchiveStore(project.value) : undefined;
+  const block = store?.kind === 'ready' ? undefined : store;
+  if (block && project.ok) stopForOtherSessions(ctx, project.value, block);
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
+  if (projectOnly && block) {
+    showArchiveStoreBlock(ctx, block);
+    if (!policy.ok || policy.value === 'allowed') return notEnabled(1);
+  }
   if (!policy.ok) return notEnabled(problem(ctx, `Could not read archive settings (${policy.error}).`));
+  const source = await resolveSource();
+  if (!source.ok) {
+    if (block && !projectOnly) showArchiveStoreBlock(ctx, block);
+    if (block && project.ok && policy.value === 'forbidden') {
+      if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key))) return notEnabled(1);
+      const saved = ctx.consent.readConsent(ctx.dir);
+      ctx.out(saved.ok && saved.value.kind === 'missing'
+        ? 'Committed project settings do not permit the archive. No project choice was saved.\n'
+        : FORBIDDEN_BY_PROJECT);
+    }
+    return notEnabled(archiveError(ctx, source.error));
+  }
   const version = installArchiveBundle(ctx.dir, source.value);
   if (!version.ok) return notEnabled(archiveError(ctx, version.error));
   if (project.ok && policy.value === 'forbidden') {
     if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
+    if (!block) return notReady(0);
+    if (!projectOnly) showArchiveStoreBlock(ctx, block);
+    return notReady(projectOnly ? 1 : 0);
+  }
+  let grantBlock: ArchiveStoreBlock | undefined;
+  const check = () => {
+    if (!project.ok) return false;
+    const current = ctx.setup.checkArchiveStore(project.value);
+    if (current.kind === 'ready') return true;
+    grantBlock = current;
+    return false;
+  };
+  const key = project.ok ? project.value.key : undefined;
+  const optionsForMachine = key === undefined ? undefined : { projectGrant: { key, check }, ...(block && { keepProjectOff: key }) };
+  const change = projectOnly && key !== undefined
+    ? ctx.consent.projectYes(ctx.dir, key, version.value, { check })
+    : ctx.consent.machineYes(ctx.dir, version.value, optionsForMachine);
+  if (projectOnly && project.ok && grantBlock !== undefined) {
+    stopForOtherSessions(ctx, project.value, grantBlock);
+    showArchiveStoreBlock(ctx, grantBlock);
+    return notEnabled(1);
+  }
+  if (!showChange(ctx, change)) return notEnabled(1);
+  const currentBlock = grantBlock ?? block;
+  if (!project.ok || currentBlock) {
+    ctx.out('The archive is on for this machine.\n');
+    if (project.ok && grantBlock !== undefined) stopForOtherSessions(ctx, project.value, grantBlock);
+    if (currentBlock) showArchiveStoreBlock(ctx, currentBlock);
     return notReady(0);
   }
-  const change = projectOnly && project.ok
-    ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
-    : ctx.consent.machineYes(ctx.dir, version.value);
-  if (!showChange(ctx, change)) return notEnabled(1);
-  if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return notReady(0); }
-  if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
-  const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
+  let grantId = change.value.grantId;
+  if (!projectOnly && grantId === undefined) {
+    const added = ctx.consent.automaticYes(ctx.dir, project.value.key, { check });
+    if (grantBlock !== undefined) {
+      stopForOtherSessions(ctx, project.value, grantBlock);
+      ctx.out('The archive is on for this machine.\n');
+      showArchiveStoreBlock(ctx, grantBlock);
+      return notReady(0);
+    }
+    if (!showChange(ctx, added)) return notReady(1);
+    grantId = added.value.grantId;
+  }
+  return setupEnabledArchive(ctx, project.value, projectOnly === true, grantId);
+}
+
+function setupEnabledArchive(ctx: ArchiveContext, project: ArchiveProject, projectOnly: boolean, grantId: string | undefined): ArchiveEnableResult {
+  const result = ctx.setup.setupArchiveProject(ctx.dir, project);
   switch (result.kind) {
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
     case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return notReady(0);
+    case 'stand-alone':
+    case 'store-unavailable':
+    case 'other-sessions':
+      if (result.kind === 'other-sessions') stopForOtherSessions(ctx, project, result, grantId);
+      else if (grantId !== undefined && !showChange(ctx, ctx.consent.projectOff(ctx.dir, project.key, { expectedGrantId: grantId }))) {
+        return notReady(1);
+      }
+      showArchiveStoreBlock(ctx, result);
+      return notReady(projectOnly ? 1 : 0);
     case 'turned-off':
       ctx.out('The archive was turned off during the setup.\n');
       return { ...notReady(1), turnedOff: true };
@@ -176,14 +294,18 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     case 'failed': {
       const runStatus = result.run ? showRun(ctx, result.run) : 1;
       const status = result.kind === 'failed'
-        ? problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`)
+        ? problem(ctx, `Archive setup stopped for ${echo(project.root)} (${echo(result.code)}).`)
         : runStatus;
-      const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
+      const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project);
       showExecutableIssue(ctx, doctor?.executableIssue);
       if (status !== 0 || doctor?.run.status !== 0 || doctor.archiveSetup !== 'ok' || doctor.executableIssue !== undefined) {
         return notReady(status);
       }
       return { kind: 'ready', status };
+    }
+    default: {
+      const exhaustive: never = result;
+      return exhaustive;
     }
   }
 }
@@ -307,8 +429,10 @@ export const ARCHIVE_CODE = 'devflow-archive-code';
 /** The next session reads this notice before it can check project consent. */
 export function clearArchiveNotice(key: string): boolean {
   try {
-    const file = join(key, ARCHIVE_CODE);
-    if (lstatSync(file, IF_ABSENT)?.isFile()) unlinkSync(file);
+    for (const name of [ARCHIVE_CODE, 'devflow-archive-cleanup']) {
+      const file = join(key, name);
+      if (lstatSync(file, IF_ABSENT)?.isFile()) unlinkSync(file);
+    }
     return true;
   } catch {
     return false;
@@ -400,6 +524,11 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
     }
   }
   if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? noProject(ctx, project.error) : 0;
+  const store = ctx.setup.checkArchiveStore(project.value);
+  if (store.kind !== 'ready') {
+    showArchiveStoreBlock(ctx, store, true);
+    return store.kind === 'store-unavailable' ? 1 : 0;
+  }
   if (selected.value.kind !== 'valid') { ctx.out('No archive bundle is selected.\n'); return 0; }
   if (!checkSelectedBundle(ctx)) return 1;
   const doctor = ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
