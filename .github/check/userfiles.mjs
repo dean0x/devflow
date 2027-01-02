@@ -42,7 +42,7 @@ function scenario(name, steps, { shadows = false } = {}) {
         if (shadows) { const S = `${home}/.claude`; const text = p => { try { return fs.readFileSync(p, 'utf8'); } catch { return ''; } };
           notes.push(`shadow kept: ${['skills/security/SKILL.md', 'skills/compliance/SKILL.md', 'rules/security.md'].map(f => text(`${home}/.devflow/${f}`).includes('MY TEXT'))}; installed: ${[text(`${S}/skills/devflow:security/SKILL.md`), text(`${S}/skills/devflow:compliance/SKILL.md`), text(`${S}/rules/devflow/security.md`)].map(t => t.includes('MY TEXT'))}`); }
         const s = JSON.parse(fs.readFileSync(`${home}/.claude/settings.json`, 'utf8')); notes.push(`own settings: ${s.model === 'opus' && s.permissions?.allow?.includes('Bash(ls:*)') && JSON.stringify(s.hooks?.Stop ?? '').includes('echo mine')}, status line: ${s.statusLine?.command === '~/.claude/statusline.sh'}`);
-        seen[side].push({ label: argv.join(' '), code: r.code, out: clean(r.out, side, home), err: clean(r.err, side, home), t: tree(home, side), gone, notes });
+        seen[side].push({ label: argv.join(' '), code: r.code, out: clean(r.out, side, home, pkg), err: clean(r.err, side, home, pkg), t: tree(home, side, undefined, pkg), gone, notes });
       }
     }));
     const diffs = []; const info = [];

@@ -37,9 +37,9 @@ function scenario(name, steps, { homeName = 'home', setup, env: extra = {}, tole
         const { pkg = side, cwd = proj, argv = step.argvOf?.(side) } = Array.isArray(step) ? { argv: step } : step;
         const r = await run(node, [path.join(PKG[pkg], 'dist/cli.js'), ...argv], { cwd, env });
         if (SELF && side === 'new') r.out += 'planted\n';
-        const t = tree(home, side);
+        const t = tree(home, side, undefined, pkg);
         if (pkg === side) checkShipped(home, side);
-        seen[side].push({ label: clean(`${pkg === side ? '' : `[${pkg}] `}${argv.join(' ')}`, side, home), code: r.code, out: clean(r.out, side, home), err: clean(r.err, side, home), t });
+        seen[side].push({ label: clean(`${pkg === side ? '' : `[${pkg}] `}${argv.join(' ')}`, side, home), code: r.code, out: clean(r.out, side, home, pkg), err: clean(r.err, side, home, pkg), t });
       }
     }));
     const diffs = []; let files = 0, bytes = 0; const codes = [];

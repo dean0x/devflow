@@ -58,8 +58,8 @@ const versions = new Map();
 /** The version in package.json. Only the version of the own side is masked. */
 const versionOf = pkg => { if (!versions.has(pkg)) versions.set(pkg, JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')).version); return versions.get(pkg); };
 /** Noise rules, each narrow: paths of the case and package, times, process ids and random ids in known forms. */
-export function clean(text, side, home) {
-  let t = text.replaceAll(versionOf(PKG[side]), '<VERSION>');
+export function clean(text, side, home, pkg = side) {
+  let t = text.replaceAll(versionOf(PKG[pkg]), '<VERSION>');
   for (const [from, to] of [[home, '<HOME>'], [fs.realpathSync(home), '<HOME>'], [PKG[side], '<PKG>'], [PKG.v38, '<PKG>'], [PKG.old, '<PKG>'], [PKG.new, '<PKG>'], [path.dirname(PKG.old), '<MODS>'], [path.dirname(PKG.new), '<MODS>'], [path.dirname(PKG.v38), '<MODS>'], [WORK, '<WORK>']]) {
     t = t.replaceAll(from, to); for (const keep of [/[^A-Za-z0-9_.]/g, /[^A-Za-z0-9_]/g, /[^A-Za-z0-9.]/g, /[^A-Za-z0-9]/g]) { const slug = from.replace(keep, '-'); t = t.replaceAll(slug, to).replaceAll(slug.slice(1), to); }
   }
@@ -71,7 +71,7 @@ export function clean(text, side, home) {
 }
 
 /** Every entry below a folder: type, mode, link target, and the hash of the cleaned text. */
-export function tree(home, side, skip = /(^|\/)(\.git|\.t)(\/|$)/) {
+export function tree(home, side, skip = /(^|\/)(\.git|\.t)(\/|$)/, pkg = side) {
   const res = new Map(); const texts = new Map(); const own = new Set();
   const walk = dir => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name); const rel = path.relative(home, full);
@@ -80,7 +80,7 @@ export function tree(home, side, skip = /(^|\/)(\.git|\.t)(\/|$)/) {
     const mode = (st.mode & 0o7777).toString(8);
     if (st.isSymbolicLink()) res.set(key, `link ${clean(fs.readlinkSync(full), side, home)}`);
     else if (st.isDirectory()) { res.set(key, `dir ${mode}`); try { walk(full); } catch (x) { res.set(key, `dir ${mode} ${x.code}`); } }
-    else if (st.isFile()) { if (equalsPackage(key, full, side)) own.add(key); let text; try { text = clean(fs.readFileSync(full, 'latin1'), side, home); } catch (x) { text = x.code; } if (/(^|\/)(relay\.json|relay\.log|boot\.log|proxy\.pid)$/.test(rel)) text = text.replace(/\d+/g, '#').split('\n').map(l => l.length > 400 ? l.slice(0, 400) : l).sort().filter((l, i, all) => l !== all[i - 1]).join('\n').replace(/"nonce":"[0-9a-f#]+"/, '"nonce":"<ID>"');
+    else if (st.isFile()) { if (equalsPackage(key, full, side)) own.add(key); let text; try { text = clean(fs.readFileSync(full, 'latin1'), side, home, pkg); } catch (x) { text = x.code; } if (/(^|\/)(relay\.json|relay\.log|boot\.log|proxy\.pid)$/.test(rel)) text = text.replace(/\d+/g, '#').split('\n').map(l => l.length > 400 ? l.slice(0, 400) : l).sort().filter((l, i, all) => l !== all[i - 1]).join('\n').replace(/"nonce":"[0-9a-f#]+"/, '"nonce":"<ID>"');
       res.set(key, `file ${mode} ${createHash('sha256').update(text, 'latin1').digest('hex').slice(0, 16)}`); texts.set(key, text); }
     else res.set(key, 'other');
   } };
@@ -88,7 +88,7 @@ export function tree(home, side, skip = /(^|\/)(\.git|\.t)(\/|$)/) {
 }
 
 /** The lines that only one side has, in order. */
-export function lineDiff(a, b, max = 40) {
+export function lineDiff(a, b, max = 3000) {
   let x = a.split('\n'), y = b.split('\n');
   let i = 0; while (i < x.length && i < y.length && x[i] === y[i]) i++;
   let p = x.length, q = y.length; while (p > i && q > i && x[p - 1] === y[q - 1]) { p--; q--; }
@@ -123,7 +123,7 @@ export function treeDiff(a, b, allowed = new Set()) {
     if (a.res.get(k) === b.res.get(k)) continue;
     if (shipped(k, a, b)) { allowed.add(k); continue; }
     out.push(`${k}: ${a.res.get(k) ?? 'absent'} | ${b.res.get(k) ?? 'absent'}`);
-    if (a.texts.has(k) && b.texts.has(k)) out.push(...lineDiff(a.texts.get(k), b.texts.get(k), 20));
+    if (a.texts.has(k) && b.texts.has(k)) out.push(...lineDiff(a.texts.get(k), b.texts.get(k), 200));
   }
   return out;
 }
@@ -140,7 +140,7 @@ export async function main(extra = () => []) {
   } }));
   results.sort((a, b) => a.name < b.name ? -1 : 1);
   for (const r of results) console.log(`${r.state} ${r.name} ${r.proof}`);
-  for (const r of results.filter(x => x.state !== 'SAME')) { console.log(`\n### ${r.state} ${r.name}`); for (const d of r.diffs.slice(0, 250)) console.log(`  ${d}`); if (r.diffs.length > 250) console.log(`  ... ${r.diffs.length - 250} more`); }
+  for (const r of results.filter(x => x.state !== 'SAME')) { console.log(`\n### ${r.state} ${r.name}`); for (const d of r.diffs.slice(0, 6000)) console.log(`  ${d}`); if (r.diffs.length > 6000) console.log(`  ... ${r.diffs.length - 6000} more`); }
   for (const l of extra()) console.log(l);
   const n = s => results.filter(r => r.state === s).length;
   console.log(`\nTOTAL ${results.length}: SAME ${n('SAME')}, DIFF ${n('DIFF')}, ERROR ${n('ERROR')}; ${Math.round((Date.now() - started) / 1000)} s; ${process.platform} node ${process.version}`);
