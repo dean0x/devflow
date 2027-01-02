@@ -597,7 +597,7 @@ interface InitOptions {
    * undefined → not passed; the prompt (interactive) or the stored value (otherwise)
    */
   gateLevel?: string;
-  security?: SecurityMode;
+  security?: string;
   hudOnly?: boolean;
   recommended?: boolean;
   customize?: boolean;
@@ -1075,7 +1075,7 @@ export const initCommand = new Command('init')
   .on('option:no-archive', function (this: Command) { this.setOptionValue('archiveOff', true); })
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'Set the machine gate level to full, standard or lean without a prompt. Recommended sets lean on a new install. With no saved choice, other runs use standard.')
-  .option('--security <mode>', 'Set the deny list location: user, managed, or none. Start: user. Recommended leaves it off on a new install if there is no list to keep.', /^(user|managed|none)$/i)
+  .option('--security <mode>', 'Set the deny list location: user, managed, or none. Start: user. Recommended leaves it off on a new install if there is no list to keep.')
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras); cannot be used with --reset or --gate-level')
   .option('--recommended', 'Ask no questions. Keep saved choices or use Recommended values and matching language plugins on a new install.')
   .option('--customize', 'Ask all applicable setup questions. Requires a terminal.')
@@ -1098,6 +1098,16 @@ export const initCommand = new Command('init')
     }
     if (customize && !isTTY) {
       p.log.error('--customize requires an interactive terminal. Use --recommended or pass explicit flags.');
+      process.exit(1);
+    }
+
+    const securityOverride = options.security?.toLowerCase();
+    if (securityOverride !== undefined && securityOverride !== 'user' && securityOverride !== 'managed' && securityOverride !== 'none') {
+      p.log.error('--security requires user, managed, or none.');
+      process.exit(1);
+    }
+    if (options.plugin?.trim() === '') {
+      p.log.error('--plugin requires a plugin name.');
       process.exit(1);
     }
 
@@ -1211,7 +1221,9 @@ export const initCommand = new Command('init')
           buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), refused),
         );
         hudManifestWritten = true;
-      } catch { /* non-fatal */ }
+      } catch {
+        p.log.warn('Could not save the HUD choice. Run npx devflow-kit init --hud-only again.');
+      }
       if (hudStoredGate.origin !== 'manifest') {
         logSummaryLines(formatGateLevelSummary({
           level: hudStoredGate.value,
@@ -1309,7 +1321,7 @@ export const initCommand = new Command('init')
       ? managedSettings.error.path : undefined;
     const denyFilesChecked = userSettings.ok && uncheckedManagedPath === undefined;
     const partialUserDenyFlag = !denyFilesChecked && userSettings.ok &&
-      (options.security === 'user' || options.security === 'none') ? options.security : undefined;
+      (securityOverride === 'user' || securityOverride === 'none') ? securityOverride : undefined;
     const denyEffect = partialUserDenyFlag === undefined
       ? 'The deny list stays unchanged.'
       : 'Init can change the deny list only in user settings.';
@@ -1461,7 +1473,7 @@ export const initCommand = new Command('init')
     const overridesBySetting: Partial<Record<keyof typeof INIT_SETTINGS, unknown>> = {
       archive: archiveOverride, hud: options.hud, knowledge: options.knowledge, rules: options.rules,
       proxy: options.proxy, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel,
-      security: options.security, ambient: options.ambient, memory: options.memory,
+      security: securityOverride, ambient: options.ambient, memory: options.memory,
       curation: options.curation, behavior: options.behavior,
     };
     const answeredSettings = new Set<string>();
@@ -1645,7 +1657,7 @@ export const initCommand = new Command('init')
       !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
     const denyAction = denyFilesChecked || partialUserDenyFlag !== undefined
       ? resolveSecurityAction({
-        flag: denyFilesChecked ? options.security : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
+        flag: denyFilesChecked ? securityOverride : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
         userFile: checkedUserSettings !== null,
         start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
         uninstallCopy: savedChoices !== null,
@@ -2231,7 +2243,10 @@ export const initCommand = new Command('init')
       }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
-      const currentManifest = await readManifest(devflowDir, { heal: false }) ?? savedChoices;
+      const liveManifest = await readManifest(devflowDir, { heal: false });
+      // A HUD-only record has no saved choices for the other features.
+      const currentManifest = liveManifest !== null && !isHudOnlyManifest(liveManifest)
+        ? liveManifest : savedChoices ?? liveManifest;
       const routingRequested = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
         prior.ok && (prior.value.enabled || currentManifest.features.proxyPending === true || !(await proxyJsonExists(devflowDir))));
       const proxyPending = !canConfigureUserSettings && routingRequested;
@@ -2413,7 +2428,8 @@ export const initCommand = new Command('init')
         if (!covered) return false;
         if (id === INIT_SETTINGS.archive.id) return archiveSucceeded && (!archiveNeedsYes || answers.archive.kind === 'enable');
         if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
-        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
+            id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
         if (id === INIT_SETTINGS.security.id) return securitySucceeded;
         if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');
         if (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id || id === INIT_SETTINGS.compliance.id) {
@@ -2427,6 +2443,11 @@ export const initCommand = new Command('init')
         prior: options.reset ? [] : currentManifest?.knownPlugins ?? seedManifest?.plugins ?? [],
         asked: ask !== 'none', partial: options.plugin !== undefined && seedManifest !== null,
       });
+      // If a write failed, the old hooks and status line still apply. An unreadable
+      // file takes the separate retry path and keeps the requested choices.
+      const unchangedHooks = canConfigureUserSettings && !settingsSucceeded && liveManifest !== null
+        ? { ambient: liveManifest.features.ambient, memory: liveManifest.features.memory, hud: liveManifest.features.hud }
+        : {};
       const manifestData = {
         version,
         // Resolved above, before the install, because the skills install set is
@@ -2438,6 +2459,7 @@ export const initCommand = new Command('init')
         knownSettings: options.plugin !== undefined && seedManifest === null ? priorSettings : knownSettings,
         features: {
           ...coreFeatures,
+          ...unchangedHooks,
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: recordedFlags,
@@ -2534,7 +2556,7 @@ export const initCommand = new Command('init')
       prior: existingManifest?.features ?? null,
       settingsPath,
       gitRoot,
-      memoryEnabled,
+      memoryEnabled: manifestState.intended.memory,
       curationEnabled,
       curationMove,
     }, {

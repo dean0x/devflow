@@ -80,7 +80,34 @@ function saveDenyListMode(security: 'none' | 'user' | 'managed'): void {
   writeFileSync(manifestPath(), JSON.stringify({ ...manifest, features: { ...manifest.features, security } }));
 }
 
+function refuseRename(target: string): string {
+  const preload = path.join(home, 'skip-write.cjs');
+  writeFileSync(preload, `
+    const fs = require('node:fs').promises;
+    const rename = fs.rename;
+    fs.rename = (from, to) => to === ${JSON.stringify(target)}
+      ? Promise.reject(new Error('Settings write refused')) : rename(from, to);
+  `);
+  return preload;
+}
+
 describe('init --recommended in a terminal', () => {
+  it.each([['--security', 'other'], ['--plugin', ''], ['--plugin', '   ']])(
+    'refuses an invalid %s value before a reset can change any file', (flag, value) => {
+      const result = runInTerminal('--recommended', '--reset', flag, value);
+      expect(result.status).toBe(1);
+      expect(result.out).not.toContain(QUESTION);
+      expect(existsSync(manifestPath())).toBe(false);
+      expect(existsSync(userSettingsPath())).toBe(false);
+    }, TEST_MS,
+  );
+
+  it('uses the same deny list mode for upper and lower case', () => {
+    initInTerminal('--recommended', '--security', 'USER');
+    expect(readManifest().features.security).toBe('user');
+    expect(userDenyList()?.length).toBeGreaterThan(0);
+  }, TEST_MS);
+
   it('control: a run with no mode flag opens a question', () => {
     expect(runInTerminal().out).toContain(QUESTION);
   }, TEST_MS);
@@ -117,16 +144,20 @@ describe('init --recommended in a terminal', () => {
 
   it('does not say settings are unchanged after a settings write fails', () => {
     initInTerminal('--recommended');
-    const preload = path.join(home, 'skip-settings-write.cjs');
-    writeFileSync(preload, `
-      const fs = require('node:fs').promises;
-      const rename = fs.rename;
-      fs.rename = (from, to) => to === ${JSON.stringify(userSettingsPath())}
-        ? Promise.reject(new Error('Settings write refused')) : rename(from, to);
-    `);
-    const result = runNode(['-r', preload, CLI, 'init', '--no-hud']);
+    const saved = readManifest();
+    const settings = readFileSync(userSettingsPath(), 'utf-8');
+    const result = runNode(['-r', refuseRename(userSettingsPath()), CLI, 'init', '--no-hud', '--ambient']);
     expect(result.out).toContain('Settings write refused');
     expect(result.out).not.toContain('Settings unchanged');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+    expect(readManifest().features).toMatchObject({ hud: saved.features.hud, ambient: saved.features.ambient });
+  }, TEST_MS);
+
+  it('warns if the HUD install cannot save its choice', () => {
+    initInTerminal('--recommended', '--no-hud');
+    const result = runNode(['-r', refuseRename(manifestPath()), CLI, 'init', '--hud-only']);
+    expect(result.out).toContain('Could not save the HUD choice');
+    expect(readManifest().features.hud).toBe(false);
   }, TEST_MS);
 
   it('does not say settings are unchanged after it rejects a manifest', () => {
@@ -250,6 +281,21 @@ describe('init --recommended in a terminal', () => {
     expect(readManifest().features.security).toBe('user');
   }, TEST_MS);
 
+  it.skipIf(!hasManagedSettings)('keeps the deny choice from the uninstall copy after HUD-only if the managed file fails its check', () => {
+    initWithNoTerminal();
+    const before = readManifest();
+    expect(before.features.security).toBe('user');
+    const uninstall = runNode([CLI, 'uninstall', '--yes'], home);
+    expect(uninstall.status, uninstall.out).toBe(0);
+    initWithNoTerminal('--hud-only');
+    writeFileSync(managedSettings, '{');
+
+    const out = initInTerminal('--recommended');
+    expect(out).toContain('The deny list stays unchanged.');
+    expect(readManifest().features.security).toBe('user');
+    expect(readManifest().knownSettings?.security).toBe(before.knownSettings?.security);
+  }, TEST_MS);
+
   it.skipIf(!hasManagedSettings).each(['user', 'managed'] as const)(
     'keeps both lists when the saved mode is %s', saved => {
       initWithNoTerminal();
@@ -321,6 +367,8 @@ describe('init --recommended in a terminal', () => {
         const { flags, ...features } = readManifest().features;
         expect(features).toMatchObject({ hud: true, memory, ambient: true });
         expect(flags).toEqual({});
+        expect(readManifest().knownSettings).not.toHaveProperty('ambient');
+        expect(readManifest().knownSettings).not.toHaveProperty('memory');
 
         writeFileSync(userSettingsPath(), '{ "model": "sonnet" }\n');
         initInTerminal('--recommended');
