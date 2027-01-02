@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
 - **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
-- **Curation and the tracker setup work when your user name or project folder has a space or a letter such as `é` or `Д`.** Before, curation paused there, and the setup of the issue tracker did not start. On Windows, they still do not work if the path of your user folder has `'`, `;`, `[`, `]` or a backtick.
+- **Curation and tracker setup work in project folders with spaces or letters such as `é` or `Д` on all systems.** User names with those letters work on all systems. User names with spaces work only on Windows. On Windows, they still do not work if the path of your user folder has `'`, `;`, `[`, `]` or a backtick.
 
 ---
 
