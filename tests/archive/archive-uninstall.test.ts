@@ -589,6 +589,30 @@ describe('full archive uninstall', () => {
     expect(existsSync(archiveDir)).toBe(false);
   });
 
+  it('keeps a replacement store after a yes for the first store', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const store = join(key, 'archive-store');
+    const next = join(key, 'next-store');
+    cpSync(store, next, { recursive: true });
+    writeFileSync(join(next, 'data'), 'replacement data');
+    const files = ['project.json', 'data'];
+    const before = files.map(file => readFileSync(join(next, file)));
+    const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
+      renameSync(store, join(key, 'first-store'));
+      renameSync(next, store);
+      return true;
+    });
+
+    expect(await run({ isTTY: true, confirm })).toBe('failed');
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(files.map(file => readFileSync(join(store, file)))).toEqual(before);
+    neverRun();
+    expect(output.join('')).toContain('Leave all stores in place.');
+    expect(output.join('')).not.toMatch(/by hand|After manual project cleanup|delete .*consent/i);
+  });
+
   it.each(['an empty answer', 'a cancel'])('deletes no store after %s', async answer => {
     installBundle();
     const key = makeProject('one');

@@ -346,8 +346,7 @@ function scanArchiveSessions(project, store, olderTerms, limit, onManaged) {
   }
   if (!compatible) return FORMAT_UNAVAILABLE;
   if (!found && onManaged === undefined) return { kind: 'ready' };
-  const { dev, ino } = store.before;
-  const storeId = createHash('sha256').update(JSON.stringify([store.dir, dev, ino, store.id])).digest('hex');
+  const storeId = managedStoreId(store);
   onManaged?.(storeId);
   if (!found) return { kind: 'ready' };
   const block = { ...OTHER_SESSIONS, storeId };
@@ -376,13 +375,19 @@ function activeArchiveStore(project, purge = false) {
   return NO_STORE_RECORD;
 }
 
-/** A manual purge needs only the selected record. An older store also needs its anchor. */
-function isManagedPurgeTarget(project, dir) {
+function managedStoreId(store) {
+  const { dev, ino } = store.before;
+  return createHash('sha256').update(JSON.stringify([store.dir, dev, ino, store.id])).digest('hex');
+}
+
+/** Capture the store and record identities before a purge confirmation. */
+function archivePurgeTarget(project, dir) {
   try {
     const store = dir === path.join(project.key, 'archive-store')
       ? inspectArchiveStore(dir, false) : activeArchiveStore(project, true);
-    return store.kind === 'managed' && store.dir === dir;
-  } catch { return false; }
+    if (store.kind !== 'managed' || store.dir !== dir) return undefined;
+    return { path: dir, storeId: managedStoreId(store), recordDev: store.identity.dev, recordIno: store.identity.ino };
+  } catch { return undefined; }
 }
 
 function sameManagedStore(store, current) {
@@ -667,6 +672,6 @@ function recordStoreBlock(devflowDir, project, store, grantId) {
 
 module.exports = {
   resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, checkArchiveStore, runArchiveEntry, diagnoseArchiveProject,
-  setupArchiveProject, uninstallArchiveProject, isManagedPurgeTarget, checkArchiveCleanupStore, checkArchiveCleanupLauncher, listArchiveSetupMarkers,
+  setupArchiveProject, uninstallArchiveProject, archivePurgeTarget, checkArchiveCleanupStore, checkArchiveCleanupLauncher, listArchiveSetupMarkers,
   recordCode, readArchiveNotice, readSelected, retryCleanup, recordStoreBlock,
 };

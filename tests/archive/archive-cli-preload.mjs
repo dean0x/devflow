@@ -1,6 +1,7 @@
-import fs, { mkdirSync, writeFileSync } from 'node:fs';
-import Module, { registerHooks } from 'node:module';
-import { dirname } from 'node:path';
+import fs, { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import Module, { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
+import { Interface } from 'node:readline/promises';
 
 // Resolve the test package even when the real optional package is installed.
 const { TEST_ARCHIVE_MANIFEST, TEST_ARCHIVE_RUNTIME, TEST_ARCHIVE_SETUP_MODE, TEST_ARCHIVE_RECORD } = process.env;
@@ -19,6 +20,25 @@ Module._resolveFilename = function (specifier, ...args) {
   }
   return TEST_ARCHIVE_MANIFEST;
 };
+
+if (process.env.TEST_ARCHIVE_REPLACE_STORE) {
+  const key = join(process.cwd(), '.git');
+  const store = join(key, 'archive-store');
+  const replace = () => {
+    renameSync(store, join(key, 'first-store'));
+    renameSync(join(key, 'next-store'), store);
+  };
+  if (process.env.TEST_ARCHIVE_REPLACE_STORE === 'prompt') {
+    Interface.prototype.question = async () => { replace(); return 'yes'; };
+  } else {
+    const copy = fs.copyFileSync;
+    fs.copyFileSync = (from, to, ...args) => {
+      copy(from, to, ...args);
+      if (String(to).includes('/archive/.stage-') && String(to).endsWith('/bin.js')) replace();
+    };
+    syncBuiltinESMExports();
+  }
+}
 
 if (process.env.TEST_ARCHIVE_LATE_SESSION) {
   const write = fs.writeFileSync;

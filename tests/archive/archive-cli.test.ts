@@ -198,6 +198,7 @@ function run(args: string[], opts: {
   cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string;
   runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no';
   recordAtResolution?: string; lateSession?: string; manifest?: string; consentLog?: string; consentAtInstall?: string;
+  replaceStore?: 'prompt' | 'copy';
 } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const consentTrace = opts.consentLog === undefined ? [] : ['--import', join(root, 'trace-consent.mjs')];
@@ -208,6 +209,7 @@ function run(args: string[], opts: {
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : (opts.manifest ?? join(modules, '@dean0x', 'archive', 'package.json')),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       TEST_ARCHIVE_RECORD: opts.recordAtResolution ?? '',
+      TEST_ARCHIVE_REPLACE_STORE: opts.replaceStore ?? '',
       TEST_ARCHIVE_LATE_SESSION: opts.lateSession ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       TEST_ARCHIVE_SETUP_MODE: opts.wizard ?? '',
@@ -1216,6 +1218,22 @@ esac
     expect(existsSync(hooks())).toBe(false);
   });
 
+  it.each(['0.2.5', '0.4.0'])('gives only the retry error if the store changes while it checks Archive %s', version => {
+    ok(archive(...yes));
+    writeStoreFormat(2);
+    writePackage(version);
+    const record = join(key(), 'archive-store', 'project.json');
+    const before = calls();
+
+    const result = archiveWith(no, { recordAtResolution: record });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`Archive cleanup stopped for ${repo}. The project or archive consent changed. Run the command again.\n`);
+    expect(result.stdout).toBe('');
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls()).toEqual(before);
+  });
+
   it('saves off with manual steps when DevFlow cannot check the archive store', () => {
     ok(archive(...yes));
     writeFileSync(join(key(), 'archive-store', 'project.json'), '{');
@@ -1245,6 +1263,27 @@ esac
     expect(calls().at(-1)).toMatchObject({ args: ['uninstall', '--purge'], state: 'no' });
   });
 
+  it.each(['prompt', 'copy'] as const)('keeps a replacement store after a yes for the first store (%s)', replaceStore => {
+    ok(archive(...yes));
+    rmSync(installedBin());
+    writePackage('0.4.0');
+    const store = join(key(), 'archive-store');
+    const next = join(key(), 'next-store');
+    cpSync(store, next, { recursive: true });
+    writeFileSync(join(next, 'data'), 'replacement data');
+    const files = ['project.json', 'data', 'undo.json'];
+    const before = files.map(file => readFileSync(join(next, file)));
+    const previousCalls = calls();
+
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n', replaceStore });
+
+    expect(result.status, out(result)).toBe(1);
+    expect(files.map(file => readFileSync(join(store, file)))).toEqual(before);
+    expect(calls()).toEqual(previousCalls);
+    expect(result.stderr).toContain('Leave all stores in place.');
+    expect(out(result)).not.toMatch(/by hand| uninstall|devflow archive --purge/);
+  });
+
   it.each([
     { problem: 'the launcher is old', args: no },
     { problem: 'the launcher is old', args: purge },
@@ -1269,6 +1308,37 @@ esac
     expect(calls()).toEqual(before);
     expect(existsSync(store)).toBe(true);
     if (args.includes('--purge')) expect(off.stderr).toContain(`Delete only the store at ${store} by hand.`);
+  });
+
+  it('gives an unpinned manual command when the available Archive cannot read the store', () => {
+    ok(archive(...yes));
+    writeStoreFormat(2);
+    const before = calls();
+
+    const result = archive(...no);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('npx @dean0x/archive uninstall');
+    expect(result.stdout).not.toContain(manualCommand(VERSION));
+    expect(calls()).toEqual(before);
+  });
+
+  it('prints the format change before manual cleanup with a newer Archive', () => {
+    ok(archive(...yes));
+    writeStoreFormat(1);
+    rmSync(installedBin());
+    writePackage('0.4.0');
+    writeFileSync(join(devflow, 'scripts', 'archive.mjs'), `import '../archive/${VERSION}/bin.js';`);
+    const before = calls();
+
+    const result = archive(...no);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(manualCommand('0.4.0'));
+    const notice = 'format 1 to format 2';
+    expect(result.stdout.split(notice)).toHaveLength(2);
+    expect(result.stdout.indexOf(notice)).toBeLessThan(result.stdout.indexOf(manualCommand('0.4.0')));
+    expect(calls()).toEqual(before);
   });
 
   it('warns before the new Archive cleans a format 1 store and allows a later yes', () => {

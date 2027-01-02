@@ -61,6 +61,7 @@ import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-clean
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
+import { loadArchiveSetup, type ArchivePurgeTarget } from '../../core/archive-setup.js';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
@@ -1855,7 +1856,7 @@ export async function runFullPhaseForScope(opts: {
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
   const purgeProjects = scope === 'user' && isTTY && !keepDocs
     ? await chooseArchivePurge(devflowDir, confirm)
-    : new Set<string>();
+    : new Map<string, ArchivePurgeTarget>();
   // A legacy local install must not read or change files through links.
   const mayChange = assets.mayRead;
 
@@ -2109,20 +2110,26 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
   }
 }
 
-/** The projects whose stores to delete. Ask only when a store exists; the default keeps them. */
-async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlySet<string>> {
+/** Ask only about stores that this uninstall can confirm. The default keeps them. */
+async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlyMap<string, ArchivePurgeTarget>> {
+  const targets = new Map<string, ArchivePurgeTarget>();
   const inspection = await inspectArchiveUninstall(devflowDir);
-  if (inspection.kind !== 'plan') return new Set();
-  const withStores = inspection.plan.projects.filter(key => inspectArchiveProjectPath(key) === 'ready')
-    .map(key => ({ key, stores: retainedArchiveStores({ key, root: path.dirname(key) }) }))
-    .filter(({ stores }) => stores.length > 0);
-  if (withStores.length === 0) return new Set();
-  for (const { stores } of withStores) {
-    stores.forEach((store, index) => p.log.info(`${index === 0 ? 'Store for this purge' : 'Older store that stays'}: ${formatArchiveStore(store)}.`));
+  const setup = loadArchiveSetup();
+  if (inspection.kind !== 'plan' || !setup.ok) return targets;
+  for (const key of inspection.plan.projects) {
+    if (inspectArchiveProjectPath(key) !== 'ready') continue;
+    const project = { key, root: path.dirname(key) };
+    const [first, older] = retainedArchiveStores(project);
+    const target = first === undefined ? undefined : setup.value.archivePurgeTarget(project, first.path);
+    if (first === undefined || target === undefined) continue;
+    targets.set(key, target);
+    p.log.info(`Store for this purge: ${formatArchiveStore(first)}.`);
+    if (older !== undefined) p.log.info(`Older store that stays: ${formatArchiveStore(older)}.`);
   }
+  if (targets.size === 0) return targets;
   p.log.info('All worktrees of each clone share its stores.');
   const answer = await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false });
-  return new Set(answer === true ? withStores.map(({ key }) => key) : []);
+  return answer === true ? targets : new Map();
 }
 
 /** With `asksForStores`, uninstall offers to delete the first store of each project, as in `chooseArchivePurge`. */
@@ -2132,6 +2139,7 @@ async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores
   let storesStay = false;
   let projectGone = false;
   let manualVersion: string | undefined;
+  const setup = asksForStores ? loadArchiveSetup() : undefined;
   for (const key of plan.projects) {
     const root = path.dirname(key);
     const state = inspectArchiveProjectPath(key);
@@ -2152,10 +2160,12 @@ async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores
     }
     const code = path.join(key, ARCHIVE_CODE);
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
-    const stores = retainedArchiveStores({ key, root });
+    const project = { key, root };
+    const stores = retainedArchiveStores(project);
     storesStay ||= stores.length > 0;
     lines.push(...stores.map((store, index) =>
-      asksForStores && index === 0 ? `${formatArchiveStore(store)} (if confirmed)` : archiveStoreStays(store)));
+      index === 0 && setup?.ok && setup.value.archivePurgeTarget(project, store.path) !== undefined
+        ? `${formatArchiveStore(store)} (if confirmed)` : archiveStoreStays(store)));
   }
   const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
   const removal = keepsScripts ? 'kept: archive cleanup cannot complete' : 'remove after archive cleanup';
@@ -2199,7 +2209,7 @@ async function beginArchiveUninstall(
 }
 
 async function cleanArchiveProjects(
-  archive: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlySet<string>, stillHeld: () => boolean,
+  archive: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlyMap<string, ArchivePurgeTarget>, stillHeld: () => boolean,
 ): Promise<ArchiveUninstallReady | undefined> {
   const { ctx, plan } = archive;
   try {
@@ -2219,7 +2229,7 @@ async function cleanArchiveProjects(
       repair: source => repairArchiveForUninstall(archive, source, artifacts),
     });
     if (status === 0) return { ...archive, plan: { ...plan, artifacts: [...artifacts] } };
-    if (!stillHeld() || readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
+    if (status === 'changed' || !stillHeld() || readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
     if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
     p.log.info(`After manual project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
     return undefined;
