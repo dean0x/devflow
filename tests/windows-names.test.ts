@@ -9,7 +9,7 @@ import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-he
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
-  devflowHookOwner, normalizeScriptCommand, scriptCommand,
+  devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
@@ -278,15 +278,24 @@ describe('script commands on Windows', () => {
     [devflowDir, true],
     ['D:/tools/.devflow', false],
     [`${devflowDir}-old`, false],
-    [devflowDir.toUpperCase(), true],
+    [devflowDir.toUpperCase(), true, 'ScRiPtS'],
     [`${devflowDir}/../.devflow`, false],
-  ])('matches hooks and the status line by their folder (%s)', (folder, owned) => {
-    const hook = scriptCommand(`${folder}/scripts/hooks/run-hook`, 'preamble', 'win32');
+    [`${devflowDir}/team`, false],
+    [`${devflowDir}/team/.devflow`, false],
+  ] as const)('matches hooks and the status line by their script path (%s)', (folder, owned, scripts = 'scripts') => {
+    const hook = scriptCommand(`${folder}/${scripts}/hooks/run-hook`, 'preamble', 'win32');
     const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
     expect.soft(owns({ type: 'command', command: hook })).toBe(owned);
     const settings = JSON.stringify({ statusLine: { type: 'command', command:
-      scriptCommand(`${folder}/scripts/hud.sh`, '', 'win32') } });
+      scriptCommand(`${folder}/${scripts}/hud.sh`, '', 'win32') } });
     expect(removeHudStatusLine(settings, 'win32', devflowDir) === settings).toBe(!owned);
+  });
+
+  it('keeps commands with different arguments', () => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect(owns({ type: 'command', command: `${command} extra` })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: scriptCommand(`${devflowDir}/scripts/hud.sh`, 'extra', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
   });
 
   it('keeps commands with a shell variable in the folder', () => {
@@ -311,9 +320,17 @@ describe('script commands on Windows', () => {
   it('makes settings that parse, each command in the Windows form', () => {
     const template = readFileSync(join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'settings.json'), 'utf-8');
     const text = substituteSettingsTemplate(template, devflowDir, 'win32');
-    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, HookMatcher[]> };
     const commands = [settings.statusLine, ...Object.values(settings.hooks).flat().flatMap(g => g.hooks)].map(h => h.command);
     expect(commands.length).toBeGreaterThan(3);
     for (const c of commands) expect(c).toMatch(/^bash "C:\/Users\/Ada Lovelace\/\.devflow\/scripts\/(?:hud\.sh"|hooks\/run-hook" [a-z-]+)$/);
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      for (const group of groups) for (const hook of group.hooks) {
+        const marker = hook.command.slice(hook.command.lastIndexOf(' ') + 1);
+        const owns = devflowHookOwner([marker], [], 'win32', devflowDir);
+        expect(ensureHook(settings, event, owns, group), hook.command).toBe(false);
+      }
+    }
+    expect(JSON.parse(removeHudStatusLine(text, 'win32', devflowDir))).not.toHaveProperty('statusLine');
   });
 });

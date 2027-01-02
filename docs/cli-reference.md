@@ -600,7 +600,8 @@ After an upgrade, run `devflow init` again to install the HUD and save the tool 
 
 When the curation ledger (`.devflow/curation/decisions-ledger.jsonl`) exists and git tracks a file in a curation data folder, or does not answer, the HUD shows no curation counts and no skip line.
 
-A `statusLine` is devflow's only when its command ends in `/.devflow/scripts/hud.sh` (or the older `/.devflow/scripts/statusline.sh`). Any other `statusLine` is yours: `init`, `init --no-hud`, `hud --disable` and `uninstall` leave it alone, and `hud --enable` asks before replacing it.
+On Windows, a quoted `statusLine` command must match the full path to the devflow status line script and have no arguments. Older commands still match by their `/.devflow/scripts/hud.sh` or `/.devflow/scripts/statusline.sh` ending.
+`init`, `init --no-hud`, `hud --disable` and `uninstall` leave other status lines in place. `hud --enable` asks before it replaces your status line.
 
 ## Security (Deny List)
 

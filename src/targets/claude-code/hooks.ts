@@ -64,7 +64,7 @@ export function runHookCommand(devflowDir: string, marker: string): string {
 }
 
 /**
- * A quoted Windows command must name a script in this machine's Devflow folder.
+ * A quoted Windows command must match the full script path and arguments.
  * Older command forms keep their suffix match so uninstall can remove old installs.
  */
 export function matchesScriptCommand(
@@ -77,12 +77,13 @@ export function matchesScriptCommand(
     if (quoted === null) return false;
     const file = quoted[1].replace(/\\(["$`])/g, '$1').replaceAll('\\', '/').toLowerCase();
     const folder = (devflowDir ?? getDevFlowDirectory()).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-    if (!file.startsWith(`${folder}/`) || file.split('/').includes('..')) return false;
+    if (file.split('/').includes('..')) return false;
     const args = text.slice(quoted[0].length);
     return suffixes.some(suffix => {
-      const space = suffix.indexOf(' ');
-      return space < 0 ? args === '' && file.endsWith(suffix.toLowerCase())
-        : args === suffix.slice(space) && file.endsWith(suffix.slice(0, space).toLowerCase());
+      const [script] = suffix.split(' ', 1);
+      // The legacy HUD suffix includes the root name. Use the actual root here.
+      const relative = script.replace(/^\/\.devflow(?=\/scripts\/)/, '');
+      return file === `${folder}${relative.toLowerCase()}` && args === suffix.slice(script.length);
     });
   }
   const bare = normalizeScriptCommand(text, platform);
@@ -99,7 +100,7 @@ export function endsWithAny(suffixes: readonly string[], platform = process.plat
  * D-EXACT-HOOK-OWNER: a hook is devflow's when its command ENDS in
  * `/scripts/hooks/run-hook <marker>` for one of `markers`, or in one of the
  * module's named `legacySuffixes` (such as `/scripts/hooks/session-start-memory.sh`).
- * Only the quoted Windows form must point into this machine's Devflow folder. It is never
+ * The quoted Windows form must match the full script path and arguments. It is never
  * devflow's because it merely CONTAINS a marker word: a user's `~/bin/memory-worker`,
  * `echo capture-turn` or `/opt/tools/run-hook preamble` is theirs
  * (remove only what devflow can prove it wrote). Removal goes through `removeHooks`,
