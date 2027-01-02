@@ -192,9 +192,9 @@ function expectClaim(home: Home, cwd: string, root: string, queue: Queue): void 
 }
 
 function expectCheckout(home: Home, cwd: string, root: string, checkout: string): void {
-  const result = runFromDirective(home, cwd, root, 'git rev-parse --show-toplevel');
+  const env = { ...home.env, EXPECTED_CHECKOUT: checkout };
+  const result = runFromDirective(home, cwd, root, '[ . -ef "$EXPECTED_CHECKOUT" ]', env);
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout.trimEnd()).toBe(checkout);
 }
 
 function expectRefusal(context: string, home: Home): void {
