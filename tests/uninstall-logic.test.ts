@@ -38,6 +38,7 @@ vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
 vi.mock('@clack/prompts', async importOriginal => ({
   ...await importOriginal<typeof clack>(),
   confirm: vi.fn<typeof clack.confirm>(),
+  select: vi.fn<typeof clack.select>(),
 }));
 
 /** The machine-side path helpers the hooks and the move share (the move lock and journal names). */
@@ -2637,6 +2638,50 @@ describe('full uninstall with a routing check', () => {
       else Reflect.deleteProperty(process.stdin, 'isTTY');
     }
   }
+
+  async function seedLocalCommand() {
+    const repo = path.join(home, 'project');
+    const file = path.join(repo, '.claude', 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    initGitRepo(repo);
+    await fs.writeFile(file, 'local edit');
+    return { repo, file };
+  }
+
+  it('removes the local scope even when the user scope must wait', async () => {
+    const { repo, file } = await seedLocalCommand();
+    await liveMarker();
+    expect(await runCommand(false, ['--yes'], repo)).toBe(1);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+  });
+
+  it('saves and removes the changed local command after a user wipe', async () => {
+    const { repo, file } = await seedLocalCommand();
+    vi.mocked(clack.select).mockResolvedValueOnce('both');
+    vi.mocked(clack.confirm).mockReset().mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await runCommand(true, ['--yes'], repo)).toBe(0);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    const root = path.join(devflowDir, BACKUP_ROOT_NAME);
+    const [saved] = await fs.readdir(root);
+    expect(saved).toBeDefined();
+    await expect(fs.readFile(path.join(root, saved ?? '', 'copies', 'commands', 'devflow', 'bug-analysis.md'), 'utf8'))
+      .resolves.toBe('local edit');
+  });
+
+  it('leaves both scopes intact if the local copy fails before removal', async () => {
+    const { repo, file } = await seedLocalCommand();
+    const settings = await seedProxySettings();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
+      if (flags === 'wx' && String(dest).endsWith('bug-analysis.md')) throw Object.assign(new Error(), { code: 'EACCES' });
+      return open(dest, flags, mode);
+    });
+    expect(await runCommand(false, ['--yes'], repo)).toBe(1);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf8')).resolves.toBe(settings);
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+  });
 
   it('previews both scopes with their own manifest and does not heal either file', async () => {
     const repo = path.join(home, 'project');

@@ -1780,7 +1780,6 @@ export async function runFullPhaseForScope(opts: {
   confirm?: ConfirmPrompt;
   assets?: UninstallPlan;
   beforeUserWrites?: (wipe: boolean) => Promise<boolean>;
-  copiesPrepared?: boolean;
 }): Promise<FullUninstallOutcome> {
   const { scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs, isTTY } = opts;
   const assets = opts.assets ?? (await prepareFullScopes([{ scope, claudeDir, devflowDir }], false))?.get(scope);
@@ -1894,7 +1893,8 @@ export async function runFullPhaseForScope(opts: {
   };
 
   if (scope === 'local') {
-    if (!opts.copiesPrepared && !await assets.copy()) return 'failed';
+    // A user wipe leaves no prepared local copies.
+    if (!await assets.copy()) return 'failed';
     if (!await removeSettings()) return 'failed';
     await remove();
     p.log.info('Local project data (memory, curation, features, docs) preserved');
@@ -2731,11 +2731,12 @@ export const uninstallCommand = new Command('uninstall')
       } else {
         const outcome = await runFullPhaseForScope({
           scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY,
-          assets: plans?.get(scope), beforeUserWrites, copiesPrepared: both,
+          assets: plans?.get(scope), beforeUserWrites,
         });
         if (outcome !== 'complete') {
           incomplete = true;
-          break;
+          if (outcome === 'failed') break;
+          continue;
         }
       }
 
