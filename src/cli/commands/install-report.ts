@@ -90,7 +90,7 @@ export function formatFlagSettingsLine(keys: readonly string[], reset: boolean):
 }
 
 /** First release with the new init flow. Set this to the release version before publication. */
-export const INIT_FLOW_VERSION = '3.40.0';
+export const INIT_FLOW_VERSION = '3.41.0';
 
 /** Check for a saved version below the release and a running version at or above it. */
 export function initFlowNoticeDue(prior: string | null, running: string | null, since = INIT_FLOW_VERSION): boolean {

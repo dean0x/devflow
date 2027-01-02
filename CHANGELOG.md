@@ -13,7 +13,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
-- **Settings files stay intact.** If `init` or `devflow security` cannot read a settings file or finish a write, that file stays as it was.
+- **Settings files stay intact.** If `init`, `devflow security` or `devflow hud --enable` cannot read a settings file or finish a write, that file stays as it was.
 - **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
 - **Cancel stops init at every question.**
 - **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
