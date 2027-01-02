@@ -179,6 +179,8 @@ async function readProfile(profilePath: string): Promise<Profile> {
 
 async function writeProfile(profilePath: string, profile: Profile, content: string): Promise<void> {
   const { metadata } = profile;
+  // Devflow could not read a larger file again to remove the block. Each code unit is one byte.
+  if (content.length > MAX_PROFILE_BYTES) throw new Error('profile exceeds 16 MiB');
   if (metadata === undefined) await fs.mkdir(path.dirname(profilePath), { recursive: true });
   // A rename needs directory access, but must not override a read-only profile.
   else await fs.access(profile.file, constants.W_OK);

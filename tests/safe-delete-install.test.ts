@@ -266,6 +266,17 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readdir(dir)).toEqual(['rc']);
   });
 
+  it('leaves a profile unchanged when the block would make it larger than 16 MiB', async () => {
+    const file = path.join(dir, 'rc');
+    const size = 16 * 1024 * 1024;
+    await fs.writeFile(file, '# user bytes\n');
+    await fs.truncate(file, size);
+    expect(await setUpSafeDelete([target('bash', file)], 'trash')).toMatchObject([{ kind: 'failed', reason: 'profile exceeds 16 MiB' }]);
+    expect((await fs.stat(file)).size).toBe(size);
+    expect(await readSafeDeleteState(file)).toBe('missing');
+    expect(await fs.readdir(dir)).toEqual(['rc']);
+  });
+
   it.each(['upgrade', 'remove'] as const)('keeps the original when the atomic %s fails', async action => {
     const file = path.join(dir, 'rc');
     const original = Buffer.from('# user bytes\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
