@@ -2459,8 +2459,8 @@ export const initCommand = new Command('init')
         if (!covered) return false;
         if (id === INIT_SETTINGS.archive.id) return archiveSucceeded && (!archiveNeedsYes || answers.archive.kind === 'enable');
         if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
-        if (id === INIT_SETTINGS.hud.id) return hudConfigured === answers.hud;
-        if (id === INIT_SETTINGS.attribution.id || id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
+            id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
         if (id === INIT_SETTINGS.rules.id) return rulesSucceeded;
         if (id === INIT_SETTINGS.security.id) return securitySucceeded;
         if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');

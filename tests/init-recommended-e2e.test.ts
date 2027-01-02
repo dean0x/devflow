@@ -481,7 +481,11 @@ describe('init --recommended in a terminal', () => {
     expect(JSON.parse(readFileSync(userSettingsPath(), 'utf-8'))).toMatchObject({ statusLine });
     expect.soft(out).not.toMatch(/On: [^\n]*status line|HUD enabled/);
     expect(out).toContain('Init kept your status line. To replace it: npx devflow-kit hud --enable');
-  }, TEST_MS);
+
+    const second = runInTerminal();
+    expect(second.status, second.out).toBe(0);
+    expect(second.out, 'the person already made this choice').not.toContain(QUESTION);
+  }, TEST_MS * 2);
 
   it('reapplies saved flags after repair without claiming new flags during the skip', () => {
     initInTerminal('--recommended');
