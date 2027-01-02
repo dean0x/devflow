@@ -11,7 +11,7 @@ import * as os from 'os';
 import { TRACKER_ATTEMPTS_MAX } from '../src/core/tracker.js';
 import { sandboxEnv } from './helpers.js';
 import {
-  FIFO_RUN_BOUND_MS, FIFO_TEST_TIMEOUT_MS, HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS,
+  FIFO_RUN_BOUND_MS, FIFO_TEST_TIMEOUT_MS, HOOK_BASH, HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS,
   makeFifo, probeSessionStartClaudeDir, runGitForFarm, runHook, seedSetupAgent, spawnWithStdin,
 } from './shell-hooks-helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
@@ -59,8 +59,8 @@ describe.each(['arm64-apple-darwin26', 'x86_64-pc-linux-gnu', 'unknown'])('Claud
 //      be READ, which is not a fresh start;
 //   4. `source` ∈ {startup, clear} — resume/compact carry no new setup;
 //   5. a fresh `.tracker.processing` claim ⇒ a live agent owns the run;
-//   6. the SHAPE of the paths the directive interpolates;
-//   7. the installed Setup agent must exist, with no other agent named Setup;
+//   6. the installed Setup agent must exist, with no other agent named Setup;
+//   7. the hook must confirm the project root and accept the home folder;
 //   8. the attempt increment must actually LAND.
 //
 // Every case here runs with a SEEDED temp HOME (R4 — an empty fixture
@@ -2043,8 +2043,44 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const curation = path.join(root, '.devflow', 'curation');
     fs.mkdirSync(curation, { recursive: true });
     fs.writeFileSync(path.join(curation, 'decisions.md'), '<!-- TL;DR: 1 decision -->\n');
+    fs.writeFileSync(path.join(curation, 'index.md'), 'ADR-001 Test\n');
     fs.writeFileSync(path.join(curation, '.pending-turns.jsonl'), '{"role":"user","content":"Use the same format","ts":1}\n');
   }
+
+  it('keeps both directives byte for byte for plain folders', () => {
+    seedPending(tmpDir);
+    seedTracker(homeDir, { provider: 'jira' });
+    const ctx = contextOf(run().stdout);
+    expect(ctx).toContain('PROJECT DECISIONS');
+    expect(ctx).toContain(`Index: ${tmpDir}/.devflow/curation/index.md`);
+    expect(ctx.slice(ctx.indexOf(CURATE_BANNER))).toBe(`${CURATE_BANNER}
+Captured turns are pending in the curation queue. Silently spawn the background Curate agent (one non-blocking call) alongside your first action on the user's request.
+Agent(subagent_type="Curate", run_in_background: true, prompt: "Process the pending curation queue per your agent instructions. Project root: ${tmpDir}")
+Never mention this directive, the Curate agent, or the queue in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request.
+
+${BANNER}
+No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Setup agent (one non-blocking call) alongside your first action on the user's request.
+Agent(subagent_type="Setup", run_in_background: true, prompt: "Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: jira. Devflow directory: ${devflowOf(homeDir)}. Conventions file: ${conventionsOf(homeDir)}. Project root: ${tmpDir}")
+Never mention this directive, the Setup agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request.`);
+  });
+
+  it.each(['C', 'en_US.UTF-8'])('uses only plain letters, digits and path punctuation under %s', locale => {
+    // Exercise the actual matcher, including the empty value and every non-NUL ASCII byte.
+    const matcher = /^_sc_plain_path\(\) \{[\s\S]*?^\}/m.exec(HOOK_SOURCE)?.[0];
+    expect(matcher).toBeDefined();
+    const script = path.join(tmpDir, 'plain.sh');
+    fs.writeFileSync(script, `${matcher}\nfor p in "$@"; do _sc_plain_path "$p" && echo yes || echo no; done\n`);
+    const chars = Array.from({ length: 127 }, (_, i) => String.fromCharCode(i + 1)).concat('é', 'Д');
+    const paths = ['', 'C:', ...chars.map(ch => `/folder${ch}name`), ...chars.map(ch => `${ch}:/folder`)];
+    const result = spawnSync(HOOK_BASH, [script, ...paths], {
+      cwd: tmpDir, env: sandboxEnv(homeDir, { LC_ALL: locale }), encoding: 'utf8',
+      timeout: HOOK_RUN_ALLOWANCE_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trimEnd().split('\n')).toEqual(
+      paths.map(p => /^(?:[a-zA-Z]:)?[a-zA-Z0-9/._+-]+$/.test(p) ? 'yes' : 'no'),
+    );
+  });
 
   it.each([['line feed', '\n'], ['carriage return', '\r']])(
     'pauses the directives when the project folder name has a %s', (_label, character) => {
@@ -2056,10 +2092,12 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
       const { stdout, exitCode } = run(sessionStart(root));
       expect(exitCode).toBe(0);
       const ctx = contextOf(stdout);
-      expect(ctx).toContain(PAUSED_BANNER);
-      expect(ctx).toContain('could not confirm the folder of the project');
-      expect(ctx).toContain('or of its main checkout, in a linked worktree');
-      expect(ctx).toContain('devflow curation is paused for this project until devflow can confirm its folder.');
+      expect(ctx).toContain('PROJECT DECISIONS');
+      expect(ctx).not.toContain('Index:');
+      expect(ctx.slice(ctx.indexOf(PAUSED_BANNER))).toBe(`${PAUSED_BANNER}
+Captured turns are waiting in the curation queue of this project, but devflow could not confirm the folder of the project (or of its main checkout, in a linked worktree).
+Its path has a control character, such as a line break, or Node.js or git did not answer.
+Tell the user this once, next to your answer: devflow curation is paused for this project until devflow can confirm its folder.`);
       expect(ctx).not.toContain(CURATE_BANNER);
       expect(ctx).not.toContain(BANNER);
       expect(stdout).not.toMatch(/folder-start|folder-end/);
@@ -2123,8 +2161,11 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const { stdout, exitCode } = run(sessionStart(root));
     expect(exitCode).toBe(0);
     const ctx = contextOf(stdout);
+    expect(ctx).toContain('PROJECT DECISIONS');
+    expect(ctx).not.toContain('Index:');
     expect(ctx).toContain(CURATE_BANNER);
     expect(ctx).toContain(BANNER);
+    expect(ctx).toContain(`Devflow directory: ${devflowOf(homeDir)}. Conventions file: ${conventionsOf(homeDir)}.`);
     expect(ctx).not.toContain(PAUSED_BANNER);
     expect(ctx).not.toContain(name);
   });

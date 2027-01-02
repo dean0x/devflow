@@ -159,7 +159,7 @@ describe('install, second install and uninstall', () => {
     if (typeof context !== 'string') throw new Error('The installed hook returned no context');
     expect(context).toContain('--- CURATION MAINTENANCE ---');
     const command = /Project root: ([^\r\n"]+)/.exec(context)?.[1];
-    expect(command).toBe('$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)');
+    expect(command).toBe('$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --ledger | LC_ALL=C grep . || echo /dev/null)');
 
     const claim = runBash(`cd "${command}" && node "$HOME/.devflow/scripts/hooks/json-helper.cjs" claim-queue`, cwd);
     expect(claim.status, claim.stderr).toBe(0);

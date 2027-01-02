@@ -12,8 +12,8 @@ const SETUP = '--- TRACKER SETUP ---';
 const PAUSED = '--- CURATION PAUSED ---';
 const ROOT_HELP = 'This root is a command, not a path. Put it, as it stands, in the double quotes of each cd. Read files below it with Bash, at most 20000 bytes at a time. Never print, type or save the folder name.';
 const ROOT_COMMAND = {
-  ledger: '$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)',
-  worktree: '$(node ~/.devflow/scripts/resolve-root.cjs --worktree || echo /dev/null)',
+  ledger: '$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --ledger | LC_ALL=C grep . || echo /dev/null)',
+  worktree: '$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --worktree | LC_ALL=C grep . || echo /dev/null)',
 };
 const TURN = '{"role":"user","content":"Use the same format","ts":1}\n';
 const TIMEOUT = 20_000;
@@ -127,6 +127,19 @@ describe('agent commands for project roots', () => {
     expect(agentText('setup')).toContain('inferred-from: (path not recorded) @ <time>');
   });
 
+  it('uses project history only in a checkout other than the home folder', () => {
+    const { home, cwd } = setupCase('First Last');
+    const root = directiveRoot(directive(hook(home, cwd), SETUP));
+    const check = shellExamples(agentText('setup')).find(example => example.startsWith('cd ') && example.includes('.git'));
+    if (!check) throw new Error('The Setup project check is missing');
+    const script = join(base, 'project.sh');
+    fs.writeFileSync(script, check.replace('<project root>', root));
+    const dotfiles = initRepo(dirname(home.devflow), home.env);
+    expect(run(HOOK_BASH, [script], cwd, home.env).status).toBe(0);
+    expect(run(HOOK_BASH, [script], dotfiles, home.env).status).toBe(1);
+    expect(run(HOOK_BASH, [script], base, home.env).status).toBe(1);
+  }, 60_000);
+
   it.each([
     ['Curate', () => agentText('curate'), ROOT_COMMAND.ledger, 7],
     ['Setup', () => agentText('setup'), ROOT_COMMAND.worktree, 6],
@@ -178,6 +191,17 @@ function setupCase(name: string, locale = 'C') {
 }
 
 describe('session-start directives for folder names', { timeout: 60_000 }, () => {
+  it('does not call the root resolver for either plain directive', () => {
+    const { home, cwd, root } = setupCase('plain');
+    const trace = join(base, 'asked');
+    fs.writeFileSync(join(home.scripts, 'resolve-root.cjs'),
+      `require('node:fs').writeFileSync(${JSON.stringify(trace)}, 'yes');\n`);
+    const context = hook(home, cwd);
+    expect(directiveRoot(directive(context, CURATE))).toBe(root);
+    expect(directiveRoot(directive(context, SETUP))).toBe(root);
+    expect(fs.existsSync(trace)).toBe(false);
+  });
+
   it.each(LOCALES.flatMap(locale => HOME_NAMES.map(name => [locale, name] as const)))(
     'uses the correct curation queue and tracker checkout under %s for %s', (locale, name) => {
       const { home, root, cwd, queue } = setupCase(name, locale);
@@ -267,8 +291,10 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
       const log = fs.readdirSync(logs, { recursive: true, encoding: 'utf8' })
         .find(file => file.endsWith('/.session-start-context.log'));
       expect(log).toBeDefined();
-      expect(fs.readFileSync(join(logs, log ?? ''), 'utf8'))
-        .toContain('tracker directive suppressed: could not confirm the project folder');
+      const lines = fs.readFileSync(join(logs, log ?? ''), 'utf8').split('\n');
+      expect(lines.filter(line => line.includes('tracker directive suppressed:'))).toEqual([
+        '[session-start-context] tracker directive suppressed: could not confirm the project folder',
+      ]);
     },
   );
 
@@ -284,6 +310,19 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
       expect(fs.readFileSync(queue.pending, 'utf8')).toBe(TURN);
     },
   );
+
+  it.each(['empty', 'failed with output'])('stops both agent commands on a late resolver error: %s', mode => {
+    const { home, cwd } = setupCase('First Last');
+    const context = hook(home, cwd);
+    const script = join(home.scripts, 'resolve-root.cjs');
+    fs.writeFileSync(script, mode === 'empty' ? '' : 'console.log(process.cwd()); process.exitCode = 4;\n');
+    for (const heading of [CURATE, SETUP]) {
+      const command = directiveRoot(directive(context, heading));
+      const result = runFromDirective(home, cwd, command, 'echo reached');
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe('');
+    }
+  });
 
   it('stops before any queue work when Node.js is unavailable', () => {
     const { home, cwd, queue } = setupCase('First Last');
