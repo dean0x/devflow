@@ -12,9 +12,8 @@
  *   D-LOG-DIR-CAP — init trims ~/.devflow/logs to the MAX_HOOK_LOG_DIRS most
  *   recently written hook log folders.
  *
- *   D-INIT-REAL-OUTCOME — a re-init that changes nothing says so: `.claudeignore`
- *   already present, safe-delete already configured, and no offer to install
- *   either.
+ *   D-INIT-REAL-OUTCOME — a re-init says when safe-delete is already configured.
+ *   AC-16 — init never writes `.claudeignore`. An update can give one notice.
  *
  * Every spawn runs under a temp HOME built by `sandboxEnv`, which refuses a real
  * home before anything runs. Requires a build (`requireBuiltCli`).
@@ -25,9 +24,10 @@ import { spawnSync, execFileSync } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { managedCliArgs, makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { ROOT, managedCliArgs, makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { withoutHomeRoots } from '../src/core/same-location.js';
 import { formatDowngradeWarning } from '../src/cli/commands/init.js';
+import { INIT_FLOW_VERSION } from '../src/cli/commands/install-report.js';
 import { detectUpgrade } from '../src/core/manifest.js';
 import { MAX_HOOK_LOG_DIRS } from '../src/core/hook-log-dirs.js';
 
@@ -53,9 +53,10 @@ function runInit(
   cwd: string,
   extra: readonly string[] = [],
   env: NodeJS.ProcessEnv = sandboxEnv(home),
+  nodeArgs: readonly string[] = [],
 ): { status: number | null; stdout: string; out: string } {
-  const r = spawnSync(process.execPath, managedCliArgs([CLI, ...MINIMAL_INIT, ...extra]), {
-    cwd, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
+  const r = spawnSync(process.execPath, managedCliArgs([...nodeArgs, CLI, ...MINIMAL_INIT, ...extra]), {
+    cwd, env, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
   if (r.error) throw r.error;
   return { status: r.status, stdout: r.stdout ?? '', out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -80,7 +81,7 @@ describe('D-INIT-NOT-HOME: init in a repository rooted at HOME', () => {
 
     expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'a cold first install').toBe(false);
 
-    const run = runInit(home);
+    const run = runInit(home, ['--verbose']);
     expect(run.status, run.out).toBe(0);
 
     expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'the machine install still happens').toBe(true);
@@ -88,14 +89,13 @@ describe('D-INIT-NOT-HOME: init in a repository rooted at HOME', () => {
     expect(existsSync(path.join(home, '.claudeignore'))).toBe(false);
     expect(existsSync(path.join(home, '.gitignore'))).toBe(false);
 
-    // The notice reaches piped stdout once, ahead of the migration and spinner
-    // sequence a first install runs, so nothing drawn later can overwrite it.
+    // The notice reaches piped stdout once, before the install details.
     const notice = 'This git repository is rooted at your home directory, so init writes no per-repository files here.';
     expect(run.stdout.split(notice).length - 1, run.stdout).toBe(1);
     const migrations = run.stdout.search(/Applied \d+ migration\(s\)/);
     const done = run.stdout.indexOf('Installation complete');
     expect(migrations, 'non-vacuity: the first-install migrations ran').toBeGreaterThan(-1);
-    expect(done, 'non-vacuity: the install spinner ran').toBeGreaterThan(-1);
+    expect(done, 'non-vacuity: the install completion line printed').toBeGreaterThan(-1);
     expect(run.stdout.indexOf(notice)).toBeLessThan(Math.min(migrations, done));
   }, SUBPROCESS_TIMEOUT_MS);
 
@@ -172,6 +172,36 @@ describe('D-INIT-DOWNGRADE-WARN', () => {
   }, SUBPROCESS_TIMEOUT_MS);
 });
 
+it('keeps a rules choice pending when the rules folder is a file', async () => {
+  const folder = path.join(home, '.claude', 'rules');
+  const obstacle = path.join(folder, 'devflow');
+  await fs.mkdir(folder);
+  await fs.writeFile(obstacle, 'My rules');
+
+  const first = runInit(home);
+  const repeat = runInit(home);
+  expect(first.status, first.out).toBe(0);
+  expect(repeat.status, repeat.out).toBe(0);
+  expect(await fs.readFile(obstacle, 'utf-8')).toBe('My rules');
+  expect(repeat.out).toContain(obstacle);
+  const manifest: unknown = JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8'));
+  expect(manifest).toHaveProperty('knownSettings');
+  expect(manifest).not.toHaveProperty('knownSettings.rules');
+  expect(repeat.out).not.toContain('Settings unchanged');
+}, 2 * SUBPROCESS_TIMEOUT_MS);
+
+it('reports an install failure once over saved settings without verbose output', async () => {
+  const devflow = path.join(home, '.devflow');
+  await fs.mkdir(devflow);
+  await fs.writeFile(path.join(devflow, 'manifest.json'), JSON.stringify(makeManifest()));
+  await fs.rmdir(path.join(home, '.claude'));
+
+  const result = runInit(home);
+  expect(result.status, result.out).toBe(1);
+  expect(result.out).toContain('Claude Code not detected');
+  expect(result.out.match(/Installation failed/g) ?? []).toHaveLength(1);
+}, SUBPROCESS_TIMEOUT_MS);
+
 describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
   let repo: string;
   let bin: string;
@@ -187,7 +217,11 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     for (const name of ['trash', 'trash-put']) {
       await fs.writeFile(path.join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     }
-    env = sandboxEnv(home, { SHELL: '/bin/bash', PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    env = sandboxEnv(home, {
+      SHELL: '/bin/bash', ZDOTDIR: home, XDG_CONFIG_HOME: path.join(home, '.config'),
+      BASH_ENV: path.join(home, 'bash-env'), ENV: path.join(home, 'shell-env'),
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    });
     const trash = process.platform === 'darwin' ? 'trash' : 'trash-put';
     expect(execFileSync('which', [trash], { env, encoding: 'utf-8' }).trim()).toBe(path.join(bin, trash));
   });
@@ -197,35 +231,112 @@ describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
     await fs.rm(bin, { recursive: true, force: true });
   });
 
-  it('says .claudeignore is already present and safe-delete already configured, and offers neither', async () => {
+  it('says safe-delete is already configured and does not offer to install it', async () => {
     const profile = path.join(home, '.bashrc');
     const first = runInit(repo, [], env);
     expect(first.status, first.out).toBe(0);
-    // Non-vacuity: the first run created both, and said so.
-    expect(existsSync(path.join(repo, '.claudeignore'))).toBe(true);
     expect(await fs.readFile(profile, 'utf-8')).toContain('# >>> Devflow safe-delete >>>');
-    expect(first.out).toContain('.claudeignore:   created');
-    expect(first.out).toContain(`Safe-delete installed to ${profile}`);
+    expect(first.out).toContain('Changed outside Claude Code: ~/.bashrc. Now rm moves files to the trash.');
 
-    const again = runInit(repo, [], env);
+    const again = runInit(repo, ['--verbose'], env);
     expect(again.status, again.out).toBe(0);
-    expect(again.out).toContain('.claudeignore:   already present');
-    expect(again.out).not.toContain('.claudeignore:   created');
-    expect(again.out).toContain(`Safe-delete already configured in ${profile}`);
+    expect(again.out).toContain('Safe-delete already configured in ~/.bashrc');
     expect(again.out).not.toContain('Run interactively to auto-install');
   }, 2 * SUBPROCESS_TIMEOUT_MS);
 
-  it('reports an older safe-delete block as upgraded, in the summary and after the install', async () => {
+  it('upgrades only the old block and names the enable command once', async () => {
     const profile = path.join(home, '.bashrc');
+    const fish = path.join(home, '.config', 'fish', 'functions', 'rm.fish');
+    const first = runInit(repo, [], env);
+    expect(first.status, first.out).toBe(0);
+    const manifestPath = path.join(home, '.devflow', 'manifest.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+    delete manifest.knownSettings['safe-delete'];
+    await fs.writeFile(manifestPath, JSON.stringify(manifest));
     await fs.writeFile(profile, '# >>> Devflow safe-delete >>>\n# v1\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    await fs.mkdir(path.dirname(fish), { recursive: true });
+    await fs.writeFile(fish, '# user profile\n');
 
-    const run = runInit(repo, [], env);
+    const run = runInit(repo, [], { ...env, SHELL: '/usr/bin/fish', CLAUDE_CODE_SHELL: '/bin/bash' });
     expect(run.status, run.out).toBe(0);
-    // Non-vacuity: the run replaced the older block.
+    expect(await fs.readFile(fish, 'utf-8')).toBe('# user profile\n');
     expect(await fs.readFile(profile, 'utf-8')).not.toContain('# v1\n');
-    expect(run.out).toContain('Safe delete:     will be upgraded');
-    expect(run.out).toContain(`Safe-delete upgraded in ${profile}`);
-  }, SUBPROCESS_TIMEOUT_MS);
+    expect(run.out).not.toContain('will be upgraded');
+    expect(run.out).toContain('Safe-delete upgraded in ~/.bashrc.');
+    expect(run.out.match(/npx devflow-kit safe-delete --enable/g)).toHaveLength(1);
+  }, 2 * SUBPROCESS_TIMEOUT_MS);
+});
+
+describe('AC-16: init leaves .claudeignore alone', () => {
+  const notice = 'Claude Code does not read .claudeignore, and this project has one.';
+  const remedy = 'Move your entries to Read deny rules in the Claude Code settings.';
+  const contents = Buffer.from('# My entries\r\nprivate/**\r\n');
+  let repo: string;
+  let ignoreFile: string;
+  let nodeArgs: string[];
+
+  beforeEach(async () => {
+    repo = path.join(home, 'project');
+    ignoreFile = path.join(repo, '.claudeignore');
+    await fs.mkdir(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    const preload = path.join(home, 'release-version.cjs');
+    await fs.writeFile(preload, `
+      const fs = require('node:fs');
+      const read = fs.promises.readFile;
+      fs.promises.readFile = async function (file, ...args) {
+        const contents = await read.call(this, file, ...args);
+        if (file !== ${JSON.stringify(path.join(ROOT, 'package.json'))}) return contents;
+        return JSON.stringify({ ...JSON.parse(contents), version: ${JSON.stringify(INIT_FLOW_VERSION)} });
+      };
+    `);
+    nodeArgs = ['--require', preload];
+  });
+
+  it('on a new install, creates no file and prints no notice', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+    const run = runInit(repo, [], sandboxEnv(home), nodeArgs);
+    expect(run.status, run.out).toBe(0);
+    expect(existsSync(ignoreFile)).toBe(false);
+    expect(run.out).not.toContain('.claudeignore');
+  });
+
+  it('on a new install, preserves an existing file without a notice', { timeout: SUBPROCESS_TIMEOUT_MS }, async () => {
+    await fs.writeFile(ignoreFile, contents);
+
+    const run = runInit(repo, [], sandboxEnv(home), nodeArgs);
+    expect(run.status, run.out).toBe(0);
+    expect(await fs.readFile(ignoreFile)).toEqual(contents);
+    expect(run.out).not.toContain('.claudeignore');
+  });
+
+  it.each([
+    { mode: 'full', args: [] },
+    { mode: 'plugin', args: ['--plugin', 'implement'] },
+    { mode: 'HUD-only', args: ['--hud-only'] },
+  ])('on a $mode update, names the file once and preserves its bytes', { timeout: 3 * SUBPROCESS_TIMEOUT_MS }, async ({ args }) => {
+    const manifest = path.join(home, '.devflow', 'manifest.json');
+    await fs.mkdir(path.dirname(manifest));
+    await fs.writeFile(manifest, JSON.stringify(makeManifest({ version: '3.39.1' })));
+    await fs.writeFile(ignoreFile, contents);
+
+    const first = runInit(repo, args, sandboxEnv(home), nodeArgs);
+    expect(first.status, first.out).toBe(0);
+    expect(first.out.split(notice)).toHaveLength(2);
+    expect(first.out.split(remedy)).toHaveLength(2);
+    expect(first.out).toMatch(/Unified long-term memory: off\.\s*[^\w\n]*\s*To turn it on: npx devflow-kit archive --enable/);
+    expect(await fs.readFile(ignoreFile)).toEqual(contents);
+
+    const again = runInit(repo, args, sandboxEnv(home), nodeArgs);
+    expect(again.status, again.out).toBe(0);
+    expect(again.out).not.toContain('.claudeignore');
+    expect(await fs.readFile(ignoreFile)).toEqual(contents);
+
+    if (args.includes('--hud-only')) {
+      const full = runInit(repo, [], sandboxEnv(home), nodeArgs);
+      expect(full.status, full.out).toBe(0);
+      expect(full.out).not.toContain('.claudeignore');
+    }
+  });
 });
 
 describe('D-LOG-DIR-CAP: init caps the hook log folders', () => {

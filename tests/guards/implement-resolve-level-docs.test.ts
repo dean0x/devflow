@@ -7,10 +7,8 @@
  *
  * The check proves that a site carries the effect phrase once. It does not prove which command the phrase names: a site
  * that covers both commands and names one satisfies the check for both. It does not prove which level the phrase names
- * at a site that covers every level, so a docs/team-settings.md line that names only `lean` passes. The init hints are no site: each hint
- * is a short label that fits an 80-column terminal and states only some effects of a level, never the effect of every row.
- * The full effects live in `GATE_LEVEL_EFFECT`, in `devflow gates` and in the docs. The facet rows of
- * `tests/gate-level-prompts.test.ts` tie the levels whose hint says "no Polish" to the `devflow gates` clause that names them.
+ * at a site that covers every level, so a docs/team-settings.md line that names only `lean` passes. The init table is a summary, not a doc site.
+ * The gate-level prompt tests compare its facts with the CLI reference and the review sources.
  *
  * Two more checks sit beside it. A `ROW_EFFECTS` entry that names no shipped row is reported, so a retired row sends
  * someone back to the docs. The three sites that state the lean Harden skip in detail (docs/team-settings.md, docs/cli-reference.md
@@ -43,7 +41,7 @@ import { DECIDED_ROWS, LEVEL_CMDS, OPEN, REFS, countOf, parseRef, referenceRows,
 /** The clauses that say the references hold no rows. No doc site keeps one once any table has a row. */
 const RETIRED_CLAIMS = ['no phase rules yet', 'no rows yet'] as const
 
-/** What a doc site says when it states that Polish is skipped: "skip Polish" or "skips Polish". The init hints say "no Polish", but they are no doc site, so that wording does not count. */
+/** What a doc site says when it states that Polish is skipped: "skip Polish" or "skips Polish". The init table is not a doc site. */
 const POLISH_SKIP = /\bskips? Polish\b/
 
 /** What a doc site says when it states the severity tiers of the `2 Global Triage` row: "applies severity tiers". Case matters, and a hyphenated file name does not count. A mention that states no effect ("no severity tiers", "severity tiers in /implement") does not count. */

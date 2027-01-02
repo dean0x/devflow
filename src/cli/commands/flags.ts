@@ -200,7 +200,11 @@ async function persistFlagConfig(
     return { ok: false, reason: 'no-manifest' };
   }
 
-  manifest.features.flags = foldedRecord;
+  // The fold adds the default view mode. Without an edit, it must not replace a choice that waits for init.
+  const viewModeWaits = !Object.hasOwn(newRecord, 'view-mode') && foldedRecord['view-mode'] === 'default' &&
+    manifest.features.pendingRestoredFlags?.['view-mode'] !== undefined;
+  const { 'view-mode': _default, ...withoutViewMode } = foldedRecord;
+  manifest.features.flags = viewModeWaits ? withoutViewMode : foldedRecord;
   manifest.updatedAt = new Date().toISOString();
   try {
     await writeManifest(devflowDir, manifest);

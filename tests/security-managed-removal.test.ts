@@ -90,9 +90,9 @@ describe('removeManagedDenyList', () => {
     expect(await removeManagedDenyList(ROOT, false, managedPath)).toEqual({ kind: 'absent' });
   });
 
-  it('leaves a corrupt managed file alone rather than throwing', async () => {
+  it('reports that it cannot read a corrupt managed file and leaves it alone', async () => {
     await fs.writeFile(managedPath, '{ not json');
-    expect(await removeManagedDenyList(ROOT, false, managedPath)).toEqual({ kind: 'no-devflow-entries', path: managedPath });
+    expect(await removeManagedDenyList(ROOT, false, managedPath)).toEqual({ kind: 'unreadable', path: managedPath });
     expect(await fs.readFile(managedPath, 'utf-8')).toBe('{ not json');
   });
 

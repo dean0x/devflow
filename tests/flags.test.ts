@@ -19,14 +19,11 @@ import {
   applyFlags,
   stripFlags,
   convergeFlagsIntoSettings,
-  settingHoldsManagedShape,
   settingHoldsUserValue,
   respectUserOwnedSettings,
   isEnvBooleanFlag,
   // Kept verbatim
   VIEW_MODES,
-  resolveExistingViewMode,
-  resolveFinalViewMode,
   type ViewMode,
   type FlagsRecord,
   type ClaudeCodeFlag,
@@ -1226,12 +1223,11 @@ describe('auto-compact-window flag', () => {
     expect(JSON.parse(out).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
   });
 
-  it('a hand-set out-of-range value is coerced to null by the fold (OQ8) and removed', () => {
+  it('keeps an out-of-range value without adding it to the record', () => {
     const settings = JSON.stringify({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '50000' } }, null, 2);
     const { settings: out, record } = convergeFlagsIntoSettings(settings, {}, { viewModeExplicit: false, ownedRecord: null });
-    // Not adopted: the record holds no entry (or null) and the key is removed.
-    expect(record['auto-compact-window'] ?? null).toBeNull();
-    expect(JSON.parse(out)).toEqual({});
+    expect(record).not.toHaveProperty('auto-compact-window');
+    expect(JSON.parse(out)).toEqual(JSON.parse(settings));
   });
 });
 
@@ -1542,81 +1538,6 @@ describe('migrateLegacyFlagsToRecord', () => {
   });
 });
 
-// ─── resolveExistingViewMode ──────────────────────────────────────────────────
-
-describe('resolveExistingViewMode', () => {
-  it('returns "focus" when settings.json has viewMode: "focus"', () => {
-    const input = JSON.stringify({ viewMode: 'focus', hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBe('focus');
-  });
-
-  it('returns "verbose" when settings.json has viewMode: "verbose"', () => {
-    const input = JSON.stringify({ viewMode: 'verbose' }, null, 2);
-    expect(resolveExistingViewMode(input)).toBe('verbose');
-  });
-
-  it('returns undefined when viewMode key is absent', () => {
-    const input = JSON.stringify({ hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined when viewMode is "default"', () => {
-    const input = JSON.stringify({ viewMode: 'default', hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined for an unrecognised viewMode value', () => {
-    const input = JSON.stringify({ viewMode: 'ultra-verbose' }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined gracefully for malformed JSON (never throws)', () => {
-    expect(() => resolveExistingViewMode('not-json{{{')).not.toThrow();
-    expect(resolveExistingViewMode('not-json{{{')).toBeUndefined();
-  });
-
-  it('returns undefined for empty string input (never throws)', () => {
-    expect(() => resolveExistingViewMode('')).not.toThrow();
-    expect(resolveExistingViewMode('')).toBeUndefined();
-  });
-});
-
-// ─── resolveFinalViewMode (unchanged) ────────────────────────────────────────
-
-describe('resolveFinalViewMode', () => {
-  it('explicit=true: selected "default" beats current "focus"', () => {
-    expect(resolveFinalViewMode('focus', 'default', true)).toBe('default');
-  });
-
-  it('explicit=true: selected "verbose" beats current "focus"', () => {
-    expect(resolveFinalViewMode('focus', 'verbose', true)).toBe('verbose');
-  });
-
-  it('explicit=true: selected "focus" is used even when current is undefined', () => {
-    expect(resolveFinalViewMode(undefined, 'focus', true)).toBe('focus');
-  });
-
-  it('explicit=false: non-default current "focus" preserved', () => {
-    expect(resolveFinalViewMode('focus', 'default', false)).toBe('focus');
-  });
-
-  it('explicit=false: non-default current "verbose" preserved', () => {
-    expect(resolveFinalViewMode('verbose', 'default', false)).toBe('verbose');
-  });
-
-  it('explicit=false: undefined current → selected is used', () => {
-    expect(resolveFinalViewMode(undefined, 'verbose', false)).toBe('verbose');
-  });
-
-  it('explicit=false: undefined current + selected "default" → "default"', () => {
-    expect(resolveFinalViewMode(undefined, 'default', false)).toBe('default');
-  });
-
-  it('explicit=false: current "default" → selected wins', () => {
-    expect(resolveFinalViewMode('default', 'verbose', false)).toBe('verbose');
-  });
-});
-
 // ─── VIEW_MODES constant (unchanged) ─────────────────────────────────────────
 
 describe('VIEW_MODES', () => {
@@ -1755,6 +1676,34 @@ describe('convergeFlagsIntoSettings — REG-H1: hand-set managed keys survive', 
     // devflow's owned value (40) wins — settings '8' is ignored
     expect(parsed.env?.['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS'], 'owned 40 wins').toBe('40');
     expect(out['max-concurrent-subagents'], 'record stays 40').toBe(40);
+  });
+
+  it('keeps unclaimed values an unrelated flag write cannot round-trip', () => {
+    const before = {
+      viewMode: 'default',
+      spellcheck: { command: 'hunspell', language: 'en' },
+      env: { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '08' },
+    };
+    const out = convergeFlagsIntoSettings(JSON.stringify(before), { tui: true }, { viewModeExplicit: false });
+    expect(JSON.parse(out.settings)).toMatchObject(before);
+    expect(out.record).toEqual({ tui: true });
+  });
+
+  it('keeps an on-disk default view mode on later unrelated writes', () => {
+    const first = convergeFlagsIntoSettings('{}', { tui: true }, { viewModeExplicit: false });
+    expect(first.record['view-mode']).toBe('default');
+    const afterHandEdit = JSON.stringify({ ...JSON.parse(first.settings), viewMode: 'default' });
+    const again = convergeFlagsIntoSettings(afterHandEdit, { ...first.record, tui: false }, { viewModeExplicit: false });
+    expect(JSON.parse(again.settings)).toEqual({ viewMode: 'default' });
+    expect(again.record['view-mode']).toBe('default');
+  });
+
+  it('lets an explicit editor enable replace an unclaimed guarded env value', () => {
+    const settings = JSON.stringify({ env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '0' } });
+    const out = convergeFlagsIntoSettings(settings, { 'code-mode': true }, {
+      ownedRecord: null, explicitOn: ['code-mode'],
+    });
+    expect(JSON.parse(out.settings).env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBe('1');
   });
 
   it('uninstall full-sweep: stripFlags removes all managed keys regardless of record', () => {
@@ -2086,16 +2035,12 @@ describe('persistence round-trip: manifest write shape → resolveSeedFlags', ()
     expect(seeded['spellcheck']).toBe('aspell list');
   });
 
-  it('absent flags in manifest get registry defaults on resolveSeedFlags', () => {
-    // Only set one flag; all others should resolve to their registry defaults
+  it('records defaults for absent flags only when they are neutral', () => {
     const persistedRecord: FlagsRecord = { tui: false };
     const seeded = resolveSeedFlags(persistedRecord);
 
-    // lsp.defaultValue = true → seeded as true
-    expect(seeded['lsp']).toBe(true);
-    // subagent-spawn-depth.defaultValue = undefined → null via defaultValueOf
+    expect(seeded).not.toHaveProperty('lsp');
     expect(seeded['subagent-spawn-depth']).toBeNull();
-    // view-mode.defaultValue = 'default' → seeded as 'default'
     expect(seeded['view-mode']).toBe('default');
   });
 
@@ -2289,50 +2234,6 @@ describe('suppress-attribution flag — shape guard (D27)', () => {
 
 });
 
-// ─── settingHoldsManagedShape — consistency-01 single-source predicate ────────
-
-describe('settingHoldsManagedShape', () => {
-  const MANAGED = { commit: '', pr: '' };
-  const makeSettings = (attr: unknown): string =>
-    JSON.stringify({ attribution: attr });
-
-  it('returns true for the exact managed shape', () => {
-    expect(settingHoldsManagedShape(makeSettings(MANAGED), 'suppress-attribution')).toBe(true);
-  });
-
-  it('returns false for a custom attribution object', () => {
-    expect(settingHoldsManagedShape(
-      makeSettings({ commit: 'Acme', pr: 'Acme' }), 'suppress-attribution'
-    )).toBe(false);
-  });
-
-  it('returns false for attribution with an extra key', () => {
-    expect(settingHoldsManagedShape(
-      makeSettings({ commit: '', pr: '', coAuthor: 'x' }), 'suppress-attribution'
-    )).toBe(false);
-  });
-
-  it('returns false for null attribution', () => {
-    expect(settingHoldsManagedShape(makeSettings(null), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for array attribution', () => {
-    expect(settingHoldsManagedShape(makeSettings([]), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false when the key is absent', () => {
-    expect(settingHoldsManagedShape(JSON.stringify({}), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for malformed JSON', () => {
-    expect(settingHoldsManagedShape('not json', 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for an unknown flag id', () => {
-    expect(settingHoldsManagedShape(makeSettings(MANAGED), 'no-such-flag')).toBe(false);
-  });
-});
-
 // ─── convergeFlagsIntoSettings — D-KEY-ORDER: a re-run keeps the key order ───
 //
 // init converges the flags, then merges the security deny list — which appends
@@ -2430,8 +2331,10 @@ describe('convergeFlagsIntoSettings — D-ATTR-ADOPT: guarded boolean adoption',
     expect(parsed[SIBLING_KEY], 'unmanaged sibling key must survive').toBe(SIBLING_VAL);
   });
 
-  it('does NOT adopt a custom attribution (shape guard rejects it)', () => {
-    const custom = { commit: 'Acme', pr: 'Acme' };
+  it.each([
+    { commit: 'Acme', pr: 'Acme' },
+    { commit: 'x', pr: '' },
+  ])('does not adopt custom attribution %j', custom => {
     const settings = JSON.stringify({ attribution: custom, [SIBLING_KEY]: SIBLING_VAL });
     const record: FlagsRecord = {};
     const { record: out } = convergeFlagsIntoSettings(
@@ -2529,13 +2432,6 @@ describe('subagent-cache-5m — managed-shape oracle on a scalar guard', () => {
   const FLAG_ID = 'subagent-cache-5m';
   const settingsWith = (value: unknown): string => JSON.stringify({ subagentPromptCacheTtl: value });
 
-  it('settingHoldsManagedShape is true only for "5m"', () => {
-    expect(settingHoldsManagedShape(settingsWith('5m'), FLAG_ID)).toBe(true);
-    expect(settingHoldsManagedShape(settingsWith('1h'), FLAG_ID)).toBe(false);
-    expect(settingHoldsManagedShape(settingsWith(null), FLAG_ID)).toBe(false);
-    expect(settingHoldsManagedShape(JSON.stringify({}), FLAG_ID)).toBe(false);
-  });
-
   describe('settingHoldsUserValue (D-ADOPT-RESPECTS-USER predicate)', () => {
     it('is true for a present value that is not the managed shape', () => {
       expect(settingHoldsUserValue(settingsWith('1h'), FLAG_ID)).toBe(true);
@@ -2560,9 +2456,13 @@ describe('subagent-cache-5m — managed-shape oracle on a scalar guard', () => {
       expect(settingHoldsUserValue(JSON.stringify({ ENABLE_TOOL_SEARCH: 'x' }), 'tool-search')).toBe(false);
     });
 
-    it('applies to the object-shaped guard of suppress-attribution too (generic over guarded flags)', () => {
+    it('distinguishes custom attribution from the managed object', () => {
       expect(settingHoldsUserValue(JSON.stringify({ attribution: { commit: 'Acme', pr: 'Acme' } }), 'suppress-attribution')).toBe(true);
       expect(settingHoldsUserValue(JSON.stringify({ attribution: { commit: '', pr: '' } }), 'suppress-attribution')).toBe(false);
+    });
+
+    it.each(['{}', '{"other":"value"}', 'not json', ''])('reports no user attribution in %j', settings => {
+      expect(settingHoldsUserValue(settings, 'suppress-attribution')).toBe(false);
     });
   });
 });

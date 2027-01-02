@@ -980,8 +980,14 @@ describe('publish refuses before any gh call unless the machine manifest says co
     ['no enabled key', machineManifest({ frameworks: [] })],
     ['enabled true and no frameworks', machineManifest({ enabled: true })],
     ['enabled true and frameworks that are not strings', machineManifest({ enabled: true, frameworks: [1] })],
+    ['two byte-order marks', `\uFEFF\uFEFF${ENABLED_MANIFEST}`],
     ['a file over the size bound', JSON.stringify({ pad: 'x'.repeat(4 * 1024 * 1024 + 1) })],
   ]
+
+  it('TP-71. a manifest with one byte-order mark counts as the same manifest without it', SPAWN_BUDGET, () => {
+    expectPublished(runOnce({ manifest: `\uFEFF${ENABLED_MANIFEST}` }))
+    expectRefused(runOnce({ manifest: `\uFEFF${COMPLIANCE_OFF_MANIFEST}` }), OFF_LINE)
+  })
 
   it.each(unreadable)('TP-71. %s prints the unreadable line, exits 2 and writes nothing', SPAWN_BUDGET, (_label, manifest) => {
     expectRefused(runOnce({ manifest }), UNREADABLE_LINE)

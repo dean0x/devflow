@@ -8,13 +8,14 @@ import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { checkWindowsGitBash } from '../../targets/claude-code/windows-git-bash.js';
 import { getGitRoot } from '../../core/git.js';
-import { updateArchiveBundle } from '../../core/archive-bundle.js';
-import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
-import { archiveSessionMessage } from './archive-prompts.js';
+import { loadArchiveConsent } from '../../core/archive-consent.js';
+import { resolveArchivePackage, sameArchiveConsentTerms, updateArchiveBundle, type ArchivePackage } from '../../core/archive-bundle.js';
+import { cleanDisabledArchiveProjects, enableArchive, formatArchiveError, loadArchiveContext, recordMachineArchiveOff } from './archive.js';
+import { ARCHIVE_NAME } from './archive-copy.js';
 import {
-  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askPluginQuestion, askRulesQuestion,
-  askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
-  type InitAnswers, type SafeDeleteAction,
+  askArchiveQuestion, askDenyListQuestion, askManagedDenyChange, askDisplayQuestions, askInitQuestions, askNewCommandsQuestion, askNewFlagsQuestion, askPluginQuestion, askRulesQuestion,
+  askRecommendedQuestion, askSafeDeleteQuestion, hasPartialSafeDelete, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride, showRecommendedArchiveNotice,
+  type AskInitSetting, type InitAnswers,
 } from './init-questions.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
@@ -29,7 +30,7 @@ import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
 import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeletePath, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -38,27 +39,24 @@ import {
   installSettings,
   configureWindowsTmpdir,
   installManagedSettings,
-  installClaudeignore,
-  hasClaudeignore,
   discoverProjectGitRoots,
   ensureDevflowGitignore,
   applyUserSecurityDenyList,
-  stripUserDenyList,
-  detectDenyState,
+  hasDevflowDenyEntries,
+  readManagedSettings,
+  readUserDenySettings,
   resolveSecurityAction,
   assertHistoricalDenySuperset,
-  DEVFLOW_HISTORICAL_DENY,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
-  type ClaudeignoreResult,
+  type DenyPlacement,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, partitionSelectablePlugins, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import type { SafeDeleteInfo } from '../../core/safe-delete.js';
-import { setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
+import { readSafeDeleteState, removeSafeDelete, setUpSafeDelete, type ProfileChange, type ProfileRemoval } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
-import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
+import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
@@ -79,21 +77,20 @@ import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
-import { addHudStatusLine, removeHudStatusLine } from './hud.js';
+import { addHudStatusLine, hasHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
-import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
-import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
+import { MAX_KNOWN_SETTINGS, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { convergeFlagsIntoSettings, countActiveFlags, defaultValueOf, neutralValueOf, readViewMode, seedInitFlags } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { resolveAsk, shouldAsk } from './prompt-io.js';
+import { ARCHIVE_LESSONS_VERSION, INIT_SETTINGS, hasStoredSwitch, isHudOnlyManifest, resolveArchiveRecommendation, resolveNewInitItems, resolveInitSource, resolveInitProfile, resolveInitSeed, resolveInitCommandRecord, resolveSeedFeatures, resolveSeedFlags, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
-import { formatComplianceSummary } from './compliance-prompts.js';
-import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
 import {
   applyTrackerSentinel,
@@ -105,16 +102,8 @@ import {
   type TrackerProvider,
   type TrackerResult,
 } from '../../core/tracker.js';
-import { formatTrackerSummary } from './tracker-prompts.js';
-import { formatGateLevelRow, formatGateLevelSummary, readStoredGateLevel, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
-import type { GateLevel } from '../../core/gate-level.js';
-import {
-  shouldRunAttributionStep,
-  runAttributionStep,
-  buildClackAttributionPrompts,
-  applyAttributionAnswer,
-  attributionSeedFrom,
-} from './attribution-prompts.js';
+import { formatGateLevelSummary, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
+import { parseGateLevel, type GateLevel } from '../../core/gate-level.js';
 import { convergeVariantAxes, describePostingLeft, installedVersionMatches, readRunningVersion } from '../../targets/claude-code/curation-install.js';
 import { VARIANT_AXES, machineSwitches } from '../../core/curation-variants.js';
 import { POSTING_OFF_NOTICE, installRecordFor, postingNoticeDue, readInstalledVariants } from '../../core/installed-variants.js';
@@ -301,107 +290,6 @@ export function projectRoots(discoveredProjects: readonly string[], gitRoot: str
   return gitRoot ? [gitRoot] : [];
 }
 
-/**
- * D-INIT-REAL-OUTCOME: Report the plan from the state init finds. Report the actual results after the writes.
- * A hint must name only a step the user can still take.
- */
-export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'will try to create' | 'already present' | 'skipped' {
-  if (present.length === 0) return 'skipped';
-  return present.every(Boolean) ? 'already present' : 'will try to create';
-}
-
-export function formatClaudeignoreStatus(results: readonly { readonly root: string; readonly outcome: ClaudeignoreResult }[]): SummaryLine[] {
-  if (results.length === 0) return [];
-  const created = results.filter(result => result.outcome === 'created');
-  const failed = results.filter(result => result.outcome === 'failed').length;
-  if (created.length === 0 && failed === 0) {
-    return [{ level: 'info', message: 'No .claudeignore files created. All files already exist.' }];
-  }
-
-  const lines: SummaryLine[] = [];
-  if (created.length > 0) {
-    const files = created.length === 1 ? 'file' : 'files';
-    lines.push({ level: 'success', message: `.claudeignore:   created ${created.length} ${files}` });
-    for (const { root } of created) {
-      lines.push({ level: 'info', message: describeMoveText(path.join(root, '.claudeignore')) });
-    }
-    lines.push({ level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' });
-  }
-  if (failed > 0) {
-    const files = failed === 1 ? 'file' : 'files';
-    lines.push({ level: 'warn', message: `Could not create ${failed} .claudeignore ${files}.` });
-  }
-  return lines;
-}
-
-/** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
-const SAFE_DELETE_SUMMARY_ROW: Readonly<Record<SafeDeleteAction, string>> = {
-  install: 'Safe delete:     will be installed',
-  upgrade: 'Safe delete:     will be upgraded',
-  skip: '',
-};
-
-/**
- * What init says about safe-delete once the install has run (D-INIT-REAL-OUTCOME).
- *
- * The outcome comes first: each file this run changed or could not change, or the
- * current blocks it found in place. Failing an outcome, the one step left to the
- * user is installing the platform's trash command, which init cannot do for
- * them. A non-interactive run always takes the Recommended path, which installs
- * or upgrades the block itself, so its outcome is all there is to report.
- *
- * Pure function — returns lines, logs nothing.
- *
- * @param state - The blocks before this run, or null when no profile was checked
- *   (the trash command is missing, or no shell has a profile init writes).
- * @param changes - What this run did to each profile; empty when it left them alone.
- */
-export function formatSafeDeleteStatus(input: {
-  readonly interactive: boolean;
-  readonly changes: readonly ProfileChange[];
-  readonly state: SafeDeleteState | null;
-  readonly available: boolean;
-  readonly profilePaths: readonly string[];
-  readonly info: SafeDeleteInfo;
-}): SummaryLine[] {
-  const { profilePaths, info } = input;
-  if (profilePaths.length > 0) {
-    const outcomes = input.changes.flatMap((change): SummaryLine[] => {
-      const file = color.dim(change.profilePath);
-      switch (change.kind) {
-        case 'installed': return [{ level: 'success', message: `Safe-delete installed to ${file}` }];
-        case 'upgraded': return [{ level: 'success', message: `Safe-delete upgraded in ${file}` }];
-        case 'failed': return [{ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }];
-        case 'current': return [];
-        default: {
-          const _exhaustive: never = change;
-          return _exhaustive;
-        }
-      }
-    });
-    if (outcomes.every(line => line.level === 'warn') && outcomes.length > 0) return outcomes;
-    if (outcomes.length > 0) {
-      return [
-        ...outcomes,
-        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
-        { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' },
-        { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
-        { level: 'info', message: 'Open shells keep the function until you restart them.' },
-      ];
-    }
-    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePaths.join(' and '))}` }];
-  }
-  if (input.available || info.installHint === null) return [];
-  if (!input.interactive) {
-    return [{ level: 'info', message: `Protect against accidental ${color.red('rm -rf')}: ${color.cyan(info.installHint)}` }];
-  }
-  if (profilePaths.length === 0) return [];
-  return [
-    { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
-    { level: 'info', message: `Then re-run ${color.cyan('devflow init')} to auto-configure safe-delete.` },
-  ];
-}
-
 export { addContextHook, removeContextHook, hasContextHook };
 
 /**
@@ -472,9 +360,7 @@ export interface ClaudeMdAuditStep {
 /**
  * The audit's printable outcome, the ONE function both init paths use.
  *
- * D-CLAUDE-MD-IMPORT-AUDIT, D-INIT-REAL-OUTCOME: the Recommended summary note prints
- * before the install runs, and the Advanced path prints no end-of-wizard summary
- * (D-TRACKER-CLI-SURFACE), so the audit cannot be a row of either. It is decided after
+ * D-CLAUDE-MD-IMPORT-AUDIT, D-INIT-REAL-OUTCOME: the audit is decided after
  * the install, from the CLAUDE.md files as they are, and printed as one note by the single
  * call site in `run`, whichever path got there: the lines are the script's own formatter's,
  * the ones the SessionStart hook shows in its systemMessage. Nothing is printed when
@@ -689,7 +575,7 @@ interface InitOptions {
   knowledge?: boolean;
   curation?: boolean;
   rules?: boolean;
-  /** External model routing. Advanced-only; never part of Recommended defaults. */
+  /** External model routing. Never part of the Recommended values. */
   proxy?: boolean;
   /**
    * Behavior rule switch (D-BEHAVIOR-OPT-IN). Opt-in, default off.
@@ -698,6 +584,7 @@ interface InitOptions {
   behavior?: boolean;
   /** Machine archive consent. Without this flag, the wizard can ask. */
   archive?: boolean;
+  archiveOff?: true;
   /**
    * Compliance framework list (comma-separated IDs from parseFrameworkList).
    * string → --compliance <list> (enable with these frameworks)
@@ -718,9 +605,10 @@ interface InitOptions {
    * undefined → not passed; the prompt (interactive) or the stored value (otherwise)
    */
   gateLevel?: string;
-  security?: SecurityMode;
+  security?: string;
   hudOnly?: boolean;
   recommended?: boolean;
+  customize?: boolean;
   advanced?: boolean;
   reset?: boolean;
 }
@@ -998,26 +886,24 @@ export async function settleManifestStep<T>(input: {
  * machine, the next re-init seeded every feature off, and with
  * memory/curation/knowledge switched by the manifest alone
  * (D-FEATURES-NARROW-ONLY) a HUD install would have really disabled them
- * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
- * bumped version would make the next init skip the upgrade it still owes.
+ * everywhere. Keep the plugin version so the next full init still upgrades them.
+ * Record a different scripts version separately.
  *
- * With no prior manifest the result is the fresh HUD-only record: every other
- * feature off, which is what is installed. `readManifest()` also reads a manifest it
- * refuses as no manifest, so `refusedGateLevel` carries the machine gate level found in
- * the raw file (`readStoredGateLevel`): the fresh record keeps it exactly as stored,
- * malformed and `null` included, and holds no key when it is `undefined`. Init never
- * writes a gate level the user did not choose. It is ignored over a prior install,
- * whose own level is already kept.
+ * With no prior manifest, the record describes only the HUD. It has no plugin
+ * snapshot. If init rejects the prior manifest, an empty snapshot marks this as
+ * an existing install. Keep its gate level as stored, even if malformed or null.
  */
 export function buildHudOnlyManifest(
   existing: ManifestData | null,
   version: string,
   now: string,
-  refusedGateLevel?: unknown,
+  refused?: Pick<StoredGateLevel, 'value'>,
 ): ManifestData {
   if (existing !== null) {
+    const scriptsVersion = version === 'unknown' ? existing.scriptsVersion : version;
     return {
       ...existing,
+      scriptsVersion: scriptsVersion === existing.version ? undefined : scriptsVersion,
       features: { ...existing.features, hud: true },
       updatedAt: now,
     };
@@ -1025,6 +911,7 @@ export function buildHudOnlyManifest(
   return {
     version,
     plugins: [],
+    ...(refused !== undefined ? { knownPlugins: [] } : {}),
     scope: 'user',
     features: {
       ambient: false, memory: false, hud: true, knowledge: false,
@@ -1036,7 +923,7 @@ export function buildHudOnlyManifest(
       // The exported default, not a literal — the one constant every other
       // module reads, so a moved default moves here too.
       tracker: { provider: DEFAULT_TRACKER_PROVIDER },
-      ...(refusedGateLevel !== undefined ? { gateLevel: refusedGateLevel } : {}),
+      ...(refused?.value !== undefined ? { gateLevel: refused.value } : {}),
     },
     installedAt: now,
     updatedAt: now,
@@ -1075,11 +962,25 @@ export function formatHudOnlySkew(recordedVersion: string | null, runningVersion
     '--hud-only refreshed only the scripts, so run `devflow init` to update the prompts.';
 }
 
-async function refreshArchiveBundle(devflowDir: string, warn: (message: string) => void): Promise<void> {
-  const updated = await updateArchiveBundle(devflowDir);
-  if (!updated.ok) warn(typeof updated.error === 'object'
-    ? formatArchiveError(updated.error)
-    : `Could not update the optional session archive (${updated.error}).`);
+async function refreshArchiveBundle(devflowDir: string, warn: (message: string) => void, source?: ArchivePackage): Promise<boolean> {
+  const updated = await updateArchiveBundle(devflowDir, { source });
+  if (!updated.ok) {
+    warn(typeof updated.error === 'object' ? formatArchiveError(updated.error) : `Could not update ${ARCHIVE_NAME} (${updated.error}).`);
+    return false;
+  }
+  if (updated.value.requiresConsent) {
+    warn(`${ARCHIVE_NAME}: kept the saved version. To accept the new version: ${INIT_SETTINGS.archive.command}`);
+    return false;
+  }
+  return true;
+}
+
+function saveInitArchiveOff(devflowDir: string) {
+  const archive = loadArchiveContext(devflowDir, process.cwd());
+  if (archive === undefined) p.log.warn('Archive scripts are not available.');
+  if (archive === undefined || !recordMachineArchiveOff(archive)) return undefined;
+  p.log.info(`${ARCHIVE_NAME} is off. The stores stay.`);
+  return archive;
 }
 
 /** What `init` does with the retired `--scope` value it was given. */
@@ -1165,6 +1066,35 @@ async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<st
   return withoutHomeRoots(await discoverProjectGitRoots(claudeDir), homeDir);
 }
 
+function initUpgradeNoticeDue(manifest: ManifestData | null, runningVersion: string | null): boolean {
+  if (manifest === null || isHudOnlyManifest(manifest)) return false;
+  return initFlowNoticeDue(manifest.version, runningVersion) &&
+    (manifest.scriptsVersion === undefined || initFlowNoticeDue(manifest.scriptsVersion, runningVersion));
+}
+
+function logInitDetails(lines: readonly SummaryLine[], showDetails: boolean): void {
+  logSummaryLines(showDetails ? lines : lines.filter(line => line.level === 'warn'));
+}
+
+async function installedInitCommands(claudeDir: string, commands: readonly string[]): Promise<string[]> {
+  const folder = path.join(claudeDir, 'commands', 'devflow');
+  const parent = path.dirname(folder);
+  for (const dir of [parent, folder]) {
+    const stat = await fs.lstat(dir).catch(() => undefined);
+    if (!stat?.isDirectory()) return [];
+  }
+  const present = await Promise.all(commands.map(async command => {
+    const stat = await fs.lstat(path.join(folder, `${command.slice(1)}.md`)).catch(() => undefined);
+    return stat?.isFile() ? command : null;
+  }));
+  return present.filter(command => command !== null);
+}
+
+async function reportClaudeignoreIfPresent(root: string): Promise<void> {
+  const file = await fs.stat(path.join(root, '.claudeignore')).catch(() => undefined);
+  if (file?.isFile()) logSummaryLines(formatClaudeignoreNotice());
+}
+
 export async function hasJqOnWindows(
   searchPath: string,
   isFile: (file: string) => Promise<boolean> = file => fs.stat(file).then(stat => stat.isFile(), () => false),
@@ -1224,14 +1154,16 @@ export const initCommand = new Command('init')
   .option('--no-behavior', 'Disable the behavior rule')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
-  .option('--archive', 'Turn on the optional session archive for this computer (macOS and Linux only)')
-  .option('--no-archive', 'Turn off the session archive and keep the stores')
+  .option('--archive', `Turn on ${ARCHIVE_NAME} for this computer (macOS and Linux only)`)
+  .option('--no-archive', `Turn off ${ARCHIVE_NAME} and keep the stores`)
+  .on('option:no-archive', function (this: Command) { this.setOptionValue('archiveOff', true); })
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
-  .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
-  .option('--security <mode>', 'Security deny list location: user, managed, or none (managed uses user settings on Windows)', /^(user|managed|none)$/i)
+  .option('--gate-level <full|standard|lean>', 'Set the machine gate level to full, standard or lean without a prompt. Recommended sets lean on a new install. With no saved choice, other runs use standard.')
+  .option('--security <mode>', 'Set the deny list location: user, managed, or none (managed uses user settings on Windows). Start: user. Recommended leaves it off on a new install if there is no list to keep.')
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras); cannot be used with --reset or --gate-level')
-  .option('--recommended', 'Ask nothing: keep the saved settings, or use the defaults and the language plugins that fit this project')
-  .option('--advanced', 'Show all configuration prompts')
+  .option('--recommended', 'Ask no questions. Keep saved choices or use Recommended values and matching language plugins on a new install.')
+  .option('--customize', 'Ask all applicable setup questions. Requires a terminal.')
+  .addOption(new Option('--advanced').hideHelp())
   .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state; cannot be used with --plugin or --hud-only')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
     const runningVersion = await readRunningVersion();
@@ -1241,6 +1173,27 @@ export const initCommand = new Command('init')
 
     // Start the CLI flow
     p.intro(color.bgCyan(color.black(` Devflow v${version} `)));
+
+    const customize = options.customize === true || options.advanced === true;
+    const isTTY = process.stdin.isTTY === true;
+    if (options.recommended && customize) {
+      p.log.error('Cannot use both --recommended and --customize. Pick one.');
+      process.exit(1);
+    }
+    if (customize && !isTTY) {
+      p.log.error('--customize requires an interactive terminal. Use --recommended or pass explicit flags.');
+      process.exit(1);
+    }
+
+    const securityOverride = options.security?.toLowerCase();
+    if (securityOverride !== undefined && securityOverride !== 'user' && securityOverride !== 'managed' && securityOverride !== 'none') {
+      p.log.error('--security requires user, managed, or none.');
+      process.exit(1);
+    }
+    if (options.plugin?.trim() === '') {
+      p.log.error('--plugin requires a plugin name.');
+      process.exit(1);
+    }
 
     // --reset + --plugin are mutually exclusive: --reset clears prior state while --plugin
     // does a partial install that relies on the existing manifest — contradictory intents.
@@ -1284,6 +1237,7 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    const archiveOverride = options.archiveOff ? false : options.archive;
     if (path.sep === path.win32.sep) {
       const check = checkWindowsGitBash(homeDir);
       if (!check.ok) {
@@ -1300,25 +1254,33 @@ export const initCommand = new Command('init')
       process.exitCode = 1;
       return;
     }
-    const earlySettingsJson = checkedSettings.text;
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
     if (options.hudOnly) {
       if (!await checkInitUpdateLock(devflowDir)) return;
-      // Save HUD config
-      const existingHud = loadHudConfig();
-      saveHudConfig({ ...existingHud, enabled: true });
-
-      // Update statusLine in settings.json
+      const stoppedArchive = archiveOverride === false ? saveInitArchiveOff(devflowDir) : undefined;
       const { settingsPath } = target;
+      const checked = await readUserDenySettings(settingsPath);
+      let content: string;
+      if (checked.ok) {
+        content = checked.value?.json ?? '{}';
+      } else if (checked.error.kind === 'invalid-settings') {
+        content = checked.error.json;
+      } else {
+        p.log.error(formatInitSettingsSkip(settingsPath, [INIT_SETTINGS.hud.label]));
+        process.exit(1);
+      }
       try {
-        const updated = addHudStatusLine(earlySettingsJson ?? '{}', devflowDir);
+        const updated = addHudStatusLine(content, devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${fileFailureDetails(settingsPath, error)}`);
         process.exit(1);
       }
+
+      const existingHud = loadHudConfig();
+      saveHudConfig({ ...existingHud, enabled: true });
 
       // Read the existing manifest: over a prior install, --hud-only touches only
       // the HUD (D-HUD-ONLY-PRESERVE in buildHudOnlyManifest). Read before the scripts are
@@ -1343,26 +1305,31 @@ export const initCommand = new Command('init')
         process.exit(1);
       }
 
-      await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
+      if (archiveOverride !== false) await refreshArchiveBundle(devflowDir, p.log.warn);
+      else if (stoppedArchive !== undefined) cleanDisabledArchiveProjects(stoppedArchive, {});
 
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
       // stored there: --hud-only keeps it and says so, as the full init does. --reset with
       // --hud-only is refused above, so nothing asks to forget it.
-      const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
+      const { stored: hudStoredGate, rawKind } = await readStoredGateState(devflowDir, existingHudManifest, false);
+      const refused = existingHudManifest === null && rawKind !== 'absent' ? hudStoredGate : undefined;
 
       let hudManifestWritten = false;
       try {
         await writeManifest(
           devflowDir,
-          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
+          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), refused),
         );
         hudManifestWritten = true;
-      } catch { /* A non-Windows install can still use the HUD. */ }
-      if (process.platform === 'win32' && !hudManifestWritten) {
-        p.log.error('Could not save the install record.');
-        p.log.info(INCOMPLETE_INSTALL_HELP);
-        process.exitCode = 1;
-        return;
+      } catch {
+        if (process.platform === 'win32') {
+          p.log.error('Could not save the install record.');
+          p.log.info(INCOMPLETE_INSTALL_HELP);
+          process.exitCode = 1;
+          return;
+        }
+        // A non-Windows install can still use the HUD.
+        p.log.warn('Could not save the HUD choice. Run npx devflow-kit init --hud-only again.');
       }
       if (hudStoredGate.origin !== 'manifest') {
         logSummaryLines(formatGateLevelSummary({
@@ -1387,6 +1354,24 @@ export const initCommand = new Command('init')
 
       const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
       if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
+      if (hudManifestWritten && initUpgradeNoticeDue(existingHudManifest, runningVersion)) {
+        const root = await getGitRoot();
+        if (root !== null && !await isSameLocation(root, homeDir)) await reportClaudeignoreIfPresent(root);
+        const archiveOff = loadArchiveConsent();
+        const consent = archiveOff.ok ? archiveOff.value.readConsent(devflowDir) : undefined;
+        if (consent?.ok && (consent.value.kind === 'missing' ||
+            (consent.value.kind === 'valid' && !consent.value.consent.all &&
+              !Object.values(consent.value.consent.projects).some(({ state }) => state === 'on')))) {
+          const source = await resolveArchivePackage();
+          logSummaryLines(source.ok ? formatInitArchiveOutcome('off') : formatInitArchiveUnavailable(source.error, false));
+        }
+      }
+      if (existingHudManifest !== null) {
+        logSummaryLines(formatDefaultSwitchLines({
+          prior: existingHudManifest.scriptsVersion ?? existingHudManifest.version, running: runningVersion,
+          reset: false, manifestWritten: hudManifestWritten, saved: existingHudManifest.features,
+        }));
+      }
 
       p.log.success('HUD installed');
       p.log.info(`Configure later: ${color.cyan('devflow hud --status')}`);
@@ -1394,63 +1379,96 @@ export const initCommand = new Command('init')
       return;
     }
 
-    // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
-    let existingManifest: ManifestData | null = null;
-    try {
-      existingManifest = await readManifest(devflowDir, {
-        heal: false,
-        allowUnknownVersion: !!options.plugin,
-        onWarning: (message) => p.log.warn(message),
-      });
-    } catch { /* unreadable manifest — seeded as a fresh install */ }
-    // The stored machine gate level, and where it was found. readManifest() reads a manifest it
-    // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
-    // the seed holds no level for it, yet `devflow gates` and the settings resolver still read
-    // that file's level. Init never writes a level the user did not choose, so when readManifest()
-    // returned none the raw file decides: a level found in it is the level the run replaces, and
-    // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
-    // reported as "unreadable". This is an init-side override; the seed itself still comes from
-    // the manifest alone.
+    // Read and classify the prior choices before the first question. Keep the actual
+    // manifest separate from the choices so a copy does not count as installed files.
+    let storedFeatures: Readonly<Record<string, unknown>> | undefined;
+    const onStoredFeatures = (features: Readonly<Record<string, unknown>>) => { storedFeatures = features; };
+    const existingManifest = await readManifest(devflowDir, {
+      heal: false,
+      allowUnknownVersion: !!options.plugin,
+      onWarning: (message) => p.log.warn(message),
+      onStoredFeatures,
+    });
     const { stored: rawGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
-    // D-UNINSTALL-COPY: with no manifest at all, the choices that the last full uninstall saved
-    // seed this run. They are choices only: nothing is installed, so `existingManifest` stays null
-    // for the upgrade, the partial plugin list and the install time. --reset ignores them.
-    const savedChoices = rawKind === 'absent' && !options.reset ? await readUninstallCopy(devflowDir) : null;
-    const priorChoices = existingManifest ?? savedChoices;
-    const storedGate: StoredGateLevel = savedChoices === null
+    const manifestAbsent = rawKind === 'absent';
+    const canUseCopy = manifestAbsent || (existingManifest !== null && isHudOnlyManifest(existingManifest));
+    const installSource = resolveInitSource({
+      manifest: existingManifest,
+      manifestAbsent,
+      uninstallCopy: canUseCopy && !options.reset ? await readUninstallCopy(devflowDir, onStoredFeatures) : null,
+      reset: !!options.reset,
+    });
+    const savedChoices = installSource.kind === 'uninstall-copy' ? installSource.choices : null;
+    const overSaved = installSource.kind === 'saved' || savedChoices !== null;
+    const showDetails = !overSaved || verbose;
+    const flowNoticeDue = initUpgradeNoticeDue(existingManifest, runningVersion);
+    const storedGate: StoredGateLevel = savedChoices === null || rawGate.value !== undefined
       ? rawGate
       : { origin: 'manifest', value: savedChoices.features.gateLevel };
+    if (installSource.kind === 'rejected') p.log.warn(REJECTED_MANIFEST_WARNING);
     if (savedChoices !== null) {
       p.log.info(`Using the choices that your last uninstall saved in ${getUninstallCopyDir(devflowDir)}. To start from the defaults, run \`devflow init --reset\`.`);
     }
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
-    // would be the machine root's), no .claudeignore, no .gitignore block, no
+    // would be the machine root's), no .gitignore block, no
     // per-project migration or queue drain.
     const cwdGitRoot = await getGitRoot();
     const homeRootedRepo = cwdGitRoot !== null && await isSameLocation(cwdGitRoot, homeDir);
     const gitRoot = homeRootedRepo ? null : cwdGitRoot;
-    if (homeRootedRepo) {
+    if (homeRootedRepo && showDetails) {
       p.log.info('This git repository is rooted at your home directory, so init writes no per-repository files here.');
     }
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
+    const userSettings = await readUserDenySettings(target.settingsPath);
+    const managedSettings = await readManagedSettings();
+    const uncheckedManagedPath = !managedSettings.ok && managedSettings.error.kind !== 'unsupported'
+      ? managedSettings.error.path : undefined;
+    const denyFilesChecked = userSettings.ok && uncheckedManagedPath === undefined;
+    const partialUserDenyFlag = !denyFilesChecked && userSettings.ok &&
+      (securityOverride === 'user' || securityOverride === 'none') ? securityOverride : undefined;
+    const denyEffect = partialUserDenyFlag === undefined
+      ? 'The deny list stays unchanged.'
+      : 'Init can change the deny list only in user settings.';
+    if (uncheckedManagedPath !== undefined) {
+      p.log.warn(formatInitSettingsSkip(uncheckedManagedPath, [], denyEffect));
+    }
+    if (!userSettings.ok && userSettings.error.kind === 'invalid-settings') {
+      p.log.warn(formatInitSettingsSkip(target.settingsPath, [], uncheckedManagedPath === undefined ? denyEffect : ''));
+    }
+    const checkedUserSettings = userSettings.ok ? userSettings.value : null;
+    const uncheckedUserJson = !userSettings.ok && userSettings.error.kind === 'invalid-settings'
+      ? userSettings.error.json : undefined;
+    const canConfigureUserSettings = userSettings.ok || uncheckedUserJson !== undefined;
+    const earlySettingsJson = checkedUserSettings?.json ?? uncheckedUserJson;
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
     // discards the manifest, config, AND settings snapshot under --reset so the seed collapses to
     // registry defaults — including viewMode 'default' (an externally-set /focus in settings.json
     // must not survive a factory reset).
+    // The uninstall copy keeps choices, not ownership of settings keys.
+    const ownedFlags = existingManifest?.features.flags ?? null;
+    const choices = installSource.choices;
+    const restoredFlags = savedChoices === null ? choices?.features.pendingRestoredFlags : {
+      ...savedChoices.features.pendingRestoredFlags, ...savedChoices.features.flags,
+    };
+    const choicesForSeed = choices === null || restoredFlags === undefined ? choices : {
+      ...choices, features: { ...choices.features, flags: { ...restoredFlags, ...ownedFlags } },
+    };
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
-      !!options.reset, priorChoices, earlyProjectConfig, earlySettingsJson ?? '',
+      !!options.reset, choicesForSeed, earlyProjectConfig, earlySettingsJson ?? '',
     );
-    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
-    // The uninstall removed devflow's own values, so a value that is in settings.json now is the
-    // user's. Saved flags claim nothing: they give way to it (D-ADOPT-RESPECTS-USER).
-    const seed = savedChoices === null
-      ? priorSeed
-      : { ...priorSeed, flags: respectUserOwnedSettings(priorSeed.flags, null, seedSettings) };
+    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS, ownedFlags);
+    const hudOnly = installSource.hudOnly;
+    const startSeed = {
+      ...priorSeed,
+      features: hudOnly === null ? priorSeed.features : {
+        ...priorSeed.features, hud: hudOnly.features.hud, gateLevel: storedGate.value,
+      },
+    };
 
     // Early validation: parse --compliance <list> at the boundary before any prompts (PF-parse-at-boundary).
     // options.compliance: string → --compliance <list>; false → --no-compliance; undefined → not passed
@@ -1458,7 +1476,7 @@ export const initCommand = new Command('init')
     {
       const complianceStateResult = resolveComplianceInitState(
         options.compliance,
-        seed.features.compliance.frameworks,
+        startSeed.features.compliance.frameworks,
       );
       if (complianceStateResult !== undefined) {
         if (!complianceStateResult.ok) {
@@ -1484,15 +1502,14 @@ export const initCommand = new Command('init')
       }
     }
 
-    if (options.recommended && options.advanced) {
-      p.log.error('Cannot use both --recommended and --advanced. Pick one.');
-      process.exit(1);
-    }
-    // --recommended asks nothing, also in a terminal.
-    const canAsk = process.stdin.isTTY === true && !options.recommended;
-
+    const consentApi = loadArchiveConsent();
+    const savedArchive = consentApi.ok ? consentApi.value.readConsentSnapshot(devflowDir) : undefined;
+    const priorArchive = savedArchive?.ok && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
+    const archiveWasOn = priorArchive?.all === true || Object.values(priorArchive?.projects ?? {}).some(({ state }) => state === 'on');
+    const askPlugins = isTTY && !options.recommended && options.plugin === undefined &&
+      (customize || installSource.kind === 'new' || installSource.kind === 'rejected');
     const plugins = await askPluginQuestion({
-      canAsk, seed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
+      ask: askPlugins, seed: startSeed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
     });
     switch (plugins.kind) {
       case 'cancelled':
@@ -1511,506 +1528,326 @@ export const initCommand = new Command('init')
         break;
     }
 
-    // ╭──────────────────────────────────────────────────────────╮
-    // │  Setup mode: Recommended vs Advanced                     │
-    // ╰──────────────────────────────────────────────────────────╯
-
-    // Determine setup mode: --recommended, --advanced, interactive prompt, or non-TTY default
-    //
-    // modePromptShown: true only when the Setup-mode p.select actually ran (i.e. the user
-    // was shown a live interactive prompt and made an active choice). Used by
-    // shouldRunComplianceStep to preserve the promptless contracts of --recommended and !isTTY
-    // without re-checking the mode name.
-    let modePromptShown = false;
-    let useRecommended: boolean;
-    if (options.recommended) {
-      useRecommended = true;
-    } else if (options.advanced) {
-      useRecommended = false;
-    } else if (!process.stdin.isTTY) {
-      useRecommended = true;
-    } else if (seedManifest !== null) {
-      // Re-init: skip the Recommended/Advanced mode prompt entirely and go straight to
-      // advanced-style prompts pre-seeded from prior state. Enter-through keeps everything.
-      // (seedManifest is null under --reset, so that path shows the mode prompt again.)
-      p.log.info(savedChoices === null
-        ? 'Existing installation detected — press Enter through prompts to keep current settings.'
-        : 'Press Enter through the prompts to keep the saved choices.');
-      useRecommended = false;
-    } else {
-      const modeChoice = await p.select({
-        message: 'Setup mode',
-        options: [
-          { value: 'recommended', label: 'Recommended', hint: 'sensible defaults, quick setup' },
-          { value: 'advanced', label: 'Advanced', hint: 'configure each option individually' },
-        ],
+    const askInput = {
+      isTTY, source: installSource.kind, recommended: options.recommended, customize, plugin: options.plugin !== undefined,
+    };
+    const archivePackage = archiveOverride === false ? undefined : await resolveArchivePackage();
+    const archiveSource = archivePackage?.ok ? archivePackage.value : undefined;
+    const archiveNeedsYes = archiveSource !== undefined && archiveWasOn && priorArchive !== undefined &&
+      !sameArchiveConsentTerms(priorArchive.bundle, archiveSource.version);
+    const archiveRecommendation = resolveArchiveRecommendation({
+      ...askInput, reset: options.reset, override: archiveOverride, consent: savedArchive, available: archiveSource !== undefined,
+    }, ARCHIVE_LESSONS_VERSION);
+    if (archiveRecommendation?.kind === 'notice') showRecommendedArchiveNotice();
+    const firstFullInstall = existingManifest === null || isHudOnlyManifest(existingManifest);
+    const deferArchiveWarning = archiveWasOn && options.reset === true;
+    if (archivePackage !== undefined && !archivePackage.ok && !deferArchiveWarning &&
+        (archiveWasOn || firstFullInstall || archiveOverride === true)) {
+      logSummaryLines(formatInitArchiveUnavailable(archivePackage.error, archiveWasOn));
+    }
+    const safeDeleteSetup = await readSafeDeleteSetup();
+    const knowledgeLimit = limitHere('knowledge');
+    const routingLimit = limitHere('routing');
+    const memoryLimit = limitHere('memory');
+    const unavailableSettings = new Set<string>([
+      ...(archiveSource === undefined && archiveOverride !== false ? [INIT_SETTINGS.archive.id] : []),
+      ...(knowledgeLimit !== null ? [INIT_SETTINGS.knowledge.id] : []),
+      ...(routingLimit !== null ? [INIT_SETTINGS.proxy.id] : []),
+      ...(memoryLimit !== null ? [INIT_SETTINGS.memory.id] : []),
+      ...(safeDeleteSetup.state === null || safeDeleteSetup.state === 'unreadable' ? [INIT_SETTINGS.safeDelete.id] : []),
+      ...(!denyFilesChecked ? [INIT_SETTINGS.security.id] : []),
+    ]);
+    const recommendedFeatures = resolveSeedFeatures(null, 'recommended');
+    const recommendation = hudOnly === null ? recommendedFeatures : {
+      ...recommendedFeatures, hud: hudOnly.features.hud, gateLevel: storedGate.value,
+    };
+    let recommendedAnswer: boolean | undefined;
+    if (askPlugins && installSource.kind === 'new' && !customize) {
+      const choice = await askRecommendedQuestion({
+        archive: archiveRecommendation?.kind === 'question',
+        hud: canConfigureUserSettings && (options.hud ?? recommendation.hud),
+        knowledge: knowledgeLimit === null && (options.knowledge ?? recommendation.knowledge),
+        rules: options.rules ?? recommendation.rules,
+        safeDeleteFiles: !unavailableSettings.has(INIT_SETTINGS.safeDelete.id) && INIT_SETTINGS.safeDelete.recommended
+          ? safeDeleteSetup.paths.filter((_, i) => safeDeleteSetup.states[i] !== 'current' && safeDeleteSetup.states[i] !== 'unreadable')
+            .map(file => formatSafeDeletePath(file, homeDir))
+          : undefined,
+        gateLevelOverride: cliGateLevel,
+        gateLevelSource: { manifest: seedManifest, reset: !!options.reset, stored: storedGate, seedLevel: recommendation.gateLevel },
+        tracker: (cliTrackerOverride ?? recommendation.tracker).provider,
       });
-      if (p.isCancel(modeChoice)) {
+      if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-      // The mode prompt ran and completed — record that the user made an active choice.
-      modePromptShown = true;
-      useRecommended = modeChoice === 'recommended';
+      recommendedAnswer = choice.value;
     }
 
-    if (!useRecommended && !process.stdin.isTTY) {
-      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-ambient).');
-      process.exit(1);
+    const mode = { ...askInput, recommendedAnswer };
+    const ask = resolveAsk(mode);
+    const profile = resolveInitProfile(mode);
+    const newItems = resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS, { storedFeatures, unavailableSettings });
+    const newSettingIds = new Set(newItems.settings.map(({ id }) => id));
+    const savedMachineYes = priorArchive?.all === true && !archiveNeedsYes;
+    const overridesBySetting: Partial<Record<keyof typeof INIT_SETTINGS, unknown>> = {
+      archive: archiveOverride, hud: options.hud, knowledge: options.knowledge, rules: options.rules,
+      proxy: options.proxy, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel,
+      security: securityOverride, ambient: options.ambient, memory: options.memory,
+      curation: options.curation, behavior: options.behavior,
+    };
+    const answeredSettings = new Set<string>();
+    const settingQuestions = new Set<string>();
+    for (const key of Object.keys(INIT_SETTINGS) as (keyof typeof INIT_SETTINGS)[]) {
+      const { id, question } = INIT_SETTINGS[key];
+      const hasCliOverride = overridesBySetting[key] !== undefined;
+      const available = !unavailableSettings.has(id);
+      const canRunHere = available && question && !(key === 'archive' && ask === 'new' && savedMachineYes);
+      const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere });
+      if (asks) settingQuestions.add(id);
+      if (asks || (available && hasCliOverride)) answeredSettings.add(id);
     }
-
+    const askSetting = (key: Parameters<AskInitSetting>[0]) => settingQuestions.has(INIT_SETTINGS[key].id);
+    const newFlags = installSource.kind === 'new' ? [] : newItems.flags;
+    const askNewFlags = ask !== 'none' && newFlags.length > 0;
+    if (ask === 'new') {
+      // A renewed archive consent is a question, not a new setting.
+      const repeatedArchive = priorArchive?.all === true && askSetting('archive');
+      const count = settingQuestions.size + newFlags.length - Number(repeatedArchive);
+      if (count > 0) p.log.info(`${count} new ${count === 1 ? 'setting' : 'settings'} since your last install`);
+    }
+    const featureSeed = profile === 'recommended' ? recommendation : startSeed.features;
+    const offIfUnanswered = new Set(seedManifest === null ? [] : newItems.offIfUnanswered);
+    const keepNewSwitchOff = (key: 'hud' | 'rules' | 'knowledge' | 'tdd' | 'curation' | 'memory') =>
+      offIfUnanswered.has(INIT_SETTINGS[key].id) ? false : featureSeed[key];
+    const seed = {
+      ...featureSeed,
+      hud: keepNewSwitchOff('hud'), rules: keepNewSwitchOff('rules'),
+      knowledge: keepNewSwitchOff('knowledge'), tdd: keepNewSwitchOff('tdd'),
+      curation: keepNewSwitchOff('curation'), memory: keepNewSwitchOff('memory'),
+    };
+    if (savedMachineYes && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
     const archive = await askArchiveQuestion({
-      devflowDir,
-      mode: useRecommended ? 'recommended' : 'advanced',
-      modePromptShown,
-      isTTY: process.stdin.isTTY === true,
-      reset: options.reset === true,
-      override: options.archive,
+      source: archiveSource, current: priorArchive?.all, ask: askSetting('archive'), isTTY,
+      reset: options.reset, recommended: options.recommended, recommendedAnswer,
+      recommendation: archiveRecommendation, hasConsent: archiveWasOn, override: archiveOverride,
     });
+    if (archivePackage !== undefined && !archivePackage.ok && deferArchiveWarning && archive.kind !== 'disable') {
+      logSummaryLines(formatInitArchiveUnavailable(archivePackage.error, true));
+    }
     if (archive.kind === 'cancel') {
       p.cancel('Installation cancelled.');
       process.exit(0);
     }
 
-    // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
-    let ambientEnabled = seed.features.ambient;
-    let memoryEnabled = seed.features.memory;
-    let curationEnabled = seed.features.curation;
-    const routing = resolveRoutingOverride(options.proxy, p.log.warn);
-    const memoryLimit = limitHere('memory');
+    const routing = resolveRoutingOverride(options.proxy, p.log.warn, routingLimit);
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
-    const memoryOption = memoryLimit === null ? options.memory : false;
-    const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn);
+    const { ambient: ambientEnabled, memory: memoryEnabled, curation: curationEnabled, behavior: behaviorEnabled } =
+      applyCliToggles(seed, {
+        ambient: options.ambient, memory: memoryLimit === null ? options.memory : false,
+        curation: options.curation, behavior: options.behavior,
+      });
+    const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn, knowledgeLimit);
     const displayOverrides = { hud: options.hud, knowledge };
-    // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
-    // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
-    // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
-    let behaviorEnabled = seed.features.behavior;
     // tdd: a machine switch init only carries: the seed holds the prior manifest value (on when the
     // manifest has none, and under --reset), and no flag or wizard step changes it. `devflow tdd`
     // is the only command that changes the value; `init --reset` turns it back on.
-    const tddEnabled = seed.features.tdd;
+    const tddEnabled = seed.tdd;
     // The tracker tool servers (D-TRACKER-SERVER-ALLOWLIST) are set by `devflow tracker --servers`
     // alone, so init carries the prior value through untouched: it stamps the installed agents
     // with it and writes it back to the manifest. Absent stays absent (the default list).
-    const trackerServers = seed.features.tracker.servers;
-    let enabledFlags: FlagsRecord = { ...seed.flags };
-    // viewModeExplicit: true when --reset is passed; signals resolveFinalViewMode to let the
-    // seed-time view-mode win over an externally-set value in settings.json.
-    // --reset empties the settings snapshot via resolveResetGatedInputs so seed.flags['view-mode']
-    // collapses to 'default', and explicit=true makes it take effect at settings write time.
-    let viewModeExplicit = !!options.reset;
-    let claudeignoreEnabled = !!gitRoot;
-    let discoveredProjects: string[] = [];
-    // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
-    // The final value is written to the manifest and consumed by the dedicated security step.
-    const managedLimit = limitHere('managed');
-    let securityMode: SecurityMode = 'user'; // placeholder; overwritten below by resolve
-    let managedSettingsConfirmed = false;
+    const trackerServers = seed.tracker.servers;
+    const requestedFlags = installSource.kind === 'rejected' ? resolveSeedFlags({}) : { ...startSeed.requestedFlags };
+    const leaveFlagsUntouched = new Set<string>();
+    let enableNewFlags: boolean | undefined;
+    if (askNewFlags) {
+      const answer = await askNewFlagsQuestion(newFlags);
+      if (answer.kind === 'cancel') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      enableNewFlags = answer.value;
+    }
+    for (const flag of newFlags) {
+      if (enableNewFlags !== true) leaveFlagsUntouched.add(flag.id);
+      if (enableNewFlags !== undefined) {
+        requestedFlags[flag.id] = enableNewFlags ? defaultValueOf(flag) : neutralValueOf(flag);
+      }
+    }
+    const enabledFlags = newFlags.length === 0 ? startSeed.flags
+      : seedInitFlags(seedSettings, requestedFlags, ownedFlags, leaveFlagsUntouched);
 
+    const newCommands = seedManifest === null ? [] : newItems.commands;
+    const askNewCommands = ask === 'new' && newCommands.length > 0;
+    let pluginSelection = plugins.value;
+    if (askNewCommands) {
+      const answer = await askNewCommandsQuestion(newCommands);
+      if (answer.kind === 'cancel') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      pluginSelection = { ...pluginSelection, selected: [...pluginSelection.selected, ...answer.value] };
+    }
+    const savedSwitches = seedManifest === null ? undefined : storedFeatures;
     const questionInput = {
-      archive, modePromptShown, isTTY: process.stdin.isTTY,
-      seed: seed.features, manifest: existingManifest, reset: !!options.reset, storedGate,
+      archive, askSetting, emitMessages: verbose && ask !== 'none', routingAvailable: routingLimit === null,
+      routingCurrent: hasStoredSwitch(savedSwitches, 'proxy') ? seed.proxy : undefined,
+      recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
+      seed, manifest: seedManifest, reset: !!options.reset, storedGate,
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };
-    let answers: InitAnswers;
+    const askDisplay = {
+      hud: askSetting('hud'), knowledge: askSetting('knowledge'),
+    };
 
-    const safeDeleteSetup = await readSafeDeleteSetup();
+    const display = await askDisplayQuestions(askDisplay, seed, displayOverrides, {
+      hud: hasStoredSwitch(savedSwitches, 'hud') || hudOnly !== null ? seed.hud : undefined,
+      knowledge: hasStoredSwitch(savedSwitches, 'knowledge') ? seed.knowledge : undefined,
+    });
+    if (display.kind === 'cancelled') {
+      p.cancel('Installation cancelled.');
+      process.exit(0);
+    }
 
-    if (useRecommended) {
-      // ── Recommended path ──
+    const rules = await askRulesQuestion(
+      askSetting('rules'), seed.rules, options.rules,
+      hasStoredSwitch(savedSwitches, 'rules') ? seed.rules : undefined,
+    );
+    if (rules.kind === 'cancelled') {
+      p.cancel('Installation cancelled.');
+      process.exit(0);
+    }
 
-      const questions = await askInitQuestions({ ...questionInput, mode: 'recommended' });
-      if (questions.kind === 'cancelled') {
+    const questions = await askInitQuestions(questionInput);
+    if (questions.kind === 'cancelled') {
+      p.cancel('Installation cancelled.');
+      process.exit(0);
+    }
+
+    if (verbose && ask === 'all' && canConfigureUserSettings) {
+      const activeCount = countActiveFlags(enabledFlags);
+      p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
+    }
+
+    const safeDelete = await askSafeDeleteQuestion({
+      ...safeDeleteSetup, homeDir,
+      ask: askSetting('safeDelete'),
+      newInstall: installSource.kind === 'new',
+      installByDefault: installSource.kind === 'new' && profile === 'recommended' && INIT_SETTINGS.safeDelete.recommended,
+    });
+    if (safeDelete.kind === 'cancelled') {
+      p.cancel('Installation cancelled.');
+      process.exit(0);
+    }
+    const answers: InitAnswers = {
+      ...questions.answers, ...display.value, rules: rules.value, safeDelete: safeDelete.value, plugins: pluginSelection,
+    };
+
+    if (!canConfigureUserSettings) {
+      const skipped = [
+        'Devflow hooks',
+        ...(ambientEnabled ? [INIT_SETTINGS.ambient.label] : []),
+        ...(memoryEnabled ? [INIT_SETTINGS.memory.label] : []),
+        ...(answers.hud ? [INIT_SETTINGS.hud.label] : []),
+        ...(answers.routing.enabled ? [INIT_SETTINGS.proxy.label] : []),
+        ...(readViewMode(enabledFlags) !== 'default' ? ['View mode'] : []),
+        ...(countActiveFlags(enabledFlags) > 0 ? ['Claude Code flags'] : []),
+      ];
+      p.log.warn(formatInitSettingsSkip(target.settingsPath, skipped, uncheckedManagedPath === undefined ? denyEffect : ''));
+    }
+
+    const managedFile = managedSettings.ok ? managedSettings.value : null;
+    const managedDeny = managedFile?.kind === 'present' ? managedFile.settings.permissions?.deny ?? [] : [];
+    const userDenyDetected = hasDevflowDenyEntries(checkedUserSettings?.entries ?? []);
+    const managedDenyDetected = hasDevflowDenyEntries(managedDeny);
+    let disk: DenyPlacement = userDenyDetected ? 'user' : 'none';
+    if (managedDenyDetected) disk = userDenyDetected ? 'both' : 'managed';
+    const savedDeny = seedManifest?.features.security;
+    let denyAnswer: SecurityMode | undefined;
+    if (askSetting('security')) {
+      const choice = await askDenyListQuestion(disk, savedDeny, managedFile !== null);
+      if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
+      // The default for both files is managed settings. Keep both if the person accepts it.
+      if (!(choice.value === 'managed' && (disk === 'managed' || disk === 'both'))) denyAnswer = choice.value;
+    }
 
-      // No attribution step here: the suppress-attribution question is Advanced-only (D27).
-      // Recommended silently carries the seeded value in enabledFlags — fresh installs get
-      // the registry default (off), re-inits get prior state. See shouldRunAttributionStep.
-
-      // Apply explicit CLI toggles for the remaining features.
-      const effectiveFeatures = applyCliToggles(seed.features, {
-        ambient: options.ambient,
-        memory: memoryOption,
-        curation: options.curation,
-        behavior: options.behavior,
-      });
-      ambientEnabled = effectiveFeatures.ambient;
-      memoryEnabled = effectiveFeatures.memory;
-      curationEnabled = effectiveFeatures.curation;
-      behaviorEnabled = effectiveFeatures.behavior;
-      // enabledFlags is already initialised to seed.flags above.
-
-      discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
-
-      const display = await askDisplayQuestions(false, seed.features, displayOverrides);
-      const rules = await askRulesQuestion(false, seed.features.rules, options.rules);
-      if (display.kind === 'cancelled' || rules.kind === 'cancelled') {
+    // Windows has no managed settings. User settings take a managed choice there.
+    const managedLimit = limitHere('managed');
+    const moveToUser = managedLimit !== null && (securityOverride ?? denyAnswer ?? savedDeny) === 'managed';
+    if (moveToUser) p.log.warn(managedLimit);
+    const denyFlag = moveToUser ? 'user' : securityOverride;
+    const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
+      !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
+    const denyAction = denyFilesChecked || partialUserDenyFlag !== undefined
+      ? resolveSecurityAction({
+        flag: denyFilesChecked ? denyFlag : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
+        userFile: checkedUserSettings !== null,
+        start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
+        uninstallCopy: savedChoices !== null,
+      })
+      : { target: 'none', action: 'keep', notice: undefined } as const;
+    let securityMode = denyAction.target;
+    let writeManaged = false;
+    let removeManaged = false;
+    let fallbackToUser = false;
+    const canAskForPassword = isTTY && !options.recommended && managedFile !== null;
+    if (denyAction.action === 'merge' && securityMode === 'managed') {
+      if (canAskForPassword) {
+        const answer = await askManagedDenyChange(managedFile.path, disk, true);
+        if (answer.kind === 'cancel') {
+          p.cancel('Installation cancelled.');
+          process.exit(0);
+        }
+        writeManaged = answer.value;
+      }
+      fallbackToUser = !writeManaged;
+    } else if (managedDenyDetected && denyAction.action !== 'keep' && canAskForPassword) {
+      const answer = await askManagedDenyChange(managedFile.path, disk, false);
+      if (answer.kind === 'cancel') {
         p.cancel('Installation cancelled.');
         process.exit(0);
       }
-      const safeDelete = await askSafeDeleteQuestion({
-        ...safeDeleteSetup, mode: 'recommended', isTTY: questionInput.isTTY,
-      });
-      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
-
-      // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
-      // .claudeignore row comes from what each project the install targets holds.
-      const claudeignorePresent = await Promise.all(
-        (claudeignoreEnabled ? projectRoots(discoveredProjects, gitRoot) : []).map(hasClaudeignore),
-      );
-
-      // Print summary
-      const defaultFlagCount = countActiveFlags(enabledFlags);
-      const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
-      const complianceSummary = formatComplianceSummary(answers.compliance.enabled, answers.compliance.frameworks);
-      const summaryLines = [
-        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
-        `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
-        `Rules:           ${answers.rules ? 'enabled' : 'disabled'}`,
-        `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
-        `Knowledge bases: ${answers.knowledge ? 'enabled' : 'disabled'}`,
-        `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
-        `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
-        `Compliance:      ${complianceSummary}`,
-        // Recommended emits no per-step outcome lines, so this summary row is the
-        // tracker step's ONLY surface on this path — both surfaces or it is
-        // invisible on one path.
-        `Tracker:         ${formatTrackerSummary(answers.tracker)}`,
-        // The level this run will record, or the stored one it keeps; the summary after the
-        // install reports what the run really recorded.
-        `Gate level:      ${formatGateLevelRow(answers.gateLevel.level, answers.gateLevel.origin)}`,
-        `View mode:       ${readViewMode(enabledFlags)}`,
-        `Claude Code flags: ${defaultFlagCount} configured`,
-        `.claudeignore:   ${resolveClaudeignoreOutcome(claudeignorePresent)}`,
-        SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
-      ].filter(l => l.trim()).join('\n');
-
-      p.note(summaryLines + `\n\nCustomize later: ${color.cyan('devflow init --advanced')}`, 'Recommended settings applied');
-
-    } else {
-      // ── Advanced path: full interactive flow ──
-
-      if (options.ambient !== undefined) {
-        ambientEnabled = options.ambient;
-      } else {
-        p.note(
-          'Puts every session (git repos only) in orchestrator posture:\n' +
-          'a charter of up to ~850 tokens at session start plus a per-prompt reminder\n' +
-          'steer the main model to delegate work to agents and devflow workflows\n' +
-          'instead of doing it mainline.',
-          'Ambient Mode',
-        );
-        const ambientChoice = await p.select({
-          message: 'Enable ambient mode?',
-          options: [
-            { value: true, label: 'Yes', hint: 'Charter and per-prompt reminder' },
-            { value: false, label: 'No', hint: 'Plain sessions — no charter, no reminder' },
-          ],
-          initialValue: seed.features.ambient,
-        });
-        if (p.isCancel(ambientChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        ambientEnabled = ambientChoice as boolean;
-      }
-
-      if (memoryOption !== undefined) {
-        memoryEnabled = memoryOption;
-      } else {
-        p.note(workingMemoryNote(), 'Working Memory');
-        const memoryChoice = await p.confirm({
-          message: 'Enable working memory?',
-          initialValue: seed.features.memory,
-        });
-        if (p.isCancel(memoryChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        memoryEnabled = memoryChoice;
-      }
-
-      const display = await askDisplayQuestions(true, seed.features, displayOverrides);
-      if (display.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-
-      if (options.curation !== undefined) {
-        curationEnabled = options.curation;
-      } else {
-        p.note(
-          'Detects architectural decisions and pitfalls from your session\n' +
-          'dialogs. Runs a background agent on session stop that consumes\n' +
-          'additional tokens. Applies to every project.',
-          'Curation (Decision/Pitfall Tracking)',
-        );
-        const curationChoice = await p.confirm({
-          message: 'Enable curation?',
-          initialValue: seed.features.curation,
-        });
-        if (p.isCancel(curationChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        curationEnabled = curationChoice;
-      }
-
-      const rules = await askRulesQuestion(true, seed.features.rules, options.rules);
-      if (rules.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-
-      // Behavior rule (Advanced-only; opt-in, default OFF; D-BEHAVIOR-OPT-IN). Runs after the
-      // rules step because the rule installs only while rules are on, and the gate knows it.
-      // A skipped gate leaves the seeded value, which --behavior/--no-behavior replace.
-      if (shouldRunBehaviorStep({
-        isTTY: process.stdin.isTTY,
-        hasCliOverride: options.behavior !== undefined,
-        rulesEnabled: rules.value,
-      })) {
-        const behaviorStep = await runBehaviorStep({
-          seed: behaviorEnabled,
-          prompts: buildClackBehaviorPrompts(),
-        });
-        if (behaviorStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        behaviorEnabled = behaviorStep.enabled;
-        for (const msg of behaviorStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      } else if (options.behavior !== undefined) {
-        behaviorEnabled = options.behavior;
-      }
-
-      const questions = await askInitQuestions({ ...questionInput, mode: 'advanced' });
-      if (questions.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-
-      // Attribution feature (after compliance, before flags). This is the ONLY call site —
-      // the attribution question is Advanced-only (D27); the Recommended path never asks and
-      // silently carries the seeded value. The gate stays an explicit predicate call so the
-      // documented gate table in attribution-prompts.ts remains the single authority.
-      // isTTY is guaranteed true here (the non-TTY guard above exit-1'd); passing it keeps
-      // the promptless contract enforced at the predicate rather than by position.
-      if (shouldRunAttributionStep({
-        // D27-GATE: bind to the resolved mode so all four documented gate-table rows
-        // are reachable and the predicate — not lexical placement — enforces Advanced-only.
-        // Using useRecommended ? 'recommended' : 'advanced' makes the gate testable from
-        // both sides and prevents the Recommended path from accidentally running the step
-        // if this block is ever repositioned.
-        mode: useRecommended ? 'recommended' : 'advanced',
-        isTTY: process.stdin.isTTY,
-      })) {
-        const attributionStep = await runAttributionStep({
-          // attributionSeedFrom keeps the seed a real boolean regardless of the stored
-          // FlagsRecord value type — undefined/null/false all map to false.
-          seed: attributionSeedFrom(enabledFlags),
-          prompts: buildClackAttributionPrompts(),
-        });
-        if (attributionStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        // D27: applyAttributionAnswer is the single merge site for the wizard answer.
-        enabledFlags = applyAttributionAnswer(enabledFlags, attributionStep);
-        // Advanced path emits an outcome line (mirrors compliance step pattern).
-        for (const msg of attributionStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      }
-
-      /**
-       * D40: init applies seeded flag defaults non-interactively. Flags are customized
-       * exclusively via `devflow flags`; re-init preserves existing values and adopts
-       * registry defaults only for absent flags. No TUI is opened during init.
-       */
-      {
-        const activeCount = countActiveFlags(enabledFlags);
-        p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
-      }
-
-      // .claudeignore prompt
-      if (gitRoot) {
-        discoveredProjects = await discoverRepoRoots(claudeDir, homeDir);
-        p.note(
-          'Scans all projects Claude has worked on and creates a\n' +
-          '.claudeignore in each git repository. Excludes secrets,\n' +
-          'API keys, dependencies, and build artifacts from context.',
-          '.claudeignore',
-        );
-        if (discoveredProjects.length > 0) {
-          const maxShow = 5;
-          const projectLines = discoveredProjects.slice(0, maxShow).join('\n');
-          const overflow = discoveredProjects.length > maxShow
-            ? `\n... (${discoveredProjects.length - maxShow} more)`
-            : '';
-          p.note(projectLines + overflow, `Discovered ${discoveredProjects.length} projects`);
-          const claudeignoreChoice = await p.confirm({
-            message: `Install .claudeignore to ${discoveredProjects.length} projects? (Recommended)`,
-            initialValue: true,
-          });
-          if (p.isCancel(claudeignoreChoice)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          claudeignoreEnabled = claudeignoreChoice;
-        } else {
-          const claudeignoreChoice = await p.confirm({
-            message: 'Create .claudeignore? (Recommended)',
-            initialValue: true,
-          });
-          if (p.isCancel(claudeignoreChoice)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          claudeignoreEnabled = claudeignoreChoice;
-        }
-      } else {
-        claudeignoreEnabled = false;
-      }
-
-      const safeDelete = await askSafeDeleteQuestion({
-        ...safeDeleteSetup, mode: 'advanced', isTTY: questionInput.isTTY,
-      });
-      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
-
-      // Ask only when both locations are available.
-      if (managedLimit === null && process.stdin.isTTY) {
-        p.note(
-          'Devflow includes a security deny list that blocks dangerous\n' +
-          'commands (rm -rf, sudo, eval, etc). It can be installed as a\n' +
-          'read-only system file or in your editable settings.json.',
-          'Security Deny List',
-        );
-        const securityChoice = await p.select({
-          message: 'How should Devflow install the deny list?',
-          options: [
-            { value: 'managed', label: 'Managed settings', hint: 'Recommended — read-only, cannot be overridden' },
-            { value: 'user', label: 'User settings', hint: 'Editable in settings.json' },
-          ],
-        });
-
-        if (p.isCancel(securityChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-
-        securityMode = securityChoice as SecurityMode;
-      }
-
-      // Managed settings sudo confirmation (last interactive step)
-      if (securityMode === 'managed') {
-        p.note(
-          'This writes a read-only security deny list to a system directory\n' +
-          'and may prompt for your password (sudo).\n\n' +
-          'Not sure about this? Paste this into another Claude Code session:\n\n' +
-          '  "I\'m installing Devflow and it wants to write a\n' +
-          '   managed-settings.json file using sudo. Review the source\n' +
-          '   at https://github.com/dean0x/devflow and tell me if\n' +
-          '   it\'s safe."',
-          'Managed Settings',
-        );
-
-        const sudoChoice = await p.select({
-          message: 'Continue with managed settings?',
-          options: [
-            { value: 'yes', label: 'Yes, continue', hint: 'May prompt for your password' },
-            { value: 'no', label: 'No, fall back to settings.json', hint: 'Editable user settings instead' },
-          ],
-        });
-
-        if (p.isCancel(sudoChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-
-        managedSettingsConfirmed = sudoChoice === 'yes';
-      }
+      removeManaged = answer.value;
     }
 
     // ╭──────────────────────────────────────────────────────────╮
     // │  All prompts collected — installation begins             │
     // ╰──────────────────────────────────────────────────────────╯
 
+    if (!await checkInitUpdateLock(devflowDir)) {
+      p.log.info('Installation failed');
+      return;
+    }
+
+    const stoppedArchive = answers.archive.kind === 'disable' ? saveInitArchiveOff(devflowDir) : undefined;
+    if (archivePackage !== undefined && !archivePackage.ok && answers.archive.kind === 'disable' && existingManifest === null) {
+      logSummaryLines(formatInitArchiveUnavailable(archivePackage.error, false));
+    }
+
     const upgrade = existingManifest ? detectUpgrade(version, existingManifest.version) : null;
     const downgradeWarning = upgrade === null ? null : formatDowngradeWarning(upgrade, version);
     if (downgradeWarning !== null) p.log.warn(downgradeWarning);
 
-    const s = p.spinner();
+    if (!isTTY && installSource.kind === 'new') {
+      const values = profile === 'recommended' ? 'Recommended settings' : 'default settings';
+      p.log.info(`No terminal: Devflow asks nothing and uses the ${values}.`);
+    }
+    const s = verbose && isTTY && process.stdout.isTTY ? p.spinner() : {
+      start(_message: string) {},
+      message(_message: string) {},
+      stop(message?: string, code?: number) {
+        if (!message) return;
+        if (code) p.log.error(message);
+        else p.log.info(message);
+      },
+    };
     s.start('Installing');
     if (upgrade?.isUpgrade) {
       s.message(`Upgrading from v${upgrade.previousVersion} to v${version}`);
     } else if (upgrade?.isSameVersion) {
       s.message('Reinstalling same version');
-    }
-
-    // Detect current deny list state in user settings (read-only; write happens in security step)
-    // Whether the managed settings file holds a Devflow deny entry — the security
-    // step's `none` branch removes it only then (and only then stops the spinner
-    // for a possible sudo prompt).
-    let managedDenyDetected = false;
-    let denyListKept = false;
-    {
-      const userSettingsJson: string | null = earlySettingsJson;
-
-      let managedExists = false;
-      let managedContentJson: string | null = null;
-      try {
-        const { getManagedSettingsPath: getMgdPath } = await import('../../targets/claude-code/claude-paths.js');
-        const mgdPath = getMgdPath();
-        managedContentJson = await fs.readFile(mgdPath, 'utf-8');
-        managedExists = true;
-      } catch { /* absent or unsupported platform */ }
-
-      const detected = detectDenyState(userSettingsJson, managedExists, managedContentJson);
-      managedDenyDetected = detected.managed;
-
-      let flagValue = options.security as SecurityMode | undefined;
-      if (managedLimit !== null && (flagValue ?? priorChoices?.features.security) === 'managed') {
-        p.log.warn(managedLimit);
-        flagValue = 'user';
-      }
-      // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
-      // list. Only a saved "none" counts, and only while no list is there.
-      const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
-        ? 'none' as const : undefined;
-      const manifestMode = existingManifest === null ? savedMode : existingManifest.features.security;
-      const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
-
-      if (resolution.warn) p.log.warn(resolution.warn);
-      // Keep an existing managed deny list on later promptless runs, too.
-      denyListKept = resolution.warn !== undefined ||
-        (!canAsk && flagValue === undefined && resolution.target === 'managed' && detected.managed);
-
-      // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
-      if (resolution.prompt && canAsk) {
-        // Default: keep detected reality (the safe choice — don't remove protection silently)
-        const keep = await p.confirm({ message: resolution.prompt, initialValue: true });
-        if (p.isCancel(keep)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        // If user declines to keep, switch to the manifest mode
-        if (!keep && manifestMode !== undefined) {
-          securityMode = manifestMode === 'none' ? 'none' : manifestMode as SecurityMode;
-        } else {
-          securityMode = resolution.target === 'none' ? 'none' : resolution.target;
-        }
-      } else {
-        securityMode = resolution.target === 'none' ? 'none' : resolution.target;
-      }
     }
 
     // Validate target directory
@@ -2019,7 +1856,7 @@ export const initCommand = new Command('init')
     try {
       await fs.access(claudeDir);
     } catch {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(`Claude Code not detected at ${claudeDir}`);
       p.log.info('Install from: https://claude.ai/download');
       process.exit(1);
@@ -2048,35 +1885,35 @@ export const initCommand = new Command('init')
     // Rules: install only from selected plugins (plugin-scoped, not universal)
     const rulesMap = answers.rules ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
 
-    if (!await checkInitUpdateLock(devflowDir)) {
-      s.stop('Installation failed');
-      return;
-    }
-
     // The one backup session of this run, made before any change. The install and the converge
     // after it share it, so the run makes at most one backup folder. When the shipped set cannot
     // be built, init changes nothing.
     const openedBackups = await openBackupSession({ claudeDir, devflowDir });
     if (!openedBackups.ok) {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(openedBackups.message);
       process.exit(1);
     }
     const backups = openedBackups.session;
     backupReport.begin(backups);
 
-    // The same settled switches govern the shadow check, the copy and the install record.
+    // Outside a repository, init changes no project (D-INIT-NOT-HOME).
+    const discoveredProjects = gitRoot === null ? [] : await discoverRepoRoots(claudeDir, homeDir);
+    // The SETTLED switches, after the flag, the prompt and the seed have all had their say
+    // (D-LEARNING-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
+    // and passed whole to the shadow check, the install, the converge and the install record, so the
+    // files installed and the manifest written at the end of init cannot disagree about them.
     const switches = machineSwitches({
       curation: curationEnabled,
       compliance: { enabled: answers.compliance.enabled },
       tdd: tddEnabled,
-      design: seed.features.design,
+      design: seed.design,
     });
     const shadowRead = await checkSkillShadowReads({
       claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin, backups,
     });
     if (!shadowRead.ok) {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       const file = escapeName(shadowRead.path);
       if (shadowRead.kind === 'inspection') {
         p.log.error(`Could not inspect ${file} (${escapeName(shadowRead.code)}).`);
@@ -2099,7 +1936,7 @@ export const initCommand = new Command('init')
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
         if (code !== 'ENOENT') {
-          s.stop('Installation failed');
+          s.stop('Installation failed', 1);
           p.log.error(`Could not inspect ${escapeName(manifestPath)} (${escapeName(code)}).`);
           process.exit(1);
         }
@@ -2109,14 +1946,14 @@ export const initCommand = new Command('init')
     if (noInstallRecord) {
       const packaged = await loadPackagedHashes(rootDir);
       if (!packaged.ok) {
-        s.stop('Installation failed');
+        s.stop('Installation failed', 1);
         p.log.error(`Could not read the devflow package: ${escapeName(packaged.path)} (${escapeName(packaged.code)}).`);
         process.exit(1);
       }
       const files = backups.listedFiles().filter(file => !shadowRead.skillsRefused || !file.startsWith('skills/'));
       const saved = await saveChangedFiles({ claudeDir, files, hashes: packaged.hashes, save: backups.copyChanged });
       if (!saved.ok) {
-        s.stop('Installation failed');
+        s.stop('Installation failed', 1);
         const backupLocation = saved.source === undefined ? escapeName(saved.path)
           : `${escapeName(saved.source)} to ${escapeName(saved.path)}`;
         p.log.error(`Could not back up ${backupLocation} (${escapeName(saved.code)}).`);
@@ -2183,7 +2020,7 @@ export const initCommand = new Command('init')
         rulesMap,
         isPartialInstall: !!options.plugin,
         versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
-        spinner: s,
+        spinner: { ...s, stop: (message, code) => { if (verbose || code) s.stop(message, code); } },
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.
         switches,
@@ -2195,7 +2032,7 @@ export const initCommand = new Command('init')
         backups,
       });
     } catch (error) {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(`${error}`);
       p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
@@ -2203,8 +2040,9 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
 
-    if (answers.archive.kind === 'keep') {
-      await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
+    let archiveSucceeded = answers.archive.kind === 'keep';
+    if (answers.archive.kind === 'keep' && archiveSource !== undefined) {
+      archiveSucceeded = await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg), archiveSource);
     }
 
     // The one converge for every switch (D-LEARNING-VARIANT-INSTALL, AC-27): the file copy
@@ -2277,14 +2115,16 @@ export const initCommand = new Command('init')
     // A bare folder that the check cannot judge stays where it is, and is named here.
     s.message('Cleaning up');
     const legacySkills = await sweepLegacySkillFolders({ claudeDir, backups, legacySkills: LEGACY_SKILL_NAMES });
-    logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
+    logInitDetails(formatKeptLegacySkills(legacySkills.kept), showDetails);
 
-    // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
+    const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
+    let rulesSucceeded = !installReport.refusedFolders.some(file =>
+      file === rulesFolder || file.startsWith(rulesFolder + path.sep),
+    );
     if (!answers.rules) {
-      const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
-      if ((await removeRulesFolder(rulesFolder, backups)) === 'refused') {
-        p.log.warn(rulesFolderRefusedMessage(rulesFolder));
-      }
+      const removal = await removeRulesFolder(rulesFolder, backups);
+      rulesSucceeded = removal !== 'refused' && removal !== 'kept';
+      if (removal === 'refused') p.log.warn(rulesFolderRefusedMessage(rulesFolder));
     }
 
     // Clean up legacy hook scripts and lib files left by prior installs
@@ -2344,13 +2184,16 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
-    const settingsInstall = await installSettings(claudeDir, rootDir, devflowDir, verbose);
-    if (process.platform === 'win32' && !settingsInstall.ok) {
+    // Do not create settings over a file that init could not read or parse.
+    const installedSettings = canConfigureUserSettings
+      ? await installSettings(claudeDir, rootDir, devflowDir, verbose) : null;
+    if (process.platform === 'win32' && installedSettings?.ok !== true) {
       s.stop('Installation failed');
       p.log.error('Could not configure settings.json. Check the file and run devflow init again.');
       process.exitCode = 1;
       return;
     }
+    if (installedSettings?.ok === false && !verbose) p.log.warn('Could not install Devflow hooks in settings.json.');
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
@@ -2362,6 +2205,7 @@ export const initCommand = new Command('init')
     // override first among them — is carried from disk, under --reset too
     // (D-CONFIG-PRESERVE-UNMANAGED in feature-config.ts).
     // A malformed or unreadable file is left untouched and named (D-CONFIG-NO-REPAIR).
+    let projectConfigSucceeded = true;
     if (gitRoot) {
       const configWrite = await writeManagedConfig(gitRoot, {
         // reviewPublication has no prompt, so it is carried over from the
@@ -2370,6 +2214,7 @@ export const initCommand = new Command('init')
         // every other feature (read the post-gate binding, not the file).
         reviewPublication: seedConfig?.reviewPublication ?? DEFAULT_CONFIG.reviewPublication,
       });
+      projectConfigSucceeded = configWrite.ok;
       if (!configWrite.ok) p.log.warn(formatManagedConfigWriteError(configWrite.error));
     }
 
@@ -2377,121 +2222,159 @@ export const initCommand = new Command('init')
     const existingHud = loadHudConfig();
     saveHudConfig({ ...existingHud, enabled: answers.hud });
 
-    // File extras — into the projects the Recommended summary's .claudeignore row checked.
-    if (claudeignoreEnabled) {
-      const results = await Promise.all(
-        projectRoots(discoveredProjects, gitRoot).map(async root => ({
-          root,
-          outcome: await installClaudeignore(root, rootDir, verbose),
-        })),
-      );
-      logSummaryLines(formatClaudeignoreStatus(results));
-    }
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
     // hook covers projects that never re-run init; this covers the init-time path so a
     // fresh install never tracks .devflow/. Decoupled from memory.
-    if (gitRoot) {
-      await ensureDevflowGitignore(gitRoot, verbose);
-    }
+    const gitignore = gitRoot === null ? 'unchanged' : await ensureDevflowGitignore(gitRoot, verbose);
 
     // Safe-delete execution (decision was captured during prompt phase)
-    const safeDeleteChanges = answers.safeDelete === 'skip'
-      ? []
-      : await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command);
-    logSummaryLines(formatSafeDeleteStatus({
-      interactive: process.stdin.isTTY === true,
+    let safeDeleteChanges: (ProfileChange | ProfileRemoval)[] = [];
+    if (answers.safeDelete === 'remove') {
+      safeDeleteChanges = await removeSafeDelete(safeDeleteSetup.paths);
+    } else if (answers.safeDelete !== 'skip') {
+      safeDeleteChanges = await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command, answers.safeDelete);
+    }
+    const finalSafeDeleteStates = safeDeleteChanges.length === 0
+      ? safeDeleteSetup.states
+      : await Promise.all(safeDeleteSetup.files.map(({ profilePath, shell }) => readSafeDeleteState(profilePath, shell)));
+    const partialSafeDelete = hasPartialSafeDelete(finalSafeDeleteStates);
+    const safeDeleteLines = formatSafeDeleteStatus({
+      interactive: isTTY,
+      homeDir,
       changes: safeDeleteChanges,
-      state: safeDeleteSetup.state,
+      states: finalSafeDeleteStates,
+      showCurrent: showDetails,
+      partial: partialSafeDelete,
       available: safeDeleteSetup.available,
       profilePaths: safeDeleteSetup.paths,
       info: safeDeleteSetup.info,
-    }));
+    });
+    const nameSafeDeleteOff = savedChoices !== null || (installSource.kind === 'new' && !isTTY && profile === 'start');
+    if (nameSafeDeleteOff && safeDeleteSetup.state === 'missing' && answers.safeDelete === 'skip') {
+      safeDeleteLines.push({ level: 'info', message: `Safe-delete: off. To turn it on: ${INIT_SETTINGS.safeDelete.command}` });
+    }
 
-    // Leave the deny list unchanged when init keeps the detected state.
-    if (!denyListKept) {
-      const userSettingsPath = path.join(claudeDir, 'settings.json');
-
-      // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
+    let securitySucceeded = true;
+    let managedStays = managedDenyDetected;
+    let denyListChanged = false;
+    const stopWindowsInstall = (reason: string) => {
+      s.stop('Installation failed');
+      p.log.error(reason);
+      logSummaryLines(safeDeleteLines);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
+      process.exitCode = 1;
+    };
+    if (denyAction.action === 'merge') {
       const templateDeny = await loadTemplateDenyEntries(rootDir);
-      if (templateDeny.length > 0) {
-        // Catch any drift where a new template entry was not added to DEVFLOW_HISTORICAL_DENY
-        try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
-          p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
-        }
-      } else if (process.platform === 'win32' && securityMode !== 'none') {
-        s.stop('Installation failed');
-        p.log.error('Could not read the settings template or it is empty.');
-        p.log.info(INCOMPLETE_INSTALL_HELP);
-        process.exitCode = 1;
+      if (process.platform === 'win32' && templateDeny.length === 0) {
+        stopWindowsInstall('Could not read the settings template or it is empty.');
         return;
-      } else if (verbose) {
-        p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
-
-      if (securityMode === 'managed' && managedSettingsConfirmed) {
-        // Managed path: attempt sudo write, fall back to user on failure
-        s.stop('Configuring managed settings (may prompt for sudo password)...');
-        const managed = await installManagedSettings(rootDir, verbose);
-        if (!managed) {
-          p.log.warn('Managed settings write failed — deny list written to user settings instead');
-          try {
-            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            securityMode = 'user';
-            if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
-          } catch (e) {
-            p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
-          }
-        } else {
-          const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-          if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
-        }
-        s.start('Finalizing installation...');
-      } else if (securityMode === 'user' || securityMode === 'managed') {
-        // A declined managed choice uses user settings too.
-        const declinedManaged = securityMode === 'managed';
-        if (templateDeny.length > 0) {
-          try {
-            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            securityMode = 'user';
-            if (verbose) p.log.success(declinedManaged
-              ? 'Security deny list written to ~/.claude/settings.json (declined managed)'
-              : 'Security deny list applied to ~/.claude/settings.json');
-          } catch (e) {
-            if (process.platform === 'win32') {
-              s.stop('Installation failed');
-              p.log.error(`Could not update settings: ${fileFailureDetails(userSettingsPath, e)}`);
-              p.log.info(INCOMPLETE_INSTALL_HELP);
-              process.exitCode = 1;
-              return;
-            }
-            const message = e instanceof Error ? e.message : e;
-            if (declinedManaged) p.log.warn(`Could not write deny list to user settings: ${message}`);
-            else if (verbose) p.log.warn(`Could not apply security deny list: ${message}`);
-          }
-        }
-      } else if (securityMode === 'none') {
-        // None: strip Devflow deny entries from EVERY location, as
-        // `devflow security --disable` does. User settings first, via the
-        // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-        const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-        if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
-        // The manifest records the choice. A permission failure warns so the user can retry.
-        if (managedDenyDetected) {
-          s.stop(canAsk
-            ? 'Removing managed security settings (may prompt for sudo password)...'
-            : 'Removing managed security settings...');
-          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk));
-          if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
-          else if (verbose) p.log.info(managedMsg.text);
+      try {
+        if (templateDeny.length === 0) throw new Error('Could not load the deny list.');
+        assertHistoricalDenySuperset(templateDeny);
+        if (writeManaged) {
+          s.stop('Write managed settings');
+          const written = await installManagedSettings(rootDir, verbose);
           s.start('Finalizing installation...');
+          if (written) {
+            managedStays = true;
+            denyListChanged = !managedDenyDetected || userDenyDetected;
+            await stripUserSecurityDenyList(target.settingsPath);
+          } else {
+            fallbackToUser = true;
+            securitySucceeded = false;
+          }
         }
-      } else {
-        // Exhaustive guard — if TypeScript reaches here, a new SecurityMode variant was added
-        // without a matching branch — guards against stale references after rename/refactor.
-        const _exhaustive: never = securityMode;
-        void _exhaustive;
+        if (securityMode === 'user' || fallbackToUser) {
+          const { added } = await applyUserSecurityDenyList(target.settingsPath, templateDeny);
+          securityMode = 'user';
+          denyListChanged = added > 0;
+          if (fallbackToUser) p.log.info('The deny list is in your user settings.');
+          if (userDenyDetected && added > 0) p.log.info(`Added ${added} missing entries.`);
+        }
+      } catch (error) {
+        if (process.platform === 'win32') {
+          stopWindowsInstall(`Could not update settings: ${fileFailureDetails(target.settingsPath, error)}`);
+          return;
+        }
+        securitySucceeded = false;
+        securityMode = userDenyDetected ? 'user' : 'none';
+        // Managed settings have the list now, but user settings still hold a copy.
+        if (writeManaged && managedStays) process.exitCode = 1;
+        p.log.warn(`Could not update the deny list: ${error instanceof Error ? error.message : error}`);
       }
+    }
+
+    const removeWithoutPassword = !canAskForPassword && managedDenyDetected && denyAction.action === 'strip';
+    if ((removeManaged || removeWithoutPassword) && securitySucceeded) {
+      s.stop('Change managed settings');
+      const outcome = await removeManagedDenyList(rootDir, verbose, managedFile?.path, removeManaged ? 'approved' : false);
+      managedStays = outcome.kind === 'failed' || outcome.kind === 'unreadable';
+      denyListChanged ||= managedDenyDetected && !managedStays;
+      if (managedStays && !removeWithoutPassword) p.log.warn(describeManagedDenyRemoval(outcome).text);
+      s.start('Finalizing installation...');
+    }
+    if (managedStays && !writeManaged && denyAction.action !== 'keep') {
+      securityMode = 'managed';
+      securitySucceeded = false;
+      const remedy = removeWithoutPassword
+        ? ' If admin access is required, run `npx devflow-kit init --security none` in a terminal.'
+        : '';
+      p.log.warn(`The deny list stays in managed settings.${remedy}`);
+    } else if (denyAction.action === 'strip') {
+      try {
+        // Another program can add entries after the first check, so the removal itself gives the answer.
+        const stripped = await stripUserSecurityDenyList(target.settingsPath);
+        denyListChanged ||= stripped !== null && stripped.removed.length > 0;
+      } catch (error) {
+        if (process.platform === 'win32') {
+          stopWindowsInstall(`Could not update settings: ${fileFailureDetails(target.settingsPath, error)}`);
+          return;
+        }
+        securitySucceeded = false;
+        securityMode = userDenyDetected ? 'user' : 'none';
+        process.exitCode = 1;
+        p.log.warn(`Could not remove the deny list: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    if (managedStays && writeManaged) securityMode = 'managed';
+    if (denyAction.action === 'keep' && denyAction.target === 'managed' && disk === 'managed') {
+      const template = await loadTemplateDenyEntries(rootDir);
+      const entries = new Set(managedDeny);
+      if (template.some(entry => !entries.has(entry))) {
+        p.log.info('To add missing entries: npx devflow-kit security --enable --managed');
+      }
+    }
+
+    let archiveLines: SummaryLine[] = [];
+    // The project settings are in place. Enable now, or clean up after the saved off.
+    if (answers.archive.kind === 'enable') {
+      const ctx = loadArchiveContext(devflowDir, process.cwd());
+      if (ctx === undefined) p.log.warn('Archive scripts are not available.');
+      const result = ctx === undefined ? undefined : await enableArchive(ctx, {
+        source: answers.archive.source, machineOnly: homeRootedRepo, expectedConsent: answers.archive.expectedConsent,
+      });
+      archiveSucceeded = result?.status === 0;
+      const latest = consentApi.ok ? consentApi.value.readConsent(devflowDir) : undefined;
+      const consent = latest?.ok && latest.value.kind === 'valid' ? latest.value.consent : undefined;
+      if (latest?.ok !== true) {
+        archiveLines = formatInitArchiveOutcome('unchecked');
+      } else if (consent?.all === true) {
+        let outcome: Parameters<typeof formatInitArchiveOutcome>[0] = 'on';
+        if (result?.kind === 'ready') outcome = 'ready';
+        else if (result?.kind === 'not-ready' && !result.turnedOff) outcome = gitRoot === null ? 'no-project' : 'not-ready';
+        archiveLines = formatInitArchiveOutcome(outcome);
+      } else if (consent !== undefined && Object.values(consent.projects).some(({ state }) => state === 'on')) {
+        archiveLines = formatInitArchiveOutcome('projects-only');
+      } else if (result?.kind !== 'not-ready' || !result.turnedOff) {
+        archiveLines = formatInitArchiveOutcome('off');
+      }
+    } else if (answers.archive.kind === 'disable') {
+      archiveSucceeded = stoppedArchive !== undefined && cleanDisabledArchiveProjects(stoppedArchive, {}) === 0;
+    } else if (answers.archive.kind === 'keep' && !archiveWasOn && (installSource.kind === 'new' || savedChoices !== null)) {
+      archiveLines = formatInitArchiveOutcome('off');
     }
 
     const { settingsPath } = target;
@@ -2519,7 +2402,6 @@ export const initCommand = new Command('init')
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     let proxyEnabled = answers.routing.enabled;
     let waitedForProxyUpdate = false;
-    let settingsFailed = false;
     const proxyUpdate = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(message => {
       s.stop(message);
       waitedForProxyUpdate = true;
@@ -2529,9 +2411,14 @@ export const initCommand = new Command('init')
       }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
-      const currentManifest = await readManifest(devflowDir, { heal: false }) ?? savedChoices;
-      proxyEnabled = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
-        prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
+      const liveManifest = await readManifest(devflowDir, { heal: false });
+      // A HUD-only record has no saved choices for the other features.
+      const currentManifest = liveManifest !== null && !isHudOnlyManifest(liveManifest)
+        ? liveManifest : savedChoices ?? liveManifest;
+      const routingRequested = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
+        prior.ok && (prior.value.enabled || currentManifest.features.proxyPending === true || !(await proxyJsonExists(devflowDir))));
+      const proxyPending = !canConfigureUserSettings && routingRequested;
+      proxyEnabled = canConfigureUserSettings && routingRequested;
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
       // D-PROVIDER-OFF-KEY: Devflow cannot apply a saved off that it cannot read, so routing does not start.
@@ -2591,7 +2478,7 @@ export const initCommand = new Command('init')
       }
 
       // A refused config or failed preflight must not leave a saved enabled flag behind.
-      if (!proxyEnabled && prior.ok && prior.value.enabled) {
+      if ((canConfigureUserSettings || answers.routing.choice === false) && !proxyEnabled && prior.ok && prior.value.enabled) {
         if (!handle.stillHeld()) return null;
         const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false, nodePath: null, cliPath: null }));
         if (!disableResult.ok) p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
@@ -2604,8 +2491,13 @@ export const initCommand = new Command('init')
       }, handle);
 
       let installedTmpdir = existingManifest?.windowsTmpdir;
-      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
-      try {
+      // Keep the prior ownership record until the settings pass succeeds.
+      let recordedFlags = ownedFlags ?? {};
+      let reportedFlagKeys: readonly string[] = [];
+      let settingsSucceeded = false;
+      let hudConfigured: boolean | null = null;
+      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
+      if (canConfigureUserSettings) try {
         let content = await readSettingsFile(settingsPath);
         const original = content;
 
@@ -2646,25 +2538,11 @@ export const initCommand = new Command('init')
         // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
         content = stripDevflowTeammateModeFromJson(content);
 
-        // Claude Code flags — convergeFlagsIntoSettings is the single pipeline entry point
-        // (ARCH-H1): fold valued flags and view-mode from
-        // existing settings before strip, then strip all managed keys and apply the folded
-        // record. ownedRecord=existingManifest?.features.flags??null distinguishes keys
-        // devflow previously wrote (must not be overridden by fold) from keys newly adopted
-        // by resolveSeedFlags from registry defaults (may be overridden by fold to preserve
-        // user-set hand values — e.g., a hand-set concurrency of '8' survives upgrade).
-        {
-          const { settings: flaggedContent, record: foldedFlags } = convergeFlagsIntoSettings(
-            content,
-            enabledFlags,
-            {
-              viewModeExplicit,
-              ownedRecord: existingManifest?.features.flags ?? null,
-            },
-          );
-          content = flaggedContent;
-          enabledFlags = foldedFlags;
-        }
+        // Check ownership on the latest settings, in the same pass that writes them.
+        const flagWrite = convergeFlagsIntoSettings(content, requestedFlags, {
+          mode: options.reset ? 'reset' : 'init', ownedRecord: ownedFlags, leaveUntouched: leaveFlagsUntouched,
+        });
+        content = flagWrite.settings;
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         let nextTmpdir = installedTmpdir;
@@ -2672,7 +2550,7 @@ export const initCommand = new Command('init')
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
           /** D-CODE-MODE-INIT-WARN: Use the converged flags and the proxy state after preflight. */
-          const warnings = initCodeModeWarnings({ proxyEnabled, record: enabledFlags, env });
+          const warnings = initCodeModeWarnings({ proxyEnabled, record: flagWrite.record, env });
           for (const warning of warnings) p.log.warn(warning);
 
           removeProxyHooks(parsedSettings);
@@ -2695,22 +2573,71 @@ export const initCommand = new Command('init')
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
-            p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
+        hudConfigured = hasHudStatusLine(content);
+        if (answers.hud && !hudConfigured) {
+          p.log.info('Init kept your status line. To replace it: npx devflow-kit hud --enable');
+        } else if (verbose && content !== original) {
+          p.log.info(`HUD ${hudConfigured ? 'enabled' : 'disabled'}`);
+        }
         installedTmpdir = nextTmpdir;
+        recordedFlags = flagWrite.record;
+        reportedFlagKeys = flagWrite.reportedKeys;
+        settingsSucceeded = true;
       } catch (err) {
-        settingsFailed = true;
-        // The manifest records the intended state for the next install attempt.
         p.log.warn(
           `Could not configure settings.json: ${fileFailureDetails(settingsPath, err)}. ` +
-          'Manifest records intended state; run devflow init again to retry.',
+          'New flag choices were not recorded. Run devflow init again to retry.',
         );
+      }
+      if (!settingsSucceeded && answers.routing.choice === false && await proxyJsonExists(devflowDir)) {
+        p.log.warn('External model routing hooks and environment settings can stay in settings.json. Fix the file, then run `npx devflow-kit init --no-proxy`.');
       }
       if (!handle.stillHeld()) return null;
       // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
       const now = new Date().toISOString();
       const installRecord = installRecordFor(variantConverge.converged, switches);
+      const priorSettings = options.reset ? undefined : currentManifest?.knownSettings;
+      const knownSettings = { ...newItems.knownSettings, ...priorSettings };
+      const priorDenyKnown = currentManifest?.knownSettings?.security;
+      if (!denyFilesChecked && priorDenyKnown !== undefined) knownSettings.security = priorDenyKnown;
+      const describedSettings = new Set<string>([INIT_SETTINGS.tdd.id, INIT_SETTINGS.design.id]);
+      const completedSettings = newItems.settings.filter(({ id }) => {
+        if (options.plugin !== undefined) return false;
+        const covered = installSource.kind === 'new' || answeredSettings.has(id) ||
+          (seedManifest !== null && (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id));
+        if (!covered) return false;
+        if (id === INIT_SETTINGS.archive.id) return archiveSucceeded && (!archiveNeedsYes || answers.archive.kind === 'enable');
+        if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
+        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
+            id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.rules.id) return rulesSucceeded;
+        if (id === INIT_SETTINGS.security.id) return securitySucceeded;
+        if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');
+        if (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id || id === INIT_SETTINGS.compliance.id) {
+          return variantConverge.converged;
+        }
+        return true;
+      });
+      for (const { id, since } of completedSettings) knownSettings[id] = since;
+      const knownRows = Object.entries(knownSettings);
+      const registryIds = new Set<string>(Object.values(INIT_SETTINGS).map(({ id }) => id));
+      const boundedSettings = knownRows.length <= MAX_KNOWN_SETTINGS ? knownSettings : Object.fromEntries([
+        ...knownRows.filter(([id]) => registryIds.has(id)),
+        ...knownRows.filter(([id]) => !registryIds.has(id)),
+      ].slice(0, MAX_KNOWN_SETTINGS));
+      const commandRecord = resolveInitCommandRecord({
+        registry: DEVFLOW_PLUGINS, installed: effectivePluginNames, pending: newCommands,
+        prior: options.reset ? [] : currentManifest?.knownPlugins ?? seedManifest?.plugins ?? [],
+        asked: ask !== 'none', partial: options.plugin !== undefined && seedManifest !== null,
+      });
+      // If a write failed, the old hooks and status line still apply. An unreadable
+      // file takes the separate retry path and keeps the requested choices.
+      // The memory hooks read the manifest, so a choice to turn memory off always applies.
+      const unchangedHooks = canConfigureUserSettings && !settingsSucceeded && liveManifest !== null
+        ? { ambient: liveManifest.features.ambient, memory: liveManifest.features.memory && memoryEnabled, hud: liveManifest.features.hud }
+        : {};
       const manifestData = {
         version,
         // Resolved above, before the install, because the skills install set is
@@ -2718,17 +2645,20 @@ export const initCommand = new Command('init')
         // selection other than the one the assets were installed for.
         plugins: effectivePluginNames,
         scope: 'user' as const,
-        // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
-        // to detect new non-optional plugins and auto-adopt them.
-        knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
+        knownPlugins: commandRecord.known,
+        knownSettings: options.plugin !== undefined && seedManifest === null ? priorSettings : boundedSettings,
         features: {
           ...coreFeatures,
+          ...unchangedHooks,
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
-          flags: enabledFlags,
-          security: securityMode,
-          // Final resolved value — may be forced off by preflight failure.
-          proxy: proxyEnabled,
+          flags: recordedFlags,
+          ...(!settingsSucceeded && restoredFlags !== undefined && Object.keys(restoredFlags).length > 0
+            ? { pendingRestoredFlags: restoredFlags } : {}),
+          security: denyFilesChecked ? securityMode : currentManifest?.features.security,
+          // Keep the choice if settings blocked the run. A failed preflight still forces it off.
+          proxy: proxyEnabled || proxyPending,
+          ...(proxyPending ? { proxyPending: true as const } : {}),
           ...additionalFeatures,
           // Resolved tracker selection. Already a validated TrackerProvider — it came
           // through parseTrackerId (CLI), the typed wizard select, or the seed, which
@@ -2762,9 +2692,35 @@ export const initCommand = new Command('init')
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
+        captureIO: {
+          readFile: canConfigureUserSettings ? readSettingsFile : () => Promise.reject(new Error('Cannot read settings.json')),
+          writeSettings: writeTargetSettings,
+        },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
+      if (options.reset || trackerLifecycle.manifestWritten) {
+        const line = formatFlagSettingsLine(reportedFlagKeys, !!options.reset);
+        if (line !== null) p.log.info(line);
+      }
+      if (seedManifest !== null) {
+        for (const setting of newItems.settings) {
+          if (setting.id === INIT_SETTINGS.safeDelete.id && partialSafeDelete) continue;
+          if (setting.question && !answeredSettings.has(setting.id) &&
+              (setting.id !== INIT_SETTINGS.archive.id || answers.archive.kind !== 'unavailable')) {
+            p.log.info(formatNewSettingLine(setting, offIfUnanswered.has(setting.id)));
+          }
+        }
+        if (trackerLifecycle.manifestWritten) {
+          for (const setting of completedSettings.filter(({ id }) => describedSettings.has(id))) {
+            p.log.info(formatNewSettingLine(setting, offIfUnanswered.has(setting.id) ||
+              (setting.id === INIT_SETTINGS.design.id && !switches.design)));
+          }
+        }
+        for (const command of commandRecord.pending) p.log.info(formatNewCommandLine(command));
+      }
+      if (enableNewFlags === undefined) {
+        for (const flag of newFlags) p.log.info(formatNewFlagLine(flag));
+      }
       const installDir = path.join(claudeDir, 'agents', 'devflow');
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.
@@ -2783,6 +2739,8 @@ export const initCommand = new Command('init')
         trackerLifecycle,
         installRecord,
         savedFeatures: manifestData.features,
+        settingsSucceeded,
+        hudConfigured,
       };
     });
     const settlement = await settleManifestStep({
@@ -2792,7 +2750,7 @@ export const initCommand = new Command('init')
       prior: existingManifest?.features ?? null,
       settingsPath,
       gitRoot,
-      memoryEnabled,
+      memoryEnabled: manifestState.intended.memory,
       keepMemoryQueue: memoryLimit !== null && options.memory !== false,
       curationEnabled,
       curationMove,
@@ -2805,31 +2763,24 @@ export const initCommand = new Command('init')
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
-    if (settlement.kind === 'stop') return;
-    if (process.platform === 'win32' && (settingsFailed || !manifestState.persisted)) {
+    if (settlement.kind === 'stop') {
+      logSummaryLines(safeDeleteLines);
+      logSummaryLines(archiveLines);
+      return;
+    }
+    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded, hudConfigured } = settlement.value;
+    if (process.platform === 'win32' && (!settingsSucceeded || !manifestState.persisted)) {
       if (!waitedForProxyUpdate) s.stop('Installation failed');
+      logSummaryLines(safeDeleteLines);
+      logSummaryLines(archiveLines);
       p.log.info(INCOMPLETE_INSTALL_HELP);
       process.exitCode = 1;
       return;
     }
-    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
 
-    if (waitedForProxyUpdate) p.log.success('Installation complete');
-    else s.stop('Installation complete');
-
-    // The managed config is in place. The archive can record and later restore its own edit.
-    if (answers.archive.kind === 'enable' || answers.archive.kind === 'disable') {
-      const archive = loadArchiveContext(devflowDir, process.cwd());
-      if (archive === undefined) p.log.warn('Archive scripts are not available.');
-      else if (answers.archive.kind === 'enable') {
-        const result = await enableArchive(archive, { source: answers.archive.source, machineOnly: homeRootedRepo });
-        // Report future storage only if the user did not turn the archive off during setup.
-        if (result.kind === 'ready' || (result.kind === 'not-ready' && !result.turnedOff)) {
-          p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
-        }
-      } else {
-        disableArchive(archive, undefined, false, { offNotice: answers.archive.offNotice });
-      }
+    if (verbose) {
+      if (waitedForProxyUpdate) p.log.success('Installation complete');
+      else s.stop('Installation complete');
     }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap,
@@ -2855,10 +2806,10 @@ export const initCommand = new Command('init')
 
     // Shadow override reporting
     const totalShadowed = installReport.shadowedSkills.length + installReport.shadowedRules.length;
-    if (totalShadowed > 0) {
+    if (showDetails && totalShadowed > 0) {
       const parts: string[] = [
-        ...installReport.shadowedSkills.map(s => `skill:${s}`),
-        ...installReport.shadowedRules.map(r => `rule:${r}`),
+        ...installReport.shadowedSkills.map(s => `skill:${escapeName(s)}`),
+        ...installReport.shadowedRules.map(r => `rule:${escapeName(r)}`),
       ];
       p.log.info(`Applied ${totalShadowed} shadow override(s): ${parts.join(', ')}`);
     }
@@ -2892,7 +2843,7 @@ export const initCommand = new Command('init')
 
     // Reference-overlay reporting: the overlay rewrites files inside an installed skill
     // the user may have shadowed, and reports any unit it had to leave alone.
-    logSummaryLines(formatOverlaySummary(installReport));
+    logInitDetails(formatOverlaySummary(installReport), verbose);
 
     // A link the install or the agent model reapply replaced is a change to a path the user made.
     // A folder either refused is not refreshed, and looks refreshed on disk. A path the two steps
@@ -2909,19 +2860,18 @@ export const initCommand = new Command('init')
     // a user who never had the skills.
     const pluginListUnchanged =
       isPluginListUnchanged(existingManifest?.plugins ?? null, effectivePluginNames);
-    logSummaryLines(formatSkillScopeSummary(installReport, pluginListUnchanged));
+    logSummaryLines(formatSkillScopeSummary({
+      removedSkills: installReport.removedSkills, dormantShadows: showDetails ? installReport.dormantShadows : [],
+    }, pluginListUnchanged));
 
     for (const warning of installWarnings) p.log.warn(warning);
     for (const line of curationMove.lines) p.log.warn(describeMoveText(line));
     if (curationMove.notice !== null) p.log.info(curationMove.notice);
 
-    const installedSet = new Set(pluginsToInstall.flatMap(p => p.commands).filter(c => c.length > 0));
-    const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));
-    if (orderedCommands.length > 0) {
-      const commandsNote = orderedCommands
-        .map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`))
-        .join('\n');
-      p.note(commandsNote, 'Available commands');
+    const selectedCommands = new Set(effectivePlugins.flatMap(plugin => plugin.commands));
+    const installedCommands = await installedInitCommands(claudeDir, WORKFLOW_ORDER.filter(cmd => selectedCommands.has(cmd)));
+    if (verbose && installedCommands.length > 0) {
+      p.note(installedCommands.map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`)).join('\n'), 'Available commands');
     }
 
     // Verbose mode: show details
@@ -2943,14 +2893,13 @@ export const initCommand = new Command('init')
 
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
-      else p.log.info(msg.text);
+      else if (showDetails) p.log.info(msg.text);
     }
 
-    // The posting notice (AC-30): once, when the record moves from posting (compliance on, or no
-    // record before this release) to non-posting. It follows the record write, so a record that
-    // was withheld or never reached the disk leaves the notice due for the next init.
+    // The notice follows a saved change to the non-posting build. A person who had an
+    // install must see that posts stop. On a first install it is a detail for --verbose.
     if (
-      trackerLifecycle.manifestWritten &&
+      (verbose || overSaved) && trackerLifecycle.manifestWritten &&
       installRecord !== null &&
       postingNoticeDue(readInstalledVariants(existingManifest?.installedVariants), answers.compliance.enabled)
     ) {
@@ -2982,22 +2931,24 @@ export const initCommand = new Command('init')
       removedRefs: installReport.sweptOrphans.filter(o => o.kind === 'reference').length,
       agent: trackerLifecycle.agent,
     });
-    logSummaryLines(trackerLines);
+    if (verbose && trackerLifecycle.converged) logSummaryLines(trackerLines);
 
     // The gate level this run recorded, from the manifest the run wrote (D-INIT-REAL-OUTCOME).
-    logSummaryLines(formatGateLevelSummary({
+    logInitDetails(formatGateLevelSummary({
       level: answers.gateLevel.level,
       priorLevel: storedGate.value,
       priorOrigin: storedGate.origin,
       kept: answers.gateLevel.carried && answers.gateLevel.origin === 'rejected',
       manifestWritten: trackerLifecycle.manifestWritten,
-    }));
+    }), verbose || installSource.kind === 'rejected' || storedGate.origin === 'rejected' ||
+      (storedGate.value !== undefined && !parseGateLevel(storedGate.value).ok) ||
+      (existingManifest !== null && answers.gateLevel.level !== storedGate.value));
     logSummaryLines(formatDefaultSwitchLines({
-      priorReadable: existingManifest !== null,
+      prior: existingManifest?.scriptsVersion ?? existingManifest?.version ?? null,
+      running: runningVersion,
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
-      saved: savedFeatures,
-      rawKind,
+      saved: { ...savedFeatures, ambient: settingsSucceeded && savedFeatures.ambient },
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
@@ -3013,13 +2964,86 @@ export const initCommand = new Command('init')
     if (auditStep.note !== null) p.note(auditStep.note, 'CLAUDE.md import audit');
     if (auditStep.degraded !== null) p.log.warn(auditStep.degraded);
 
-    // External model routing status line (Advanced path / explicit --proxy flag only)
-    if (proxyEnabled) {
-      p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
+    const saved = trackerLifecycle.manifestWritten;
+    if (verbose && saved && settingsSucceeded) {
+      p.log.info(`Claude Code flags: ${countActiveFlags(savedFeatures.flags)} configured`);
     }
+    const safeDeleteFailed = safeDeleteChanges.some(change => change.kind === 'failed');
+    const safeDeleteOn = finalSafeDeleteStates.some(state => state === 'current' || state === 'outdated');
+    const safeDeleteOffReported = !safeDeleteOn && safeDeleteLines.length > 0;
+    const requestedNewCommands = ask !== 'none' && newCommands.length > 0;
+    const askedSetting = settingQuestions.size > 0;
+    const answeredFlags = enableNewFlags !== undefined;
+    const safeDeleteChanged = safeDeleteChanges.some(change => change.kind === 'installed' || change.kind === 'removed');
+    const writesSucceeded = (archiveSucceeded || answers.archive.kind === 'unavailable') &&
+      saved && installedSettings?.ok === true && settingsSucceeded && trackerLifecycle.converged && projectConfigSucceeded && gitignore !== 'failed' &&
+      rulesSucceeded && securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed;
+    const priorFeatures = installSource.kind === 'saved' ? existingManifest?.features ?? null : null;
+    const settingsUnchanged = priorFeatures !== null && !askPlugins && !askedSetting && !answeredFlags && !requestedNewCommands &&
+      archiveOverride === undefined && writesSucceeded && !denyListChanged && !safeDeleteChanged &&
+      pluginListUnchanged && sameInitFeatures(priorFeatures, savedFeatures);
+    const otherSettingsUnchanged = otherInitSettingsUnchanged({
+      ask, askedSetting, prior: priorFeatures, saved: savedFeatures, writesSucceeded, answeredSettings, answeredFlags,
+      askedCommands: askNewCommands, pluginsUnchanged: pluginListUnchanged, denyListChanged, safeDeleteChanged,
+    });
 
-    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
-    if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
-
-    p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
+    if (overSaved) {
+      const current = escapeName(version);
+      let status = `Installed: ${current}`;
+      if (!saved) status = 'Files installed. Settings were not saved.';
+      else if (installSource.kind === 'saved' && upgrade?.isUpgrade && upgrade.previousVersion !== null) {
+        status = `Updated from ${escapeName(upgrade.previousVersion)} to ${current}`;
+      } else if (installSource.kind === 'saved' && upgrade?.isSameVersion) status = `Installed again: ${current}`;
+      let next = 'To change settings:';
+      if (settingsUnchanged) next = 'Settings unchanged. To change:';
+      else if (otherSettingsUnchanged) next = 'Other settings unchanged. To change:';
+      p.log.success(`${status}\n${next} ${CUSTOMIZE_INIT}`);
+    }
+    const { language } = partitionSelectablePlugins(effectivePlugins);
+    if (!overSaved || verbose) {
+      logSummaryLines(formatInitResult({
+        commands: installedCommands,
+        languages: language.map(plugin => plugin.name),
+        switches: [
+          ['status line', answers.hud && hudConfigured === false ? null : hudConfigured],
+          ['feature knowledge', saved ? knowledgeLimit === null && savedFeatures.knowledge : null],
+          ['rules', rulesSucceeded ? savedFeatures.rules : null],
+          ['safe-delete', safeDeleteFailed || safeDeleteOffReported ? null : safeDeleteOn],
+          ['external models', settingsSucceeded ? proxyEnabled : null],
+          ['compliance', variantConverge.converged ? savedFeatures.compliance.enabled : null],
+          ['deny list', securitySucceeded && denyFilesChecked ? securityMode !== 'none' : null],
+        ],
+        gate: savedFeatures.gateLevel,
+        tracker: trackerLifecycle.converged ? savedFeatures.tracker.provider : null,
+        saved,
+      }));
+    }
+    if (showDetails) {
+      if (knowledgeLimit !== null && options.knowledge !== true) p.log.info(knowledgeLimit);
+      if (routingLimit !== null && options.proxy !== true) p.log.info(routingLimit);
+      if (memoryLimit !== null && options.memory !== true) p.log.info(memoryLimit);
+    }
+    if (settingsSucceeded && proxyEnabled && (verbose || existingManifest?.features.proxy !== true || existingManifest.features.proxyPending === true)) {
+      p.log.info('External model routing: enabled — takes effect in new Claude Code sessions');
+    }
+    if (flowNoticeDue && saved) {
+      if (!archiveWasOn && archiveLines.length === 0 && answers.archive.kind !== 'enable') {
+        archiveLines = archivePackage?.ok === false
+          ? formatInitArchiveUnavailable(archivePackage.error, false) : formatInitArchiveOutcome('off');
+      }
+      if (gitRoot !== null) await reportClaudeignoreIfPresent(gitRoot);
+    }
+    logSummaryLines(archiveLines);
+    logSummaryLines(safeDeleteLines);
+    if (gitignore === 'changed' && showDetails) p.log.info('Changed in this project: .gitignore (it now ignores files of Devflow)');
+    if (!askPlugins && !options.plugin) logSummaryLines(formatMissingLanguages(effectivePlugins, answers.plugins.projectLanguages));
+    if (denyFilesChecked) logSummaryLines(formatInitDenyList(
+      securityMode, denyAction.notice, profile === 'recommended', showDetails, savedDeny === 'none' && !denyListChanged,
+    ));
+    if (!overSaved) {
+      if (variantConverge.converged && !savedFeatures.compliance.enabled) {
+        p.log.info(`Compliance checks: ${INIT_SETTINGS.compliance.command}\nTo change a setting, a command or a language:\n${CUSTOMIZE_INIT}`);
+      } else p.log.info(`To change a setting, a command or a language:\n${CUSTOMIZE_INIT}`);
+    }
+    p.outro(color.green(formatInitReady(overSaved && !verbose ? [] : installedCommands)));
   }));

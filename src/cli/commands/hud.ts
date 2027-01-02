@@ -5,8 +5,10 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { matchesScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
+import type { Result } from '../../core/evidence-policy.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { readUserDenySettings } from '../../targets/claude-code/post-install.js';
 import {
   HUD_COMPONENTS,
   loadConfig,
@@ -132,6 +134,21 @@ export function hasNonDevFlowStatusLine(settingsJson: string): boolean {
   return !isDevFlowStatusLine(settings.statusLine);
 }
 
+type CheckedSettings = Result<string | null, string>;
+
+/** Enable adds a key, so the file must hold a JSON object. The shape of the deny list does not matter here. */
+async function checkEnableSettings(settingsPath: string): Promise<CheckedSettings> {
+  const read = await readUserDenySettings(settingsPath);
+  if (read.ok) return { ok: true, value: read.value?.json ?? null };
+  if (read.error.kind === 'invalid-settings') return { ok: true, value: read.error.json };
+  return { ok: false, error: `${read.error.message} No change was made.` };
+}
+
+async function checkDisableSettings(settingsPath: string): Promise<CheckedSettings> {
+  const read = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+  return read.ok ? { ok: true, value: read.text } : read;
+}
+
 /**
  * Build a fresh Commander Command for the `hud` subcommand.
  * Exported for tests that need per-test isolation without resorting to
@@ -202,13 +219,13 @@ export function createHudCommand(): Command {
     const { settingsPath } = getInstallTarget();
     let checkedText: string | null = null;
     if (options.enable || options.disable) {
-      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+      const checkedSettings = options.enable ? await checkEnableSettings(settingsPath) : await checkDisableSettings(settingsPath);
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;
         return;
       }
-      checkedText = checkedSettings.text;
+      checkedText = checkedSettings.value;
     }
 
     if (options.detail !== undefined || options.forecast !== undefined) {

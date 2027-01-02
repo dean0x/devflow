@@ -513,10 +513,10 @@ describe('reportMigrationResult', () => {
     expect(warnCalls.map(c => c.msg)).toEqual(['warn-one']);
   });
 
-  it('emits success when newlyApplied is non-empty', () => {
+  it('reports the count of newly applied migrations in verbose mode', () => {
     const { logger, calls } = makeLogger();
     const result: RunMigrationsResult = { ...emptyResult, newlyApplied: ['mig-x', 'mig-y'] };
-    reportMigrationResult(result, logger, false);
+    reportMigrationResult(result, logger, true);
     const successCall = calls.find(c => c.method === 'success');
     expect(successCall).toBeDefined();
     expect(successCall!.msg).toContain('2');

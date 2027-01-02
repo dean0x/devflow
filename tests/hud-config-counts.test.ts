@@ -47,6 +47,13 @@ describe('gatherConfigCounts', () => {
     expect(result.rules).toBe(3);
   });
 
+  it('counts the hooks and servers in settings with one byte-order mark', () => {
+    const settings = { hooks: { Stop: [{ hooks: [] }] }, mcpServers: { one: {}, two: {} } };
+    fs.writeFileSync(path.join(tmpClaudeDir, 'settings.json'), `\uFEFF${JSON.stringify(settings)}`);
+
+    expect(gatherConfigCounts(tmpCwd)).toMatchObject({ hooks: 1, mcpServers: 2 });
+  });
+
   it('ignores non-.md/.mdc files and handles missing dirs gracefully', () => {
     // Project rules dir exists but only has a .txt file
     fs.mkdirSync(path.join(tmpCwd, '.claude', 'rules'), { recursive: true });

@@ -1174,6 +1174,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         ['features array', '{"features":[false]}', 'true', 'true'],
         ['CRLF', ' \r\n{}\r\n', 'true', 'true'],
         ['byte-order mark and CRLF', '\uFEFF{"features":{"memory":false}}\r\n', 'false', 'true'],
+        ['two byte-order marks', '\uFEFF\uFEFF{"features":{}}', 'false', 'false'],
       ] as const)('%s', (_label, raw, memory, curation) => {
         expect(gates(raw)).toEqual({ memory, curation, exitCode: 0 });
       });

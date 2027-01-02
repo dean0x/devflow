@@ -35,7 +35,7 @@ Use `WORKTREE_PATH` if given, else cwd, as `{root}`.
 
 `COMMAND_INPUT` is the text in `<command-input>`:
 - Opens with an issue candidate → issue mode (one = single-ref, more = multi-issue)
-- Existing `.md` path → **error**: "Use /devflow:implement with plan documents"
+- Existing `.md` path → **error**: "Use a feature description, not a plan file."
 - Other text → feature description
 - Empty → use conversation context
 
@@ -484,7 +484,7 @@ Capture `ISSUE_NUMBER` from the Track agent output.
 - {{knowledge_report_line("planned files")}}
 - Gate level: {GATE_LEVEL}, depth {depth from CONFIRMED_SCOPE, else normal}, with any level note
 - Size forecast line, or after a second refusal this fixed line: `Size forecast: missing`
-- Suggested next step: `/devflow:implement {artifact-path}` or `/devflow:implement {ref}`. Use `#{ISSUE_NUMBER}` on GitHub or `{ISSUE_NUMBER}` on Jira or Linear.
+- Suggested next step: If installed, run `/devflow:implement` with `{artifact-path}` or the issue ref: `#{ISSUE_NUMBER}` on GitHub or `{ISSUE_NUMBER}` on Jira or Linear.
 
 ## Principles
 

@@ -29,10 +29,11 @@ import { addProxyHooks } from '../src/cli/commands/proxy.js';
 import { runHookCommand, scriptCommand, type Settings } from '../src/targets/claude-code/hooks.js';
 import { getDevFlowDirectory, getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import { getPackageRoot } from '../src/core/paths.js';
+import { generateSafeDeleteBlock } from '../src/core/safe-delete-install.js';
 
 vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
   const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
-  return { ...paths, getManagedSettingsPath: vi.fn(paths.getManagedSettingsPath) };
+  return { ...paths, getManagedSettingsPath: vi.fn(() => path.join(os.homedir(), 'managed-settings.json')) };
 });
 
 vi.mock('@clack/prompts', async importOriginal => ({
@@ -2402,6 +2403,77 @@ describe('full uninstall with a routing check', () => {
     }
   });
 
+  it('previews each part that uninstall asks about, and --keep-docs leaves the deny list out', async () => {
+    const claudeignore = path.join(home, '.claudeignore');
+    const profile = path.join(home, '.zshrc');
+    const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
+    const wipe = `Everything in ${devflowDir}/, with no copies (if confirmed)`;
+    const parts = [
+      `${claudeignore} (if confirmed)`,
+      'Security deny list in user settings + managed settings (if confirmed)',
+      `Safe-delete function in ${profile} (if confirmed)`,
+    ];
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    const preview = async (...flags: string[]) => {
+      info.mockClear();
+      expect(await runCommand(false, ['--scope', 'user', '--dry-run', ...flags])).toBe(0);
+      const lines: string[] = info.mock.calls.flat().map(line => line.trim());
+      return lines.filter(line => line.endsWith('(if confirmed)'));
+    };
+    expect(await preview()).toEqual([wipe]);
+
+    const deny = JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY].slice(0, 1) } });
+    const files = new Map([
+      [claudeignore, 'private/\n'], [profile, `${block}\n`],
+      [path.join(claudeDir, 'settings.json'), deny], [path.join(home, 'managed-settings.json'), deny],
+    ]);
+    for (const [file, body] of files) await fs.writeFile(file, body);
+
+    expect(await preview()).toEqual([wipe, ...parts]);
+    expect(await preview('--keep-docs')).toEqual([parts[0], parts[2]]);
+    for (const [file, body] of files) await expect(fs.readFile(file, 'utf8')).resolves.toBe(body);
+
+    // A terminal run asks about the same parts, in the same order.
+    const asked: string[] = [];
+    vi.mocked(clack.confirm).mockImplementation(async ({ message }) => {
+      asked.push(message);
+      return false;
+    });
+    expect(await runCommand(true, ['--scope', 'user'])).toBe(0);
+    expect(asked).toEqual([
+      `Remove entire ${devflowDir}? This deletes everything in this folder, even items not listed above.`,
+      '.claudeignore found. Remove it? (may contain custom rules)',
+      'Remove Devflow security deny list from user settings + managed settings?',
+      `Remove safe-delete function from ${profile}?`,
+    ]);
+  });
+
+  it.each(['{', ' '.repeat(1024 * 1024 + 1)])('names managed settings that it cannot check, and offers no removal (case %#)', async body => {
+    const managed = path.join(home, 'managed-settings.json');
+    await fs.writeFile(managed, body);
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    expect(await runCommand(false, ['--scope', 'user', '--dry-run'])).toBe(0);
+    expect(warn).toHaveBeenCalledWith(`Could not check managed settings. Kept ${managed}.`);
+    expect(info.mock.calls.flat().join('\n')).not.toContain('Security deny list');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('warns, finishes the rest and exits 0 if the scripts folder stays', async () => {
+    const scripts = path.join(devflowDir, 'scripts');
+    await fs.mkdir(scripts);
+    await fs.writeFile(path.join(scripts, 'tool.sh'), '');
+    await fs.chmod(scripts, 0o555);
+    const warn = vi.spyOn(clack.log, 'warn');
+    try {
+      expect(await runCommand(false)).toBe(0);
+      expect(warn).toHaveBeenCalledWith(`Could not remove ${scripts}.`);
+      await fs.access(path.join(scripts, 'tool.sh'));
+      await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await fs.chmod(scripts, 0o755);
+    }
+  });
+
   it('does not preview a full removal when the settings file needs repair', async () => {
     await fs.writeFile(path.join(claudeDir, 'settings.json'), '{');
     const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
@@ -3732,6 +3804,23 @@ describe('runCleanupPhase (A8)', () => {
     })).resolves.not.toThrow();
   });
 
+  it('keeps the other managed settings when uninstall removes the Devflow list', async () => {
+    const managedPath = path.join(tmpCwd, 'managed-settings.json');
+    const locate = vi.mocked(getManagedSettingsPath).mockReturnValue(managedPath);
+    const confirm = vi.mocked(clack.confirm).mockResolvedValueOnce(true);
+    const kept = { model: 'sonnet', permissions: { deny: ['Bash(my-own-rule *)'] } };
+    try {
+      const deny = [...kept.permissions.deny, ...DEVFLOW_HISTORICAL_DENY];
+      await fs.writeFile(managedPath, JSON.stringify({ ...kept, permissions: { deny } }));
+      await runCleanupPhase({ scopesToUninstall: ['user'], keepDocs: false, verbose: false, cwd: tmpCwd,
+        isTTY: true, settingsAlreadyRemoved: true });
+      expect(JSON.parse(await fs.readFile(managedPath, 'utf-8'))).toEqual(kept);
+    } finally {
+      locate.mockRestore();
+      confirm.mockReset();
+    }
+  });
+
   it('(A8) preserves .devflow/ in non-TTY mode (no prompt — keepDocs:false but not interactive)', async () => {
     // isTTY:false is an explicit input, not an ambient global — no prompt can fire.
     const devflowDir = path.join(tmpCwd, '.devflow');
@@ -4813,6 +4902,12 @@ describe('the project-data step keeps a data area that git tracks files in, or d
         expect(out).toContain(`${path.join(devflow, 'memory')}/ (kept: git tracks it, or git did not answer)`);
         expect(out).not.toContain(`${path.join(devflow, 'memory')}/ (if confirmed)`);
         expect(out).toContain(`${path.join(devflow, 'docs')}/ (if confirmed)`);
+
+        const kept = await captureStdout(() => runDryRunPhase({
+          scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [], keepDocs: true,
+        }));
+        expect(kept).toContain(`${path.join(devflow, 'docs')}/ (kept: --keep-docs)`);
+        expect(kept).not.toContain('(if confirmed)');
         expect(await projectTree(devflow), 'a dry run writes nothing').toEqual(before);
       } finally {
         vi.mocked(process.cwd).mockRestore();

@@ -1,19 +1,5 @@
-/**
- * Tracker prompt helpers for devflow init.
- *
- * CLI-layer module: prompt-rendering logic lives in src/cli/commands/,
- * core business logic stays in src/core/tracker.ts.
- *
- * The wizard gate keys on `modePromptShown` (was the Setup-mode
- * p.select prompt actually shown?), never on the mode name, so --recommended
- * (flag, no prompt) and the non-TTY fallback preserve their promptless contracts.
- * runTrackerStep never calls process.exit() or throws — callers
- * own the cancel idiom (p.cancel + process.exit(0)), keeping try/finally safe.
- * The shared DI seam (PromptOutcome, WizardPromptIO, clackNote, clackSelect) is
- * defined once in prompt-io.ts and imported here, never re-declared.
- */
-
-import { clackNote, clackSelect, shouldRunPromptedWizardStep, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
+/** Issue tracker question for devflow init. */
+import { clackNote, clackSelect, formatQuestionBox, type PromptOutcome, type WizardPromptIO } from './prompt-io.js';
 import {
   DEFAULT_TRACKER_PROVIDER,
   TRACKER_PROVIDERS,
@@ -21,72 +7,15 @@ import {
   type TrackerProvider,
 } from '../../core/tracker.js';
 
-// ── Shared prompt content ──────────────────────────────────────────────────────
-
-/** Message shown on the tracker provider select prompt. */
-export const TRACKER_SELECT_MESSAGE = 'Issue tracker for this machine';
-
-/** Build clack select options for the tracker provider list. */
-export function providerChoices(): Array<{ value: TrackerProvider; label: string; hint: string }> {
-  return TRACKER_PROVIDERS.map(provider => ({
-    value: provider.id,
-    label: provider.label,
-    hint: provider.hint,
-  }));
-}
-
-/**
- * Format a padded provider catalogue suitable for a clack note body.
- * Produces: `  github     — GitHub Issues through the gh CLI`
- */
-export function formatProviderCatalogue(): string {
-  return 'Valid provider IDs:\n' +
-    TRACKER_PROVIDERS.map(p => `  ${p.id.padEnd(10)} — ${p.hint}`).join('\n');
-}
-
-/**
- * Format tracker state for the Recommended-mode summary line and note header.
- *
- * Pure function — no I/O, no side effects. `github` carries the `(default)`
- * marker so a user reading the summary can tell "I chose this" from "this is
- * what devflow does when nobody chooses".
- */
+/** Format tracker state for the install summary. */
 export function formatTrackerSummary(provider: TrackerProvider): string {
   return provider === DEFAULT_TRACKER_PROVIDER ? `${provider} (default)` : provider;
 }
 
-// ── Gate predicate ─────────────────────────────────────────────────────────────
-
-/** Use the shared wizard gate. The tracker flag overrides the prompt. */
-export function shouldRunTrackerStep(input: {
-  mode: 'recommended' | 'advanced';
-  modePromptShown: boolean;
-  isTTY: boolean;
-  hasCliOverride: boolean;
-}): boolean {
-  return shouldRunPromptedWizardStep(input);
-}
-
-// ── DI seam ────────────────────────────────────────────────────────────────────
-
-/**
- * Injectable prompt interface for runTrackerStep.
- *
- * Extends WizardPromptIO (prompt-io.ts) with the tracker-specific three-value
- * provider select. `WizardPromptIO.select` is boolean-typed, so `selectProvider`
- * is declared as a SIBLING rather than widening the shared base — widening it
- * would change the seam for every other wizard step. `clackSelect<T>` is already
- * generic, so the shared adapter needs no change.
- *
- * The inherited boolean `select` is unused by `runTrackerStep` (the tracker
- * question is a 3-value choice, never a Yes/No confirm); it is inherited so this
- * seam stays substitutable for the shared one, and `buildClackTrackerPrompts`
- * wires it to the same shared adapter every other step uses.
- */
-export interface TrackerPromptIO extends WizardPromptIO {
+export interface TrackerPromptIO extends Pick<WizardPromptIO, 'note'> {
   selectProvider: (opts: {
     message: string;
-    options: Array<{ value: TrackerProvider; label: string; hint: string }>;
+    options: Array<{ value: TrackerProvider; label: string }>;
     initialValue: TrackerProvider;
   }) => Promise<PromptOutcome<TrackerProvider>>;
 }
@@ -99,10 +28,7 @@ export interface TrackerPromptIO extends WizardPromptIO {
 export function buildClackTrackerPrompts(): TrackerPromptIO {
   return {
     note: clackNote,
-
-    select: (opts) => clackSelect(opts),
-
-    selectProvider: (opts) => clackSelect(opts),
+    selectProvider: clackSelect,
   };
 }
 
@@ -128,45 +54,23 @@ export interface TrackerStepCancelled {
 
 export type TrackerStepOutcome = TrackerStepResolved | TrackerStepCancelled;
 
-/**
- * Run the tracker wizard step.
- *
- * Flow:
- *   1. Note — "Current setting: …" header then the provider catalogue.
- *   2. Provider select — labelled GitHub / Jira / Linear with hints, seeded from
- *      the prior state. `p.select`, never `p.confirm`: Enter-through must be an
- *      INFORMED keep of a named provider, not a y/N reflex.
- *
- * Returns:
- *   {kind:'resolved', state, messages} — step completed; `state` is the chosen
- *     TrackerFeatureState; `messages` are emitted by the caller.
- *   {kind:'cancelled'} — user pressed Escape; caller runs p.cancel + process.exit(0).
- *
- * Invariants:
- *   - Never calls process.exit(), never throws.
- *   - The returned state is always a fresh object, never the seed.
- *   - All I/O is routed through the `prompts` parameter (injectable for tests).
- */
+/** Show the saved provider and let the user keep or change it. */
 export async function runTrackerStep(opts: {
   seed: TrackerFeatureState;
   prompts: TrackerPromptIO;
 }): Promise<TrackerStepOutcome> {
   const { seed, prompts } = opts;
 
-  prompts.note(
-    `Current setting: ${formatTrackerSummary(seed.provider)}\n\n` +
-    'Selects which issue tracker devflow reads and writes when a workflow\n' +
-    'needs an issue. GitHub is the default and needs no extra setup.\n' +
-    'Jira and Linear learn your project\'s issue conventions in the\n' +
-    'background at the next session start; pull requests stay on GitHub\n' +
-    'either way.\n\n' +
-    formatProviderCatalogue(),
-    'Issue tracker',
-  );
+  const label = TRACKER_PROVIDERS.find(({ id }) => id === seed.provider)?.label ?? seed.provider;
+  prompts.note(formatQuestionBox({
+    text: 'Where Devflow reads and writes issues. Pull requests stay on GitHub.\n' +
+      'Jira and Linear need their MCP server in Claude Code.',
+    current: seed.provider === DEFAULT_TRACKER_PROVIDER ? `${label} (default)` : label,
+  }), 'Issue tracker');
 
   const outcome = await prompts.selectProvider({
-    message: TRACKER_SELECT_MESSAGE,
-    options: providerChoices(),
+    message: 'Which issue tracker?',
+    options: TRACKER_PROVIDERS.map(({ id, label }) => ({ value: id, label })),
     initialValue: seed.provider,
   });
 

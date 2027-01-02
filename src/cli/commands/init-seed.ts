@@ -14,24 +14,49 @@
  */
 
 import {
-  resolveExistingViewMode,
-  settingHoldsManagedShape,
-  respectUserOwnedSettings,
+  seedInitFlags,
   FLAG_REGISTRY,
   defaultValueOf,
-  readViewMode,
+  isNeutral,
   type ClaudeCodeFlag,
   type FlagsRecord,
-  type ViewMode,
 } from '../../core/flags.js';
 import { type FeatureConfig } from '../../core/feature-config.js';
-import { isOptInFeatureOn } from '../../core/feature-switch.js';
-import { type ManifestData } from '../../core/manifest.js';
-import { partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
+import { isOptInFeatureOn, readStoredMachineFeature } from '../../core/feature-switch.js';
+import { DEFAULT_GATE_LEVEL, type GateLevel } from '../../core/gate-level.js';
+import { detectUpgrade, isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
+import { PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
+import type { ArchiveConsentSnapshotRead, ArchiveConsentSnapshot } from '../../core/archive-consent.js';
+import { ARCHIVE_NAME } from './archive-copy.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
+
+export type InitSource =
+  | { readonly kind: 'new'; readonly choices: null; readonly hudOnly: ManifestData | null }
+  | { readonly kind: 'saved'; readonly choices: ManifestData; readonly hudOnly: null }
+  | { readonly kind: 'uninstall-copy'; readonly choices: ManifestData; readonly hudOnly: ManifestData | null }
+  | { readonly kind: 'rejected'; readonly choices: null; readonly hudOnly: null };
+
+export function isHudOnlyManifest(manifest: ManifestData): boolean {
+  return manifest.plugins.length === 0 && manifest.knownPlugins === undefined;
+}
+
+/** Classify the choices, not the artifacts. A HUD-only record holds only HUD and gate level choices. */
+export function resolveInitSource(input: {
+  readonly manifest: ManifestData | null;
+  readonly manifestAbsent: boolean;
+  readonly uninstallCopy: ManifestData | null;
+  readonly reset: boolean;
+}): InitSource {
+  const { manifest, manifestAbsent, uninstallCopy, reset } = input;
+  if (reset) return { kind: 'new', choices: null, hudOnly: null };
+  if (manifest === null && !manifestAbsent) return { kind: 'rejected', choices: null, hudOnly: null };
+  if (manifest !== null && !isHudOnlyManifest(manifest)) return { kind: 'saved', choices: manifest, hudOnly: null };
+  if (uninstallCopy !== null) return { kind: 'uninstall-copy', choices: uninstallCopy, hudOnly: manifest };
+  return { kind: 'new', choices: null, hudOnly: manifest };
+}
 
 /** Per-feature boolean state for the init seed. */
 export interface FeatureSeed {
@@ -41,11 +66,11 @@ export interface FeatureSeed {
   knowledge: boolean;
   curation: boolean;
   rules: boolean;
-  /** External model routing. Advanced-init only; never part of Recommended defaults. */
+  /** External model routing. Never part of the Recommended values. */
   proxy: boolean;
   /**
    * Behavior rule switch (D-BEHAVIOR-OPT-IN) — seeded from the manifest, off by default:
-   * opt-in, never auto-enabled, and asked only in the Advanced wizard.
+   * opt-in, never auto-enabled, and never asked.
    */
   behavior: boolean;
   /**
@@ -79,42 +104,270 @@ export interface FeatureSeed {
   gateLevel: unknown;
 }
 
-/**
- * D-AMBIENT-CURATION-OPT-IN: New installs and `--reset` start with ambient mode and curation off.
- * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
- * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
- */
-export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: false,
-  memory: false,
-  hud: true,
-  knowledge: true,
-  curation: false,
-  rules: true,
-  proxy: false,
-  behavior: false,
-  tdd: true,
-  design: false,
-  compliance: { enabled: false, frameworks: [] },
-  tracker: { provider: DEFAULT_TRACKER_PROVIDER },
-  gateLevel: undefined,
+interface InitSetting<Value = unknown> {
+  readonly id: string;
+  /** The first version in which init asked for this setting. */
+  readonly since: string;
+  readonly label: string;
+  readonly command: string;
+  readonly needsYes: boolean;
+  readonly question: boolean;
+  readonly start: Value;
+  readonly recommended: Value;
+}
+
+const CLI = 'npx devflow-kit';
+const COMPLIANCE_OFF: ComplianceFeatureState = { enabled: false, frameworks: [] };
+const GITHUB_TRACKER: TrackerFeatureState = { provider: DEFAULT_TRACKER_PROVIDER };
+
+type SettingValues = Omit<FeatureSeed, 'gateLevel'> & {
+  gateLevel: GateLevel;
+  archive: boolean;
+  safeDelete: boolean;
+  security: SecurityMode;
+  attribution: boolean;
 };
 
+/** Set this to the Devflow release with the better archive lessons. */
+export const ARCHIVE_LESSONS_VERSION: string = '';
+
+export function archiveInitSetting(lessonsVersion: string) {
+  return {
+    id: 'archive', since: lessonsVersion || '3.33.0', label: ARCHIVE_NAME, command: `${CLI} archive --enable`,
+    needsYes: true, question: true, start: false, recommended: lessonsVersion !== '',
+  } as const;
+}
+
+export type ArchiveRecommendation = {
+  readonly kind: 'question' | 'notice';
+  readonly expected: ArchiveConsentSnapshot;
+};
+
+/** Decide whether Recommended may ask for consent or show the opt-out box. */
+export function resolveArchiveRecommendation(input: {
+  readonly source: InitSource['kind'];
+  readonly isTTY: boolean;
+  readonly recommended?: boolean;
+  readonly customize: boolean;
+  readonly plugin: boolean;
+  readonly reset?: boolean;
+  readonly override?: boolean;
+  readonly consent: ArchiveConsentSnapshotRead | undefined;
+  readonly available: boolean;
+}, lessonsVersion: string): ArchiveRecommendation | null {
+  if (!archiveInitSetting(lessonsVersion).recommended || !input.available || !input.isTTY ||
+      input.source !== 'new' || input.plugin || input.customize || input.override !== undefined || !input.consent?.ok) return null;
+  const expected = input.consent.value;
+  if (input.reset && input.recommended) return null;
+  if (expected.kind !== 'missing' && !(input.reset && Object.keys(expected.consent.projects).length === 0)) return null;
+  return { kind: input.recommended ? 'notice' : 'question', expected };
+}
+
+export function resolveArchiveInitAction(input: {
+  readonly override?: boolean;
+  readonly ask: boolean;
+  readonly available: boolean;
+  readonly isTTY: boolean;
+  readonly reset?: boolean;
+  readonly recommended?: boolean;
+  readonly recommendedAnswer?: boolean;
+  readonly recommendation: ArchiveRecommendation | null;
+  readonly hasConsent: boolean;
+}): 'ask' | 'explicit-yes' | 'recommended-yes' | 'off' | 'keep' | 'unavailable' {
+  if (input.override === false) return 'off';
+  if (input.override === true) return input.available ? 'explicit-yes' : 'unavailable';
+  if (input.recommendation?.kind === 'notice' ||
+      (input.recommendation?.kind === 'question' && input.recommendedAnswer === true)) return 'recommended-yes';
+  if (input.reset && input.hasConsent && (input.recommended || (input.isTTY && input.recommendedAnswer === true))) return 'off';
+  if (!input.available) return 'unavailable';
+  return input.ask ? 'ask' : 'keep';
+}
+
+export const INIT_SETTINGS = {
+  archive: archiveInitSetting(ARCHIVE_LESSONS_VERSION),
+  hud: {
+    id: 'hud', since: '1.8.0', label: 'Status line', command: `${CLI} hud --enable`,
+    needsYes: false, question: true, start: true, recommended: true,
+  },
+  knowledge: {
+    id: 'knowledge', since: '2.0.0', label: 'Feature knowledge', command: `${CLI} knowledge --enable`,
+    needsYes: false, question: true, start: false, recommended: true,
+  },
+  rules: {
+    id: 'rules', since: '2.0.0', label: 'Rules', command: `${CLI} rules --enable`,
+    needsYes: false, question: true, start: true, recommended: true,
+  },
+  proxy: {
+    id: 'proxy', since: '2.0.0', label: 'External models', command: `${CLI} proxy --enable`,
+    needsYes: true, question: true, start: false, recommended: false,
+  },
+  compliance: {
+    id: 'compliance', since: '2.0.0', label: 'Compliance', command: `${CLI} compliance --enable`,
+    needsYes: true, question: true, start: COMPLIANCE_OFF, recommended: COMPLIANCE_OFF,
+  },
+  tracker: {
+    id: 'tracker', since: '2.5.0', label: 'Issue tracker', command: `${CLI} tracker --set github`,
+    needsYes: false, question: true, start: GITHUB_TRACKER, recommended: GITHUB_TRACKER,
+  },
+  gateLevel: {
+    id: 'gate-level', since: '3.8.0', label: 'Gate level', command: `${CLI} gates --set lean`,
+    needsYes: false, question: true, start: DEFAULT_GATE_LEVEL, recommended: 'lean',
+  },
+  safeDelete: {
+    id: 'safe-delete', since: '1.0.0', label: 'Safe-delete', command: `${CLI} safe-delete --enable`,
+    needsYes: true, question: true, start: true, recommended: true,
+  },
+  security: {
+    id: 'security', since: '1.0.0', label: 'Deny list', command: `${CLI} security --enable`,
+    // Only the managed location needs confirmation.
+    needsYes: true, question: true, start: 'user', recommended: 'none',
+  },
+  ambient: {
+    id: 'ambient', since: '1.1.0', label: 'Ambient mode', command: `${CLI} ambient --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  memory: {
+    id: 'memory', since: '1.0.0', label: 'Working memory', command: `${CLI} memory --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  curation: {
+    id: 'curation', since: '2.0.0', label: 'Curation', command: `${CLI} curation --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  behavior: {
+    id: 'behavior', since: '3.5.0', label: 'Behavior rule', command: `${CLI} behavior --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  attribution: {
+    id: 'suppress-attribution', since: '2.4.0', label: 'AI label suppression', command: `${CLI} flags`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+  tdd: {
+    id: 'tdd', since: '3.13.0', label: 'Test-driven development', command: `${CLI} tdd --enable`,
+    needsYes: false, question: false, start: true, recommended: true,
+  },
+  design: {
+    id: 'design', since: '3.22.0', label: 'Design check', command: `${CLI} design --enable`,
+    needsYes: false, question: false, start: false, recommended: false,
+  },
+} as const satisfies { [K in keyof SettingValues]: InitSetting<SettingValues[K]> };
+
+type InitProfile = 'start' | 'recommended';
+
+export function resolveInitProfile(input: {
+  readonly source: InitSource['kind'];
+  readonly recommended?: boolean;
+  readonly recommendedAnswer?: boolean;
+}): InitProfile {
+  return input.source === 'new' && (input.recommended || input.recommendedAnswer === true)
+    ? 'recommended'
+    : 'start';
+}
+
+function featureDefaults(profile: InitProfile): FeatureSeed {
+  return {
+    ambient: INIT_SETTINGS.ambient[profile],
+    memory: INIT_SETTINGS.memory[profile],
+    hud: INIT_SETTINGS.hud[profile],
+    knowledge: INIT_SETTINGS.knowledge[profile],
+    curation: INIT_SETTINGS.curation[profile],
+    rules: INIT_SETTINGS.rules[profile],
+    proxy: INIT_SETTINGS.proxy[profile],
+    behavior: INIT_SETTINGS.behavior[profile],
+    tdd: INIT_SETTINGS.tdd[profile],
+    design: INIT_SETTINGS.design[profile],
+    compliance: INIT_SETTINGS.compliance[profile],
+    tracker: INIT_SETTINGS.tracker[profile],
+    gateLevel: undefined,
+  };
+}
+
+export const FEATURE_DEFAULTS = featureDefaults('start');
+
 export const MOVED_DEFAULT_SWITCHES = [
-  { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
-  { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
+  { key: 'ambient', label: 'Ambient mode', disable: `${CLI} ambient --disable` },
+  { key: 'curation', label: 'Curation', disable: `${CLI} curation --disable` },
 ] as const;
 
 /** The complete initial state passed from the hoisted-reads block to init prompts. */
 export interface InitSeed {
   features: FeatureSeed;
-  /** FlagsRecord with all registry flags at their resolved values. view-mode is encoded here. */
+  /** Flag choices before the settings file can affect them. */
+  requestedFlags: FlagsRecord;
+  /** Flags to show in prompts after checking the current settings. */
   flags: FlagsRecord;
   workflowPlugins: string[];
   languagePlugins: string[];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** A normalized feature value does not prove that the manifest stored it. */
+export function hasStoredSwitch(features: Readonly<Record<string, unknown>> | undefined, id: string): boolean {
+  if (features === undefined) return false;
+  if (id === 'knowledge' || id === 'curation') return readStoredMachineFeature(features, id) !== undefined;
+  return Object.hasOwn(features, id) && typeof features[id] === 'boolean';
+}
+
+/** Find new settings, default-on flags and default workflow commands from trusted registries. */
+export function resolveNewInitItems(
+  manifest: ManifestData | null,
+  plugins: PluginDefinition[],
+  options: {
+    readonly flags?: readonly ClaudeCodeFlag[];
+    readonly settings?: readonly InitSetting[];
+    readonly storedFeatures?: Readonly<Record<string, unknown>>;
+    readonly unavailableSettings?: ReadonlySet<string>;
+  } = {},
+) {
+  const applicable = (options.settings ?? Object.values(INIT_SETTINGS)).filter(({ id }) =>
+    !options.unavailableSettings?.has(id),
+  );
+  const knownSettings = { ...manifest?.knownSettings };
+  const settings = applicable.filter(({ id, since }) => {
+    if (manifest?.knownSettings !== undefined) return !isKnownSetting(since, knownSettings[id]);
+    if (!isKnownSetting(since, manifest?.version)) return true;
+    knownSettings[id] = since;
+    return false;
+  });
+  const flags = (options.flags ?? FLAG_REGISTRY).filter(flag =>
+    !Object.hasOwn(manifest?.features.flags ?? {}, flag.id) && !isNeutral(flag, defaultValueOf(flag)),
+  );
+  const knownPlugins = new Set([...PREVIOUS_COMMAND_PLUGINS, ...manifest?.knownPlugins ?? [], ...manifest?.plugins ?? []]);
+  const commands = partitionSelectablePlugins(plugins).workflow.filter(plugin =>
+    !plugin.optional && !knownPlugins.has(plugin.name),
+  );
+  const offIfUnanswered = settings.filter(({ id, since, start, recommended }) => {
+    if (options.storedFeatures === undefined || hasStoredSwitch(options.storedFeatures, id)) return false;
+    // The reader supplies true for these absent switches. Keep that default only
+    // for an install from a version that knew the switch.
+    if (id === INIT_SETTINGS.curation.id || id === INIT_SETTINGS.memory.id || id === INIT_SETTINGS.knowledge.id) {
+      const release = detectUpgrade(since, manifest?.version ?? null);
+      return !release.isSameVersion && !release.isDowngrade;
+    }
+    return start === true || recommended === true;
+  }).map(({ id }) => id);
+  return { settings, flags, commands, offIfUnanswered, knownSettings };
+}
+
+/** Use the same new commands for the reminder and the manifest snapshot. */
+export function resolveInitCommandRecord(input: {
+  readonly registry: readonly PluginDefinition[];
+  readonly installed: readonly string[];
+  readonly pending: readonly PluginDefinition[];
+  readonly prior: readonly string[];
+  readonly asked: boolean;
+  readonly partial: boolean;
+}) {
+  const installed = new Set(input.installed);
+  const pending = input.asked ? [] : input.pending.filter(plugin => !installed.has(plugin.name));
+  const deferred = new Set(pending.map(plugin => plugin.name));
+  const known = input.partial ? [...input.prior] : [...new Set([
+    ...input.prior,
+    ...input.registry.filter(plugin => !deferred.has(plugin.name)).map(plugin => plugin.name),
+  ])];
+  return { known, pending };
+}
 
 /**
  * Resolve feature booleans for the init seed: every feature comes from
@@ -127,77 +380,40 @@ export interface InitSeed {
  * `true` would silently re-enable a feature the user turned off. State-aware
  * re-init preserves the prior machine-wide choice, the manifest's.
  */
-export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed {
-  const ambient = manifest?.features.ambient ?? FEATURE_DEFAULTS.ambient;
-  const hud = manifest?.features.hud ?? FEATURE_DEFAULTS.hud;
-  const rules = manifest?.features.rules ?? FEATURE_DEFAULTS.rules;
-  const proxy = manifest?.features.proxy ?? FEATURE_DEFAULTS.proxy;
-  // D-BEHAVIOR-OPT-IN: a manifest from before the switch has no key — it seeds the default (off).
-  const behavior = manifest?.features.behavior ?? FEATURE_DEFAULTS.behavior;
-  // The tdd switch: a manifest from before it reads on (readManifest), so re-init keeps what the machine holds.
-  const tdd = manifest?.features.tdd ?? FEATURE_DEFAULTS.tdd;
-  // Return a fresh object so callers never hold a reference to FEATURE_DEFAULTS.compliance.
-  // Without the spread, `manifest?.features.compliance ?? FEATURE_DEFAULTS.compliance` returns
-  // the module-level default by reference — downstream mutation would corrupt it process-wide.
-  const rawCompliance = manifest?.features.compliance ?? FEATURE_DEFAULTS.compliance;
+export function resolveSeedFeatures(manifest: ManifestData | null, profile: InitProfile = 'start'): FeatureSeed {
+  const defaults = profile === 'start' ? FEATURE_DEFAULTS : featureDefaults(profile);
+  const ambient = manifest?.features.ambient ?? defaults.ambient;
+  const hud = manifest?.features.hud ?? defaults.hud;
+  const rules = manifest?.features.rules ?? defaults.rules;
+  const proxy = manifest?.features.proxy ?? defaults.proxy;
+  const behavior = manifest?.features.behavior ?? defaults.behavior;
+  const tdd = manifest?.features.tdd ?? defaults.tdd;
+  const rawCompliance = manifest?.features.compliance ?? defaults.compliance;
   const compliance = { ...rawCompliance, frameworks: [...rawCompliance.frameworks] };
-  // Same defensive spread, same reason: `?? FEATURE_DEFAULTS.tracker` alone would
-  // return the module-level default BY REFERENCE and downstream mutation would
-  // corrupt it process-wide.
-  const rawTracker = manifest?.features.tracker ?? FEATURE_DEFAULTS.tracker;
-  const tracker = { ...rawTracker };
+  const tracker = { ...(manifest?.features.tracker ?? defaults.tracker) };
 
-  const memory = manifest?.features.memory ?? FEATURE_DEFAULTS.memory;
-  const knowledge = manifest?.features.knowledge ?? FEATURE_DEFAULTS.knowledge;
-  const curation = manifest?.features.curation ?? FEATURE_DEFAULTS.curation;
+  const memory = manifest?.features.memory ?? defaults.memory;
+  const knowledge = manifest?.features.knowledge ?? defaults.knowledge;
+  const curation = manifest?.features.curation ?? defaults.curation;
   // The raw stored level, with no default operator: `??` would turn a stored `null`
   // into the default, and init would then write the default over a value the
   // fold reads as the strictest level.
   const gateLevel = manifest?.features.gateLevel;
 
-  const design = isOptInFeatureOn(manifest, 'design');
+  const design = manifest === null ? defaults.design : isOptInFeatureOn(manifest, 'design');
   return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
-/**
- * Resolve the flag record for the init seed.
- *
- * Returns a FlagsRecord containing ALL registry flags at their resolved values.
- * FlagsRecord key-presence encodes the "known" concept: present key =
- * known at last install, absent key = new to this install → adopt default on seed.
- *
- * @param manifestFlags - FlagsRecord from the manifest, or null for fresh install.
- * @param registry      - Flag registry to consult; injectable for tests.
- *
- * Rules:
- *   - null manifestFlags (fresh install) → all flags at registry defaults
- *   - Entry present                      → keep (coerceFlagValue is applied at read
- *                                          time via sanitizeFlagsRecord)
- *   - Entry absent                       → adopt registry default
- *   - Unknown IDs from old manifest      → pass through unchanged (forward-compat)
- *
- * Absent key = unknown to this install → adopt default.
- * view-mode is not set here; resolveInitSeed sets flags['view-mode'] after composing.
- */
+/** Keep saved flag choices. Only a fresh install takes every registry default. */
 export function resolveSeedFlags(
   manifestFlags: FlagsRecord | null,
   registry: readonly ClaudeCodeFlag[] = FLAG_REGISTRY,
 ): FlagsRecord {
-  // Fresh install → all flags at registry defaults
-  if (manifestFlags === null) {
-    const result: FlagsRecord = {};
-    for (const flag of registry) {
-      result[flag.id] = defaultValueOf(flag); // single default-rule source (CONS-M2)
-    }
-    return result;
-  }
-
-  // Existing install: copy present entries then adopt defaults for absent flags.
-  // Unknown IDs from the old manifest pass through unchanged (forward-compat).
   const result: FlagsRecord = { ...manifestFlags };
   for (const flag of registry) {
-    if (flag.id in result) continue; // known → keep
-    result[flag.id] = defaultValueOf(flag); // single default-rule source (CONS-M2)
+    if (Object.hasOwn(result, flag.id)) continue;
+    const value = defaultValueOf(flag);
+    if (manifestFlags === null || isNeutral(flag, value)) result[flag.id] = value;
   }
   return result;
 }
@@ -205,68 +421,21 @@ export function resolveSeedFlags(
 /**
  * Resolve the plugin selection buckets for the init seed.
  *
- * @param manifestPlugins - Plugin names stored in the existing manifest,
- *                          or null for a fresh install.
- * @param knownPlugins    - Plugin name snapshot from the last install
- *                          (manifest.knownPlugins), or undefined when the
- *                          manifest pre-dates the snapshot feature.
- * @param allPlugins      - Full plugin registry.
- *
- * Rules:
- *   - null manifestPlugins (fresh) → non-optional workflow plugins preselected,
- *     empty language list (matches current init UI defaults)
- *   - knownPlugins === undefined → split existing into workflow/language buckets,
- *     adopt nothing new
- *   - Otherwise → split + adopt newly-added non-optional selectable plugins
- *     whose name is ∉ knownPlugins and ∉ manifestPlugins
- *
- * The plugins init adds itself (devflow-core-skills, devflow-ambient) are filtered
- * out by partitionSelectablePlugins and never appear in the returned buckets.
+ * Null selects the starter commands. An empty saved list selects no commands.
+ * The caller uses detected languages as defaults only on a fresh install.
  */
 export function resolveSeedPlugins(
-  manifestPlugins: string[] | null,
-  knownPlugins: string[] | undefined,
+  manifestPlugins: readonly string[] | null,
   allPlugins: PluginDefinition[],
 ): { workflowPlugins: string[]; languagePlugins: string[] } {
   const { workflow, language } = partitionSelectablePlugins(allPlugins);
   const workflowNames = new Set(workflow.map(p => p.name));
   const languageNames = new Set(language.map(p => p.name));
 
-  // Fresh install → non-optional workflow plugins preselected, empty language
-  if (manifestPlugins === null) {
-    return {
-      workflowPlugins: workflow.filter(p => !p.optional).map(p => p.name),
-      languagePlugins: [],
-    };
-  }
-
-  // Split existing manifest plugins into the selectable buckets
-  const workflowPlugins = manifestPlugins.filter(n => workflowNames.has(n));
-  const languagePlugins = manifestPlugins.filter(n => languageNames.has(n));
-
-  // Old manifest (no knownPlugins snapshot) → adopt nothing new
-  if (knownPlugins === undefined) {
-    return { workflowPlugins, languagePlugins };
-  }
-
-  // Re-init with a knownPlugins snapshot: adopt new non-optional selectable plugins
-  const knownSet = new Set(knownPlugins);
-  const manifestSet = new Set(manifestPlugins);
-
-  for (const plugin of allPlugins) {
-    if (plugin.optional) continue;            // never auto-adopt optional plugins
-    if (knownSet.has(plugin.name)) continue;  // was known at last install
-    if (manifestSet.has(plugin.name)) continue; // already in the selection
-
-    if (workflowNames.has(plugin.name)) {
-      workflowPlugins.push(plugin.name);
-    } else if (languageNames.has(plugin.name)) {
-      languagePlugins.push(plugin.name);
-    }
-    // Neither bucket includes the core or ambient plugin.
-  }
-
-  return { workflowPlugins, languagePlugins };
+  return {
+    workflowPlugins: (manifestPlugins ?? STARTER_COMMAND_PLUGINS).filter(n => workflowNames.has(n)),
+    languagePlugins: manifestPlugins?.filter(n => languageNames.has(n)) ?? [],
+  };
 }
 
 /**
@@ -281,16 +450,15 @@ export function resolveUnaskedPlugins(
   projectLanguages: readonly string[],
   allPlugins: PluginDefinition[],
 ): string[] {
-  const kept = saved === null ? [] : [...saved.workflowPlugins, ...saved.languagePlugins];
-  if (kept.length > 0) return kept;
-  return [...resolveSeedPlugins(null, undefined, allPlugins).workflowPlugins, ...projectLanguages];
+  if (saved !== null) return [...saved.workflowPlugins, ...saved.languagePlugins];
+  return [...resolveSeedPlugins(null, allPlugins).workflowPlugins, ...projectLanguages];
 }
 
 /**
  * The plugins an init run installs, from the selection and the ambient switch.
  *
- * An empty selection starts with all non-optional plugins except `devflow-ambient`.
- * Every non-empty install includes `devflow-core-skills`.
+ * No selection starts with the starter commands. An empty selection adds no commands.
+ * Every install includes `devflow-core-skills`.
  *
  * D-AMBIENT-FOLLOWS-SWITCH: The default selection, wizard and re-init seed
  * exclude `devflow-ambient` so the switch controls it on each path. An explicit
@@ -299,16 +467,15 @@ export function resolveUnaskedPlugins(
  * Pure function — no I/O; returns a new array, never mutates its inputs.
  */
 export function resolvePluginsToInstall(
-  selectedPlugins: readonly string[],
+  selectedPlugins: readonly string[] | null,
   ambientEnabled: boolean,
   allPlugins: readonly PluginDefinition[],
 ): PluginDefinition[] {
-  let pluginsToInstall = selectedPlugins.length > 0
-    ? allPlugins.filter(p => selectedPlugins.includes(p.name))
-    : allPlugins.filter(p => !p.optional && p.name !== 'devflow-ambient');
+  const selection = selectedPlugins ?? STARTER_COMMAND_PLUGINS;
+  let pluginsToInstall = allPlugins.filter(p => selection.includes(p.name));
 
   const coreSkillsPlugin = allPlugins.find(p => p.name === 'devflow-core-skills');
-  if (pluginsToInstall.length > 0 && coreSkillsPlugin && !pluginsToInstall.includes(coreSkillsPlugin)) {
+  if (coreSkillsPlugin && !pluginsToInstall.includes(coreSkillsPlugin)) {
     pluginsToInstall = [coreSkillsPlugin, ...pluginsToInstall];
   }
 
@@ -319,96 +486,17 @@ export function resolvePluginsToInstall(
   return pluginsToInstall;
 }
 
-/**
- * Extract the attribution suppression state from a settings JSON string.
- *
- * Returns `true` when the exact devflow-managed attribution shape is present —
- * delegating to `settingHoldsManagedShape('suppress-attribution')`, which is the
- * single place that decides "on-disk value equals the managed shape" (consistency-01).
- * Returns `undefined` when the block is absent, holds a custom value, or JSON is
- * malformed — callers fall through to the manifest FlagsRecord entry or the registry
- * default.
- *
- * Return type is `true | undefined` (typescript-06): settings.json can signal ON or
- * nothing — never explicitly OFF. That asymmetry is load-bearing for seeding priority:
- * `undefined` lets the manifest entry or the registry default win, while `true` is an
- * unambiguous "this key was devflow-managed and active".
- *
- * Mirrors resolveExistingViewMode: returns undefined on malformed JSON, absent key,
- * or any non-devflow attribution value.
- *
- * Pure function — no I/O, no side effects.
- */
-export function resolveExistingAttributionSuppression(settingsJson: string): true | undefined {
-  return settingHoldsManagedShape(settingsJson, 'suppress-attribution') ? true : undefined;
-}
-
-/**
- * Compose the full init seed from manifest, settings, and registry.
- *
- * view-mode priority: existing settings.json (non-default) → manifest → 'default'.
- * suppress-attribution priority: settings.json exact devflow shape → manifest → false.
- * All flag overrides are encoded into flags so all flag state lives in one FlagsRecord
- * (fold before strip — the fold happens here).
- *
- * This is the single composition point; callers (init.ts hoist block) call this
- * once and pass `seed` down to prompt wiring.
- */
+/** Compose the prompt seed without changing any files. */
 export function resolveInitSeed(
   seedManifest: ManifestData | null,
   settingsSnapshot: string,
   plugins: PluginDefinition[],
+  ownedFlags: FlagsRecord | null = seedManifest?.features.flags ?? null,
 ): InitSeed {
-  const features = resolveSeedFeatures(seedManifest);
-
-  // features.flags is FlagsRecord; null for fresh install (no manifest).
-  // seedManifest?.features.flags may be absent at runtime on very old manifests not yet
-  // healed — ?? null collapses to fresh-install behavior (all flags at registry defaults).
-  const manifestFlags: FlagsRecord | null = seedManifest?.features.flags ?? null;
-  const flags = respectUserOwnedSettings(
-    resolveSeedFlags(manifestFlags), manifestFlags, settingsSnapshot,
-  );
-
-  const manifestPlugins: string[] | null = seedManifest !== null ? seedManifest.plugins : null;
-  const { workflowPlugins, languagePlugins } = resolveSeedPlugins(
-    manifestPlugins, seedManifest?.knownPlugins, plugins,
-  );
-
-  // Encode the resolved view mode into flags['view-mode'] (all flag state in FlagsRecord).
-  // Priority: existing settings.json (non-default) → flags['view-mode'] from manifest → 'default'.
-  // resolveExistingViewMode returns undefined when absent or 'default' — treated as no-opinion.
-  const existingViewMode = resolveExistingViewMode(settingsSnapshot);
-  const manifestViewMode = readViewMode(flags); // already in flags via resolveSeedFlags spread
-  let resolvedViewMode: ViewMode;
-  if (existingViewMode !== undefined) {
-    resolvedViewMode = existingViewMode;        // settings.json non-default wins
-  } else if (manifestViewMode !== 'default') {
-    resolvedViewMode = manifestViewMode;        // manifest non-default wins
-  } else {
-    resolvedViewMode = 'default';              // fall back to neutral
-  }
-
-  // Encode resolved attribution suppression (D27) into flags['suppress-attribution'].
-  // Priority: settings.json exact devflow shape → manifest FlagsRecord entry → false.
-  // resolveExistingAttributionSuppression returns true only for the exact managed shape
-  // {"commit":"","pr":""}; custom values return undefined so the manifest entry wins.
-  const existingAttr = resolveExistingAttributionSuppression(settingsSnapshot);
-  const resolvedSuppressAttr: boolean = existingAttr !== undefined
-    ? existingAttr                                        // settings.json exact shape wins
-    : flags['suppress-attribution'] === true;             // manifest or registry default
-
-  // Return a fresh spread rather than mutating flags in place — keeps this function pure
-  // per the module docblock and avoids aliasing if the caller inspects seed.flags.
-  return {
-    features,
-    flags: {
-      ...flags,
-      'view-mode': resolvedViewMode,
-      'suppress-attribution': resolvedSuppressAttr,
-    },
-    workflowPlugins,
-    languagePlugins,
-  };
+  const requestedFlags = resolveSeedFlags(seedManifest?.features.flags ?? null);
+  const flags = seedInitFlags(settingsSnapshot, requestedFlags, ownedFlags);
+  const { workflowPlugins, languagePlugins } = resolveSeedPlugins(seedManifest?.plugins ?? null, plugins);
+  return { features: resolveSeedFeatures(seedManifest), requestedFlags, flags, workflowPlugins, languagePlugins };
 }
 
 /**

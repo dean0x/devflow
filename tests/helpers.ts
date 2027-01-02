@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, statSync, promises as fsp } from 'fs'
+import { accessSync, constants, readFileSync, readdirSync, existsSync, statSync, promises as fsp } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -28,6 +28,16 @@ const DIST_COMMANDS_DIR = path.join(ROOT, 'dist', 'commands')
 /** Put the managed-settings redirect before the CLI and any test-specific preloads. Use with sandboxEnv. */
 export function managedCliArgs(args: readonly string[]): string[] {
   return ['--require', path.join(ROOT, 'tests', 'fixtures', 'managed-settings-preload.cjs'), ...args]
+}
+
+export function requireTerminalPython(): string {
+  const python = '/usr/bin/python3'
+  try {
+    accessSync(python, constants.X_OK)
+  } catch {
+    throw new Error(`Terminal tests need an executable ${python}. Install Python 3 at that path.`)
+  }
+  return python
 }
 
 /** On commands and every emitted off command tree. Paths are relative to the repo. */
@@ -711,6 +721,37 @@ export const PR_ONLY_KEYS = ['ISSUE_NUMBER', 'ISSUE_PR_LINK', 'PR_EXCEPTIONS'] a
  * roster guard must still reject.
  */
 export const BUILT_IN_SPAWN_TYPES: readonly string[] = Object.freeze([])
+
+/** Compare registry filenames with Claude Code agent type names. */
+export const normalizeAgentName = (name: string): string => name.replace(/-/g, '').toLowerCase()
+
+/** Collect explicit spawn types from a compiled command. */
+export function spawnedRegistryNames(content: string): Set<string> {
+  const spawned = new Set<string>()
+  for (const [, name] of content.matchAll(/subagent_type[=:]\s*"([^"]+)"/gi)) {
+    if (!BUILT_IN_SPAWN_TYPES.includes(name)) spawned.add(normalizeAgentName(name))
+  }
+  for (const [, name] of content.matchAll(/agentType:\s*"([^"]+)"/gi)) {
+    spawned.add(normalizeAgentName(name))
+  }
+  return spawned
+}
+
+/** One namespaced skill reference and the file that contains it. */
+export interface RawRef {
+  readonly raw: string
+  readonly token: string
+  readonly file: string
+}
+
+/** Collect skill references, not slash-command references or comment markers. */
+export function collectSkillRefs(body: string, file: string): RawRef[] {
+  const refs: RawRef[] = []
+  for (const [, left, token] of body.matchAll(/(.{0,5})devflow:([A-Za-z0-9_{}-]+)/g)) {
+    if (!left.endsWith('/') && !left.includes('<!--')) refs.push({ raw: `devflow:${token}`, token, file })
+  }
+  return refs
+}
 
 export interface CodeSpawnSite {
   readonly file: string

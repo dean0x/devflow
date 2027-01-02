@@ -9,29 +9,15 @@
  * writes the personal `gateLevel` in a repository's `.devflow/config.json`, which
  * still overrides the machine level there.
  *
- * The wizard gate keys on `modePromptShown` (was the Setup-mode p.select prompt
- * actually shown?), never on the mode name, so --recommended (flag, no prompt) and
- * the non-TTY fallback keep their promptless contracts: they carry the stored value
- * through untouched. `--gate-level <level>` sets the level on every path with no
- * prompt. runGateLevelStep and resolveGateLevelForInit never call process.exit() or
- * throw: callers own the cancel idiom (p.cancel + process.exit(0)).
- *
- * The shared DI seam (PromptOutcome, WizardPromptIO, clackNote, clackSelect) is
- * defined once in prompt-io.ts and imported here, never re-declared.
- *
- * Init never writes a level the user did not choose. readManifest() reads a manifest
- * it refuses as no manifest at all, yet `devflow gates` and the settings resolver
- * still read that file's level, so init reads the raw file in that case
- * (storedGateLevelFromRaw): a level found there is kept as stored, and a file that
- * cannot be read at all is named as unreadable, never shown as the default.
+ * Init records a choice from a flag, the question or Recommended. Otherwise it
+ * keeps the stored value as is, also from a manifest that readManifest rejects.
  */
 
 import {
   clackNote,
   clackSelect,
-  shouldRunPromptedWizardStep,
+  formatQuestionBox,
   type PromptOutcome,
-  type WizardPromptIO,
 } from './prompt-io.js';
 import type { SummaryLine } from './install-report.js';
 import {
@@ -47,37 +33,28 @@ import type { ManifestData } from '../../core/manifest.js';
 
 // ── Shared prompt content ──────────────────────────────────────────────────────
 
-/** Message shown on the gate level select prompt. */
-export const GATE_LEVEL_SELECT_MESSAGE = 'Gate level for this machine';
-
-/**
- * One short line for each level, as the select hint and the catalogue show it.
- * clack never wraps a note or a hint, so a hint stays within 60 characters and holds no line
- * break (a guard in `tests/gate-level-prompts.test.ts` holds both). The full effects of each
- * level live in GATE_LEVEL_EFFECT in gates.ts, in `devflow gates` and in the docs.
- * Change a hint when the level it names changes how much it checks; then check
- * GATE_LEVEL_EFFECT and update the pin. The comment on GATE_LEVEL_EFFECT holds the full
- * update rule, the pin and the list of clauses that the two tables share.
- */
-export const GATE_LEVEL_HINTS: Readonly<Record<GateLevel, string>> = Object.freeze({
-  full: 'the most checking: every review focus, and Polish',
-  standard: 'fewer review focuses, no Polish; the default',
-  lean: 'the least checking: no Polish, Validate runs the lint pack',
-});
-
-/** Build clack select options for the gate level list, most to least checking. */
-export function gateLevelChoices(): Array<{ value: GateLevel; label: string; hint: string }> {
-  return GATE_LEVELS.map(level => ({ value: level, label: level, hint: GATE_LEVEL_HINTS[level] }));
-}
-
-/**
- * Format a padded level catalogue suitable for a clack note body.
- * Produces: `  standard  fewer review focuses, no Polish; the default`
- */
-export function formatGateLevelCatalogue(): string {
-  const width = Math.max(...GATE_LEVELS.map(level => level.length));
-  return 'Levels:\n' + GATE_LEVELS.map(level => `  ${level.padEnd(width)}  ${GATE_LEVEL_HINTS[level]}`).join('\n');
-}
+// Keep this table in step with the command sources and the CLI reference.
+const GATE_LEVEL_TABLE = [
+  'Sets how much the commands check. More checks use more tokens.',
+  '',
+  '                                 full       standard   lean',
+  'Review agents for code changes   8 to 19    8 to 18    3',
+  'Review agents for docs only      3          3          3',
+  'Polish (cleans up the code)      yes        no         no',
+  'Tests and lint                   yes        yes        yes (1)',
+  'Findings that get a fix:',
+  '  security                       yes (2)    yes (2)    yes (2)',
+  '  critical and high              yes        yes        yes',
+  '  medium                         yes        some (3)   some (3)',
+  '  low                            yes        no         no',
+  '  older than your change (4)     yes        no         no',
+  '',
+  'With compliance on: one more review agent at each level.',
+  '(1) implement also runs the lint-pack script of your project, if any.',
+  '(2) Or it asks you to decide.',
+  '(3) Wrong results, hidden errors, useless tests, text. Others: a list.',
+  '(4) Security findings always count.',
+].join('\n');
 
 // ── Where the stored level was found ───────────────────────────────────────────
 
@@ -175,15 +152,6 @@ export async function readStoredGateState(
     stored: reset && stored.origin === 'unreadable' ? { origin: 'manifest', value: undefined } : stored,
     rawKind: read.kind,
   };
-}
-
-/** Use the same stored level for `--hud-only`, which does not report moved defaults. */
-export async function readStoredGateLevel(
-  devflowDir: string,
-  manifest: ManifestData | null,
-  reset: boolean,
-): Promise<StoredGateLevel> {
-  return (await readStoredGateState(devflowDir, manifest, reset)).stored;
 }
 
 /**
@@ -309,24 +277,14 @@ export function gateLevelPromptSeed(stored: unknown, origin: StoredGateLevelOrig
   return appliedLevel(classifyGateLevel(stored, origin));
 }
 
-/** The "Current setting" lines of the prompt note, from the stored value and where it was found. Each line fits the 72 columns the note allows. */
-function currentSettingLines(stored: unknown, origin: StoredGateLevelOrigin): string {
+function currentSetting(stored: unknown, origin: StoredGateLevelOrigin): string {
   switch (origin) {
     case 'manifest':
-      return `Current setting: ${describeGateLevel(stored)}`;
+      return describeGateLevel(stored);
     case 'rejected':
-      return [
-        `Current setting: ${describeGateLevel(stored)}`,
-        'It comes from a manifest that devflow rejects.',
-        'Init replaces that manifest and keeps this level',
-        'unless you choose another.',
-      ].join('\n');
+      return `${describeGateLevel(stored)}\nIt comes from a manifest that devflow rejects.`;
     case 'unreadable':
-      return [
-        'Current setting: unknown',
-        `The stored gate level cannot be read, so ${DEFAULT_GATE_LEVEL} applies`,
-        'until you choose a level.',
-      ].join('\n');
+      return `unknown\nThe stored gate level cannot be read.\n${DEFAULT_GATE_LEVEL} applies until you choose a level.`;
     default: {
       const exhaustive: never = origin;
       return exhaustive;
@@ -361,42 +319,11 @@ export function resolveGateLevelInitState(
   return { ok: true, value: parsed.value };
 }
 
-// ── Gate predicate ─────────────────────────────────────────────────────────────
-
-/**
- * Determines whether the gate-level wizard step should run for a given init invocation.
- *
- * The gate table, keyed on modePromptShown and never on the mode name, is
- * `shouldRunPromptedWizardStep` in prompt-io.ts: the one authority for both wizard
- * paths, which reach it through resolveGateLevelForInit. `--gate-level <level>` is
- * the CLI override that suppresses the step on every path.
- *
- * Pure predicate — no side effects, fully testable without a TTY.
- */
-export function shouldRunGateLevelStep(input: {
-  mode: 'recommended' | 'advanced';
-  modePromptShown: boolean;
-  isTTY: boolean;
-  hasCliOverride: boolean;
-}): boolean {
-  return shouldRunPromptedWizardStep(input);
-}
-
-// ── DI seam ────────────────────────────────────────────────────────────────────
-
-/**
- * Injectable prompt interface for runGateLevelStep.
- *
- * Extends WizardPromptIO (prompt-io.ts) with the three-value level select.
- * `WizardPromptIO.select` is boolean-typed, so `selectLevel` is a SIBLING rather
- * than a widening of the shared base, which would change the seam for every other
- * wizard step. The inherited boolean `select` is unused here; it stays so this
- * seam is substitutable for the shared one.
- */
-export interface GateLevelPromptIO extends WizardPromptIO {
+export interface GateLevelPromptIO {
+  note: (message: string, title: string) => void;
   selectLevel: (opts: {
     message: string;
-    options: Array<{ value: GateLevel; label: string; hint: string }>;
+    options: Array<{ value: GateLevel; label: string }>;
     initialValue: GateLevel;
   }) => Promise<PromptOutcome<GateLevel>>;
 }
@@ -409,10 +336,7 @@ export interface GateLevelPromptIO extends WizardPromptIO {
 export function buildClackGateLevelPrompts(): GateLevelPromptIO {
   return {
     note: clackNote,
-
-    select: (opts) => clackSelect(opts),
-
-    selectLevel: (opts) => clackSelect(opts),
+    selectLevel: clackSelect,
   };
 }
 
@@ -431,28 +355,7 @@ export interface GateLevelStepCancelled {
 
 export type GateLevelStepOutcome = GateLevelStepResolved | GateLevelStepCancelled;
 
-/**
- * Run the gate-level wizard step.
- *
- * Flow:
- *   1. Note — "Current setting: …" header, what the level is, and the catalogue.
- *   2. Level select — full / standard / lean with a one-line effect each, starting
- *      on the stored level (re-init) or the default (first install). `p.select`,
- *      never `p.confirm`: Enter-through must be an INFORMED keep of a named level.
- *
- * `stored` is the raw manifest value (see FeatureSeed.gateLevel): the step shows
- * and starts from it, and never narrows it. `storedOrigin` says where it was found
- * (default: the manifest); an unreadable level is shown as unknown, not as the default,
- * and the select then starts on the level that applies.
- *
- * Returns:
- *   {kind:'resolved', level} — the chosen level.
- *   {kind:'cancelled'} — user pressed Escape; caller runs p.cancel + process.exit(0).
- *
- * Invariants:
- *   - Never calls process.exit(), never throws.
- *   - All I/O is routed through the `prompts` parameter (injectable for tests).
- */
+/** Show the current level and ask which level to record. */
 export async function runGateLevelStep(opts: {
   stored: unknown;
   storedOrigin?: StoredGateLevelOrigin;
@@ -460,20 +363,14 @@ export async function runGateLevelStep(opts: {
 }): Promise<GateLevelStepOutcome> {
   const { stored, storedOrigin = 'manifest', prompts } = opts;
 
-  prompts.note(
-    `${currentSettingLines(stored, storedOrigin)}\n\n` +
-    'These commands read the machine gate level:\n' +
-    '/devflow:code-review, /devflow:plan, /devflow:implement,\n' +
-    'and /devflow:resolve. A personal "gateLevel" in a repository\'s\n' +
-    '.devflow/config.json overrides it in that repository. Change it later\n' +
-    'with devflow gates --set <level>.\n\n' +
-    formatGateLevelCatalogue(),
-    'Gate level',
-  );
+  prompts.note(formatQuestionBox({
+    text: GATE_LEVEL_TABLE,
+    current: currentSetting(stored, storedOrigin),
+  }), 'Quality gate level');
 
   const outcome = await prompts.selectLevel({
-    message: GATE_LEVEL_SELECT_MESSAGE,
-    options: gateLevelChoices(),
+    message: 'Which level?',
+    options: GATE_LEVELS.map(level => ({ value: level, label: level })),
     initialValue: gateLevelPromptSeed(stored, storedOrigin),
   });
 
@@ -484,14 +381,7 @@ export async function runGateLevelStep(opts: {
 
 // ── Init orchestration ─────────────────────────────────────────────────────────
 
-/**
- * What init records after the gate-level decision. `level` is the value for
- * `features.gateLevel`: the chosen level, or — when no prompt ran and no flag was
- * passed — the stored value exactly as it was (absent, malformed and `null`
- * included), so a plain init never lowers or heals a level. `carried` says which: it is
- * true only for the stored value, and false for a level the user chose with
- * --gate-level or at the prompt.
- */
+/** The raw stored value or a choice that replaces it. */
 export interface GateLevelDecision {
   readonly level: unknown;
   readonly carried: boolean;
@@ -501,48 +391,28 @@ export type GateLevelInitOutcome =
   | ({ kind: 'resolved' } & GateLevelDecision)
   | { kind: 'cancelled' };
 
-/**
- * Decide the machine gate level for one init wizard path.
- *
- * Precedence: --gate-level > wizard answer > the stored value (a first install
- * stores none, and the default then applies at read time). Both wizard paths call
- * this with their own `mode`; they share one gate, one cancel idiom and one prompt
- * adapter, so the paths cannot drift.
- */
+/** Use the flag, the answer, the stored value or the selected Recommended value, in that order. */
 export async function resolveGateLevelForInit(opts: {
   cliLevel: GateLevel | undefined;
   stored: unknown;
   storedOrigin: StoredGateLevelOrigin;
-  mode: 'recommended' | 'advanced';
-  modePromptShown: boolean;
-  isTTY: boolean;
+  ask: boolean;
+  recommendedLevel?: GateLevel;
   prompts: GateLevelPromptIO;
 }): Promise<GateLevelInitOutcome> {
-  const { cliLevel, stored, storedOrigin, mode, modePromptShown, isTTY, prompts } = opts;
-  if (shouldRunGateLevelStep({ mode, modePromptShown, isTTY, hasCliOverride: cliLevel !== undefined })) {
+  const { cliLevel, stored, storedOrigin, ask, recommendedLevel, prompts } = opts;
+  if (cliLevel !== undefined) return { kind: 'resolved', level: cliLevel, carried: false };
+  if (ask) {
     const step = await runGateLevelStep({ stored, storedOrigin, prompts });
-    return step.kind === 'cancelled' ? { kind: 'cancelled' } : { kind: 'resolved', level: step.level, carried: false };
+    return step.kind === 'cancelled' ? step : { kind: 'resolved', level: step.level, carried: false };
   }
-  return cliLevel === undefined
-    ? { kind: 'resolved', level: stored, carried: true }
-    : { kind: 'resolved', level: cliLevel, carried: false };
+  if (stored === undefined && recommendedLevel !== undefined) {
+    return { kind: 'resolved', level: recommendedLevel, carried: false };
+  }
+  return { kind: 'resolved', level: stored, carried: true };
 }
 
 // ── Summary ────────────────────────────────────────────────────────────────────
-
-/**
- * The gate-level row of the Recommended settings note, from the level the run will
- * record (or the stored value it keeps) and where the stored value was found. Pure.
- *
- * It names the level the way the post-install summary does. A level that could not be
- * read, when this run records none, is shown as unknown, never as the default.
- */
-export function formatGateLevelRow(level: unknown, origin: StoredGateLevelOrigin): string {
-  const reading = classifyGateLevel(level, origin);
-  return reading.kind === 'unreadable'
-    ? 'unknown (cannot be read, so init records none)'
-    : describeReading(reading);
-}
 
 /**
  * ` (was X)` when a run changed the level that applies, else empty. It compares the

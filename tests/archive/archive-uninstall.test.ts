@@ -602,6 +602,13 @@ describe('full archive uninstall', () => {
     expect(plan).toContain(join(archiveDir, 'compile-cache'));
     expect(plan).toContain(join(key, 'devflow-archive-code'));
     expect(plan).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes.`);
+    const storeLine = async (keepDocs: boolean) => {
+      output.length = 0;
+      expect(await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], keepDocs })).toBe(true);
+      return output.join('').split('\n').filter(line => line.includes(join(key, 'archive-store'))).join();
+    };
+    expect(await storeLine(false)).toContain('4 bytes (if confirmed)');
+    expect(await storeLine(true)).toContain('The store stays:');
     expect(existsSync(join(home, 'archive-calls'))).toBe(false);
     expect(readFileSync(consentPath()).equals(before)).toBe(true);
   });

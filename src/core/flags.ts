@@ -692,8 +692,6 @@ export const FLAG_REGISTRY: readonly ClaudeCodeFlag[] = [
   },
   {
     // view-mode folded into the registry; neutralValue 'default' deletes the viewMode key.
-    // VIEW_MODES, ViewMode, resolveExistingViewMode, and resolveFinalViewMode remain exported
-    // for init.ts and other callers that read/resolve view-mode in the settings pipeline.
     id: 'view-mode',
     label: 'View mode',
     description: 'Interface view mode (default / verbose / focus)',
@@ -1168,9 +1166,8 @@ export function migrateLegacyFlagsToRecord(
  * Returns false when: the flag has no guard, is not a setting-target boolean, or the value
  * does not deep-equal the guard.
  *
- * Single equality oracle for managed-shape comparisons — used by `canDeleteSettingKey`,
- * `settingHoldsManagedShape`, and the Step 2b adoption fold in `convergeFlagsIntoSettings`.
- * All three delegate here so there is exactly one `isDeepStrictEqual` call for guard matching.
+ * `canDeleteSettingKey` and `settingHoldsUserValue` use this comparison.
+ * `adoptFlagValue` compares whole payloads.
  */
 export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unknown): boolean {
   if (flag.kind !== 'boolean' || flag.target.type !== 'setting') return false;
@@ -1180,39 +1177,7 @@ export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unkno
 }
 
 /**
- * D-ATTR-GUARD single-source predicate (consistency-01).
- *
- * Returns true when the settings.json string contains a value at the flag's
- * target key that equals the flag's managed shape (`settingDeleteGuard`).
- *
- * This is the ONE place that decides "on-disk value equals the managed shape".
- * All consumers — `resolveExistingAttributionSuppression` (seeding priority),
- * and the guarded-boolean adoption fold in `convergeFlagsIntoSettings` — delegate
- * here rather than hand-rolling their own comparison.
- *
- * Returns false when:
- *   - settingsJson is malformed
- *   - root is not a plain object
- *   - flagId is not in the registry
- *   - the flag has no settingDeleteGuard
- *   - the flag is not a setting-target boolean
- *   - the on-disk value does not deep-equal the guard
- */
-export function settingHoldsManagedShape(settingsJson: string, flagId: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(settingsJson);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    const flag = FLAG_REGISTRY_MAP.get(flagId);
-    if (!flag) return false;
-    const value = (parsed as Record<string, unknown>)[flag.target.key];
-    return settingValueHoldsManagedShape(flag, value);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * D-ADOPT-RESPECTS-USER predicate: the mirror of `settingHoldsManagedShape`.
+ * D-ADOPT-RESPECTS-USER predicate for guarded settings.
  *
  * Returns true when the settings.json string carries a value at the guarded flag's
  * target key that is NOT the flag's managed shape - a value the user (or another
@@ -1250,9 +1215,8 @@ export function settingHoldsUserValue(settingsJson: string, flagId: string): boo
  * For an env flag with an own-payload guard, adopt an unclaimed on payload as ON,
  * or seed an ON record as OFF if the user has a different value.
  *
- * Init and the flags TUI share this rule for their starting rows. An empty reset
- * snapshot leaves the factory defaults intact. The caller supplies the pre-strip
- * snapshot; this function does no I/O.
+ * The flags editor uses this rule for its starting rows. The caller supplies
+ * the pre-strip snapshot; this function does no I/O.
  */
 export function respectUserOwnedSettings(
   flags: FlagsRecord,
@@ -1388,7 +1352,12 @@ function buildPayload(flag: ClaudeCodeFlag, value: FlagValue): unknown {
  * - env object is created on demand; deleted when it becomes empty.
  * - `__proto__`, `constructor`, `prototype` keys are silently skipped.
  */
-export function applyFlags(settingsJson: string, flags: FlagsRecord): string {
+export function applyFlags(
+  settingsJson: string,
+  flags: FlagsRecord,
+  skip: ReadonlySet<string> = new Set(),
+  reset = false,
+): string {
   // REL-M2 sink guard: a non-plain-object root (null, array, scalar)
   // would cause a silent no-op or a confusing TypeError deep inside the loop.
   // Throw early with a clear message so every caller path is self-guarding.
@@ -1399,6 +1368,7 @@ export function applyFlags(settingsJson: string, flags: FlagsRecord): string {
   const settings = root as Record<string, unknown>;
 
   for (const [id, value] of Object.entries(flags)) {
+    if (skip.has(id)) continue;
     // Prototype pollution guard
     if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
 
@@ -1412,9 +1382,9 @@ export function applyFlags(settingsJson: string, flags: FlagsRecord): string {
       if (flag.target.type === 'env') {
         // asPlainObject guard: "env": [] must not delete a user's env var (applies TS-M3)
         const env = asPlainObject(settings.env);
-        if (env && canDeleteEnvKey(flag, env)) delete env[flag.target.key];
+        if (env && (reset || canDeleteEnvKey(flag, env))) delete env[flag.target.key];
       } else {
-        if (canDeleteSettingKey(flag, settings)) delete settings[flag.target.key];
+        if (reset || canDeleteSettingKey(flag, settings)) delete settings[flag.target.key];
       }
     } else {
       const payload = buildPayload(flag, safe as FlagValue);
@@ -1444,7 +1414,7 @@ export function applyFlags(settingsJson: string, flags: FlagsRecord): string {
  * guards. Remove the env object if it is empty. Preserve strip-then-apply
  * idempotence with the converged record (INV-1).
  */
-export function stripFlags(settingsJson: string): string {
+export function stripFlags(settingsJson: string, skip: ReadonlySet<string> = new Set()): string {
   // REL-M2 sink guard: mirror of applyFlags — throw early on a
   // non-plain-object root so every caller path is self-guarding.
   const root = JSON.parse(settingsJson);
@@ -1456,6 +1426,7 @@ export function stripFlags(settingsJson: string): string {
   const env = asPlainObject(settings.env);
 
   for (const flag of FLAG_REGISTRY) {
+    if (skip.has(flag.id)) continue;
     if (flag.target.type === 'env') {
       if (env && canDeleteEnvKey(flag, env)) delete env[flag.target.key];
     } else {
@@ -1472,230 +1443,123 @@ export function stripFlags(settingsJson: string): string {
 
 // ─── viewMode helpers ─────────────────────────────────────────────────────────
 
-const VIEW_MODE_KEY = 'viewMode';
-
 /** All valid view mode values. Used for validation at manifest read boundaries. */
 export const VIEW_MODES = ['default', 'verbose', 'focus'] as const;
 
 /** The viewMode field type — a narrowed union of the three supported modes. */
 export type ViewMode = (typeof VIEW_MODES)[number];
 
-/**
- * Extract the non-default view mode from a settings JSON string.
- *
- * Returns the persisted ViewMode when it is a recognised non-default value
- * ('focus' or 'verbose'), so callers can chain with ?? to fall through to
- * a manifest value or the 'default' literal:
- *
- *   viewMode = resolveExistingViewMode(snapshot) ?? manifest?.features.viewMode ?? 'default'
- *
- * Returns undefined when:
- *   - JSON is malformed
- *   - the viewMode key is absent
- *   - viewMode is 'default' (no meaningful override to preserve)
- *   - viewMode is an unrecognised string
- */
-export function resolveExistingViewMode(settingsJson: string): ViewMode | undefined {
-  try {
-    const parsed: unknown = JSON.parse(settingsJson);
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const existing = (parsed as Record<string, unknown>)[VIEW_MODE_KEY];
-      if (
-        typeof existing === 'string' &&
-        (VIEW_MODES as readonly string[]).includes(existing) &&
-        existing !== 'default'
-      ) {
-        return existing as ViewMode;
-      }
-    }
-  } catch { /* malformed settings.json — treat as no opinion */ }
-  return undefined;
-}
-
-/**
- * Resolve the final view mode to write, combining an existing settings value,
- * an init-prompt-selected value, and whether the selection was explicit.
- *
- * Rules:
- *   1. explicit ⇒ selected wins (user intent is unambiguous, even 'default')
- *   2. non-default current ⇒ current wins (preserve externally-set mode)
- *   3. else ⇒ selected
- */
-export function resolveFinalViewMode(
-  current: ViewMode | undefined,
-  selected: ViewMode,
-  explicit: boolean,
-): ViewMode {
-  if (explicit) return selected;
-  if (current !== undefined && current !== 'default') return current;
-  return selected;
-}
-
 // ─── Fold-before-strip pipeline ───────────────────────────────────────────────
 
-/**
- * Fold-before-strip pipeline — the single authoritative entry point for all
- * settings.json mutation paths.
- *
- * Both `init.ts` and `persistFlagConfig` (flags.ts) MUST call this instead of
- * invoking `stripFlags` + `applyFlags` directly; the invariant lives in the
- * pipeline, not at call sites.
- *
- * Fold semantics (D15-adopt):
- *
- *   view-mode (Step 1): resolved via `resolveFinalViewMode` so an externally-set
- *   `/focus` survives unless `viewModeExplicit` is true.
- *
- *   Valued flags — enum/number/string, excluding view-mode (Step 2):
- *   The "claimed" set is determined by `opts.ownedRecord`:
- *     - `undefined`  → use `record` itself (persistFlagConfig path — the manifest
- *                      record IS what devflow claims)
- *     - `null`       → nothing previously owned (fresh install)
- *     - `FlagsRecord`→ the original manifest flags BEFORE seeding (init path)
- *
- *   A flag is "claimed" when its ID is present in the claimed set.
- *   Claimed: record value wins (devflow previously set this value).
- *   Unclaimed: fold from settings — if the user has a value in settings.json,
- *   adopt it into the record (devflow takes ownership).
- *
- *   Boolean flags: Step 2b adopts unclaimed managed settings. Step 2c adopts
- *   unclaimed env on payloads and folds ON to OFF for user values unless this
- *   write explicitly turns the flag on. All other booleans stay record-driven.
- *
- * The folds must use pre-strip content to see managed values before deletion.
- *
- * Uninstall uses `stripFlags` directly and honors the same delete guards.
- *
- * Pure function: no I/O.
- *
- * @param settingsJson    Current settings.json content (pre-strip)
- * @param record          FlagsRecord to fold into and apply
- * @param opts.viewModeExplicit  true when the caller explicitly selected a view
- *                        mode (TUI row changed or `--set view-mode=...` passed)
- * @param opts.ownedRecord  Prior ownership set; see semantics above.
- *                        Init path: `existingManifest?.features.flags ?? null`.
- *                        persistFlagConfig path: omit (undefined).
- * @param opts.explicitOn  IDs this write turns from OFF to ON. Default: none.
- * @returns `{ settings: updated JSON string, record: folded FlagsRecord }`
- */
-export function convergeFlagsIntoSettings(
-  settingsJson: string,
-  record: FlagsRecord,
-  opts: {
-    viewModeExplicit: boolean;
-    ownedRecord?: FlagsRecord | null;
-    explicitOn?: readonly string[];
-  },
-): { settings: string; record: FlagsRecord } {
-  // ── Step 1: fold view-mode (must read pre-strip) ──────────────────────────
-  // resolveExistingViewMode reads the viewMode key. stripFlags removes
-  // it as part of the view-mode registry entry. Reading after strip silently
-  // reverts an externally-set /focus.
-  const folded: FlagsRecord = {
-    ...record,
-    'view-mode': resolveFinalViewMode(
-      resolveExistingViewMode(settingsJson),
-      readViewMode(record),
-      opts.viewModeExplicit,
-    ),
-  };
+type FlagWriteOptions = {
+  viewModeExplicit?: boolean;
+  ownedRecord?: FlagsRecord | null;
+  explicitOn?: readonly string[];
+  /** New init flags without a Yes: do not claim or change their disk values. */
+  leaveUntouched?: ReadonlySet<string>;
+  mode?: 'init' | 'reset';
+};
 
-  // ── Step 2: fold existing values for valued flags (pre-strip) ────────────
-  // D15-adopt: for unclaimed valued flags, read the current settings value and
-  // adopt it into the record. Claimed valued flags keep their record value.
-  //
-  // "Claimed" is determined by opts.ownedRecord:
-  //   undefined → use `record` (persistFlagConfig: manifest record = owned set)
-  //   null      → nothing claimed (fresh install)
-  //   FlagsRecord → original manifest flags before seeding (init path)
-  const claimedIn: FlagsRecord | null =
-    opts.ownedRecord !== undefined ? opts.ownedRecord : record;
-
-  let parsed: Record<string, unknown>;
+function parseFlagSettings(settingsJson: string): Record<string, unknown> {
   try {
-    parsed = JSON.parse(settingsJson) as Record<string, unknown>;
+    return asPlainObject(JSON.parse(settingsJson)) ?? {};
   } catch {
-    parsed = {};
+    return {};
   }
+}
+
+function flagPayload(flag: ClaudeCodeFlag, raw: unknown): unknown {
+  const value = coerceFlagValue(flag, raw);
+  return value === null || isNeutral(flag, value) ? undefined : buildPayload(flag, value);
+}
+
+/** Claim only values the writer can put back without change. */
+function adoptFlagValue(flag: ClaudeCodeFlag, raw: unknown): FlagsRecordValue {
+  if (raw === undefined) return null;
+  if (flag.kind === 'boolean' && flag.target.type === 'setting' && flag.settingDeleteGuard === undefined) {
+    return null;
+  }
+  if (isEnvBooleanFlag(flag) && !flag.deleteOnlyOwnPayload) return null;
+  let input: unknown = raw;
+  if (flag.kind === 'boolean') input = true;
+  if (flag.kind === 'number' && flag.target.type === 'env' && typeof raw === 'string') input = Number(raw);
+  if (flag.kind === 'string' && flag.wrapKey !== undefined) input = asPlainObject(raw)?.[flag.wrapKey];
+  const value = coerceFlagValue(flag, input);
+  return isDeepStrictEqual(raw, flagPayload(flag, value)) ? value : null;
+}
+
+/** Find record values and disk keys to keep before any strip or apply. */
+function foldFlagsForWrite(parsed: Record<string, unknown>, record: FlagsRecord, opts: FlagWriteOptions) {
+  const owned = opts.ownedRecord === undefined ? record : opts.ownedRecord;
   const env = asPlainObject(parsed.env);
-
+  const folded = { ...record };
+  const skip = new Set<string>();
+  const reportedKeys: string[] = [];
   for (const flag of FLAG_REGISTRY) {
-    if (flag.kind === 'boolean') continue;   // boolean folds follow below
-    if (flag.id === 'view-mode') continue;   // already handled above
-
-    // Check whether devflow previously owned this flag's key.
-    // Any presence in claimedIn — including null (explicitly unset) — means
-    // devflow owns the slot; the record value (or its absence) wins over settings.
-    // Absence from claimedIn means devflow never wrote it → fold from settings.
-    const previouslyOwned =
-      claimedIn !== null &&
-      Object.prototype.hasOwnProperty.call(claimedIn, flag.id);
-    if (previouslyOwned) continue;
-
-    // Read the raw value from settings.json (before strip removes it)
-    const rawVal =
-      flag.target.type === 'env'
-        ? env?.[flag.target.key]
-        : parsed[flag.target.key];
-    if (rawVal === undefined) continue;
-
-    // Unwrap wrapKey-shaped values (e.g., spellcheck: { command: 'hunspell' } → 'hunspell')
-    let toCoerce: unknown = rawVal;
-    if (flag.kind === 'string' && flag.wrapKey !== undefined) {
-      const obj = asPlainObject(rawVal);
-      toCoerce = obj !== undefined ? obj[flag.wrapKey] : undefined;
+    const { id, target: { type, key } } = flag;
+    if (opts.leaveUntouched?.has(id)) {
+      skip.add(id);
+      continue;
     }
-    if (toCoerce === undefined) continue;
-
-    // Env vars store numbers as strings ('8') — convert to number for coercion
-    if (flag.kind === 'number' && typeof toCoerce === 'string') {
-      const n = Number(toCoerce);
-      toCoerce = Number.isFinite(n) ? n : toCoerce;
+    const raw = (type === 'env' ? env : parsed)?.[key];
+    const desired = flagPayload(flag, record[id]);
+    if (opts.mode === 'reset') {
+      if (raw !== undefined && !isDeepStrictEqual(raw, desired)) reportedKeys.push(key);
+      continue;
     }
 
-    const coerced = coerceFlagValue(flag, toCoerce);
-    if (coerced !== null) {
-      folded[flag.id] = coerced;
+    const claimed = owned !== null && Object.hasOwn(owned, id);
+    const editing = opts.mode === undefined;
+    const explicit = editing && ((id === 'view-mode' && opts.viewModeExplicit)
+      || opts.explicitOn?.includes(id));
+    const editorView = editing && id === 'view-mode';
+    // Init keeps a different value beside an active default. An unclaimed,
+    // exact payload can supply a value when init has no active choice.
+    const canAdopt = !explicit && (!claimed || editorView) && (editing || desired === undefined);
+    const adopted = canAdopt ? adoptFlagValue(flag, raw) : null;
+    if (adopted !== null) {
+      folded[id] = adopted;
+      continue;
+    }
+
+    const saved = flagPayload(flag, claimed ? owned[id] : undefined);
+    const differs = raw !== undefined && !isDeepStrictEqual(raw, desired);
+    if (editing && !explicit && record[id] === true && isEnvBooleanFlag(flag) && holdsUserEnvValue(flag, env)) {
+      folded[id] = false;
+      skip.add(id);
+    } else if (!editing && differs && !isDeepStrictEqual(raw, saved)) {
+      folded[id] = neutralValueOf(flag);
+      skip.add(id);
+      if ((claimed ? saved : desired) !== undefined) reportedKeys.push(key);
+    } else if (editorView && !explicit && raw === neutralValueOf(flag)) {
+      skip.add(id);
+      if (claimed) folded[id] = neutralValueOf(flag);
+    } else if (!Object.hasOwn(folded, id) || (!explicit && !claimed && differs)) {
+      skip.add(id);
+      if (editorView && raw === undefined) folded[id] = neutralValueOf(flag);
     }
   }
+  return { record: folded, skip, reportedKeys };
+}
 
-  // ── Step 2b: adopt guarded boolean settings before the strip ─────────────
-  // D-ATTR-ADOPT: a delete guard is evidence about the VALUE,
-  // never about the record — a pre-existing on-disk key whose value matches the
-  // managed shape qualifies for adoption before stripFlags removes that value.
-  //
-  // Mirror of the view-mode fold (Step 1): adopt only when:
-  //   (a) the flag has a settingDeleteGuard (guarded boolean only)
-  //   (b) the record does NOT already claim the key — a claimed false or null still
-  //       deletes the managed block (the user intentionally disabled it)
-  //   (c) the pre-strip on-disk value holds the managed shape
-  //
-  // This fold runs before stripFlags so applyFlags rewrites the block from the
-  // now-claimed record and the block survives on BOTH the init and flags paths.
-  for (const flag of FLAG_REGISTRY) {
-    if (flag.kind !== 'boolean') continue;
-    if (flag.target.type !== 'setting') continue;
+/** Use the init write rule for prompt defaults, without changing the settings. */
+export function seedInitFlags(
+  settingsJson: string, record: FlagsRecord, ownedRecord: FlagsRecord | null, leaveUntouched?: ReadonlySet<string>,
+): FlagsRecord {
+  return foldFlagsForWrite(parseFlagSettings(settingsJson), record, { ownedRecord, mode: 'init', leaveUntouched }).record;
+}
 
-    // Skip when the record already claims this flag (claimed false/null deletes the block)
-    const claimed =
-      claimedIn !== null &&
-      Object.prototype.hasOwnProperty.call(claimedIn, flag.id);
-    if (claimed) continue;
+/**
+ * Fold the latest settings, then strip and apply only eligible keys.
+ * Init keeps hand values. The flags editor can replace claimed values.
+ * Uninstall calls stripFlags directly and keeps the full guarded sweep.
+ */
+export function convergeFlagsIntoSettings(settingsJson: string, record: FlagsRecord, opts: FlagWriteOptions) {
+  const parsed = parseFlagSettings(settingsJson);
+  const folded = foldFlagsForWrite(parsed, record, opts);
+  const stripped = stripFlags(settingsJson, folded.skip);
+  const applied = JSON.parse(applyFlags(stripped, folded.record, folded.skip, opts.mode === 'reset')) as Record<string, unknown>;
 
-    // Adopt only when the on-disk value matches the managed shape exactly
-    if (settingValueHoldsManagedShape(flag, parsed[flag.target.key])) {
-      folded[flag.id] = true;
-    }
-  }
-
-  // ── Step 2c: fold guarded env values before the strip ───────────────────
-  const finalRecord = foldOwnEnvPayloads(folded, claimedIn, env, opts.explicitOn ?? []);
-
-  // ── Step 3: strip managed keys, then apply the folded record ─────────────
-  const stripped = stripFlags(settingsJson);
-  const applied = JSON.parse(applyFlags(stripped, finalRecord)) as Record<string, unknown>;
-
-  // ── Step 4: restore the pre-strip key order (D-KEY-ORDER) ────────────────
   const ordered = orderKeysLike(parsed, applied);
   const beforeEnv = asPlainObject(parsed.env);
   const afterEnv = asPlainObject(ordered.env);
@@ -1703,7 +1567,7 @@ export function convergeFlagsIntoSettings(
     ? { ...ordered, env: orderKeysLike(beforeEnv, afterEnv) }
     : ordered;
 
-  return { settings: JSON.stringify(settings, null, 2) + '\n', record: finalRecord };
+  return { settings: JSON.stringify(settings, null, 2) + '\n', record: folded.record, reportedKeys: folded.reportedKeys };
 }
 
 /**

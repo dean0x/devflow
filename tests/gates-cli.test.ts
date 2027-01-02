@@ -666,12 +666,7 @@ describe('devflow gates --status', () => {
     const run = runCli(['gates', '--status']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('Effective: lean (machine)');
-    const output = run.out.replace(/\s+/g, ' ');
-    if (process.platform === 'win32') {
-      expect(output).not.toContain('devflow init will replace this file');
-    } else {
-      expect(output).toContain('devflow init will replace this file and keep a gate level stored in it unless you choose another level or use --reset');
-    }
+    expect(run.out.replace(/\s+/g, ' ')).not.toContain('devflow init will replace this file');
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('wins over --set, exits 0 and writes nothing, even over a manifest the manifest reader would heal', async () => {

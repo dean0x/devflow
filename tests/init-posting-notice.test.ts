@@ -108,6 +108,8 @@ function runInit(...complianceFlags: string[]): string {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',
+    timeout: E2E_BUDGET_MS,
+    killSignal: 'SIGKILL',
   });
   if (result.error) throw result.error;
   const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;
@@ -127,9 +129,9 @@ async function recordOnDisk(): Promise<unknown> {
 }
 
 describe('devflow init prints the posting notice once', () => {
-  it('prints it on the first compliance-off install, records the variant, and prints nothing on the next init', async () => {
-    const first = runInit('--no-compliance');
-    expect(noticeCount(first), first).toBe(1);
+  it.each([{ flags: ['--verbose'], count: 1 }, { flags: [], count: 0 }])('prints it $count times on a first compliance-off install with flags $flags, and nothing on the next init', async ({ flags, count }) => {
+    const first = runInit('--no-compliance', ...flags);
+    expect(noticeCount(first), first).toBe(count);
     expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
 
     const second = runInit('--no-compliance');

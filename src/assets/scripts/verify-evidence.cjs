@@ -3100,7 +3100,7 @@ function isRecord(value) {
  * `{ enabled: boolean, frameworks: string[] }`; a manifest from before compliance
  * existed has no such key and reads as off. A value in any other shape is `unreadable`,
  * where the CLI heals it to off: this guard only lets a publish through on a record it
- * can trust.
+ * can trust. One leading byte-order mark is skipped, as in every other reader of the file.
  *
  * @param {string | null} manifestPath
  * @returns {'enabled' | 'off' | 'unreadable'}
@@ -3112,7 +3112,7 @@ function machineComplianceState(manifestPath) {
   /** @type {unknown} */
   let manifest;
   try {
-    manifest = JSON.parse(text);
+    manifest = JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
   } catch (_) {
     return 'unreadable';
   }

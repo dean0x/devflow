@@ -112,8 +112,8 @@ if (folders.length > 0) {
   if (stat && (!stat.isFile() || stat.nlink !== 1)) stop('requires a plain scratch managed settings file');
   // The installer and remover use these methods on the managed path.
   for (const [label, api, required] of [
-    ['fs', fs, ['unlinkSync', 'writeFileSync']],
-    ['fs.promises', fs.promises, ['mkdir', 'readFile', 'writeFile']],
+    ['fs', fs, ['unlinkSync']],
+    ['fs.promises', fs.promises, ['chmod', 'chown', 'lstat', 'mkdir', 'mkdtemp', 'open', 'readFile', 'rename', 'rm', 'stat', 'writeFile']],
   ]) {
     const original = new Map(required.map(name => [name, api[name]]));
     for (const name of Object.getOwnPropertyNames(api)) {

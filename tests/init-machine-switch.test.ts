@@ -43,10 +43,10 @@ function fullInstall(): ManifestData {
 }
 
 describe('buildHudOnlyManifest', () => {
-  it('over a prior install keeps every value and turns only the HUD on', () => {
+  it('keeps the prior choices and records the HUD and scripts version', () => {
     const prior = fullInstall();
     const result = buildHudOnlyManifest(prior, '9.9.9', NOW);
-    expect(result).toEqual({ ...prior, features: { ...prior.features, hud: true }, updatedAt: NOW });
+    expect(result).toEqual({ ...prior, scriptsVersion: '9.9.9', features: { ...prior.features, hud: true }, updatedAt: NOW });
   });
 
   it('keeps the prior version — --hud-only reinstalls no plugin', () => {
@@ -102,21 +102,22 @@ describe('buildHudOnlyManifest keeps the machine gate level', () => {
     ['a valid level', 'lean'],
     ['a malformed level', 'Lean'],
     ['null', null],
-  ])('a fresh record keeps %s read raw from a manifest readManifest refused', (_label, value) => {
-    const result = buildHudOnlyManifest(null, '9.9.9', NOW, value);
+  ])('the HUD record keeps %s read raw from a manifest init refused', (_label, value) => {
+    const result = buildHudOnlyManifest(null, '9.9.9', NOW, { value });
     expect(Object.hasOwn(result.features, 'gateLevel')).toBe(true);
     expect(result.features.gateLevel).toBe(value);
   });
 
-  it('a fresh record holds no key when the refused manifest stored none', () => {
-    const result = buildHudOnlyManifest(null, '9.9.9', NOW, undefined);
+  it('keeps an empty plugin snapshot even when the refused manifest stored no gate level', () => {
+    const result = buildHudOnlyManifest(null, '9.9.9', NOW, { value: undefined });
+    expect(result.knownPlugins).toEqual([]);
     expect(Object.hasOwn(result.features, 'gateLevel')).toBe(false);
   });
 
   it('over a prior install the prior level wins over a level read from a refused manifest', () => {
     const prior = fullInstall();
     prior.features.gateLevel = 'lean';
-    expect(buildHudOnlyManifest(prior, '9.9.9', NOW, 'full').features.gateLevel).toBe('lean');
+    expect(buildHudOnlyManifest(prior, '9.9.9', NOW, { value: 'full' }).features.gateLevel).toBe('lean');
   });
 });
 
@@ -405,29 +406,26 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
   });
 });
 
-describe('init --security none clears the managed deny list too', () => {
-  // The managed-settings path is a root-owned system file with no env seam, so
-  // the e2e re-init covers only the user-settings arm; this pins the managed arm.
+describe('init checks before it changes managed settings', () => {
   const src = readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
 
-  it('uses the init prompt policy to remove a detected managed deny list', () => {
-    const noneAt = src.indexOf("} else if (securityMode === 'none') {");
-    expect(noneAt).toBeGreaterThan(-1);
-    // The branch ends at the exhaustive guard that follows it.
-    const endAt = src.indexOf('const _exhaustive: never = securityMode;', noneAt);
-    expect(endAt).toBeGreaterThan(noneAt);
-    const branch = src.slice(noneAt, endAt);
-
-    expect(branch).toContain('await stripUserSecurityDenyList(userSettingsPath)');
-    const guardAt = branch.indexOf('if (managedDenyDetected) {');
-    const removeAt = branch.indexOf('describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk))');
-    expect(guardAt).toBeGreaterThan(-1);
-    expect(removeAt, 'the removal respects the prompt policy and reports the result').toBeGreaterThan(guardAt);
+  it('passes the early removal approval to the writer without a second prompt', () => {
+    const question = src.indexOf('await askManagedDenyChange(managedFile.path, disk, false)');
+    const firstWrite = src.indexOf('All prompts collected');
+    expect(question).toBeGreaterThan(-1);
+    expect(question).toBeLessThan(firstWrite);
+    const removal = /if \(\(removeManaged \|\| removeWithoutPassword\) && securitySucceeded\) {[^}]+removeManagedDenyList\(rootDir, verbose, managedFile\?\.path, removeManaged \? 'approved' : false\)/;
+    expect(src.slice(0, firstWrite)).not.toContain('await removeManagedDenyList(');
+    expect(src.slice(firstWrite)).toMatch(removal);
+    expect(src.slice(firstWrite)).not.toContain('askManagedDenyChange(');
   });
 
-  it('the detection guard is set from the managed file\'s parse-safe deny state', () => {
-    expect(src).toMatch(/detectDenyState\(userSettingsJson, managedExists, managedContentJson\)/);
-    expect(src).toContain('managedDenyDetected = detected.managed;');
+  it('checks the managed file before it selects an action', () => {
+    const read = src.indexOf('await readManagedSettings()');
+    const decision = src.indexOf('resolveSecurityAction({');
+    expect(read).toBeGreaterThan(-1);
+    expect(decision).toBeGreaterThan(read);
+    expect(src.slice(read, decision)).toContain('formatInitSettingsSkip(uncheckedManagedPath, [], denyEffect)');
   });
 });
 

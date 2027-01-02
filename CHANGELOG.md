@@ -8,12 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-
+- **A second init asks only what is new.** A first init asks for commands, languages and “Use the recommended settings?”. Yes skips the settings questions. No asks about each available setting. Use `--customize` to answer all applicable settings questions again.
+- **Recommended on a new install** adds four commands: Plan, Implement, Code Review and Resolve. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`. A later init does not repeat that the list is off.
+- **Init keeps Claude Code settings that you set by hand.** Use `--reset` to restore the factory defaults.
+- **`--customize` is the new name for `--advanced`.** The old name still works.
+- **Init leaves `.claudeignore` alone.** Existing files stay. If you wrote your own entries in `.claudeignore`, move them to `permissions.deny` in your Claude Code settings as `Read` rules, for example `Read(./private/**)`. Claude Code does not read `.claudeignore`.
+- **Unified long-term memory** is the new name for the session archive. The command stays `devflow archive`.
 - **Plans say where new files go** — they follow the layout your project chose.
 - **A test that reads one folder by chance does not set the layout** — the plan keeps the check and makes it cover the new folder.
 
 ### Fixed
+- **Devflow accepts a settings file with one UTF-8 byte-order mark on macOS and Linux too.** Some Windows tools write this mark at the start of a file. Devflow keeps it when it updates `settings.json`. Init, the other commands and the hooks also read the saved choices from a marked `~/.devflow/manifest.json`.
+- **`devflow memory --status` and `devflow curation --status` show what the hooks do if Devflow's settings file is damaged.** They say `disabled`. With `devflow knowledge --status`, they name the file and tell you to run `devflow init`.
+- **Settings files stay intact.** If a command cannot finish a write, the settings file stays as it was.
+- **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
+- **Cancel stops init at every question.**
+- **The uninstall preview names each part that uninstall asks about.** It now also lists the full removal of `~/.devflow/`, the session stores, `.claudeignore`, the deny list and the safe-delete function. With `--keep-docs`, it lists project data as kept.
 - **Feature knowledge is saved in a repository with line-ending rules** — a rule such as `* text=auto eol=lf` in `.gitattributes`, or `core.autocrlf`, no longer stops the save on macOS and Linux. Before, the save stopped with "unsupported git transform" and the knowledge of the run was lost. If a knowledge file has CRLF line ends and such a rule applies, the save still stops. The update of feature knowledge stays off on Windows.
+
+### Changes for scripts
+
+- On a new machine with no terminal, init installs four workflow commands instead of ten. Without `--recommended`, it uses the start values. The gate level is `standard`, feature knowledge and safe-delete are off, and the deny list goes in user settings.
+- After an update, init with no terminal names each new command or setting that needs a choice. It leaves that command or setting off. To restore a choice, use `--plugin` or the flag for the setting. To keep the earlier setup behavior, use the older Devflow version.
+- Init stops with exit code 1 if `--security` is not `user`, `managed` or `none`, or if `--plugin` is empty. It changes nothing then.
 
 ---
 

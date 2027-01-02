@@ -14,9 +14,8 @@ devflow/
 │   │   │                             #   flags.ts, rules.ts, skills.ts, context.ts, hud.ts,
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
 │   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,
-│   │   │                             #   compliance-prompts.ts, attribution-prompts.ts,
-│   │   │                             #   tracker-prompts.ts, gate-level-prompts.ts,
-│   │   │                             #   prompt-io.ts, proxy.ts, agents.ts, gates.ts, knowledge/
+│   │   │                             #   compliance-prompts.ts, tracker-prompts.ts, gate-level-prompts.ts,
+│   │   │                             #   prompt-io.ts, install-report.ts, archive-copy.ts, proxy.ts, agents.ts, gates.ts, knowledge/
 │   │   ├── tui/                      # Generic TUI shell — runTui<S,A> driver, normalizeKey, cell helpers
 │   │   ├── flags-view/               # Claude Code flags editor TUI — standalone `devflow flags` command, inline screen mode (state.ts, render.ts, terminal.ts, index.ts)
 │   │   └── agents-view/              # Per-agent model config TUI (state.ts, render.ts, terminal.ts)
@@ -100,7 +99,7 @@ devflow/
 │       │   ├── git/_ops_steps.mds      # Partial: the steps the tracker operations run under every provider (no output-dir:, never compiled directly)
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
 │       └── scripts/                  # Installed verbatim to ~/.devflow/scripts/, except hooks/assets/orchestrator-charter.md, which devflow init writes
-│           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
+│           ├── archive.mjs            # Starts the selected bundle of Unified long-term memory when the consent file is valid
 │           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
@@ -210,9 +209,9 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Skills | `~/.claude/skills/devflow:*/` (`devflow.*/` on Windows) | Namespaced; installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
-| Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
-| Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
-| Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
+| Unified long-term memory | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
+| Unified long-term memory store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable keeps it. Uninstall keeps it unless you confirm its deletion in a terminal. Deletion of the clone deletes it. |
+| Unified long-term memory code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
@@ -307,7 +306,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 ## Settings
 
-`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
+`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file if init can read and parse it. If init cannot read or parse a user or managed settings file, it leaves that file alone and reports what it could not apply. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
@@ -315,11 +314,13 @@ Included settings:
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)
-- `permissions.deny` - Security deny list: 170 entries (145 blocked `Bash` operations + 25 sensitive-file `Read` patterns)
+- `permissions.deny` - Optional deny list with `Bash` and `Read` rules. A fresh Recommended install leaves it off. Init keeps any existing list in its current place unless you choose to change it.
+
+The package does not ship a `.claudeignore` template. Init does not create or edit that file.
 
 ## Capture + Curation Hooks
 
-After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. If the hooks cannot read a valid manifest, they save no prompts for curation. Memory keeps its usual behavior. In a valid manifest, a missing switch means on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
+After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. If the manifest is missing, the hooks save no prompts for curation, and memory keeps its usual behavior. If the manifest is damaged or the hooks cannot read it, they save no prompts for either. In a valid manifest, a missing switch means on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
 
 Working memory and curation are off on new installs and after `devflow init --reset` without feature overrides. When both are off, the capture hooks run but add no queue rows. With working memory on and curation off, the hooks can still add memory rows. Use `devflow memory --enable/--disable/--status` or `devflow init --memory/--no-memory` for memory. Use `devflow curation --enable/--disable/--status` or `devflow init --curation/--no-curation` for curation.
 

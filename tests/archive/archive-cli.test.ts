@@ -17,24 +17,24 @@ const MANAGED_RECORD = JSON.stringify({ ...PROJECT_RECORD, managed: true });
 const RECORD_BYTES = Buffer.byteLength(MANAGED_RECORD);
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
-const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
+const OTHER_PROJECTS = 'In other projects, setup occurs at the first session.';
 const doctorWith = (setup: string, executable: unknown) =>
   `archive: ${JSON.stringify({ setup }, null, 2)}\ncuration: ${JSON.stringify({ executable }, null, 2)}\n`;
 const CLAUDE_CASES = [
   {
     mode: 'claude-missing', initStatus: 1,
     doctor: doctorWith('HOOK_MISSING', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' }),
-    message: 'The archive could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
+    message: 'Unified long-term memory could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-fails', initStatus: 0,
     doctor: doctorWith('IO_ERROR', { check: 'ok', version: null, versionCheck: 'IO_ERROR' }),
-    message: 'The archive could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
+    message: 'Unified long-term memory could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-old', initStatus: 0,
     doctor: doctorWith('CURATION_VERSION', { check: 'ok', version: '2.1.285', versionCheck: 'ok' }),
-    message: 'The archive needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
+    message: 'Unified long-term memory needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
   },
   {
     mode: 'claude-good', initStatus: 0,
@@ -243,6 +243,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it.each(['archive --disable', 'init --no-archive'])('leaves no selected bundle after %s without consent', command => {
+    mkdirSync(join(home, '.claude'));
+    const args = command === 'archive --disable' ? ['archive', '--disable'] : ['init', '--recommended', '--no-archive'];
+    ok(run(args));
+    const status = archive('--status');
+    ok(status);
+    expect(status.stdout).toContain('No archive bundle is selected.');
+    expect(existsSync(consentFile)).toBe(false);
+  });
+
   it('enables the machine and project, reports doctor as printed, and passes exact arguments and status', () => {
     ok(archive('--enable'));
     expect(stored().all).toBe(true);
@@ -266,6 +276,15 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       }
     }
     expect(calls().at(-1)?.args).toEqual(args);
+  });
+
+  it('discloses project-only consent before setup', () => {
+    const enabled = archive(...yes);
+    ok(enabled);
+    expect(enabled.stdout).toMatch(/^Unified long-term memory\nOne memory for all your Claude Code sessions\.\n\nKeeps private copies of your sessions on this computer\nfor this Git project only\./u);
+    expect(enabled.stdout).toMatch(/150,000 tokens a day\.\ninitialized\n$/u);
+    expect(enabled.stdout).not.toContain('for all Git projects');
+    expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'on' } } });
   });
 
   function writeStore(managed: boolean): string {
@@ -406,7 +425,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
     expect(result.status).toBe(args.includes('--project') ? 1 : 0);
     expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
     if (args.includes('--project')) expect(existsSync(consentFile)).toBe(false);
     else expect(stored().projects).toEqual({});
@@ -427,7 +446,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
     ok(result);
     expect(out(result)).toContain(cause);
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
   });
 
@@ -549,7 +568,7 @@ esac
     expect(result.status).toBe(1);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
     expect(calls()).toEqual(runtime === 'missing'
       ? [...before, { args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]
@@ -630,7 +649,7 @@ esac
   it('reports that a project off changes nothing before any consent', () => {
     expect(archive(...no)).toEqual({
       status: 0,
-      stdout: 'Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
+      stdout: 'Nothing changed: Unified long-term memory is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
       stderr: '',
     });
     expect(existsSync(consentFile)).toBe(false);
@@ -638,8 +657,8 @@ esac
   });
 
   it.each([
-    ['windows', 'The archive needs macOS or Linux.'],
-    ['old-node', 'The archive needs Node 22.22 or later.'],
+    ['windows', 'Unified long-term memory needs macOS or Linux.'],
+    ['old-node', 'Unified long-term memory needs Node 22.22 or later.'],
     ['missing', 'The archive package is not available.'],
   ])('leaves the archive off on %s', (runtime, reason) => {
     for (const flags of [['--enable'], yes]) {
@@ -786,7 +805,7 @@ esac
     symlinkSync(target, linked, 'dir');
     const off = archive(...args);
     expect(off.status).toBe(1);
-    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use the archive.\n`);
+    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use Unified long-term memory.\n`);
     expect(stored()).toMatchObject({ all, projects: { [join(repo, '.git')]: { state } } });
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
@@ -946,7 +965,7 @@ esac
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
     const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
+    expect(result.stderr).toBe(`Unified long-term memory is not installed; delete the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
@@ -964,13 +983,13 @@ esac
     for (const { args, status } of invocations) {
       const result = run(args, { mode });
       expect(result.status, args.join(' ')).toBe(status);
-      expect(result.stderr.split('\n').filter(line => line.startsWith('The archive ') && line.includes('Claude Code')), args.join(' '))
+      expect(result.stderr.split('\n').filter(line => line.startsWith('Unified long-term memory ') && line.includes('Claude Code')), args.join(' '))
         .toEqual(message === undefined ? [] : [message]);
       if (args.includes('--status')) expect(result.stdout).toContain(doctor);
       if (args[0] === 'init') {
         expect(result.stdout).toContain(OTHER_PROJECTS);
         if (message === undefined) {
-          expect(result.stdout).toContain(`${PROJECT_READY} ${OTHER_PROJECTS}`);
+          expect(result.stdout).toContain(PROJECT_READY);
           expect(result.stdout.indexOf(PROJECT_READY)).toBeGreaterThan(result.stdout.indexOf('initialized'));
         } else {
           expect(result.stdout).not.toContain(PROJECT_READY);
@@ -996,8 +1015,8 @@ esac
     mkdirSync(join(home, '.claude'));
     const enabled = run([...init, '--archive']);
     ok(enabled);
-    expect(out(enabled)).toContain('The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.');
-    expect(out(enabled)).toContain('Deletion of the clone deletes it too.');
+    expect(out(enabled)).toContain('One memory for all your Claude Code sessions.');
+    expect(out(enabled)).toContain('for all Git projects. Parts go to Claude to write lessons.');
     expect(calls()).toEqual([
       { args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile },
       { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
@@ -1018,17 +1037,35 @@ esac
   it.each(['off-during-setup', 'off-during-failed-setup'])('undoes project enable for %s', mode => {
     const result = archiveWith(yes, { mode });
     expect(result.status).toBe(1);
-    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(out(result)).toContain('Unified long-term memory was turned off during the setup.');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'uninstall']);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('off');
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
+  });
+
+  it('saves machine off before the install checks the Claude Code directory', () => {
+    ok(archive('--enable'));
+    const result = run([...init, '--no-archive']);
+    expect(result.status).toBe(1);
+    expect(stored().all).toBe(false);
+  });
+
+  it.each(['full', 'HUD-only'])('keeps a project bundle when its replacement has no consent (%s)', mode => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const before = readFileSync(consentFile, 'utf8');
+    const newer = '2.0.0';
+    writePackage(newer);
+    ok(run(mode === 'full' ? init : ['init', '--hud-only']));
+    expect(readFileSync(consentFile, 'utf8')).toBe(before);
+    expect(existsSync(join(devflow, 'archive', newer))).toBe(false);
   });
 
   it('completes init without a promise of storage after an off during setup', () => {
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'off-during-setup' });
     ok(result);
-    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(out(result)).toContain('Unified long-term memory was turned off during the setup.');
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(result.stdout).not.toContain(OTHER_PROJECTS);
     expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
@@ -1038,7 +1075,7 @@ esac
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'busy' });
     ok(result);
-    expect(result.stdout).toContain('The archive setup is busy.');
+    expect(result.stdout).toContain('Setup for Unified long-term memory is busy.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(calls().map(call => call.args[0])).toEqual(['init']);
@@ -1050,7 +1087,7 @@ esac
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive']);
     ok(result);
-    expect(result.stdout).toContain('The archive has no consent for this project.');
+    expect(result.stdout).toContain('Unified long-term memory has no consent for this project.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
@@ -1076,7 +1113,7 @@ esac
     const result = run([...init, '--archive']);
     ok(result);
     expect(out(result)).toContain('Replace the symbolic link at');
-    expect(result.stdout).not.toContain('the next one is stored');
+    expect(result.stdout).not.toContain(OTHER_PROJECTS);
     expect(existsSync(consentFile)).toBe(false);
     expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
   });
@@ -1089,7 +1126,7 @@ esac
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
     const result = run([...init, '--archive']);
     ok(result);
-    expect(out(result)).toContain('Committed project settings do not permit the archive.');
+    expect(out(result)).toContain('Committed project settings do not permit Unified long-term memory.');
     expect(result.stdout).toContain(OTHER_PROJECTS);
     expect(result.stdout).not.toContain(PROJECT_READY);
     expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
@@ -1097,7 +1134,7 @@ esac
   });
 
   it('names the old folders and the loss with a deleted clone in the output of disable and uninstall', () => {
-    const oldEntries = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+    const oldEntries = 'Unified long-term memory never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
     const loss = 'Deletion of the clone deletes it too.';
     const other = makeRepo('other');
     mkdirSync(join(home, '.claude'));
@@ -1128,8 +1165,9 @@ esac
 
   it('names the linked version folder when init tries to update the archive', () => {
     mkdirSync(join(home, '.claude'));
+    writePackage('0.2.3');
     ok(archive(...yes));
-    const newer = '1.3.0';
+    const newer = '0.2.5';
     writePackage(newer);
     const target = join(root, 'elsewhere');
     mkdirSync(target);
@@ -1141,13 +1179,14 @@ esac
     expect(out(result)).not.toContain('[object Object]');
   });
 
-  it('selects the newer bundle at init without changing consent choices', () => {
+  it('selects a newer bundle with the same terms without changing consent choices', () => {
     mkdirSync(join(home, '.claude'));
+    writePackage('0.2.3');
     ok(archive('--enable'));
     const other = makeRepo('other');
     ok(archiveWith(no, { cwd: other }));
     const before: unknown = JSON.parse(readFileSync(consentFile, 'utf8'));
-    const newer = '1.3.0';
+    const newer = '0.2.5';
     writePackage(newer);
     ok(run(init));
     expect(JSON.parse(readFileSync(consentFile, 'utf8'))).toEqual(Object.assign({}, before, { bundle: newer }));
@@ -1213,7 +1252,7 @@ esac
     for (const args of [yes, ['--status'], ['doctor']]) {
       const result = archive(...args);
       expect(out(result).split('\n').filter(line => line.includes('symbolic link'))).toEqual([
-        `Replace the symbolic link at ${linked} with a regular directory to use the archive.`,
+        `Replace the symbolic link at ${linked} with a regular directory to use Unified long-term memory.`,
       ]);
     }
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);

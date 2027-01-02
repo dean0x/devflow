@@ -16,6 +16,7 @@ import {
   setMachineFeature,
   readMachineFeature,
   writeMachineFeature,
+  type MachineFeature,
 } from '../../src/core/feature-switch.js';
 import { getManifestLockPath, MANIFEST_LOCK_STALE_MS, MANIFEST_LOCK_WAIT_MS } from '../../src/core/manifest-lock.js';
 
@@ -208,44 +209,41 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
     await fs.rm(devflowDir, { recursive: true, force: true });
   });
 
+  const isOn = async (feature: MachineFeature): Promise<boolean> => (await readMachineFeature(devflowDir, feature)).enabled;
   const manifestPath = (): string => path.join(devflowDir, 'manifest.json');
   const writeManifest = (body: string) => fs.writeFile(manifestPath(), body, 'utf-8');
   const readRaw = async (): Promise<{ features: Record<string, unknown>; updatedAt?: string }> =>
     JSON.parse(await fs.readFile(manifestPath(), 'utf-8'));
 
-  it('reads and changes a Windows manifest with a byte-order mark', async () => {
-    const platform = process.platform;
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    try {
-      await writeManifest('\uFEFF' + JSON.stringify({ features: { memory: false } }));
-      expect(await readMachineFeature(devflowDir, 'memory')).toBe(false);
-      expect(await writeMachineFeature(devflowDir, 'memory', true)).toEqual({ ok: true, value: undefined });
-      expect((await readRaw()).features.memory).toBe(true);
-    } finally {
-      Object.defineProperty(process, 'platform', { value: platform });
-    }
+  it('reads and changes a manifest with one byte-order mark', async () => {
+    await writeManifest('\uFEFF' + JSON.stringify({ features: { memory: false } }));
+    expect(await isOn('memory')).toBe(false);
+    expect(await writeMachineFeature(devflowDir, 'memory', true)).toEqual({ ok: true, value: undefined });
+    expect((await readRaw()).features.memory).toBe(true);
   });
 
   it.each([['memory', true], ['curation', false], ['knowledge', true]] as const)(
     'with no manifest, %s reads as %s, as in the hooks', async (feature, on) => {
-      expect(await readMachineFeature(devflowDir, feature)).toBe(on);
+      expect(await isOn(feature)).toBe(on);
     },
   );
 
   it('a manifest holding only the legacy kb:false reads knowledge as off', async () => {
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true, kb: false } }));
-    expect(await readMachineFeature(devflowDir, 'knowledge')).toBe(false);
+    expect(await isOn('knowledge')).toBe(false);
   });
 
-  it('a malformed manifest reads as on', async () => {
-    await writeManifest('{ not json');
-    expect(await readMachineFeature(devflowDir, 'knowledge')).toBe(true);
-  });
+  it.each([['memory', false], ['curation', false], ['knowledge', true]] as const)(
+    'a damaged manifest reads %s as %s and says that it is damaged', async (feature, enabled) => {
+      await writeManifest('{ not json');
+      expect(await readMachineFeature(devflowDir, feature)).toEqual({ enabled, damaged: true });
+    },
+  );
 
   it('reads the raw key, not a healed default — a manifest lacking the key stays on', async () => {
     // A manifest lacking the key reads on: the switch never applies a healed default.
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true, memory: true } }));
-    expect(await readMachineFeature(devflowDir, 'curation')).toBe(true);
+    expect(await isOn('curation')).toBe(true);
   });
 
   it('never writes the manifest on read (no heal side effect)', async () => {
@@ -258,22 +256,22 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
   it('a manifest holding a disagreeing curation key and legacy learning key pair reads off, and a read writes nothing (TP-10)', async () => {
     const body = JSON.stringify({ version: '1', features: { curation: true, learning: false } });
     await writeManifest(body);
-    expect(await readMachineFeature(devflowDir, 'curation')).toBe(false);
+    expect(await isOn('curation')).toBe(false);
     expect(await fs.readFile(manifestPath(), 'utf-8')).toBe(body);
   });
 
   it('a manifest holding only curation:false reads curation as off', async () => {
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true, curation: false } }));
-    expect(await readMachineFeature(devflowDir, 'curation')).toBe(false);
+    expect(await isOn('curation')).toBe(false);
   });
 
   it('write round-trips through read, for every feature', async () => {
     await writeManifest(JSON.stringify({ version: '1', features: { ambient: true } }));
     for (const feature of ['memory', 'curation', 'knowledge'] as const) {
       expect((await writeMachineFeature(devflowDir, feature, false)).ok).toBe(true);
-      expect(await readMachineFeature(devflowDir, feature)).toBe(false);
+      expect(await isOn(feature)).toBe(false);
       expect((await writeMachineFeature(devflowDir, feature, true)).ok).toBe(true);
-      expect(await readMachineFeature(devflowDir, feature)).toBe(true);
+      expect(await isOn(feature)).toBe(true);
     }
   });
 

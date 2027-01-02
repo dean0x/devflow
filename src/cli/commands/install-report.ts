@@ -7,6 +7,8 @@
  * importing a renderer out of a 2,450-line sibling couples two commands through
  * a file neither of them owns; both import from here instead (design review M5).
  */
+import { isAbsolute, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import color from 'picocolors';
 
 import { overlayUnitLabel, type InstallReport, type OverlayFailureState } from '../../targets/claude-code/installer.js';
@@ -14,11 +16,18 @@ import { escapeName, formatCappedList, type BackupSnapshot, type FailureRecord }
 import type { SecurityMode } from '../../targets/claude-code/post-install.js';
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
-import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
-import type { GateManifestRead } from '../../core/gate-level.js';
-import type { ManifestData } from '../../core/manifest.js';
-import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
+import { prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { TRACKER_PROVIDERS, type TrackerProvider } from '../../core/tracker.js';
+import { detectUpgrade, type ManifestData } from '../../core/manifest.js';
+import type { ArchiveBundleError } from '../../core/archive-bundle.js';
+import { ARCHIVE_LESSONS_LINE, ARCHIVE_NAME, ARCHIVE_STORAGE_LINE } from './archive-copy.js';
+import { DEFAULT_GATE_LEVEL, MALFORMED_GATE_LEVEL_READS_AS, parseGateLevel } from '../../core/gate-level.js';
+import { formatArchiveError } from './archive.js';
+import type { SafeDeleteInfo } from '../../core/safe-delete.js';
+import type { ProfileChange, ProfileRemoval, SafeDeleteState } from '../../core/safe-delete-install.js';
+import { INIT_SETTINGS, MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
+import type { InitAsk } from './prompt-io.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
@@ -26,72 +35,277 @@ export interface SummaryLine {
   message: string;
 }
 
+const archiveOffLine = `${ARCHIVE_NAME}: off.`;
+
+export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn: boolean): SummaryLine[] {
+  let reason: string;
+  if (error === 'UNSUPPORTED_PLATFORM') reason = 'It needs macOS or Linux.';
+  else if (error === 'UNSUPPORTED_NODE') reason = 'It needs Node.js 22.22 or later.';
+  else if (error === 'ARCHIVE_PACKAGE_UNAVAILABLE' || error === 'MISSING_BIN') reason = 'Its package is not installed.';
+  else reason = formatArchiveError(error);
+  const off = `${archiveOffLine} ${reason}`;
+  return [{ level: 'warn', message: staysOn
+    ? `${reason}\n${ARCHIVE_NAME} stays on.\nTo turn it off: npx devflow-kit init --no-archive`
+    : off.length <= 77 ? off : `${archiveOffLine}\n${reason}` }];
+}
+
+export function formatInitArchiveOutcome(outcome: 'ready' | 'not-ready' | 'no-project' | 'on' | 'off' | 'projects-only' | 'unchecked'): SummaryLine[] {
+  if (outcome === 'unchecked') return [{ level: 'warn', message: `${ARCHIVE_NAME}: init could not check consent.` }];
+  if (outcome === 'projects-only') return [{ level: 'info', message: `${ARCHIVE_NAME}: on for some projects only.` }];
+  if (outcome === 'off') {
+    return [{ level: 'info', message: `${archiveOffLine}\nTo turn it on: ${INIT_SETTINGS.archive.command}` }];
+  }
+  const readiness = {
+    ready: 'This project is set up now, and its next session is stored.\nIn other projects, setup occurs at the first session.\nThe next session is stored.',
+    'not-ready': 'This project is not ready.\nIn other projects, setup occurs at the first session.\nThe next session is stored.',
+    'no-project': 'In each project, setup occurs at the first session.\nThe next session is stored.',
+    on: '',
+  }[outcome];
+  return [
+    { level: 'info', message: `${ARCHIVE_NAME}: on.\n${ARCHIVE_STORAGE_LINE}.\n${ARCHIVE_LESSONS_LINE}` },
+    ...(readiness ? [{ level: 'info' as const, message: readiness }] : []),
+    { level: 'info', message: 'To turn it off: npx devflow-kit archive --disable' },
+  ];
+}
+
+export function formatNewSettingLine(setting: { label: string; command: string }, off: boolean): string {
+  if (off) return `New and off: ${setting.label}. To turn it on: ${setting.command}`;
+  return `New setting: ${setting.label}. To change it: ${setting.command}`;
+}
+
+export function formatNewFlagLine(flag: { label: string }): string {
+  return `New and unchanged: ${flag.label}. To change it: npx devflow-kit flags`;
+}
+
+export function formatNewCommandLine(plugin: PluginDefinition): string {
+  const name = shortPluginName(plugin.name);
+  return `New and not installed: ${name}. To add it: npx devflow-kit init --plugin ${name}`;
+}
+
+export const REJECTED_MANIFEST_WARNING = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
+
+/** Name only registry keys, not the contents of the user's settings. */
+export function formatFlagSettingsLine(keys: readonly string[], reset: boolean): string | null {
+  if (keys.length === 0) return null;
+  const label = reset ? 'Reset Claude Code settings' : 'Kept Claude Code settings set by hand';
+  return `${label}: ${keys.join(', ')}.`;
+}
+
+/** First release with the new init flow. Set this to the release version before publication. */
+export const INIT_FLOW_VERSION = '3.41.0';
+
+/** Check for a saved version below the release and a running version at or above it. */
+export function initFlowNoticeDue(prior: string | null, running: string | null, since = INIT_FLOW_VERSION): boolean {
+  if (running === null || typeof prior !== 'string') return false;
+  const next = detectUpgrade(running, since);
+  return (next.isUpgrade || next.isSameVersion) && detectUpgrade(since, prior).isUpgrade;
+}
+
+export function formatClaudeignoreNotice(): SummaryLine[] {
+  return [{ level: 'info', message:
+    'Claude Code does not read .claudeignore, and this project has one.\n' +
+    'Move your entries to Read deny rules in the Claude Code settings.',
+  }];
+}
+
 /** Report moved defaults from the feature snapshot the run saved. */
 export function formatDefaultSwitchLines(input: {
-  readonly priorReadable: boolean;
+  readonly prior: string | null;
+  readonly running: string | null;
   readonly reset: boolean;
   readonly manifestWritten: boolean;
   readonly saved: ManifestData['features'];
-  readonly rawKind: GateManifestRead['kind'] | null;
 }): SummaryLine[] {
-  if (input.reset || !input.manifestWritten) return [];
-
-  const lines: SummaryLine[] = [];
-  if (input.rawKind === 'rejected' || input.rawKind === 'corrupt') {
-    lines.push({
-      level: 'warn',
-      message: 'Could not read the saved settings, so init started from the defaults for new installs, ' +
-        'where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
-    });
-  }
-  if (input.priorReadable) {
-    for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
-      if (input.saved[key]) {
-        lines.push({ level: 'info', message: `${label} is on. New installs now start with it off. To turn it off: ${disable}` });
-      }
-    }
-  }
-  return lines;
+  if (input.reset || !input.manifestWritten || !initFlowNoticeDue(input.prior, input.running, '3.30.0')) return [];
+  return MOVED_DEFAULT_SWITCHES.filter(({ key }) => input.saved[key]).map(({ label, disable }) => ({
+    level: 'info', message: `${label} is on. New installs now start with it off. To turn it off: ${disable}`,
+  }));
 }
 
 const shortPluginName = (name: string): string => name.replace('devflow-', '');
 
-/**
- * What a run that asked no plugin question installed, and how to change it.
- * `projectLanguages` are the language plugins that fit the project; the last line names the ones
- * that a saved selection does not hold.
- */
-export function formatUnaskedPlugins(
-  installed: readonly PluginDefinition[],
-  projectLanguages: readonly string[],
-): SummaryLine[] {
-  const { workflow, language } = partitionSelectablePlugins([...installed]);
-  const languages = language.map(plugin => shortPluginName(plugin.name));
-  const lines: SummaryLine[] = [{
-    level: 'success',
-    message: `Installed ${workflow.length} workflow plugins. Language plugins: ${languages.join(', ') || 'none'}.\n` +
-      `To change this, run: ${color.cyan('devflow init --advanced')}`,
-  }];
-  const missing = projectLanguages.map(shortPluginName).filter(name => !languages.includes(name));
-  if (missing.length > 0) {
-    lines.push({
-      level: 'info',
-      message: `This project also has files for: ${missing.join(', ')}.\n` +
-        `To add support, run: ${color.cyan(`devflow init --plugin=${missing.join(',')}`)}`,
-    });
+export const CUSTOMIZE_INIT = 'npx devflow-kit init --customize';
+
+type InitFeatures = ManifestData['features'];
+
+export function sameInitFeatures(prior: InitFeatures, saved: InitFeatures, except?: ReadonlySet<string>): boolean {
+  const defined = (features: InitFeatures) =>
+    Object.fromEntries(Object.entries(features).filter(([key, value]) => value !== undefined && !except?.has(key)));
+  return isDeepStrictEqual(defined(prior), defined(saved));
+}
+
+export function otherInitSettingsUnchanged(input: {
+  readonly ask: InitAsk;
+  readonly askedSetting: boolean;
+  readonly prior: InitFeatures | null;
+  readonly saved: InitFeatures;
+  readonly writesSucceeded: boolean;
+  readonly answeredSettings: ReadonlySet<string>;
+  readonly answeredFlags: boolean;
+  readonly askedCommands: boolean;
+  readonly pluginsUnchanged: boolean;
+  readonly denyListChanged: boolean;
+  readonly safeDeleteChanged: boolean;
+}): boolean {
+  if (input.ask !== 'new' || !(input.askedSetting || input.answeredFlags || input.askedCommands) ||
+      input.prior === null || !input.writesSucceeded) return false;
+  if (!input.pluginsUnchanged && !input.askedCommands) return false;
+  if (input.denyListChanged && !input.answeredSettings.has(INIT_SETTINGS.security.id)) return false;
+  if (input.safeDeleteChanged && !input.answeredSettings.has(INIT_SETTINGS.safeDelete.id)) return false;
+
+  const except = new Set(Object.entries(INIT_SETTINGS)
+    .filter(([, { id }]) => input.answeredSettings.has(id)).map(([key]) => key));
+  if (input.answeredFlags) except.add('flags');
+  return sameInitFeatures(input.prior, input.saved, except);
+}
+
+export function formatMissingLanguages(installed: readonly PluginDefinition[], detected: readonly string[]): SummaryLine[] {
+  const names = new Set(installed.map(plugin => plugin.name));
+  const missing = detected.filter(name => !names.has(name)).map(shortPluginName);
+  if (missing.length === 0) return [];
+  return [{ level: 'info', message: `This project also has files for: ${missing.join(', ')}.\n` +
+    `To add support, run: ${color.cyan(`npx devflow-kit init --plugin=${missing.join(',')}`)}` }];
+}
+
+export function formatInitResult(input: {
+  readonly commands: readonly string[];
+  readonly languages: readonly string[];
+  readonly switches: readonly (readonly [label: string, applied: boolean | null])[];
+  readonly gate: unknown;
+  readonly tracker: TrackerProvider | null;
+  readonly saved: boolean;
+}): SummaryLine[] {
+  const lines: SummaryLine[] = [{ level: 'success', message:
+    `Installed: ${input.commands.map(command => command.slice(1)).join(', ') || 'no commands'}\n` +
+    `Languages: ${input.languages.map(shortPluginName).join(', ') || 'none'}` }];
+  const on = input.switches.filter(([, state]) => state === true).map(([label]) => label);
+  const off = input.switches.filter(([, state]) => state === false).map(([label]) => label);
+  const rows: string[] = [];
+  if (on.length > 0) rows.push(`On: ${on.join(', ')}`);
+  if (input.saved) {
+    const gate = parseGateLevel(input.gate);
+    const level = input.gate === undefined ? DEFAULT_GATE_LEVEL : gate.ok ? gate.value : MALFORMED_GATE_LEVEL_READS_AS;
+    rows.push(`Quality gate level: ${level}.`);
   }
+  if (input.tracker !== null) rows.push(`Issue tracker: ${TRACKER_PROVIDERS.find(row => row.id === input.tracker)?.label ?? input.tracker}.`);
+  if (off.length > 0) rows.push(`Off: ${off.join(', ')}`);
+  if (rows.length > 0) lines.push({ level: 'info', message: rows.join('\n') });
   return lines;
 }
 
-/** The deny list that init kept as it was on disk without a prompt. */
-export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
-  const [state, change] = kept === 'none'
-    ? ['off', 'devflow security --enable']
-    : [`on (${kept} settings)`, 'devflow security --disable'];
-  return [{
-    level: 'info',
-    message: `The security deny list stays ${state}, as you had it.\nTo change this, run: ${color.cyan(change)}`,
-  }];
+export function formatInitReady(commands: readonly string[]): string {
+  const names = commands.map(command => command.slice(1));
+  const name = names.includes('plan') ? 'plan' : names[0];
+  return name === undefined ? 'Ready' : `Ready. Open Claude Code and run /devflow:${name}`;
+}
+
+export function formatInitSettingsSkip(file: string, skipped: readonly string[], denyEffect = ''): string {
+  const parts = skipped.length === 0 ? '' : ` Not applied: ${skipped.join(', ')}.`;
+  return `Init cannot check ${escapeName(file)}.${parts}${denyEffect ? ` ${denyEffect}` : ''}`;
+}
+
+export function formatInitDenyList(
+  mode: SecurityMode, notice: 'both' | 'kept' | 'removed' | undefined, recommended: boolean, showDetails: boolean,
+  wasOff: boolean,
+): SummaryLine[] {
+  if (notice === 'both') return showDetails ? [{ level: 'info', message: 'The deny list stays in both files.' }] : [];
+  if (notice === 'kept' && mode !== 'none') {
+    return showDetails ? [{ level: 'info', message: `The deny list stays in ${mode} settings.` }] : [];
+  }
+  if (mode !== 'none' || wasOff) return [];
+  const command = color.cyan(INIT_SETTINGS.security.command);
+  if (recommended && notice !== 'removed') {
+    return [{ level: 'info', message: `To turn on the deny list: ${command}` }];
+  }
+  return [{ level: 'warn', message: `Deny list: off. To turn it on: ${command}` }];
+}
+
+export function formatSafeDeletePath(file: string, homeDir: string): string {
+  const fromHome = relative(homeDir, file);
+  const belowHome = fromHome !== '' && fromHome !== '..' && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome);
+  return escapeName(belowHome ? `~/${fromHome.split(sep).join('/')}` : file);
+}
+
+/**
+ * What init says about safe-delete once the install has run.
+ *
+ * The outcome comes first: each file this run changed or could not change, or the
+ * current blocks it found in place. Failing an outcome, the one step left to the
+ * user is installing the platform's trash command, which init cannot do for
+ * them. Report the action that applies, even when init asks no questions.
+ *
+ * Pure function — returns lines, logs nothing.
+ *
+ * @param states - The final states, in profile path order; empty when no profile was checked.
+ * @param changes - What this run did to each profile; empty when it left them alone.
+ */
+export function formatSafeDeleteStatus(input: {
+  readonly interactive: boolean;
+  readonly homeDir: string;
+  readonly changes: readonly (ProfileChange | ProfileRemoval)[];
+  readonly states: readonly SafeDeleteState[];
+  readonly showCurrent?: boolean;
+  readonly partial?: boolean;
+  readonly available: boolean;
+  readonly profilePaths: readonly string[];
+  readonly info: SafeDeleteInfo;
+}): SummaryLine[] {
+  const { profilePaths, info } = input;
+  const displayPath = (file: string): string => color.dim(formatSafeDeletePath(file, input.homeDir));
+  if (profilePaths.length > 0) {
+    const installed: string[] = [];
+    const upgraded: string[] = [];
+    const outcomes: SummaryLine[] = [];
+    for (const change of input.changes) {
+      const file = displayPath(change.profilePath);
+      switch (change.kind) {
+        case 'installed': installed.push(file); break;
+        case 'upgraded': upgraded.push(file); break;
+        case 'removed': outcomes.push({ level: 'success', message: `Safe-delete removed from ${file}` }); break;
+        case 'failed': outcomes.push({ level: 'warn', message: `Safe-delete: could not change ${file}: ${change.reason}` }); break;
+        case 'current': break;
+        default: {
+          const _exhaustive: never = change;
+          return _exhaustive;
+        }
+      }
+    }
+    if (input.changes.some(change => change.kind === 'removed')) {
+      outcomes.push({ level: 'info', message: 'Open shells keep the function until you restart them.' });
+    }
+    const changed = [
+      ...(installed.length > 0 ? [`Changed outside Claude Code: ${installed.join(', ')}.`] : []),
+      ...(upgraded.length > 0 ? [`Safe-delete upgraded in ${upgraded.join(', ')}.`] : []),
+    ];
+    const failed = new Set(input.changes.filter(change => change.kind === 'failed').map(change => change.profilePath));
+    const current = profilePaths.filter((file, i) => input.states[i] === 'current' && !failed.has(file));
+    for (const [i, file] of profilePaths.entries()) {
+      if (input.states[i] === 'unreadable' && !failed.has(file)) {
+        outcomes.push({ level: 'warn', message: `Safe-delete: could not check ${displayPath(file)}.` });
+      }
+    }
+    if (changed.length > 0) {
+      const coverage = current.length === profilePaths.length
+        ? ' Now rm moves files to the trash.\nIt works in new terminals and new Claude Code sessions.' : '';
+      outcomes.push({ level: 'info', message: `${changed.join('\n')}${coverage}\n` +
+        `To undo: ${color.cyan('npx devflow-kit safe-delete --disable')}` });
+    } else if (current.length > 0 && (input.showCurrent || outcomes.length > 0)) {
+      outcomes.push({ level: 'info', message: `Safe-delete already configured in ${current.map(displayPath).join(' and ')}` });
+    }
+    if (input.partial) {
+      outcomes.push({ level: 'info', message: `Safe-delete is in some shell files. To add it to the others, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` });
+    }
+    if (outcomes.length > 0) return outcomes;
+  }
+  if (input.available || info.installHint === null) return [];
+  if (!input.interactive) {
+    return [{ level: 'info', message: `Safe-delete: off. It needs a trash command.\nInstall: ${color.cyan(info.installHint)}` }];
+  }
+  if (profilePaths.length === 0) return [];
+  return [
+    { level: 'info', message: `Install ${color.cyan(info.command ?? 'trash')} first: ${color.dim(info.installHint)}` },
+    { level: 'info', message: `Then run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` },
+  ];
 }
 
 const UNSAVED_SWITCH_LABELS = {

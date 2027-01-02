@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { stripAnsi } from '../src/core/ansi.js';
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
-import { managedCliArgs, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireTerminalPython, sandboxEnv } from './helpers.js';
 
 const fixture = resolve('tests/fixtures/stub-relay-picker.cjs');
 const DEADLINE = 15_000;
@@ -110,6 +110,7 @@ function track(child: ChildProcess) {
 it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
   'offers signed-in schema 4 providers after SessionStart and saves the exact model lines in a terminal',
   async ({ onTestFinished }) => {
+    const python = requireTerminalPython();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'devflow-picker-')));
     const temp = join(root, 'tmp');
     const home = join(temp, 'home');
@@ -117,6 +118,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     const agentDir = join(home, '.claude/agents/devflow');
     const devflow = join(home, '.devflow');
     const xdg = join(root, 'config');
+    const bin = join(root, 'bin');
     let launcher: ChildProcess | undefined;
     let pty: ChildProcess | undefined;
     onTestFinished(async () => {
@@ -127,9 +129,10 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
         await rm(root, { recursive: true, force: true });
       }
     });
-    for (const dir of [home, agentDir, devflow, xdg, temp]) await mkdir(dir, { mode: 0o700, recursive: true });
+    for (const dir of [home, agentDir, devflow, xdg, temp, bin]) await mkdir(dir, { mode: 0o700, recursive: true });
+    await symlink(process.execPath, join(bin, 'node'));
     const port = await freePort();
-    const env = sandboxEnv(home, { XDG_CONFIG_HOME: xdg, TMPDIR: temp });
+    const env = sandboxEnv(home, { PATH: bin, XDG_CONFIG_HOME: xdg, TMPDIR: temp });
     console.info(`Picker test: HOME=${home} XDG_CONFIG_HOME=${xdg} TMPDIR=${temp} port=${port}`);
     await copyInstall(install);
     const agentFile = join(agentDir, 'track.md');
@@ -140,7 +143,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     expect(JSON.parse(await readFile(join(devflow, 'proxy-routing.json'), 'utf8')).providers).toEqual({ kimi: {}, grok: {} });
 
     const open = () => {
-      const child = spawn('/usr/bin/python3', ['-I', terminalBridge, ...managedCliArgs(['./dist/cli.js', 'agents'])], {
+      const child = spawn(python, ['-I', terminalBridge, ...managedCliArgs(['./dist/cli.js', 'agents'])], {
         cwd: install, env, detached: true,
       });
       pty = child;

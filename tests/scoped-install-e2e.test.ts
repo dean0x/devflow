@@ -36,7 +36,7 @@ import { spawnSync } from 'child_process';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 import { installedReferenceManifest } from '../src/core/mds-variants.js';
-import { DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS, CURATION_GATED_SKILLS, prefixSkillName, skillsOf, getAllSkillNames } from '../src/core/plugins.js';
+import { PREVIOUS_COMMAND_PLUGINS, prefixSkillName } from '../src/core/plugins.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS } from '../src/core/compliance.js';
 
 const CLI_PATH = requireBuiltCli();
@@ -205,26 +205,13 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     }
   }, SUBPROCESS_TIMEOUT_MS * 3);
 
-  it('a fresh install announces the agent it installed, whatever the provider', () => {
-    const result = init();
+  it('the detailed summary names the new Setup agent', () => {
+    const result = init(['--verbose']);
     expect(result.status).toBe(0);
     expect(
       result.stdout,
       'the agent is installed by this run, so the summary has to say so',
     ).toContain('Setup agent installed');
-  }, SUBPROCESS_TIMEOUT_MS);
-
-  it('the default install carries the non-optional closure, not every registry skill', async () => {
-    expect(init().status).toBe(0);
-    // Plus the feature-owned compliance skill, which converge installs on every
-    // machine (D-COMPLIANCE-INSTALL-ALWAYS) — it belongs to no plugin. Minus the
-    // curation-gated skills: this install runs with curation off (D-LEARNING-VARIANT-INSTALL).
-    const gated: readonly string[] = CURATION_GATED_SKILLS;
-    const expected = [...skillsOf(DEVFLOW_PLUGINS.filter(p => !p.optional)), ...FEATURE_OWNED_SKILLS]
-      .filter(skill => !gated.includes(skill))
-      .map(prefixSkillName).sort();
-    expect(await listSkills()).toEqual(expected);
-    expect(expected.length, 'scoping must actually narrow something').toBeLessThan(getAllSkillNames().length);
   }, SUBPROCESS_TIMEOUT_MS);
 
   /**
@@ -237,18 +224,19 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
    * moved — so a steady-state re-init is legible precisely by their ABSENCE (QA S2).
    */
   it('a second identical init writes nothing and reports no movement', () => {
-    const first = init(['--tracker', 'jira']);
+    const first = init(['--tracker', 'jira', '--verbose']);
     expect(first.status, `init failed:\n${first.stdout}\n${first.stderr}`).toBe(0);
     // Derived from the registry, not typed: the install-set size moves whenever a
     // module joins, and a literal here would report that as an e2e regression in a
     // file whose subject is the STEADY-STATE re-init, not the count.
     const refs = installedRefs().length;
     expect(first.stdout).toContain(`Installed ${refs} generated skill reference(s)`);
-    expect(first.stdout).toContain(`+${refs} reference(s)`);
+    expect(first.stdout).toContain('Issue tracker: Jira.');
+    expect(first.stdout).toContain('Tracker assets:');
 
-    const second = init(['--tracker', 'jira']);
+    // Verbose: the short summary names none of these lines, also after a full rewrite.
+    const second = init(['--tracker', 'jira', '--verbose']);
     expect(second.status, `re-init failed:\n${second.stdout}\n${second.stderr}`).toBe(0);
-    expect(second.stdout, 'the provider is still named').toContain('Tracker: jira');
     expect(
       second.stdout,
       'nothing was written, so the install line must not claim a reference was',
@@ -261,12 +249,16 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
       second.stdout,
       'the agent was already converged by the first run and is unchanged by this one',
     ).not.toContain('Setup agent');
-  }, SUBPROCESS_TIMEOUT_MS * 2);
+
+    const quiet = init(['--tracker', 'jira']);
+    expect(quiet.status, quiet.stderr).toBe(0);
+    expect(quiet.stdout, 'the provider stays out of the short summary').not.toContain('Issue tracker: Jira.');
+  }, SUBPROCESS_TIMEOUT_MS * 3);
 
   it('the summary names the active provider', () => {
     const result = init(['--tracker', 'linear']);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Tracker: linear');
+    expect(result.stdout).toContain('Issue tracker: Linear.');
   }, SUBPROCESS_TIMEOUT_MS);
 });
 
@@ -377,8 +369,8 @@ describe('partial install and selective uninstall', () => {
     expect(after.length).toBeLessThan(before.length);
   }, SUBPROCESS_TIMEOUT_MS * 2);
 
-  it('uninstall --plugin drops the plugin from manifest.plugins, so the next plain init does not install it again (D-UNINSTALL-DROPS-PLUGIN)', async () => {
-    expect(init().status).toBe(0);
+  it('keeps the old command selection after a plugin uninstall and plain init', async () => {
+    expect(init([`--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`]).status).toBe(0);
     const manifestFile = path.join(devflowDir(), 'manifest.json');
     const exploreCommand = path.join(claudeDir(), 'commands', 'devflow', 'explore.md');
     const readManifest = async (): Promise<Record<string, unknown> & { plugins: string[] }> =>

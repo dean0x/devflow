@@ -452,7 +452,7 @@ After a Phase 5 report for decision, if the user decides to continue, set `ALIGN
 **Produces:** VALIDATION_RESULT, VALIDATED_HEAD
 **Requires:** BASE_REF, GATE_LEVEL
 
-Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-review` check them.
+Alignment-fix commits get no self-review: Phase 6 Validate checks them.
 
 **Knowledge first**, once per run, before the first Validate spawn, never after a validation-fix. At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
 

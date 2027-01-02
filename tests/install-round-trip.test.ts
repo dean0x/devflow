@@ -23,6 +23,8 @@ requireBuiltCli();
 
 const RUN_TIMEOUT_MS = 120_000;
 const TEST_TIMEOUT_MS = 120_000;
+/** The last line of an init that completed. */
+const READY = /\bReady\b/;
 
 let base = '';
 let home = '';
@@ -39,7 +41,7 @@ function runDevflow(args: string[], preload?: string, options?: {
 }): Run {
   const beforeCli = preload === undefined ? [] : ['--require', preload];
   const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
-    cwd: repo, encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
+    cwd: repo, encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL',
     env: sandboxEnv(home, {
       ...(options?.claudeDir === undefined ? {} : { CLAUDE_CONFIG_DIR: options.claudeDir }),
       ...(options?.gitSearch === undefined ? {} : {
@@ -253,7 +255,7 @@ describe('install, second install and uninstall', () => {
     const file = join(folder, 'notes.txt');
     writeFileSync(file, 'Keep this file.');
 
-    expect(devflowOk('init', '--recommended')).toContain('Ready!');
+    expect(devflowOk('init', '--recommended')).toMatch(READY);
     expect(readFileSync(file, 'utf-8')).toBe('Keep this file.');
   }, TEST_TIMEOUT_MS);
 
@@ -440,7 +442,7 @@ it('repairs an init that loses the update lock after the settings change', () =>
   const failed = runDevflow(args, preload);
   expect(failed.code, failed.out).toBe(1);
   expect(failed.out).toContain('in part');
-  expect(failed.out).not.toContain('Ready!');
+  expect(failed.out).not.toMatch(READY);
   expect(readFileSync(holder, 'utf8')).toBe(replacement);
   expect(readFileSync(settings, 'utf8')).toContain(' preamble');
   expect(list('.devflow')).not.toContain('manifest.json');
@@ -956,7 +958,7 @@ fs.promises.rename = async (from, to) => {
     const failed = runDevflow(args, preload, options);
     expect(failed.code, failed.out).toBe(1);
     expect(failed.out).toContain('(EPERM)');
-    expect(failed.out).not.toContain('Ready!');
+    expect(failed.out).not.toMatch(READY);
     expect(failed.out).not.toContain('No change was made.');
     expect(existsSync(before)).toBe(true);
     expect(readFileSync(settings)).toEqual(readFileSync(before));
@@ -988,7 +990,7 @@ fs.promises.rename = async (from, to) => {
     expect(run.out).toContain(code === 'JSON' ? 'is not valid JSON' : '(EPERM)');
     expect(run.out).not.toContain('example file contents');
     expect(run.out).toContain('npx devflow-kit init');
-    expect(run.out).not.toContain('Ready!');
+    expect(run.out).not.toMatch(READY);
   }, TEST_TIMEOUT_MS);
 
   it.each(['user', 'managed'].flatMap(mode => ['unreadable', 'empty'].map(template => ({ mode, template }))))(
@@ -1007,7 +1009,7 @@ fs.readFile = async (file, ...args) => {
       expect(run.code, run.out).toBe(1);
       expect(run.out).toContain('settings template');
       expect(run.out).toContain('npx devflow-kit init');
-      expect(run.out).not.toMatch(/Installation complete|Ready!/);
+      expect(run.out).not.toMatch(/Installation complete|\bReady\b/);
       expect(list('.devflow')).not.toContain('manifest.json');
     }, TEST_TIMEOUT_MS,
   );
@@ -1025,7 +1027,7 @@ fs.rename = async (from, to) => {
 
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain('npx devflow-kit init');
-    expect(run.out).not.toMatch(/Installation complete|HUD-only install complete|Ready!/);
+    expect(run.out).not.toMatch(/Installation complete|HUD-only install complete|\bReady\b/);
   }, TEST_TIMEOUT_MS);
 
   /** The three paths that the init of 3.38.0 and 3.39.0 left on Windows before it stopped. */
@@ -1050,7 +1052,7 @@ fs.rename = async (from, to) => {
   function expectScriptInstallRefusal(failed: Run, file: string): void {
     expect(failed.code, failed.out).toBe(1);
     expect(failed.out).toContain(file);
-    expect(failed.out).not.toContain('Ready!');
+    expect(failed.out).not.toMatch(READY);
   }
 
   it.each([
@@ -1163,12 +1165,12 @@ it.each(['flag', 'manifest', 'saved choices'])('uses user settings for a managed
   expect(existsSync(join(home, 'managed-settings.json'))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
-describe('settings with a byte-order mark', () => {
+describe.each(process.platform === 'win32' ? ['this system'] : ['this system', 'Windows'])('settings with a byte-order mark on %s', system => {
   const mark = '\uFEFF';
   const settingsPath = () => join(home, '.claude', 'settings.json');
-  const onWindows = (...args: string[]) => runDevflow(args, process.platform === 'win32' ? undefined : windowsPreload());
-  const okOnWindows = (...args: string[]) => {
-    const result = onWindows(...args);
+  const run = (...args: string[]) => runDevflow(args, system === 'Windows' ? windowsPreload() : undefined);
+  const ok = (...args: string[]) => {
+    const result = run(...args);
     expect(result.code, result.out).toBe(0);
   };
   const readMarkedSettings = () => {
@@ -1177,25 +1179,25 @@ describe('settings with a byte-order mark', () => {
     return JSON.parse(bytes.subarray(3).toString('utf8'));
   };
 
-  it('keeps one mark and user keys through init and HUD on Windows', () => {
+  it('keeps one mark and user keys through init and HUD', () => {
     writeFileSync(settingsPath(), `${mark}{"language":"Spanish"}\n`);
-    okOnWindows('init', '--recommended', '--no-hud');
+    ok('init', '--recommended', '--no-hud');
     const original = readMarkedSettings();
     expect(original.language).toBe('Spanish');
     expect(original.hooks).toBeDefined();
 
     const bytes = readFileSync(settingsPath());
-    okOnWindows('init', '--recommended', '--no-hud');
+    ok('init', '--recommended', '--no-hud');
     expect(readFileSync(settingsPath())).toEqual(bytes);
 
-    okOnWindows('hud', '--enable');
+    ok('hud', '--enable');
     expect(readMarkedSettings()).toMatchObject({ language: 'Spanish', statusLine: { type: 'command' } });
-    okOnWindows('hud', '--disable');
+    ok('hud', '--disable');
     expect(readMarkedSettings()).toEqual(original);
   }, TEST_TIMEOUT_MS);
 
-  it('previews and removes one plugin hook from marked settings on Windows', () => {
-    okOnWindows('init', '--recommended', '--ambient');
+  it('previews and removes one plugin hook from marked settings', () => {
+    ok('init', '--recommended', '--ambient');
     const installed = installedHooks().find(hook => hook.event === 'UserPromptSubmit' && /\bpreamble\b/.test(hook.command));
     expect(installed).toBeDefined();
     const userHook = { type: 'command', command: 'echo my prompt' };
@@ -1206,19 +1208,19 @@ describe('settings with a byte-order mark', () => {
     const bytes = Buffer.from(`${mark}${JSON.stringify(original)}\n`);
     writeFileSync(settingsPath(), bytes);
 
-    const preview = onWindows('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
+    const preview = run('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
     expect(preview.code, preview.out).toBe(0);
     expect(preview.out).toContain('settings.json (user)');
     expect(readFileSync(settingsPath())).toEqual(bytes);
-    okOnWindows('uninstall', '--plugin', 'devflow-ambient', '--yes');
+    ok('uninstall', '--plugin', 'devflow-ambient', '--yes');
     const updated = readMarkedSettings();
     expect(updated.language).toBe('Spanish');
     expect(updated.hooks).toEqual({ UserPromptSubmit: [ownGroup] });
   }, TEST_TIMEOUT_MS);
 
-  it('keeps saved choices in a marked manifest on Windows', () => {
+  it('keeps saved choices in a marked manifest', () => {
     writeFileSync(settingsPath(), '{"language":"Spanish"}');
-    okOnWindows('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
+    ok('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
     const manifest = join(home, '.devflow', 'manifest.json');
     const original = JSON.parse(readFileSync(manifest, 'utf8'));
     expect(original.plugins).toContain('devflow-bug-analysis');
@@ -1231,7 +1233,7 @@ describe('settings with a byte-order mark', () => {
     expect(JSON.parse(settings.toString('utf8'))).not.toHaveProperty('statusLine');
     writeFileSync(manifest, `${mark}${readFileSync(manifest, 'utf8')}`);
 
-    okOnWindows('init');
+    ok('init');
 
     const updated = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
     expect(updated.plugins).toEqual(original.plugins);
@@ -1240,40 +1242,75 @@ describe('settings with a byte-order mark', () => {
     expect(readFileSync(settingsPath())).toEqual(settings);
   }, TEST_TIMEOUT_MS);
 
-  it.each(['{', `${mark}${mark}{}`])('does not report success on Windows for invalid settings: %j', (text) => {
-    okOnWindows('init', '--recommended', '--hud');
+  it.each(['{', `${mark}${mark}{}`])('does not report success for invalid settings: %j', (text) => {
+    ok('init', '--recommended', '--hud');
     writeFileSync(settingsPath(), text);
 
-    const init = onWindows('init', '--recommended');
+    const init = run('init', '--recommended');
     expect(init.code, init.out).toBe(1);
-    expect(init.out).not.toContain('Ready!');
+    expect(init.out).not.toMatch(READY);
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it('does not report that HUD is disabled when settings have two marks on Windows', () => {
-    okOnWindows('init', '--recommended', '--hud');
+  it('does not report that HUD is disabled when settings have two marks', () => {
+    ok('init', '--recommended', '--hud');
     const text = `${mark}${mark}{}`;
     writeFileSync(settingsPath(), text);
 
-    const hud = onWindows('hud', '--disable');
+    const hud = run('hud', '--disable');
 
     expect(hud.code, hud.out).toBe(1);
     expect(hud.out).not.toMatch(/HUD (already )?disabled/);
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it.skipIf(process.platform === 'win32')('keeps marked settings unchanged on macOS and Linux', () => {
-    const text = `${mark}{"language":"Spanish"}\n`;
-    writeFileSync(settingsPath(), text);
-
-    for (const args of [['init', '--recommended'], ['hud', '--disable']]) {
-      const run = devflow(...args);
-      expect(run.code, run.out).toBe(1);
-      expect(run.out).toContain(`${settingsPath()} starts with a byte-order mark.`);
-      expect(run.out).toContain('Save the file as UTF-8 without a byte-order mark, then run the command again.');
-      expect(run.out).toContain('No change was made.');
+  it('keeps one mark and the user keys through each command that changes settings', () => {
+    ok('init', '--recommended');
+    const commands = [
+      ['ambient', '--enable'], ['ambient', '--disable'], ['debug', '--enable'], ['debug', '--disable'],
+      ['flags', '--enable', 'code-mode'], ['flags', '--disable', 'code-mode'],
+      ['security', '--enable', '--user'], ['security', '--disable'], ['proxy', '--disable'],
+      ['hud', '--disable'], ['hud', '--enable'], ['init', '--hud-only'],
+      // Working memory does not run on Windows.
+      ...(system === 'Windows' || process.platform === 'win32' ? [] : [['memory', '--enable'], ['memory', '--disable']]),
+      ['uninstall', '--yes'],
+    ];
+    for (const args of commands) {
+      writeFileSync(settingsPath(), `${mark}${JSON.stringify({ ...JSON.parse(readFileSync(settingsPath(), 'utf8').replace(mark, '')), language: 'Spanish' })}\n`);
+      ok(...args);
+      expect(readMarkedSettings(), args.join(' ')).toMatchObject({ language: 'Spanish' });
     }
-    expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('--status with a damaged manifest', () => {
+  it.each(['{"features":{"memory":true,"curation":true}', '[]', ''])('says what the hooks do and changes nothing: %j', body => {
+    const manifest = join(home, '.devflow', 'manifest.json');
+    mkdirSync(join(home, '.devflow'));
+    writeFileSync(manifest, body);
+    const before = tree(home);
+    const warning = `${manifest} is damaged, or Devflow cannot read it.`;
+
+    const curation = devflowOk('curation', '--status');
+    expect(curation).toContain('Curation: disabled');
+    expect(curation).toContain(`${warning} The hooks save nothing for curation.`);
+
+    const knowledge = devflowOk('knowledge', '--status');
+    const memory = devflowOk('memory', '--status');
+    // Windows has limits for both features, and the limits apply first.
+    if (process.platform !== 'win32') {
+      expect(memory).toContain('Working memory: disabled');
+      expect(memory).toContain(`${warning} The hooks save nothing for working memory.`);
+      expect(knowledge).toContain('Status: enabled');
+      expect(knowledge).toContain(`${warning} Feature knowledge stays on.`);
+    }
+    for (const out of [curation, memory, knowledge]) expect(out).not.toContain('Effective here');
+    expect(tree(home)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('does not warn about a missing manifest', () => {
+    expect(devflowOk('curation', '--status')).not.toContain('is damaged');
+    expect(devflowOk('memory', '--status')).not.toContain('is damaged');
   }, TEST_TIMEOUT_MS);
 });
 
@@ -1468,7 +1505,7 @@ fs.promises.rename = async (from, to) => {
     const out = devflowOk('init', '--recommended', '--memory', '--knowledge', '--proxy', '--archive');
     expect(out).toContain('External model routing does not work on Windows.');
     expect(out).toContain('Working memory does not work on Windows.');
-    expect(out).toContain('The archive needs macOS or Linux.');
+    expect(out).toContain('Unified long-term memory: off. It needs macOS or Linux.');
     expect(out).not.toContain('Safe-delete installed');
     expect(existsSync(join(home, 'Documents'))).toBe(false);
     const { features } = JSON.parse(readFileSync(join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
@@ -1484,7 +1521,7 @@ fs.promises.rename = async (from, to) => {
       [['proxy', '--enable'], 'External model routing does not work on Windows.'],
       [['memory', '--enable'], 'Working memory does not work on Windows.'],
       [['knowledge', '--enable'], 'The update of feature knowledge does not work on Windows.'],
-      [['archive', '--enable'], 'The archive needs macOS or Linux.'],
+      [['archive', '--enable'], 'Unified long-term memory needs macOS or Linux.'],
       [['security', '--enable', '--managed'], 'Devflow managed settings do not work on Windows.'],
     ] as const) {
       const run = devflow(...args);
@@ -1494,7 +1531,7 @@ fs.promises.rename = async (from, to) => {
       expect(tree(queueDir), args.join(' ')).toEqual(queued);
     }
     expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell 7 terminal.');
-    expect(devflow('archive', '--status').out).toContain('The archive needs macOS or Linux.');
+    expect(devflow('archive', '--status').out).toContain('Unified long-term memory needs macOS or Linux.');
     expect(devflow('knowledge', '--status').out).toContain('The update of feature knowledge does not work on Windows.');
   }, TEST_TIMEOUT_MS);
 });

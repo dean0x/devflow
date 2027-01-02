@@ -27,7 +27,7 @@ updated: 2026-12-25
 - **KB-AP-1** `archive.mjs` exits silently without a usable consent file or bundle: never read exit status alone as success; require the expected answer line.
 - **KB-AP-2** A `no` entry is sticky, and a committed refusal writes one: removing the committed switch or a machine `--enable` does not turn the project on.
 - **KB-AP-3** Adding a consent field without updating `validConsent` and the key count in `parseBytes` makes every file invalid, which reads as off.
-- **KB-AP-4** `--recommended --reset` in a terminal turns the machine archive off without asking; "`--recommended` keeps the choice" holds only otherwise.
+- **KB-AP-4** Plain Recommended keeps valid saved consent. `--reset --recommended` turns the machine archive off without a question. An explicit archive flag wins if the platform can honor it.
 - **KB-AP-5** Init's question reads only the machine switch: answering No while it shows off leaves project-only yes entries on.
 - **KB-AP-6** A new yes does not store the open session: only a session that started fresh or was cleared after setup is stored.
 - **KB-AP-7** `enableArchive` does not exclude a repository rooted at HOME; a caller must pass `machineOnly`, as init does.
@@ -40,7 +40,7 @@ updated: 2026-12-25
 
 ## Overview
 
-The session archive is an opt-in feature that keeps private copies of Claude Code sessions per clone and learns from them. The storage, redaction and lesson work live in the optional `@dean0x/archive` package, pinned exactly in `optionalDependencies`. Devflow owns everything around it: consent, a private copy of the package build, per-project setup and removal, the status notice, the `devflow archive` command, the init question and uninstall cleanup.
+Unified long-term memory is the public name of the session archive. The optional `@dean0x/archive` package is pinned to `0.2.5`. It keeps private copies of Claude Code sessions per clone and derives lessons. `archive-copy.ts` owns the public name and disclosure. Devflow owns consent, the bundle copy, setup, status and cleanup.
 
 The logic that both the CLI and the session-start helper need is written once, in CommonJS under `src/assets/scripts/lib/`, because installed scripts cannot import `dist/`. The files `src/core/archive-consent.ts`, `archive-setup.ts` and the runtime half of `archive-bundle.ts` are hand-written typed loaders over those scripts. The loader checks only that each named export is a function, so a signature change must be made on both sides by hand.
 
@@ -81,9 +81,9 @@ Init asks early but acts after the managed config is written, so the archive can
 
 ### Init choice
 
-The question shows the current machine setting and starts on it. A normal re-init keeps that answer on Enter; `--reset` starts on No. Without a terminal and without `--archive` or `--no-archive`, nothing changes, even with `--reset`.
+The init question shows the current machine choice. A plain saved terminal run asks only if the setting is new or consent must be renewed. Customize asks when the archive can run. Reset starts the question at No. A run without a terminal cannot ask.
 
-An off needs no package. `--no-archive` turns the archive off, and so does an interactive `--reset` when the package or platform check fails (`offNotice` carries the text). In the other cases a failed check leaves consent alone: init warns, and names `devflow init --no-archive` when the machine switch or a project entry is on.
+`ARCHIVE_LESSONS_VERSION` is empty, so a fresh Recommended install does not enable the archive. `--archive` or an explicit Yes can enable it if the platform and bundle permit it. An off needs no package. The saved version crossing, not a new stamp, controls the one-time upgrade notice.
 
 When the choice is to keep, and on `--hud-only`, init refreshes the bundle for an existing valid consent file through `updateArchiveBundle`. This also repairs a damaged bundle of the same version.
 
@@ -191,7 +191,7 @@ A `dist` that gains a subfolder fails the copy with `ARCHIVE_COPY_FAILED`. When 
 
 ## Related
 
-- `docs/cli-reference.md` (Session Archive), `docs/reference/init.md`, `docs/reference/hooks.md`
+- `docs/cli-reference.md` (Unified long-term memory), `docs/reference/init.md`, `docs/reference/hooks.md`
 - [Installer and uninstall](../installer-shadowing-uninstall/KNOWLEDGE.md)
 - [Init seeding](../installer-shadowing-init-seed/KNOWLEDGE.md)
 - [Curation capture](../curation-capture-system/KNOWLEDGE.md)

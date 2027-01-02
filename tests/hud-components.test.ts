@@ -1194,6 +1194,13 @@ describe('versionBadge component', () => {
     expect(stripAnsi(result!.text)).toBe(result!.raw);
   });
 
+  it('reads the installed version from a manifest with one byte-order mark', async () => {
+    const devflowDir = await installedWithLatest('3.12.0', '3.12.1');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    fs.writeFileSync(manifest, `\uFEFF${fs.readFileSync(manifest, 'utf-8')}`);
+    expect((await versionBadge(makeCtx({ devflowDir })))?.raw).toContain('update: npx devflow-kit@latest init');
+  });
+
   it('shows nothing when the installed version is the newest', async () => {
     const devflowDir = await installedWithLatest('3.12.1', '3.12.1');
     expect(await versionBadge(makeCtx({ devflowDir }))).toBeNull();

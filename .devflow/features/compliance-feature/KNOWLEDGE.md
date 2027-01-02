@@ -59,9 +59,9 @@ updated: 2026-12-26
 
 ## Overview
 
-Compliance is a built-in feature (not a plugin) with two interlinked capabilities: (1) a regulatory-framework skill system that applies framework-specific controls during code review, planning and design; (2) an SDLC traceability layer wired into Git agent operations that ties branches to issues, PR titles to project conventions, review threads to verified fixes and releases to shipped issues. This KB owns (1) and the evidence-floor boundary. Capability (2) is split across two siblings: `.devflow/features/compliance-feature-traceability/KNOWLEDGE.md` (the Git agent contract: D1-D11 markers, D4, D9, D10, D11, containment, Handoff Values) and `.devflow/features/compliance-feature-release-trace/KNOWLEDGE.md` (release evidence and `release-trace.cjs`).
+Compliance is built in. Its review lens applies framework controls. Its traceability layer ties branches to issues and pull requests.
 
-The skill is **installed on every machine** by `convergeComplianceArtifacts` (not `installViaFileCopy`), always with every framework reference (`D-COMPLIANCE-INSTALL-ALWAYS`): a repository can turn the review lens on by itself (`compliance` in its committed `.devflow/project.json`), so the machine switch cannot decide what is installed. The machine switch owns only the **rule** (the one artifact Claude Code loads into every prompt) and the SKILL.md stamp. Host commands resolve the lens at runtime from the settings line through the shared `_partials/_compliance.mds` (`D-COMPLIANCE-REPO-LENS`): `COMPLIANCE_FRAMEWORKS` is `off`, `none` (generic controls) or framework ids, and an agent loads `references/{id}.md` only for the ids its spawn prompt names: the command turns the lens into a directive line (`D-COMPLIANCE-INJECT`) that is empty when the lens is `off`, so no agent body names the skill and a lens-off spawn pays nothing for compliance. The Git agent's traceability operations take no compliance input at all: they key on the evidence policy's mechanism inputs (`ISSUE_REQUIRED`, `APPLY_CONVENTIONS`, `REQUIRE_NON_AUTHOR_APPROVAL`).
+`convergeComplianceArtifacts` installs the skill and all framework references on every machine. Repository configuration can turn on the review lens.
 
 ## System Context
 
@@ -124,14 +124,11 @@ SKILL.md and the rule are composed from per-framework fragments, not shipped as 
 - reports the repository fold with `Repository:`, `Default branch:` and `Effective here:` lines (`repoComplianceStatusLines`, `src/core/evidence-policy.ts`) and a `Migration:` hint (from `serializeProjectSuggestion`) while the worktree still holds a `policy.json`;
 - detects skill shadows with `skillShadowState()`: `'none'`, `'shadowed'` (tokens present, composition runs) or `'composition-skipped'` (token-free, C1); the Skill line shows `[shadowed]` or `[shadowed, composition skipped - per-framework sections absent]`.
 
-### Init wizard (`src/cli/commands/compliance-prompts.ts`)
+### Init question (`src/cli/commands/compliance-prompts.ts`)
 
-All prompt rendering for the compliance step of `devflow init` lives here.
-- **`shouldRunComplianceStep(input)`** is a pure gate keyed on `modePromptShown`, never on the mode name: `hasCliOverride` gives `false`; `!isTTY` gives `false`; `mode === 'advanced'` gives `true`; `mode === 'recommended'` gives `modePromptShown` (set only when the mode-select prompt actually ran, so `--recommended` never sets it and stays promptless).
-- **`runComplianceStep({ seed, prompts })`** is injectable and never calls `process.exit()` or throws. It emits a clack note "Current setting: {state}" for re-init legibility, asks enable with `p.select` Yes/No (not `p.confirm`: Enter-through ambiguity), then `p.multiselect` for frameworks seeded from prior state. It returns `{ kind: 'resolved', state, messages }` or `{ kind: 'cancelled' }`; every array is defensively copied.
-- **`CompliancePromptIO`** (`note`, `select`, `multiselect`, each returning `PromptOutcome<T>`) mirrors `ProxyPreflightDeps`; `buildClackCompliancePrompts()` builds the real adapter.
-- Shared by `init.ts` and `compliance.ts`: `FRAMEWORK_SELECT_MESSAGE`, `frameworkChoices()`, `formatFrameworkCatalogue()` and `formatComplianceSummary(enabled, frameworks)` (re-exported by `init.ts`).
-- **In `init.ts`**: `modePromptShown` is set only in the `else` branch where the mode `p.select` actually runs. Both paths gate on `shouldRunComplianceStep`; on the Advanced path `isTTY` is guaranteed (the non-TTY guard already exited 1), so the predicate reduces to the CLI-override check. `--compliance` / `--no-compliance` populate `cliComplianceOverride`, which sets `hasCliOverride` and bypasses the wizard.
+`askInitQuestions` calls `runComplianceStep` through the shared setting gate. A CLI override skips the question. Customize asks about compliance; a normal saved run asks only if this setting is new. Recommended on a new install leaves compliance off. A saved choice stays in force.
+
+`CompliancePromptIO` adds `multiselect` to the shared note and boolean select. The step shows the current state, then asks for the switch and, if enabled, the frameworks. Off preserves the framework list. The step returns the answer and messages or a cancel result. `frameworkChoices`, `FRAMEWORK_SELECT_MESSAGE`, `formatFrameworkCatalogue` and `formatComplianceSummary` are shared with the standalone command.
 
 ### Rule template and shadow seeding
 
@@ -202,7 +199,7 @@ Two independent things sit on `manifest.features.compliance` and must not be con
 - `src/assets/skills/compliance/frameworks/{id}/fragment.md` and `reference.md` - per-framework composition input and reference content (installed as `references/{id}.md`); `src/assets/skills/compliance/references/` holds `detection.md` and `sources.md`
 - `src/targets/claude-code/compliance-install.ts` - `convergeComplianceArtifacts`, `convergeFromManifest`, claudeDir guard, `loadComplianceFragments`
 - `src/cli/commands/compliance.ts` - `resolveComplianceCliAction` (pure), the Commander command, `--status`, `unknownFrameworkIds`, `skillShadowState`
-- `src/cli/commands/compliance-prompts.ts` - wizard helpers: `shouldRunComplianceStep`, `runComplianceStep`, `CompliancePromptIO`, `buildClackCompliancePrompts`, `frameworkChoices`, `FRAMEWORK_SELECT_MESSAGE`, `formatComplianceSummary`
+- `src/cli/commands/compliance-prompts.ts` - compliance answers, prompt I/O, framework options and result text
 - `src/cli/commands/skills.ts` - `shadowSeedDir`, the `the compliance feature (every install)` provenance
 - `src/cli/commands/rules.ts` - `seedRuleShadow` (Tier 1 skipped for `FEATURE_OWNED_RULES`)
 - `src/core/plugins.ts` - `FEATURE_OWNED_SKILLS`, `FEATURE_OWNED_RULES`, `DELETED_PLUGIN_NAMES`, `resolveFeatureRedirect`

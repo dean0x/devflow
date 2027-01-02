@@ -63,7 +63,8 @@ describe('the CLI with no terminal', () => {
 
   function run(...args: string[]): { status: number | null; out: string } {
     const result = spawnSync(process.execPath, managedCliArgs([cli, ...args]), {
-      cwd: home, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SPAWN_TIMEOUT_MS,
+      cwd: home, env: sandboxEnv(home, { SHELL: '/bin/zsh', PATH: `${path.join(home, 'bin')}${path.delimiter}${process.env.PATH}` }),
+      encoding: 'utf-8', timeout: SPAWN_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     if (result.error) throw result.error;
     return { status: result.status, out: `${result.stdout}${result.stderr}` };
@@ -111,6 +112,33 @@ describe('the CLI with no terminal', () => {
     expect(plugins).not.toContain('devflow-debug');
     return plugins;
   }
+
+  it('after HUD-only init uses the uninstall copy but keeps the HUD and its gate level', async () => {
+    await seedCopy({ hud: false, rules: false, tracker: { provider: 'jira' }, gateLevel: 'full' });
+    const hud = run('init', '--hud-only');
+    expect(hud.status, hud.out).toBe(0);
+    const record = manifest();
+    expect(record.plugins).toEqual([]);
+    expect(record).not.toHaveProperty('knownPlugins');
+    await fs.writeFile(manifestPath, JSON.stringify({ ...record, features: { ...record.features, gateLevel: 'lean' } }));
+
+    const restored = run('init', '--recommended');
+    expect(restored.status, restored.out).toBe(0);
+    expect(restored.out).toContain(copyDir);
+    expect(manifest().features).toMatchObject({ hud: true, rules: false, tracker: { provider: 'jira' }, gateLevel: 'lean' });
+  }, SPAWN_TIMEOUT_MS * 2);
+
+  it.skipIf(process.platform === 'win32')('names safe-delete but does not add its missing block when it uses a copy', async () => {
+    const bin = path.join(home, 'bin');
+    await fs.mkdir(bin);
+    await fs.writeFile(path.join(bin, process.platform === 'darwin' ? 'trash' : 'trash-put'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    await seedCopy({});
+
+    const restored = run('init', '--recommended');
+    expect(restored.status, restored.out).toBe(0);
+    expect(restored.out).toContain('npx devflow-kit safe-delete --enable');
+    expect(await exists(path.join(home, '.zshrc'))).toBe(false);
+  }, SPAWN_TIMEOUT_MS);
 
   it('init --reset ignores the saved choices', async () => {
     await seedCopy({ hud: false });

@@ -45,6 +45,9 @@ import {
   type PluginDefinition,
 } from '../../src/core/plugins.js';
 
+import { collectSkillRefs, type RawRef } from '../helpers.js';
+
+
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const SKILLS_DIR = path.join(ROOT, 'src', 'assets', 'skills');
 const COMMANDS_DIR = path.join(ROOT, 'dist', 'commands');
@@ -77,42 +80,6 @@ const REF_TOKEN_FLOOR = 42;
  * file whose subject is invalid references.
  */
 const NS = `${SKILL_NAMESPACE}`;
-
-// ---------------------------------------------------------------------------
-// Named collectors
-// ---------------------------------------------------------------------------
-
-/** One `devflow:` occurrence, with the bytes immediately to its left. */
-interface RawRef {
-  /** Full reference as written, e.g. `devflow:security` or `devflow:{focus}`. */
-  readonly raw: string;
-  /** The part after the colon. */
-  readonly token: string;
-  /** Repo-relative file it was found in. */
-  readonly file: string;
-}
-
-/**
- * Named collector: every `devflow:`-prefixed SKILL reference in one file body.
- *
- * Two `devflow:` spellings in this repo are not skill references and are
- * classified out by their left context rather than by an allowlist of names —
- * an allowlist would also swallow a misspelt skill, which is precisely the
- * defect the forward arm exists to catch:
- *   - `/devflow:plan`              — a slash-command reference (leading `/`);
- *   - `<!-- devflow:review-summary` — a devflow marker comment.
- * Everything else is a skill reference and must resolve.
- */
-export function collectSkillRefs(body: string, file: string): RawRef[] {
-  const refs: RawRef[] = [];
-  for (const match of body.matchAll(/(.{0,5})devflow:([A-Za-z0-9_{}-]+)/g)) {
-    const left = match[1];
-    if (left.endsWith('/')) continue;      // slash-command reference
-    if (left.includes('<!--')) continue;   // devflow marker comment
-    refs.push({ raw: `devflow:${match[2]}`, token: match[2], file });
-  }
-  return refs;
-}
 
 /**
  * Resolve one reference against a scope.

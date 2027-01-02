@@ -62,7 +62,7 @@ This KB is the hub for the install-to-uninstall lifecycle and owns the core pipe
 ## System Context
 
 The installer is reached from three entry points:
-- **`devflow init`** calls `installViaFileCopy` (passing the settled `curation` switch), then `convergeCurationVariants` straight after it; it consumes `InstallReport` for the post-install summary and prints the CLAUDE.md import audit note last.
+- **`devflow init`** calls `installViaFileCopy`, then `convergeVariantAxes`. The final result uses `InstallReport` and the outcomes of the later writes.
 - **`devflow rules --enable`** calls `installAllRules` directly, mirroring init's rules block without re-running skill install.
 - **`devflow curation --enable/--disable`** never calls `installViaFileCopy`; `applyCurationToggle` re-points the installed commands, agents and the `apply-decisions` skill at the new variant.
 

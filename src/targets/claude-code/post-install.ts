@@ -1,13 +1,15 @@
-import { promises as fs, realpathSync, writeFileSync, unlinkSync } from 'fs';
+import { promises as fs, realpathSync, unlinkSync, type Stats } from 'fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
+import { neutralizeTerminalControls } from '../../core/echo-value.js';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { readSettingsFile, readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -54,8 +56,8 @@ const DEVFLOW_GITIGNORE_SENTINEL_V3 = '!.devflow/conventions.md';
 const DEVFLOW_GITIGNORE_SENTINEL_V2 = '!.devflow/features/*/KNOWLEDGE.md';
 
 /**
- * The block's final line: ignore the devflow-managed `.claudeignore` file.
- * NOT a sentinel — users legitimately author this line themselves.
+ * The block's final line ignores `.claudeignore` in Git.
+ * This is not a sentinel. Users can add this line themselves.
  */
 const CLAUDEIGNORE_LINE = '.claudeignore';
 
@@ -330,10 +332,19 @@ export function mergeDenyList(
   const existing = JSON.parse(existingJson) as Record<string, unknown>;
   const rawDeny = (existing.permissions as Record<string, unknown> | undefined)?.deny;
   const currentDeny: string[] = Array.isArray(rawDeny) ? rawDeny as string[] : [];
-  const kept = currentDeny.filter(e => !retired.has(e));
-  const merged = [...new Set([...kept, ...newDenyEntries])];
-  existing.permissions = { ...(existing.permissions as Record<string, unknown> ?? {}), deny: merged };
-  return JSON.stringify(existing, null, 2) + '\n';
+  return withDenyList(existing, existing.permissions as Record<string, unknown> | undefined, currentDeny, newDenyEntries, retired);
+}
+
+function withDenyList(
+  settings: Record<string, unknown>,
+  permissions: Record<string, unknown> | undefined,
+  current: readonly string[],
+  added: readonly string[],
+  retired: ReadonlySet<string>,
+): string {
+  const kept = current.filter(e => !retired.has(e));
+  const deny = [...new Set([...kept, ...added])];
+  return JSON.stringify({ ...settings, permissions: { ...permissions, deny } }, null, 2) + '\n';
 }
 
 /**
@@ -635,146 +646,70 @@ export function stripUserDenyList(
   };
 }
 
-/**
- * Detect where the Devflow deny list currently lives.
- *
- * - user: ANY historical-set entry in user settings permissions.deny → true (subset installs count).
- * - managed: managedExists AND ANY historical entry in managed content's deny → true.
- * - unknown: user settings is present but unparseable → true (caller skips strip).
- *
- * Guards getManagedSettingsPath() — may throw on unsupported platforms; caught → managed absent.
- */
+export function hasDevflowDenyEntries(entries: readonly string[]): boolean {
+  return entries.some(entry => DEVFLOW_HISTORICAL_DENY.has(entry));
+}
+
+/** Find the deny list in raw settings for commands that show its status. */
 export function detectDenyState(
   userSettingsJson: string | null,
   managedExists: boolean,
   managedContentJson: string | null,
 ): { user: boolean; managed: boolean; unknown: boolean } {
-  let user = false;
-  let unknown = false;
-  let managed = false;
-
-  if (userSettingsJson !== null) {
-    try {
-      const obj = JSON.parse(userSettingsJson) as Record<string, unknown>;
-      const rawDeny = (obj.permissions as Record<string, unknown> | undefined)?.deny;
-      if (Array.isArray(rawDeny)) {
-        user = (rawDeny as string[]).some(e => DEVFLOW_HISTORICAL_DENY.has(e));
-      }
-    } catch {
-      unknown = true;
-    }
-  }
-
-  if (managedExists && managedContentJson !== null) {
-    try {
-      const obj = JSON.parse(managedContentJson) as Record<string, unknown>;
-      const rawDeny = (obj.permissions as Record<string, unknown> | undefined)?.deny;
-      if (Array.isArray(rawDeny)) {
-        managed = (rawDeny as string[]).some(e => DEVFLOW_HISTORICAL_DENY.has(e));
-      }
-    } catch {
-      // Unparseable managed file — treat as not present
-    }
-  }
-
-  return { user, managed, unknown };
+  const user = userSettingsJson === null ? null : parseDenySettings(userSettingsJson);
+  const managed = managedExists && managedContentJson !== null ? parseDenySettings(managedContentJson) : null;
+  return {
+    user: user?.ok === true && hasDevflowDenyEntries(user.value.permissions?.deny ?? []),
+    managed: managed?.ok === true && hasDevflowDenyEntries(managed.value.permissions?.deny ?? []),
+    unknown: user?.ok === false || (managedExists && managed?.ok !== true),
+  };
 }
 
-/** Internal 4-way classification of what detectDenyState found on disk. */
-type DetectedMode = 'user' | 'managed' | 'both' | 'none';
+export type DenyPlacement = SecurityMode | 'both';
 
-/**
- * Collapse a DetectedMode to the canonical SecurityMode target to keep.
- * 'both' and 'user' prefer user-settings (user-settings-first convention).
- * Called from the three distinct collapse sites in resolveSecurityAction.
- */
-function keepTargetFor(m: DetectedMode): SecurityMode {
-  return m === 'managed' ? 'managed' : m === 'none' ? 'none' : 'user';
-}
-
-/**
- * Derive DetectedMode from the raw boolean flags returned by detectDenyState.
- * Extracted so the 4-way ternary is named and reusable (pairs with keepTargetFor).
- */
-function classifyDetected(detected: { user: boolean; managed: boolean; unknown: boolean }): DetectedMode {
-  return detected.user && detected.managed ? 'both'
-    : detected.user ? 'user'
-    : detected.managed ? 'managed'
-    : 'none';
-}
-
-/**
- * Describe the action required for the security deny list.
- * PURE — no I/O, no prompting.
- *
- * Resolution order:
- * 1. Explicit `flag` always wins.
- * 2. Manifest field present AND matches detected reality → proceed (merge for enabled, strip for none/disabled).
- * 3. Manifest field disagrees with detected reality (CONFLICT):
- *    - TTY → return a prompt descriptor.
- *    - Non-TTY → keep detected reality + signal a warning.
- * 4. Fresh (no manifest field) → seed from detected state; default 'user' when nothing detected.
- */
-export function resolveSecurityAction(
-  flag: SecurityMode | undefined,
-  manifestMode: SecurityMode | undefined,
-  detected: { user: boolean; managed: boolean; unknown: boolean },
-  isTTY: boolean,
-): {
+interface SecurityAction {
   target: SecurityMode;
-  action: 'merge' | 'strip' | 'noop';
-  prompt?: string;
-  warn?: string;
-} {
-  // 1. Explicit CLI flag wins
-  if (flag !== undefined) {
-    if (flag === 'none') return { target: 'none', action: 'strip' };
-    if (flag === 'user') return { target: 'user', action: 'merge' };
-    if (flag === 'managed') return { target: 'managed', action: 'merge' };
-    // Exhaustiveness guard — TypeScript ensures SecurityMode is exhausted above.
-    const _exhaustive: never = flag;
-    void _exhaustive;
+  action: 'merge' | 'strip' | 'keep';
+  notice?: 'kept' | 'both' | 'removed';
+}
+
+/** Select an action after both settings files pass preflight. */
+export function resolveSecurityAction({ flag, answer, saved, disk, userFile, start, uninstallCopy }: {
+  flag?: SecurityMode;
+  answer?: SecurityMode;
+  saved?: SecurityMode;
+  disk: DenyPlacement;
+  userFile: boolean;
+  start: SecurityMode;
+  uninstallCopy: boolean;
+}): SecurityAction {
+  const choice = flag ?? answer;
+  if (choice !== undefined) {
+    return { target: choice, action: choice === 'none' ? 'strip' : 'merge' };
   }
-
-  const detectedMode = classifyDetected(detected);
-
-  // 2. Manifest field present — check alignment with detected reality
-  if (manifestMode !== undefined) {
-    const manifestEnabled = manifestMode !== 'none';
-    const detectedEnabled = detectedMode !== 'none';
-
-    if (manifestEnabled && detectedEnabled) {
-      // Both agree something is active — merge/upgrade with current template
-      return { target: manifestMode === 'managed' ? 'managed' : 'user', action: 'merge' };
-    }
-    if (!manifestEnabled && !detectedEnabled) {
-      // Both agree it's off — nothing to do
-      return { target: 'none', action: 'noop' };
-    }
-    // CONFLICT: manifest disagrees with reality
-    if (isTTY) {
+  switch (disk) {
+    case 'both':
+      return { target: 'managed', action: 'keep', notice: 'both' };
+    case 'managed':
+      return { target: 'managed', action: 'keep', notice: saved === 'managed' ? undefined : 'kept' };
+    case 'user':
       return {
-        target: keepTargetFor(detectedMode),
-        action: 'noop',
-        prompt: `Security deny list is ${detectedEnabled ? 'present' : 'absent'} but manifest says ${manifestMode}. Keep current state?`,
+        target: 'user', action: saved === 'user' || saved === 'managed' ? 'merge' : 'keep',
+        notice: saved === 'user' ? undefined : 'kept',
       };
+    case 'none':
+      if (saved === 'none') return { target: 'none', action: 'keep' };
+      if (saved !== undefined) {
+        return userFile && !uninstallCopy
+          ? { target: 'none', action: 'keep', notice: 'removed' }
+          : { target: 'user', action: 'merge' };
+      }
+      return { target: start, action: start === 'none' ? 'keep' : 'merge' };
+    default: {
+      const unreachable: never = disk;
+      return unreachable;
     }
-    // Non-TTY: preserve detected reality + warn
-    return {
-      target: keepTargetFor(detectedMode),
-      action: detectedEnabled ? 'merge' : 'strip',
-      warn: `Security deny list state (manifest=${manifestMode}, detected=${detectedMode}) — keeping detected reality`,
-    };
   }
-
-  // 4. Fresh (no manifest field) — seed from detected state
-  if (detectedMode === 'none') {
-    // Nothing detected — apply user mode as default
-    return { target: 'user', action: 'merge' };
-  }
-  // Something already installed — keep it, upgrade with current template
-  // detectedMode !== 'none' here (handled above), so keepTargetFor yields 'user' | 'managed'.
-  return { target: keepTargetFor(detectedMode), action: 'merge' };
 }
 
 /**
@@ -796,213 +731,306 @@ export function loadTemplateDenyEntries(rootDir: string): Promise<string[]> {
     .catch(() => []);
 }
 
-/**
- * Attempt to install managed settings (security deny list) to the system path.
- * Managed settings have highest precedence in Claude Code and cannot be overridden.
- *
- * Strategy:
- * 1. Try direct write (works if running as root or directory is writable)
- * 2. If EACCES in TTY, retry with sudo (caller is responsible for obtaining consent)
- * 3. Returns true if managed settings were written, false if caller should fall back
- */
-export async function installManagedSettings(
-  rootDir: string,
-  verbose: boolean,
-): Promise<boolean> {
-  let managedPath: string;
+type ManagedPermissions = Record<string, unknown> & { readonly deny?: readonly string[] };
+type ManagedSettings = Record<string, unknown> & { readonly permissions?: ManagedPermissions };
+type ManagedSettingsFile =
+  | { readonly kind: 'absent'; readonly path: string }
+  | { readonly kind: 'present'; readonly path: string; readonly stat: Stats; readonly settings: ManagedSettings };
+
+type ManagedSettingsReadError =
+  | { readonly kind: 'unsupported' }
+  | { readonly kind: 'read-failed' | 'invalid-json' | 'invalid-settings'; readonly path: string };
+
+export type ManagedSettingsReadResult = Result<ManagedSettingsFile, ManagedSettingsReadError>;
+type ManagedWriteResult = Result<void, 'changed' | 'check-failed' | 'access-denied' | 'write-failed' | 'read-back-failed'>;
+
+const MAX_DENY_SETTINGS_BYTES = 1024 * 1024;
+const MANAGED_ADMIN_TIMEOUT_MS = 120_000;
+
+function managedRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(entry => typeof entry === 'string');
+}
+
+function parseDenySettings(json: string): Result<ManagedSettings, 'invalid-json' | 'invalid-root' | 'invalid-settings'> {
+  let parsed: unknown;
   try {
-    managedPath = getManagedSettingsPath();
+    parsed = JSON.parse(json);
   } catch {
-    return false; // Unsupported platform
+    return { ok: false, error: 'invalid-json' };
   }
+  if (!managedRecord(parsed)) return { ok: false, error: 'invalid-root' };
+  const { permissions } = parsed;
+  if (permissions === undefined) return { ok: true, value: parsed };
+  if (!managedRecord(permissions)) return { ok: false, error: 'invalid-settings' };
+  const { deny } = permissions;
+  if (deny !== undefined && !textList(deny)) return { ok: false, error: 'invalid-settings' };
+  return { ok: true, value: { ...parsed, permissions: { ...permissions, deny } } };
+}
 
-  const managedDir = path.dirname(managedPath);
+function decodeSettings(bytes: Buffer): string {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+}
 
-  const newDenyEntries = await loadTemplateDenyEntries(rootDir);
-  if (newDenyEntries.length === 0) {
-    if (verbose) {
-      p.log.warn('Could not read managed settings template');
-    }
-    return false;
+type UserDenyReadError =
+  | { kind: 'read-failed'; message: string; code: string }
+  | { kind: 'invalid-json'; message: string }
+  | { kind: 'invalid-settings'; message: string; json: string };
+
+/** A missing user file is valid. Keep valid JSON for settings unrelated to the deny list. */
+export async function readUserDenySettings(target: string): Promise<Result<{
+  json: string;
+  entries: readonly string[];
+} | null, UserDenyReadError>> {
+  const read = await readSettingsForUpdate(target, { maxBytes: MAX_DENY_SETTINGS_BYTES, allowEmpty: false });
+  if (!read.ok) {
+    return { ok: false, error: read.code === undefined
+      ? { kind: 'invalid-json', message: read.error }
+      : { kind: 'read-failed', message: read.error, code: read.code } };
   }
+  const json = read.text;
+  if (json === null) return { ok: true, value: null };
+  const settings = parseDenySettings(json);
+  if (settings.ok) return { ok: true, value: { json, entries: settings.value.permissions?.deny ?? [] } };
+  const label = neutralizeTerminalControls(target);
+  return settings.error === 'invalid-settings'
+    ? { ok: false, error: { kind: 'invalid-settings', message: `Cannot use the deny list in ${label}. Correct the file, then run the command again.`, json } }
+    : { ok: false, error: { kind: 'invalid-json', message: `${label} does not hold a JSON object. Correct the file, then run the command again.` } };
+}
 
-  // Build the content to write (merge with existing if present)
-  let content: string;
+function userDenyReadFailure(error: UserDenyReadError): Error {
+  if (error.kind === 'read-failed') return Object.assign(new Error(error.message), { code: error.code });
+  return error.kind === 'invalid-json' ? new SyntaxError(error.message) : new Error(error.message);
+}
+
+function isCode(error: unknown, code: string): boolean {
+  return isNodeSystemError(error) && error.code === code;
+}
+
+async function managedFileStat(target: string): Promise<Stats | null> {
   try {
-    const existing = await fs.readFile(managedPath, 'utf-8');
-    content = mergeDenyList(existing, newDenyEntries, retiredDenyEntries(newDenyEntries));
-  } catch {
-    // File doesn't exist — use template as-is
-    content = JSON.stringify({ permissions: { deny: newDenyEntries } }, null, 2) + '\n';
-  }
-
-  // Attempt 1: direct write
-  try {
-    await fs.mkdir(managedDir, { recursive: true });
-    await fs.writeFile(managedPath, content, 'utf-8');
-    if (verbose) {
-      p.log.success(`Managed settings written to ${managedPath}`);
-    }
-    return true;
-  } catch (error: unknown) {
-    if (!isNodeSystemError(error) || error.code !== 'EACCES') {
-      if (verbose) {
-        p.log.warn(`Could not write managed settings: ${error}`);
-      }
-      return false;
-    }
-  }
-
-  // Attempt 2: sudo (TTY only — sudo needs terminal for password prompt)
-  if (!process.stdin.isTTY) {
-    return false;
-  }
-
-  try {
-    execFileSync('sudo', ['mkdir', '-p', managedDir], { stdio: 'inherit' });
-    // Stage the JSON in a file and copy it with sudo. Every sudo call takes an
-    // argv (execFileSync, no shell), so no path is ever re-parsed by a shell — a
-    // package root under a home directory holding a quote cannot break or extend
-    // the root command.
-    const tmpFile = path.join(rootDir, '.managed-settings-tmp.json');
-    await fs.writeFile(tmpFile, content, 'utf-8');
-    execFileSync('sudo', ['cp', tmpFile, managedPath], { stdio: 'inherit' });
-    await fs.rm(tmpFile, { force: true });
-    if (verbose) {
-      p.log.success(`Managed settings written to ${managedPath} (via sudo)`);
-    }
-    return true;
+    return await fs.lstat(target);
   } catch (error) {
-    if (verbose) {
-      p.log.warn(`sudo write failed: ${error}`);
-    }
-    return false;
+    if (isCode(error, 'ENOENT')) return null;
+    throw error;
   }
 }
 
-/**
- * Remove Devflow deny entries from managed settings.
- * If only Devflow entries remain, deletes the file entirely.
- *
- * Mirrors installManagedSettings strategy:
- * 1. Try direct write/delete
- * 2. On EACCES, ask for consent only if the caller allows prompts and stdin is a terminal.
- * 3. If no prompt can open or the user declines, return false.
- *
- * `managedPathOverride` exists so a test can point the removal at a temp file;
- * production callers omit it and get the platform's system path. It is a
- * parameter, deliberately not an environment variable: this function may run
- * `sudo rm` / `sudo cp` on the path, and an env-selectable target would let
- * whoever controls the environment aim a root write the user consented to for
- * "managed settings" at any file.
- */
+async function managedFileMatches(target: string, prior: Stats | null): Promise<boolean> {
+  const live = await managedFileStat(target);
+  if (prior === null || live === null) return prior === live;
+  return live.dev === prior.dev && live.ino === prior.ino && live.ctimeMs === prior.ctimeMs
+    && live.mtimeMs === prior.mtimeMs && live.size === prior.size;
+}
+
+/** Read the current managed settings. Only a missing file counts as absent. */
+export async function readManagedSettings(target?: string): Promise<ManagedSettingsReadResult> {
+  let managedPath: string;
+  try {
+    managedPath = target ?? getManagedSettingsPath();
+  } catch {
+    return { ok: false, error: { kind: 'unsupported' } };
+  }
+  const readFailed = { ok: false, error: { kind: 'read-failed', path: managedPath } } as const;
+  try {
+    const stat = await managedFileStat(managedPath);
+    if (stat === null) return { ok: true, value: { kind: 'absent', path: managedPath } };
+    if (!stat.isFile()) return readFailed;
+    const bytes = await readFileBytes(managedPath, MAX_DENY_SETTINGS_BYTES);
+    if (!Buffer.isBuffer(bytes) || !await managedFileMatches(managedPath, stat)) return readFailed;
+    let json: string;
+    try {
+      json = decodeSettings(bytes);
+    } catch {
+      return { ok: false, error: { kind: 'invalid-json', path: managedPath } };
+    }
+    const parsed = parseDenySettings(json);
+    return parsed.ok
+      ? { ok: true, value: { kind: 'present', path: managedPath, stat, settings: parsed.value } }
+      : { ok: false, error: { kind: parsed.error === 'invalid-root' ? 'invalid-settings' : parsed.error, path: managedPath } };
+  } catch {
+    return readFailed;
+  }
+}
+
+function reportManagedReadFailure(error: ManagedSettingsReadError): false {
+  if (error.kind === 'read-failed') p.log.warn(`Could not read managed settings. Kept ${error.path}.`);
+  if (error.kind === 'invalid-json' || error.kind === 'invalid-settings') {
+    p.log.warn(`Could not use the content of managed settings. Kept ${error.path}.`);
+  }
+  return false;
+}
+
+function managedAdmin(command: string, args: string[], input?: Buffer): Buffer {
+  return execFileSync('sudo', [command, ...args], {
+    input,
+    stdio: [input === undefined ? 'inherit' : 'pipe', 'pipe', 'inherit'],
+    timeout: MANAGED_ADMIN_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+    maxBuffer: MAX_DENY_SETTINGS_BYTES,
+  });
+}
+
+async function stageManagedSettings(
+  target: string,
+  prior: Stats | null,
+  bytes: Buffer,
+  admin: boolean,
+): Promise<ManagedWriteResult> {
+  const parent = path.dirname(target);
+  const prefix = path.join(parent, '.managed-settings-');
+  let stage: string | undefined;
+  try {
+    if (admin) {
+      managedAdmin('mkdir', ['-p', parent]);
+      const created = managedAdmin('mktemp', ['-d', `${prefix}XXXXXXXXXX`]).toString('utf-8').trimEnd();
+      if (!created.startsWith(prefix) || !/^[a-zA-Z0-9]{10}$/.test(created.slice(prefix.length))) {
+        return { ok: false, error: 'write-failed' };
+      }
+      stage = created;
+    } else {
+      await fs.mkdir(parent, { recursive: true });
+      stage = await fs.mkdtemp(prefix);
+    }
+
+    const candidate = path.join(stage, path.basename(target));
+    const mode = prior === null ? 0o644 : prior.mode & 0o7777;
+    if (admin) {
+      managedAdmin('tee', [candidate], bytes);
+      if (!managedAdmin('cat', [candidate]).equals(bytes)) return { ok: false, error: 'check-failed' };
+      if (prior !== null) managedAdmin('chown', [`${prior.uid}:${prior.gid}`, candidate]);
+      managedAdmin('chmod', [mode.toString(8), candidate]);
+    } else {
+      await fs.writeFile(candidate, bytes, { flag: 'wx', mode: 0o600 });
+      if (!(await fs.readFile(candidate)).equals(bytes)) return { ok: false, error: 'check-failed' };
+      if (prior !== null) {
+        const created = await fs.stat(candidate);
+        if (created.uid !== prior.uid || created.gid !== prior.gid) await fs.chown(candidate, prior.uid, prior.gid);
+      }
+      await fs.chmod(candidate, mode);
+    }
+
+    if (!await managedFileMatches(target, prior)) return { ok: false, error: 'changed' };
+    if (admin) {
+      managedAdmin('mv', ['-f', candidate, parent + path.sep]);
+      const installed = await readFileBytes(target, MAX_DENY_SETTINGS_BYTES);
+      if (!Buffer.isBuffer(installed) || !installed.equals(bytes)) return { ok: false, error: 'read-back-failed' };
+    } else await fs.rename(candidate, target);
+    return { ok: true, value: undefined };
+  } catch (error) {
+    return { ok: false, error: isCode(error, 'EACCES') || isCode(error, 'EPERM') ? 'access-denied' : 'write-failed' };
+  } finally {
+    if (stage !== undefined) {
+      try {
+        if (admin) managedAdmin('rm', ['-r', stage]);
+        else await fs.rm(stage, { recursive: true, force: true });
+      } catch {
+        // Keep the result of the file update.
+      }
+    }
+  }
+}
+
+async function changeManagedSettings(
+  file: ManagedSettingsFile,
+  content: string | null,
+  allowAdmin: () => boolean | Promise<boolean>,
+): Promise<ManagedWriteResult> {
+  const prior = file.kind === 'absent' ? null : file.stat;
+  const bytes = content === null ? null : Buffer.from(content);
+  if (bytes !== null && bytes.length > MAX_DENY_SETTINGS_BYTES) return { ok: false, error: 'write-failed' };
+  const apply = async (admin: boolean): Promise<ManagedWriteResult> => {
+    if (bytes !== null) return stageManagedSettings(file.path, prior, bytes, admin);
+    try {
+      if (!await managedFileMatches(file.path, prior)) return { ok: false, error: 'changed' };
+      if (admin) managedAdmin('rm', [file.path]);
+      else unlinkSync(file.path);
+      return { ok: true, value: undefined };
+    } catch (error) {
+      return { ok: false, error: isCode(error, 'EACCES') || isCode(error, 'EPERM') ? 'access-denied' : 'write-failed' };
+    }
+  };
+  const direct = await apply(false);
+  if (direct.ok || direct.error !== 'access-denied' || process.platform === 'win32' || !process.stdin.isTTY) return direct;
+  return await allowAdmin() ? apply(true) : direct;
+}
+
+function reportManagedUpdate(result: ManagedWriteResult, target: string, verbose: boolean, successMessage: string): boolean {
+  if (result.ok) {
+    if (verbose) p.log.success(successMessage);
+  } else if (result.error === 'read-back-failed') {
+    p.log.warn(`Could not check managed settings after the update: ${target}.`);
+  } else {
+    p.log.warn(`Could not update managed settings. File not replaced: ${target}.`);
+  }
+  return result.ok;
+}
+
+/** Add the list to managed settings. Check the new file before it replaces the old one. */
+export async function installManagedSettings(rootDir: string, verbose: boolean): Promise<boolean> {
+  const read = await readManagedSettings();
+  if (!read.ok) return reportManagedReadFailure(read.error);
+
+  const added = await loadTemplateDenyEntries(rootDir);
+  if (added.length === 0) {
+    if (verbose) p.log.warn('Could not read managed settings template');
+    return false;
+  }
+  const file = read.value;
+  const settings = file.kind === 'present' ? file.settings : {};
+  let result: ManagedWriteResult;
+  try {
+    const content = withDenyList(settings, settings.permissions, settings.permissions?.deny ?? [], added, retiredDenyEntries(added));
+    result = await changeManagedSettings(file, content, () => true);
+  } catch {
+    result = { ok: false, error: 'write-failed' };
+  }
+  return reportManagedUpdate(result, file.path, verbose, `Managed settings written to ${file.path}`);
+}
+
+export type ManagedRemovalApproval = boolean | 'approved';
+
+/** Remove Devflow entries from managed settings. Keep all other settings. */
 export async function removeManagedSettings(
-  rootDir: string,
+  _rootDir: string,
   verbose: boolean,
   managedPathOverride?: string,
-  canAsk = true,
+  approval: ManagedRemovalApproval = true,
 ): Promise<boolean> {
-  let managedPath: string;
-  if (managedPathOverride !== undefined) {
-    managedPath = managedPathOverride;
-  } else {
-    try {
-      managedPath = getManagedSettingsPath();
-    } catch {
-      return false;
-    }
-  }
-
-  let existingContent: string;
+  const read = await readManagedSettings(managedPathOverride);
+  if (!read.ok) return reportManagedReadFailure(read.error);
+  const file = read.value;
+  if (file.kind === 'absent') return false;
+  const { permissions, ...otherSettings } = file.settings;
+  const { deny = [], ...otherPermissions } = permissions ?? {};
+  if (!hasDevflowDenyEntries(deny)) return false;
+  const remaining = deny.filter(entry => !DEVFLOW_HISTORICAL_DENY.has(entry));
+  const keepPermissions = remaining.length > 0 || Object.keys(otherPermissions).length > 0;
+  const keepFile = keepPermissions || Object.keys(otherSettings).length > 0;
+  let result: ManagedWriteResult;
   try {
-    existingContent = await fs.readFile(managedPath, 'utf-8');
+    const updatedPermissions = remaining.length > 0 ? { ...otherPermissions, deny: remaining } : otherPermissions;
+    const updated = keepPermissions ? { ...file.settings, permissions: updatedPermissions } : otherSettings;
+    const content = keepFile ? JSON.stringify(updated, null, 2) + '\n' : null;
+    result = await changeManagedSettings(file, content, async () => {
+      if (approval === 'approved') return true;
+      if (!approval) return false;
+      const confirmed = await p.confirm({
+        message: `Managed settings cleanup requires admin access (${path.dirname(file.path)}). Use sudo?`,
+        initialValue: true,
+      });
+      return confirmed === true;
+    });
   } catch {
-    return false; // File doesn't exist
+    result = { ok: false, error: 'write-failed' };
   }
-
-  // Key on every entry Devflow has ever shipped, not the current template: an install
-  // from an older release carries entries the template has since retired (D-SECURITY-02).
-  const existing = JSON.parse(existingContent);
-  const currentDeny: string[] = existing.permissions?.deny ?? [];
-  const remaining = currentDeny.filter(entry => !DEVFLOW_HISTORICAL_DENY.has(entry));
-
-  // Determine the target action: delete file entirely or write updated content
-  let shouldDelete = false;
-  let updatedContent: string | null = null;
-
-  if (remaining.length === 0) {
-    const otherKeys = Object.keys(existing).filter(k => k !== 'permissions');
-    const hasOtherPermissions = existing.permissions &&
-      Object.keys(existing.permissions).filter(k => k !== 'deny').length > 0;
-
-    if (otherKeys.length === 0 && !hasOtherPermissions) {
-      shouldDelete = true;
-    } else {
-      delete existing.permissions.deny;
-      if (Object.keys(existing.permissions).length === 0) {
-        delete existing.permissions;
-      }
-      updatedContent = JSON.stringify(existing, null, 2) + '\n';
-    }
-  } else {
-    existing.permissions.deny = remaining;
-    updatedContent = JSON.stringify(existing, null, 2) + '\n';
-  }
-
-  // Attempt 1: direct write/delete
-  try {
-    if (shouldDelete) {
-      unlinkSync(managedPath);
-    } else {
-      writeFileSync(managedPath, updatedContent!, 'utf-8');
-    }
-    if (verbose) {
-      p.log.success(shouldDelete ? 'Managed settings file removed' : 'Devflow deny entries removed from managed settings');
-    }
-    return true;
-  } catch (error: unknown) {
-    if (!isNodeSystemError(error) || error.code !== 'EACCES') {
-      if (verbose) {
-        p.log.warn(`Could not update managed settings: ${error}`);
-      }
-      return false;
-    }
-  }
-
-  // Attempt 2: sudo (prompts allowed, with explicit consent)
-  if (!canAsk || !process.stdin.isTTY) {
-    return false;
-  }
-
-  const managedDir = path.dirname(managedPath);
-  const confirmed = await p.confirm({
-    message: `Managed settings cleanup requires admin access (${managedDir}). Use sudo?`,
-    initialValue: true,
-  });
-
-  if (p.isCancel(confirmed) || !confirmed) {
-    return false;
-  }
-
-  try {
-    if (shouldDelete) {
-      execFileSync('sudo', ['rm', managedPath], { stdio: 'inherit' });
-    } else {
-      const tmpFile = path.join(rootDir, '.managed-settings-tmp.json');
-      await fs.writeFile(tmpFile, updatedContent!, 'utf-8');
-      execFileSync('sudo', ['cp', tmpFile, managedPath], { stdio: 'inherit' });
-      await fs.rm(tmpFile, { force: true });
-    }
-    if (verbose) {
-      p.log.success(shouldDelete ? 'Managed settings file removed' : 'Devflow deny entries removed from managed settings');
-    }
-    return true;
-  } catch (error) {
-    if (verbose) {
-      p.log.warn(`sudo cleanup failed: ${error}`);
-    }
-    return false;
-  }
+  const success = keepFile ? 'Devflow deny entries removed from managed settings' : 'Managed settings file removed';
+  // Init reports the outcome when it cannot ask for admin access.
+  if (!result.ok && approval === false) return false;
+  return reportManagedUpdate(result, file.path, verbose, success);
 }
 
 // Re-export canonical SecurityMode for callers that import from post-install.ts
@@ -1015,20 +1043,19 @@ export type { SecurityMode } from '../../core/manifest.js';
  * the managed write fails).
  *
  * Merges currentTemplateDeny into the existing settings file. Idempotent.
- * Returns the merged JSON string written to disk.
+ * Returns the merged JSON and the number of missing entries it adds.
  */
 export async function applyUserSecurityDenyList(
   settingsPath: string,
   currentTemplateDeny: string[],
-): Promise<string> {
-  const read = await readSettingsForUpdate(settingsPath);
-  if (!read.ok) {
-    if (read.code === undefined) throw new SyntaxError(read.error);
-    throw Object.assign(new Error(read.error), { code: read.code });
-  }
-  const merged = mergeDenyList(read.text ?? '{}', currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
-  await writeSettingsFileAtomic(settingsPath, merged);
-  return merged;
+): Promise<{ json: string; added: number }> {
+  const read = await readUserDenySettings(settingsPath);
+  if (!read.ok) throw userDenyReadFailure(read.error);
+  const existing = read.value?.json ?? '{}';
+  const entries = new Set(read.value?.entries);
+  const json = mergeDenyList(existing, currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
+  if (json !== existing) await writeSettingsFileAtomic(settingsPath, json);
+  return { json, added: currentTemplateDeny.filter(entry => !entries.has(entry)).length };
 }
 
 /**
@@ -1049,15 +1076,10 @@ export async function applyUserSecurityDenyList(
 export async function stripUserSecurityDenyList(
   settingsPath: string,
 ): Promise<{ removed: string[] } | null> {
-  let existing: string;
-  try {
-    existing = await readSettingsFile(settingsPath);
-  } catch (error: unknown) {
-    if (isNodeSystemError(error) && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
+  const read = await readUserDenySettings(settingsPath);
+  if (!read.ok) throw userDenyReadFailure(read.error);
+  if (read.value === null) return null;
+  const existing = read.value.json;
   const { json: stripped, removed } = stripUserDenyList(existing, DEVFLOW_HISTORICAL_DENY);
   if (stripped === existing) {
     return null;
@@ -1320,42 +1342,6 @@ export async function installSettings(
   }
 }
 
-export type ClaudeignoreResult = 'created' | 'present' | 'failed';
-
-/** Create .claudeignore in the repository root without replacing an existing file. */
-export async function installClaudeignore(
-  gitRoot: string,
-  rootDir: string,
-  verbose: boolean,
-): Promise<ClaudeignoreResult> {
-  const claudeignorePath = path.join(gitRoot, '.claudeignore');
-  const claudeignoreTemplatePath = path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'claudeignore.template');
-
-  try {
-    const claudeignoreContent = await fs.readFile(claudeignoreTemplatePath, 'utf-8');
-    await fs.writeFile(claudeignorePath, claudeignoreContent, { encoding: 'utf-8', flag: 'wx' });
-    return 'created';
-  } catch (error: unknown) {
-    if (isNodeSystemError(error) && error.code === 'EEXIST') return 'present';
-    if (verbose) p.log.warn(`Could not create .claudeignore: ${error}`);
-    return 'failed';
-  }
-}
-
-/**
- * Whether `gitRoot` already holds a `.claudeignore`, as
- * {@link installClaudeignore}'s exclusive create sees it: lstat, not stat, so a
- * dangling symlink counts as present — the create refuses one too.
- */
-export async function hasClaudeignore(gitRoot: string): Promise<boolean> {
-  try {
-    await fs.lstat(path.join(gitRoot, '.claudeignore'));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Discover git repository roots from Claude's project history.
  * Parses `<claudeDir>/history.jsonl` for unique project paths that are valid git repos.
@@ -1559,7 +1545,8 @@ async function isDevflowFolderIgnored(gitRoot: string): Promise<boolean> {
 export async function ensureDevflowGitignore(
   gitRoot: string,
   verbose: boolean,
-): Promise<void> {
+): Promise<'changed' | 'unchanged' | 'failed'> {
+  let changed = false;
   try {
     const devflowDir = path.join(gitRoot, '.devflow');
     const markerV6 = path.join(devflowDir, GITIGNORE_MARKER_V6);
@@ -1567,12 +1554,12 @@ export async function ensureDevflowGitignore(
     const gitignorePath = await resolveGitignoreTarget(gitRoot, rootGitignore);
     if (gitignorePath === null) {
       p.log.warn(`.gitignore not updated: ${rootGitignore} is a symbolic link that leads outside the project, into a .git, or nowhere; devflow writes nothing through it`);
-      return;
+      return 'failed';
     }
 
     if (await isDevflowFolderIgnored(gitRoot)) {
       if (verbose) p.log.info('.gitignore not changed: git ignores .devflow/ already');
-      return;
+      return 'unchanged';
     }
 
     // A merge-conflict resolution may have dropped the block from a stamped project,
@@ -1586,6 +1573,7 @@ export async function ensureDevflowGitignore(
     const newContent = computeDevflowGitignore(gitignoreContent);
     if (newContent !== null) {
       await fs.writeFile(gitignorePath, newContent, 'utf-8');
+      changed = true;
       if (verbose) {
         p.log.success('.gitignore configured (.devflow/ local; feature knowledge + conventions + retired policy.json + project settings shared)');
       }
@@ -1595,7 +1583,7 @@ export async function ensureDevflowGitignore(
     const linked = await firstSymbolicLink([devflowDir, markerV6]);
     if (linked !== null) {
       p.log.warn(`Nothing written under ${devflowDir}: ${linked} is a symbolic link, and devflow writes nothing through one`);
-      return;
+      return 'failed';
     }
 
     // Stamp v6 where nothing stands — an exclusive create never follows a link that
@@ -1608,9 +1596,9 @@ export async function ensureDevflowGitignore(
       if (!(isNodeSystemError(error) && error.code === 'EEXIST')) throw error;
     }
     await removeLegacyGitignoreMarkers(devflowDir);
+    return changed ? 'changed' : 'unchanged';
   } catch (error) {
-    if (verbose) {
-      p.log.warn(`Could not update .gitignore: ${error instanceof Error ? error.message : error}`);
-    }
+    p.log.warn(`Could not update .gitignore: ${error instanceof Error ? error.message : error}`);
+    return 'failed';
   }
 }
