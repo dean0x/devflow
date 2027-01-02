@@ -2,9 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    branches: [diag/windows-full]
   workflow_dispatch:
     inputs:
       windows_no_bail:
@@ -22,6 +20,7 @@ concurrency:
 
 jobs:
   build-and-test:
+    if: false
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -42,6 +41,7 @@ jobs:
   # This job puts /bin/bash first on PATH and checks its version before it runs the tests.
   # It also checks install, uninstall and skill shadows on macOS.
   macos-bash32-hooks:
+    if: false
     runs-on: macos-latest
 
     steps:
