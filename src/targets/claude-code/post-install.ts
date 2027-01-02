@@ -1,4 +1,5 @@
-import { promises as fs, writeFileSync, unlinkSync } from 'fs';
+import { promises as fs, realpathSync, writeFileSync, unlinkSync } from 'fs';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
 import * as p from '@clack/prompts';
@@ -1069,6 +1070,77 @@ export async function stripUserSecurityDenyList(
 /** True for a non-null, non-array object literal. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface WindowsTmpdirIO {
+  readonly platform: NodeJS.Platform;
+  readonly env: Readonly<NodeJS.ProcessEnv>;
+  readonly temp: () => string;
+  readonly realpath: (file: string) => string | undefined;
+}
+
+interface WindowsTmpdirEdit {
+  readonly settings: Record<string, unknown>;
+  readonly installed?: string;
+  readonly message?: string;
+}
+
+const WINDOWS_DRIVE_PATH = /^(?:\\\\\?\\)?([A-Z]):[\\/]/i;
+
+function isGitBashTempDefault(io: WindowsTmpdirIO, value: string): boolean {
+  if (!io.env.MSYSTEM) return false;
+  const { TMP, TEMP } = io.env;
+  if (!TMP || !TEMP) return false;
+  const real = (file: string) => WINDOWS_DRIVE_PATH.test(file) ? io.realpath(file)?.toLowerCase() : undefined;
+  const tmp = real(TMP);
+  const temp = real(TEMP);
+  // Git Bash exports /tmp or its Windows path with the other temp variables.
+  return (TMP === '/tmp' && TEMP === '/tmp' && value === '/tmp') ||
+    (tmp !== undefined && tmp === temp && (value === '/tmp' || real(value) === temp));
+}
+
+export function configureWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined, io: WindowsTmpdirIO = {
+  platform: process.platform,
+  env: process.env,
+  temp: tmpdir,
+  realpath: file => {
+    try { return realpathSync.native(file); } catch { return undefined; }
+  },
+}): WindowsTmpdirEdit {
+  if (io.platform !== 'win32') return { settings };
+  if (Object.hasOwn(settings, 'env') && !isPlainObject(settings.env)) {
+    return { settings, message: 'Init did not set TMPDIR. The env block in settings.json is not an object.' };
+  }
+  const env = isPlainObject(settings.env) ? settings.env : {};
+  const hasOwnValue = Object.keys(env).some(key => key.toUpperCase() === 'TMPDIR' && (key !== 'TMPDIR' || env[key] !== saved));
+  if (hasOwnValue) {
+    return { settings: removeWindowsTmpdir(settings, saved), message: 'Init kept TMPDIR from settings.json.' };
+  }
+
+  const withoutOwned = () => removeWindowsTmpdir(settings, saved);
+  const value = io.env.TMPDIR;
+  if (value && !isGitBashTempDefault(io, value)) {
+    return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
+  }
+  const temp = io.temp();
+  const noDrive = 'The temporary folder has no drive letter. Init did not set TMPDIR.';
+  if (!WINDOWS_DRIVE_PATH.test(temp)) return { settings: withoutOwned(), message: noDrive };
+  const long = io.realpath(temp);
+  if (long === undefined) {
+    return { settings: withoutOwned(), message: 'Init could not find the temporary folder. It did not set TMPDIR.' };
+  }
+  if (!WINDOWS_DRIVE_PATH.test(long)) return { settings: withoutOwned(), message: noDrive };
+  const installed = long.replace(WINDOWS_DRIVE_PATH, (_, drive: string) => `/${drive.toLowerCase()}/`).replaceAll('\\', '/');
+  return { settings: env.TMPDIR === installed ? settings : { ...settings, env: { ...env, TMPDIR: installed } }, installed };
+}
+
+export function removeWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined): Record<string, unknown> {
+  const env = settings.env;
+  if (saved === undefined || !isPlainObject(env) || env.TMPDIR !== saved) return settings;
+  const { TMPDIR: _tmpdir, ...kept } = env;
+  if (Object.keys(kept).length > 0) return { ...settings, env: kept };
+  const { env: _env, ...rest } = settings;
+  return rest;
 }
 
 /**

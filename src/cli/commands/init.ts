@@ -36,6 +36,7 @@ import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/clau
 import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
 import {
   installSettings,
+  configureWindowsTmpdir,
   installManagedSettings,
   installClaudeignore,
   hasClaudeignore,
@@ -2590,6 +2591,7 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
+      let installedTmpdir = existingManifest?.windowsTmpdir;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await readSettingsFile(settingsPath);
@@ -2653,7 +2655,7 @@ export const initCommand = new Command('init')
         }
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
-        // Parse Settings once for the hook mutation; env mutation stays in string space.
+        let nextTmpdir = installedTmpdir;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2663,7 +2665,10 @@ export const initCommand = new Command('init')
 
           removeProxyHooks(parsedSettings);
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
-          content = JSON.stringify(parsedSettings, null, 2) + '\n';
+          const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
+          if (temp?.message) p.log.info(temp.message);
+          if (temp) nextTmpdir = temp.installed;
+          content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
         // D-STRIP-1: only strip when proxy.json exists — evidence that Devflow previously
@@ -2681,6 +2686,7 @@ export const initCommand = new Command('init')
             p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
+        installedTmpdir = nextTmpdir;
       } catch (err) {
         settingsFailed = true;
         // The manifest records the intended state for the next install attempt.
@@ -2722,6 +2728,7 @@ export const initCommand = new Command('init')
         },
         installedAt: existingManifest?.installedAt ?? now,
         updatedAt: now,
+        ...(installedTmpdir !== undefined ? { windowsTmpdir: installedTmpdir } : {}),
         // The install record, written only after a converge that finished clean (AC-29): an
         // unclean one leaves the field out, which reads as unknown and names `devflow init`.
         ...(installRecord !== null ? { installedVariants: installRecord } : {}),

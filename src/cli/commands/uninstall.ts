@@ -54,7 +54,7 @@ import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agen
 import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
-import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
+import { removeManagedSettings, removeWindowsTmpdir, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
 import { jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -1742,7 +1742,15 @@ async function removeScopeSettings(
     const { devflowDir } = paths;
     const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
       ? await readProxyState(devflowDir) : undefined;
-    const content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    let content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    if (path.sep === path.win32.sep && scope === 'user' && mode === 'full' && await mayChange(path.join(devflowDir, 'manifest.json'))) {
+      const saved = (await readManifest(devflowDir, { heal: false, allowUnknownVersion: true }))?.windowsTmpdir;
+      if (saved !== undefined) {
+        const settings = JSON.parse(content) as Settings;
+        const updated = removeWindowsTmpdir(settings, saved);
+        if (updated !== settings) content = JSON.stringify(updated, null, 2) + '\n';
+      }
+    }
     if (content === original) return true;
     if (preview !== undefined) {
       for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);

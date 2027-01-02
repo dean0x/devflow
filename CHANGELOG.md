@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The help text after an interrupted install appears only on Windows.
 - On Windows, installed skills use their registered names and keep files that are not UTF-8 unchanged.
 - On Windows, init checks that Git Bash can use the same home folder as Devflow.
+- On Windows, init sets a temporary folder that Git Bash and Claude Code can both use.
 - On Windows, devflow and its hooks use the same rule for `CLAUDE_CONFIG_DIR`.
 - On Windows, uninstall completes when the archive folder has no consent file.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.

@@ -879,6 +879,62 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(list('.devflow')).toContain('manifest.json');
   }, TEST_TIMEOUT_MS);
 
+  const settingsPath = () => join(home, '.claude', 'settings.json');
+  const settingsEnv = (): Record<string, string> => JSON.parse(readFileSync(settingsPath(), 'utf8')).env ?? {};
+  const bashPath = (folder: string) => realpathSync.native(folder).replaceAll('\\', '/')
+    .replace(/^([A-Z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`);
+  const tempEnv = (folder: string) => ({ ...childEnv(), TEMP: folder, TMP: folder, TMPDIR: '' });
+
+  it('sets a temporary folder that Git Bash can use and replaces it when Windows uses another folder', () => {
+    const install = (env: NodeJS.ProcessEnv) => {
+      const run = runDevflow(['init', '--recommended'], undefined, env);
+      expect(run.code, run.out).toBe(0);
+    };
+    const env = tempEnv(base);
+    install(env);
+    const first = settingsEnv().TMPDIR;
+    expect(first).toBe(bashPath(base));
+    const bytes = readFileSync(settingsPath(), 'utf8');
+    install(env);
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(bytes);
+
+    const file = spawnSync('bash', ['--noprofile', '--norc', '-c', 'mktemp'], {
+      env: { ...env, TMPDIR: first }, cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
+    });
+    expect(file.status, file.stderr).toBe(0);
+    expect(file.stdout.trim().startsWith(`${first}/`)).toBe(true);
+    const nativeFile = file.stdout.trim().replace(/^\/([a-z])\//, '$1:/');
+    expect(existsSync(nativeFile)).toBe(true);
+    rmSync(nativeFile);
+
+    install(tempEnv(dirname(base)));
+    expect(settingsEnv().TMPDIR).toBe(bashPath(dirname(base)));
+    const uninstall = runDevflow(['uninstall', '--yes'], undefined, env);
+    expect(uninstall.code, uninstall.out).toBe(0);
+    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['settings', 'environment', 'edit after install'] as const)('keeps a user TMPDIR from %s', (source) => {
+    const env = tempEnv(base);
+    const ownedByUser = 'D:/My Temp';
+    if (source === 'settings') writeFileSync(settingsPath(), JSON.stringify({ env: { TMPDIR: ownedByUser } }));
+    if (source === 'environment') env.TMPDIR = ownedByUser;
+    const run = runDevflow(['init', '--recommended'], undefined, env);
+    expect(run.code, run.out).toBe(0);
+    if (source === 'environment') {
+      expect(run.out).toContain('environment');
+      expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    } else if (source === 'settings') {
+      expect(run.out).toContain('kept TMPDIR');
+      expect(settingsEnv().TMPDIR).toBe(ownedByUser);
+    } else {
+      const settings = JSON.parse(readFileSync(settingsPath(), 'utf8'));
+      writeFileSync(settingsPath(), JSON.stringify({ ...settings, env: { ...settings.env, TMPDIR: ownedByUser } }));
+    }
+    devflowOk('uninstall', '--yes');
+    expect(settingsEnv().TMPDIR).toBe(source === 'environment' ? undefined : ownedByUser);
+  }, TEST_TIMEOUT_MS);
+
   it('leaves settings unchanged when the security command asks for managed settings', () => {
     const before = tree(home);
     const run = devflow('security', '--enable', '--managed');

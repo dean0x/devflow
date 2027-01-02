@@ -149,6 +149,8 @@ export interface ManifestData {
   installedVariants?: unknown;
   installedAt: string;
   updatedAt: string;
+  /** The TMPDIR Devflow last wrote to user settings on Windows. */
+  windowsTmpdir?: string;
 }
 
 /**
@@ -396,6 +398,7 @@ export async function readManifest(
       },
       installedAt: data.installedAt as string,
       updatedAt: data.updatedAt as string,
+      ...(typeof data.windowsTmpdir === 'string' && /^\/[a-z]\//.test(data.windowsTmpdir) ? { windowsTmpdir: data.windowsTmpdir } : {}),
       // The install record of the prompt variants, raw (see the field's doc comment). Last, where
       // the writer that records it puts it, so a read and a write never move the key.
       ...(Object.hasOwn(data, 'installedVariants') ? { installedVariants: data.installedVariants } : {}),
