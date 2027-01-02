@@ -26,7 +26,7 @@ const ORCHESTRATOR_HOOK_MARKER = 'session-start-orchestrator';
  * The command endings of each ambient hook devflow has ever registered.
  *
  * D-AMBIENT-EXACT-HOOK — the ambient instance of D-EXACT-HOOK-OWNER (hooks.ts): a
- * hook is devflow's when its command ENDS in one of these, under any directory — so
+ * bare hook is devflow's when its command ends in one of these, under any directory — so
  * installs made under a custom or repo-local devflow directory are still recognised —
  * and never because it merely contains a marker word: a user's
  * `~/bin/preamble-logger.sh` or `echo preamble` is theirs. The
