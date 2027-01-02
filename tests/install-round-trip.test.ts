@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
@@ -452,8 +452,8 @@ it.runIf(process.platform === 'win32')('keeps foreign quoted commands in setting
 it.runIf(process.platform === 'win32')('replaces paths after a home move and keeps the user hook', () => {
   const settings = join(home, '.claude', 'settings.json');
   const read = () => readFileSync(settings, 'utf8');
-  const root = '/home dir/.devflow/';
-  const oldRoot = '/home dir-old/.devflow/';
+  const root = `/${basename(home)}/.devflow/`;
+  const oldRoot = `/${basename(home)}-old/.devflow/`;
   const command = `bash "${join(repo, 'scripts', 'hooks', 'run-hook').replaceAll('\\', '/')}" preamble`;
   const own = { Notification: [{ hooks: [{ type: 'command', command }] }] };
   devflowOk('init', '--recommended', '--hud');
