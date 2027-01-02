@@ -37,6 +37,8 @@ JS
     { tool: 'PowerShell', why: 'PowerShell tool starts Python', input: { command: `python "${dir}/tmp.py"`, description: 'Python' }, want: rows('tempfile.Named'), show },
     { tool: 'PowerShell', why: 'PowerShell tool', input: { command: `& "${dir}/tmp.ps1"`, description: 'PowerShell' }, want: rows('New-TemporaryFile'), show },
     R('a call that starts the PowerShell hook', v => `${v.root}/c.txt`, /one/),
+    { tool: 'PowerShell', why: 'PowerShell tool starts git', input: { command: `node "${dir}/measure.mjs" git`, description: 'git' }, want: rows('git diff of a .md', 'git diff of a .rtf', 'git diff, own', 'git commit that is signed'), show },
+    B('Git Bash starts git', `node '${dir}/measure.mjs' git`, rows('git diff of a .md', 'git diff of a .rtf', 'git diff, own', 'git commit that is signed'), { show }),
     B('wait for the hook', 'sleep 3; echo end', /end/),
     saved('hook in PowerShell starts Python', 'hook-py.txt', rows('tempfile.Named')),
     saved('hook in PowerShell', 'hook-ps.txt', rows('New-TemporaryFile')),

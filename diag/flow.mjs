@@ -45,8 +45,10 @@ if (inst.status !== 0) { console.log('init failed', inst.stdout.slice(-1500), in
 // The line that init wrote is the only source of TMPDIR. FLOW_NO_LINE takes it away again, to compare.
 const settingsFile = path.join(home, '.claude', 'settings.json');
 const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-const lineOfInit = settings.env?.TMPDIR;
+let lineOfInit = settings.env?.TMPDIR;
 console.log(`# init ${process.env.FLOW_INIT_BASH ? 'in Git Bash' : 'without Git Bash'} wrote TMPDIR=${lineOfInit ?? '(nothing)'}; process TMPDIR=${env.TMPDIR ?? '(not set)'} TEMP=${env.TEMP}`);
+// FLOW_OTHER_LINE: the same variable names a folder of its own, in the form C:/..., to compare.
+if (process.env.FLOW_OTHER_LINE) { const own = path.join(home, '.devflow', 'tmp'); fs.mkdirSync(own, { recursive: true }); lineOfInit = own.replace(/^([A-Z]):/, (a, l) => `/${l.toLowerCase()}`).replaceAll('\\', '/'); settings.env.TMPDIR = own.replaceAll('\\', '/'); fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`); console.log(`# for this run the line is TMPDIR=${settings.env.TMPDIR}`); }
 if (process.env.FLOW_NO_LINE) { delete settings.env?.TMPDIR; fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`); console.log('# the TMPDIR line is taken away for this run'); }
 const same = (a, b) => fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase();
 if (WIN) sc.main = [{

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        f: [programs, code-review, bug-analysis]
+        f: [programs]
     defaults:
       run:
         shell: pwsh
@@ -45,6 +45,10 @@ jobs:
         if: always() && matrix.f != 'programs'
         env: { FLOW_RUNNER_TEMP: 1, FLOW_PERMS: 1, FLOW_NO_LINE: 1 }
         run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\q dist/cli.js C:\dfcc\claude.exe
+      - name: 6 another line, to compare
+        if: always() && matrix.f == 'programs'
+        env: { FLOW_RUNNER_TEMP: 1, FLOW_OTHER_LINE: 1 }
+        run: node diag/flow.mjs diag/flows/${{ matrix.f }}.mjs C:\dff\o dist/cli.js C:\dfcc\claude.exe
       - name: 5 without the line
         if: always()
         env: { FLOW_RUNNER_TEMP: 1, FLOW_NO_LINE: 1 }

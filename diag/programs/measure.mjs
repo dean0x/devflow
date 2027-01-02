@@ -7,24 +7,35 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
+// The test machine sets PSModulePath for a newer PowerShell. A user does not have that.
+const plainEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH'));
 const real = f => { try { return fs.realpathSync.native(f); } catch { return '-'; } };
 const row = (program, prints, file, note = '') => `ROW | ${program} | ${prints} | ${real(file) === '-' ? 'NO' : 'yes'} | ${real(file)} | ${note.replace(/\s+/g, ' ').slice(0, 220)}`;
 function own(program, folder) {
   try { const d = fs.mkdtempSync(path.join(folder, 'probe-')); const f = path.join(d, 'a.txt'); fs.writeFileSync(f, 'x'); return row(program, folder, f); } catch (e) { return row(program, folder, '', e.message); }
 }
 function child(program, file, args) {
-  const r = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  const r = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, timeout: 60000, env: plainEnv });
   const lines = (r.stdout ?? '').split(/\r?\n/).filter(l => l.startsWith('ROW |'));
   return lines.length ? lines.map(l => l.replace('ROW | ', `ROW | ${program}: `)) : [row(program, '(no answer)', '', `exit ${r.status} ${r.error?.message ?? ''} ${r.stderr ?? ''} ${r.stdout ?? ''}`)];
 }
-/** git makes a temporary file for the old text of a file when a text converter is set. */
-function git() {
+/** git makes a temporary file for the old text of a file with a text converter, and for the text of a commit that it signs. No key: a made-up signing program. */
+export function git() {
   const d = fs.mkdtempSync(path.join(process.env.TEMP, 'repo-'));
-  const g = (...a) => spawnSync(GIT, ['-c', 'user.name=d', '-c', 'user.email=d@example.invalid', '-c', 'diff.up.textconv=cat', ...a], { cwd: d, encoding: 'utf8', windowsHide: true });
-  g('init', '-q'); fs.mkdirSync(path.join(d, '.git', 'info'), { recursive: true }); fs.writeFileSync(path.join(d, '.git', 'info', 'attributes'), '*.txt diff=up\n');
-  for (const n of ['one', 'two']) { fs.writeFileSync(path.join(d, 'a.txt'), `${n}\n`); g('add', '.'); g('commit', '-qm', n); }
-  const r = g('diff', 'HEAD~1', 'HEAD'), plain = g('diff', '--no-textconv', 'HEAD~1', 'HEAD');
-  return [`ROW | git diff, text converter set | exit ${r.status} | ${/\+two/.test(r.stdout) ? 'yes' : 'NO'} | - | ${r.stderr.trim().replace(/\s+/g, ' ').slice(0, 220)}`, `ROW | git diff, no converter | exit ${plain.status} | ${/\+two/.test(plain.stdout) ? 'yes' : 'NO'} | - | ${plain.stderr.trim()}`];
+  const g = (...a) => spawnSync(GIT, ['-c', 'user.name=d', '-c', 'user.email=d@example.invalid', ...a], { cwd: d, encoding: 'utf8', windowsHide: true });
+  g('init', '-q');
+  fs.writeFileSync(path.join(d, '.git', 'info', 'attributes'), '*.txt diff=up\n');
+  for (const n of ['one', 'two']) { fs.writeFileSync(path.join(d, 'a.txt'), `${n}\n`); fs.writeFileSync(path.join(d, 'a.rtf'), `{\\rtf1 ${n}}\n`); fs.writeFileSync(path.join(d, 'plain.md'), `${n}\n`); g('add', '.'); g('commit', '-qm', n); }
+  const signer = path.join(d, '.git', 'signer.sh').replaceAll('\\', '/'), key = path.join(d, '.git', 'key.txt').replaceAll('\\', '/');
+  fs.writeFileSync(signer, '#!/bin/sh\nfor last; do :; done\nprintf -- "-----BEGIN SSH SIGNATURE-----\\nmade-up\\n-----END SSH SIGNATURE-----\\n" > "$last.sig"\n'); fs.writeFileSync(key, 'made-up\n');
+  const show = (name, r, want) => `ROW | ${name} | exit ${r.status} | ${want(r) ? 'yes' : 'NO'} | - | ${r.stderr.trim().replace(/\s+/g, ' ').slice(0, 260)}`;
+  const two = r => r.status === 0 && /\+.*two/.test(r.stdout);
+  return [`NOTE ${g('check-attr', 'diff', 'a.rtf').stdout.trim()}; ${g('config', '--system', 'diff.astextplain.textconv').stdout.trim()}; ${g('--version').stdout.trim()}`,
+    show('git diff of a .md file', g('diff', 'HEAD~1', 'HEAD', '--', 'plain.md'), two),
+    show('git diff of a .rtf file, settings of Git for Windows', g('diff', 'HEAD~1', 'HEAD', '--', 'a.rtf'), two),
+    show('git diff, own text converter', g('-c', 'diff.up.textconv=cat', 'diff', 'HEAD~1', 'HEAD', '--', 'a.txt'), two),
+    show('git commit', g('commit', '-q', '--allow-empty', '-m', 'three'), r => r.status === 0),
+    show('git commit that is signed', g('-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, '-c', `gpg.ssh.program=${signer}`, 'commit', '-q', '--allow-empty', '-S', '-m', 'four'), r => r.status === 0)];
 }
 export function measure({ make = false } = {}) {
   const lines = [`ENV TMPDIR=[${process.env.TMPDIR ?? ''}] TEMP=[${process.env.TEMP}] MSYSTEM=[${process.env.MSYSTEM ?? ''}] cwd=[${process.cwd()}]`];
@@ -37,3 +48,5 @@ export function measure({ make = false } = {}) {
   lines.push(...child('ruby', 'ruby', [path.join(here, 'tmp.rb')]), ...child('perl', 'C:\\Strawberry\\perl\\bin\\perl.exe', [path.join(here, 'tmp.pl')]), ...git());
   return lines.join('\n');
 }
+
+if (process.argv[2] === 'git') console.log(git().join('\n'));
