@@ -52,7 +52,7 @@ function looksUpTokenmeter({ relPath, content }: CorpusEntry): boolean {
 
 const privatePath = (...parts: string[]): string => ['', ...parts].join('/');
 // Dummy paths in tests and in the docs for users. Do not exempt a whole file or folder prefix.
-const WINDOWS_DOCS_EXAMPLE = 'C:\\Users\\Name\\claude-tmp';
+const WINDOWS_DOCS_EXAMPLE = ['C:', 'Users', 'Name', 'claude-tmp'].join('\\');
 const DUMMY_PATHS: Readonly<Record<string, readonly string[]>> = {
   'docs/cli-reference.md': [WINDOWS_DOCS_EXAMPLE],
   'CHANGELOG.md': [WINDOWS_DOCS_EXAMPLE],
