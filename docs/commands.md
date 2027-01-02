@@ -278,9 +278,19 @@ Each group can wait up to 60 minutes for replies. If the timer expires, the comm
 
 `collect` saves [temporary copies](reference/hooks.md#temporary-report-copies) from agent hooks without a second write of the reply by the model. It returns `saved`, `saved (format fault)`, `no copy`, or `not saved`. A label order or count fault alone does not prevent a save. Only `no copy` permits a fallback: the command writes the exact reply once to a `.md.part` file. `collect` checks the staged file before it gives it the final name. The command uses this route for replies with a Claude Code warning. If the exact reply is not available, the command cannot use the fallback.
 
-Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It drops text after the end line and can print a note or reject extra report structure. A copy with the title of another report gives `no copy`; a staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
+Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It can omit one non-blank line before the first report start line, such as a mode heading.
 
-If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` If `collect` can read the refused text, it keeps the exact bytes in `{name}.md.cut` in the run folder. If this save fails, the source stays in place. The command gives the full path if it kept text. It warns when a new run deletes a retained private copy. The local summary names missing focuses or research types, warns that findings can be missing, and gives any `Kept:` text. `/devflow:resolve` also names missing focuses and warns that findings can be missing. If the security report is cut or missing, [`/devflow:resolve`](#resolve) stops that worktree. Resolve names cut and staging files but does not read them as reports. The command prints the line in its reply for each missing report, also when it receives no reply or the call fails. The rerun uses the full `/devflow:` name and keeps the same arguments in the same order.
+It does not omit a line with three backticks, three tildes, `<!--`, or a finding label such as `[I1]`. It also rejects the word `confidence` in any letter case. It does not omit a line that matches a report start after it removes white space at both ends. If it omits text, a second report start line outside a code fence prevents the save. On a save, it prints one note for the text before the start line.
+
+`collect` saves through the end line. It omits blank lines and platform trailers without a note. It gives a short note for other text after the end line. If that text has report structure, `collect` first saves the exact source as `{name}.md.cut` beside the report. If it finds a second report start line after the end line, it does not save the report.
+
+A copy with the title of another report gives `no copy`. A staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
+
+If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` If `collect` can read the refused text, it keeps the exact bytes in `{name}.md.cut` in the run folder. If this save fails, the source stays in place. The command gives the full path if it kept text. It warns when a new run deletes a retained private copy.
+
+The local summary names missing focuses or research types, warns that findings can be missing, and gives any `Kept:` text. [`/devflow:resolve`](#resolve) names missing focuses, cut files and staging files. It warns that findings can be missing. It does this even if a saved report has a cut file beside it. It does not read cut or staging files as reports.
+
+The command prints the refusal line for each missing report, even if it receives no reply or the call fails. The rerun uses the full `/devflow:` name and keeps the same arguments in the same order.
 
 ## Notes from past sessions
 
