@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
+---
+
+## [3.40.0-beta.1] - 2027-01-02
+
+This is a test version for Windows. Devflow now installs, updates and uninstalls there, with [Git for Windows](https://git-scm.com/downloads/win). Before, `devflow init` stopped with an error and `devflow uninstall` refused to run.
+
+Run `npx devflow-kit@beta init`. It also repairs an install of an earlier version that stopped. Put `@beta` in each `npx devflow-kit` command, also when a Devflow message shows the command without it or with `@latest`. To remove Devflow, run `npx devflow-kit@beta uninstall`. When version 3.40.0 is released, run `npx devflow-kit@latest init`. The status line does not tell you about that release.
+
+### Known limits
+- **Some steps of the workflow commands lose temporary files on Windows.** For example, `/devflow:implement` can lose the branch name, and a pull request can lose its test plan.
+- **`devflow uninstall` can remove your own files in a Devflow folder, and it keeps no copy.** Make a copy of them first. On Windows, these are the folders `devflow.<name>` in `.claude/skills`. On all systems, these are also the folders `devflow` in `.claude/agents`, `.claude/commands` and `.claude/rules`.
+- **Some parts are off on Windows:** external model routing, the session archive, working memory and the update of feature knowledge.
 
 ### Fixed
 - **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
@@ -17,14 +28,14 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
 - **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
 - **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
-- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries or the name is unknown.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
 - **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
 - **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
 - **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
 - **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
 ### Changed
-- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part that does not work on Windows.
 
 ---
 
@@ -3243,7 +3254,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.1...HEAD
+[3.40.0-beta.1]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0-beta.1
 [3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0
