@@ -154,9 +154,22 @@ jobs:
           run_cases() {
             group=$((group + 1))
             local result="$RUNNER_TEMP/windows-vitest-$group.json"
-            local count
+            local count file
+            local files=()
+            for file in "$@"; do
+              if [[ $file == -t ]]; then break; fi
+              files+=("$file")
+            done
             if npx vitest run --no-file-parallelism --bail="$bail" \
                 --reporter=default --reporter=json --outputFile.json="$result" "$@"; then
+              [[ -s $result ]] && jq -e '
+                .testResults as $results | all($ARGS.positional[]; . as $file | any($results[];
+                  (.name | gsub("\\\\"; "/") | endswith("/" + $file)) and
+                  any(.assertionResults[]; .status == "passed")))
+              ' "$result" --args "${files[@]}" >/dev/null || {
+                echo "No passed test or no report for group $group: ${files[*]}" >&2
+                failed=1
+              }
               return
             fi
             failed=1
@@ -177,7 +190,7 @@ jobs:
             tests/review/review-verdict.test.ts tests/decisions/curation-retire.test.ts tests/decisions/curation-backup-rows.test.ts \
             tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts tests/uninstall-bare-legacy-skills.test.ts
           run_cases tests/uninstall-logic.test.ts \
-            -t 'previews (both scopes with their own manifest|selected files in both scopes)|if the package cannot be read|copies only manual|a new file in a shadow folder'
+            -t 'previews (both scopes with their own manifest|selected files in both scopes)|if the package cannot be read|copies only manual|a new file in a shadow folder|cannot remove .* after confirmation|a backup cannot be removed'
           # The groups above keep the TEMP of the runner, which holds a short name (RUNNER~1). Git prints long names.
           export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
           run_cases tests/windows-hooks.test.ts tests/typed-paths.test.ts tests/git.test.ts tests/program-path.test.ts \
@@ -189,7 +202,7 @@ jobs:
             tests/agents-command.test.ts tests/agent-models.test.ts tests/migrations.test.ts tests/curation/curation-variants-install.test.ts \
             tests/safe-delete.test.ts tests/safe-delete-command.test.ts tests/evidence-policy/report-copies.test.ts tests/lint-pack-template.test.ts \
             tests/provider-session-start.test.ts tests/installer/packaged-hashes.test.ts \
-            -t 'on win32|on Windows|for win32|Windows PowerShell|lock path and code|collect with no saved copies|function-size check|Windows form of packaged prompts'
+            -t 'on win32|on Windows|for win32|Windows PowerShell|lock path and code|collect with no saved copies|function-size check|Windows form of packaged prompts|supported platform \(win32\)'
           run_cases tests/read-own-file.test.ts \
             -t 'returns absent|rejects a link|descriptor identity|file over the cap|accepts the regular file'
           exit "$failed"
