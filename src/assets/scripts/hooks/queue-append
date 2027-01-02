@@ -614,7 +614,7 @@ queue_read_gates() {
       const path = require('path');
       if (process.platform === 'win32') {
         try { require(path.resolve(process.argv[1], 'lib/program-path.cjs')).useSystemProgramPath(process.platform, process.env); }
-        catch { /* An older install can lack this helper. */ }
+        catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
       }
       const S = require(path.resolve(process.argv[1], 'resolve-settings.cjs'));
       let m;

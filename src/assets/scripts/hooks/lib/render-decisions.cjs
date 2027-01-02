@@ -450,7 +450,7 @@ function runCli(argv) {
 if (require.main === module) {
   if (process.platform === 'win32') {
     try { require('../../lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
-    catch { /* An older install can lack this helper. */ }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
   }
   // The one exit, outside every lock: withDecisionsLock has released its lock
   // before runCli returns or throws.
