@@ -1,4 +1,4 @@
-import { constants, existsSync, promises as fs } from 'fs';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
 import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
@@ -403,6 +403,8 @@ export async function copyDirectory(
   dest: string,
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
+  skill?: { readonly name: string; readonly warn: (message: string) => void },
+  fileMode?: number,
 ): Promise<void> {
   await walkCopySource(src, exclude, {
     async enterDirectory(_source, relative) {
@@ -414,7 +416,11 @@ export async function copyDirectory(
     async file(source, relative) {
       const target = path.join(dest, relative);
       if (links !== undefined && !(await clearLinkForWrite(target, links))) return;
-      await copyPromptFile(source, target);
+      await copyPromptFile(source, target, process.platform, {
+        skillName: relative === 'SKILL.md' ? skill?.name : undefined,
+        warn: skill?.warn,
+      });
+      if (fileMode !== undefined) await fs.chmod(target, fileMode);
     },
   });
 }
@@ -441,10 +447,7 @@ export async function copyDirectory(
  * `failed` channel exists to prevent. The reference overlay — the walk this bound is for,
  * and the only one that crosses a tree the installer does not own — turns the throw into a
  * `warn(...)` line carrying the directory and the bound, through the channel it already
- * has for mode normalisation (see {@link overlayGeneratedReferences}). The other caller,
- * {@link composeScripts}, swallows it with the rest of its copy-and-chmod step; that tree
- * is three levels of shipped assets, so a breach there means the package itself grew a
- * shape no walk in this repo expects, and neither call site aborts an install over it.
+ * has for mode normalisation (see {@link overlayGeneratedReferences}).
  *
  * `skip` names the entries the walk leaves alone: a path it accepts keeps its mode, and a folder
  * it accepts is not entered. The reference overlay passes the backup session's `isKept`, so a file
@@ -1800,37 +1803,23 @@ function collectRelativeImports(source: string): string[] {
 export async function composeScripts(scriptsTarget: string): Promise<void> {
   await fs.mkdir(scriptsTarget, { recursive: true, mode: 0o700 });
 
-  // (a) src/assets/scripts/ verbatim
-  //
-  // D-SCRIPTS-EXEC-SCOPE: only what this step copied is made executable — each of the
-  // source tree's top-level entries, at its destination. A chmod over the whole target
-  // would also reach what (b) and (c) wrote there on an earlier run (package.json, the
-  // mirrored dist/hud/ closure), so a re-run gave package.json an exec bit the first
-  // run never did and re-init stopped being a no-op on disk (#388 AC-3). Scoping the
-  // chmod to the copied entries makes the first and every later run agree.
-  //
-  // D-CHARTER-INSTALL-RENDER: the orchestrator charter is NOT part of this verbatim copy.
-  // It is installed as a render of the packaged source for the installed plugin set;
-  // `installRenderedCharter` is its only writer, so no copy here can put the full source
-  // charter back over a render.
+  // (a) Set the mode only on files from the source. Keep other files as they are.
+  // The charter has a separate writer that renders it for the selected plugins.
   const srcScripts = scriptsDir();
   const rendered = new Set([path.join(srcScripts, CHARTER_RELPATH)]);
+  const fileMode = process.platform === 'win32' ? undefined : 0o755;
   try {
-    await copyDirectory(srcScripts, scriptsTarget, rendered);
-    if (process.platform !== 'win32') {
-      for (const entry of await fs.readdir(srcScripts, { withFileTypes: true })) {
-        const copied = path.join(scriptsTarget, entry.name);
-        if (entry.isDirectory()) await chmodRecursive(copied, 0o755);
-        else if (entry.isFile()) await fs.chmod(copied, 0o755);
-      }
-    }
-  } catch { /* scripts dir may not exist yet during development */ }
+    await copyDirectory(srcScripts, scriptsTarget, rendered, undefined, undefined, fileMode);
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    if (failure.code !== 'ENOENT' || failure.path !== srcScripts) throw error;
+  }
 
   // (b) Walk dist/hud/ import graph and copy transitive deps
   const distRoot = path.join(getPackageRoot(), 'dist');
   const hudEntry = path.join(distRoot, 'hud', 'index.js');
 
-  if (existsSync(hudEntry)) {
+  if (await optionalScriptExists(hudEntry)) {
     const visited = new Set<string>();
     const queue: string[] = [hudEntry];
 
@@ -1843,15 +1832,10 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
       const rel = path.relative(distRoot, current);
       const destPath = path.join(scriptsTarget, rel);
       await fs.mkdir(path.dirname(destPath), { recursive: true });
-      try {
-        await fs.copyFile(current, destPath);
-      } catch { /* file inaccessible — skip */ }
+      await fs.copyFile(current, destPath);
 
       // Collect imports for further walking
-      let source: string;
-      try {
-        source = await fs.readFile(current, 'utf-8');
-      } catch { continue; }
+      const source = await fs.readFile(current, 'utf-8');
 
       const currentDir = path.dirname(current);
       for (const spec of collectRelativeImports(source)) {
@@ -1859,8 +1843,7 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
         if (!resolved.startsWith(distRoot + path.sep)) continue;
         if (!resolved.endsWith('.js')) continue;
         if (visited.has(resolved)) continue;
-        const exists = await fs.access(resolved).then(() => true).catch(() => false);
-        if (!exists) continue;
+        if (!(await optionalScriptExists(resolved))) continue;
         queue.push(resolved);
       }
     }
@@ -1870,7 +1853,20 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
   const pkgJsonPath = path.join(scriptsTarget, 'package.json');
   try {
     await fs.writeFile(pkgJsonPath, '{"type":"module"}\n', { encoding: 'utf-8', flag: 'wx' });
-  } catch { /* already exists from prior install — leave as-is */ }
+  } catch (error) {
+    // Keep the package file from a prior install.
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await fs.stat(pkgJsonPath)).isFile()) throw error;
+  }
+}
+
+async function optionalScriptExists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 export interface InstallScriptsOptions {
@@ -1886,12 +1882,25 @@ export interface InstallScriptsOptions {
 /**
  * Copy the scripts, save the Codex usage tool path, and render the charter that the copy skips.
  *
- * D-CHARTER-INSTALL-RENDER: a tree from `composeScripts` alone has no charter, so every caller outside this
- * module goes through here and none pairs the two steps by hand. The render is its own step, outside the
- * copy's catch-all, so its failure handling is the writer's own: a warning, never an abort.
+ * The charter is a separate step. Its writer warns if it cannot render the charter.
  */
 export async function installScripts(opts: InstallScriptsOptions): Promise<void> {
-  await composeScripts(opts.scriptsTarget);
+  try {
+    await composeScripts(opts.scriptsTarget);
+  } catch (error) {
+    const failure = error instanceof Error ? error as NodeJS.ErrnoException & { readonly dest?: string } : undefined;
+    const file = escapeName(failure?.dest ?? failure?.path ?? opts.scriptsTarget);
+    const reason = escapeName(failure?.message ?? '');
+    let message = `Could not install script file ${file}.`;
+    if (reason !== '') {
+      message = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+      if (!reason.includes(file)) message += ` Script file: ${file}.`;
+    }
+    const advice = process.platform === 'win32' && (failure?.code === 'EBUSY' || failure?.code === 'EPERM')
+      ? 'Close the program that holds the file and run the same command again.'
+      : 'Correct the cause, then run the same command again.';
+    throw new Error(`${message} ${advice}`, { cause: error });
+  }
   const state = await installTokenmeterState(opts.devflowDir);
   const warning = state.ok ? state.value.warning : state.error;
   if (warning !== undefined) opts.warn(warning);
@@ -3084,6 +3093,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
       skillTarget,
       skillCopyExclusions(skillName, resolved.dir, switches),
       report,
+      { name: skillName, warn },
     );
     if (resolved.shadow === 'valid') {
       report.shadowedSkills.push(skillName);

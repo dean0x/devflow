@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 
 interface DebugOptions {
   enable?: boolean;
@@ -122,7 +122,7 @@ export const debugCommand = new Command('debug')
       // shared read/parse/write pattern to keep the branch self-contained.
       let settingsJson: string;
       try {
-        settingsJson = await fs.readFile(settingsPath, 'utf-8');
+        settingsJson = await readSettingsFile(settingsPath);
       } catch {
         settingsJson = '{}';
       }
@@ -135,7 +135,7 @@ export const debugCommand = new Command('debug')
       p.log.info(`Debug tracing: ${enabled ? color.green('enabled') : color.dim('disabled')}`);
 
       const cwd = process.cwd();
-      const slug = cwd.replace(/^\//, '').replace(/\//g, '-');
+      const slug = cwd.replace(/^\//, '').replace(process.platform === 'win32' ? /[/:\\]/g : /\//g, '-');
       const home = getHomeDirectory();
       const logPath = path.join(home, '.devflow', 'logs', slug, '.hook-debug.log');
       p.log.info(`Log file: ${color.dim(logPath)}`);
@@ -145,13 +145,13 @@ export const debugCommand = new Command('debug')
       return;
     }
 
-    // Read current settings (shared by enable and disable paths)
-    let settingsJson: string;
-    try {
-      settingsJson = await fs.readFile(settingsPath, 'utf-8');
-    } catch {
-      settingsJson = '{}';
+    const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
     }
+    const settingsJson = checkedSettings.text ?? '{}';
 
     if (options.enable) {
       const updated = applyDebugTrace(settingsJson);

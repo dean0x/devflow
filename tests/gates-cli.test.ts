@@ -661,12 +661,17 @@ describe('devflow gates --status', () => {
     expect(run.out.replace(/\s+/g, ' ')).toContain('devflow init will replace this file and keep a gate level stored in it unless you choose another level or use --reset');
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('warns for a manifest with a leading byte-order mark, which the manifest reader rejects, and keeps its stored level', async () => {
+  it('keeps the gate level from a manifest with one byte-order mark', async () => {
     await writeManifestText('\ufeff' + manifestJson('lean'));
     const run = runCli(['gates', '--status']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('Effective: lean (machine)');
-    expect(run.out.replace(/\s+/g, ' ')).toContain('devflow init will replace this file and keep a gate level stored in it unless you choose another level or use --reset');
+    const output = run.out.replace(/\s+/g, ' ');
+    if (process.platform === 'win32') {
+      expect(output).not.toContain('devflow init will replace this file');
+    } else {
+      expect(output).toContain('devflow init will replace this file and keep a gate level stored in it unless you choose another level or use --reset');
+    }
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('wins over --set, exits 0 and writes nothing, even over a manifest the manifest reader would heal', async () => {

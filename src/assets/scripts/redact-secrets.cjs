@@ -495,6 +495,9 @@ function parseArgs(argv) {
     positionals.push(arg);
   }
 
+  if (process.platform === 'win32' && positionals.some(arg => /^[\\/]{2}/.test(arg))) {
+    return { kind: 'usage', usage: emit ? EMIT_USAGE : FILE_USAGE };
+  }
   if (emit) {
     if (positionals.length !== 1) return { kind: 'usage', usage: EMIT_USAGE };
     return { kind: 'emit', inputPath: positionals[0] };

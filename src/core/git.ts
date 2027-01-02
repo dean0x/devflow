@@ -1,8 +1,6 @@
-import { exec, execFile, type ChildProcess, type ExecFileException } from 'child_process';
-import { promisify } from 'util';
+import { execFile, type ChildProcess, type ExecFileException } from 'child_process';
 import * as path from 'path';
 
-const execAsync = promisify(exec);
 const KILL_GRACE_MS = 500;
 
 interface GitRunOptions {
@@ -106,13 +104,6 @@ export function parseGitToplevel(stdout: string): string | null {
  *   they resolve half their paths from the injected dir and half from the process dir.
  */
 export async function getGitRoot(cwd: string = process.cwd()): Promise<string | null> {
-  try {
-    const { stdout } = await execAsync('git rev-parse --show-toplevel', {
-      cwd,
-      encoding: 'utf-8'
-    });
-    return parseGitToplevel(stdout);
-  } catch {
-    return null;
-  }
+  const result = await runGit(['rev-parse', '--show-toplevel'], { cwd, timeout: 0 });
+  return result.status === 0 ? parseGitToplevel(result.stdout) : null;
 }

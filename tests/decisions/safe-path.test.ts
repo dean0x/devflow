@@ -10,9 +10,30 @@ import * as path from 'path';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const require = createRequire(import.meta.url);
 
-const { safePath } = require(path.join(ROOT, 'src/assets/scripts/hooks/lib/safe-path.cjs')) as {
+const { isWindowsNetworkPath, safePath } = require(path.join(ROOT, 'src/assets/scripts/hooks/lib/safe-path.cjs')) as {
+  isWindowsNetworkPath: (filePath: string, platform?: NodeJS.Platform) => boolean;
   safePath: (filePath: string, allowedRoot?: string) => string;
 };
+
+it('on Windows, a network path is refused before any file call', () => {
+  const file = String.raw`/\host.invalid\share\x`;
+  expect(isWindowsNetworkPath(file, 'win32')).toBe(true);
+  expect(isWindowsNetworkPath(file, 'darwin')).toBe(false);
+  expect(isWindowsNetworkPath(file, 'linux')).toBe(false);
+  expect(isWindowsNetworkPath(String.raw`C:\local`, 'win32')).toBe(false);
+  expect(isWindowsNetworkPath('/local', 'win32')).toBe(false);
+
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  expect(platform).toBeDefined();
+  if (platform === undefined) return;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    expect(isWindowsNetworkPath(file)).toBe(true);
+    expect(() => safePath(file)).toThrow('Invalid path: network path');
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
 
 describe('safePath', () => {
   describe('null-byte rejection (security boundary)', () => {
@@ -43,20 +64,19 @@ describe('safePath', () => {
     });
 
     it('resolves an absolute path unchanged', () => {
-      const result = safePath('/tmp/foo');
-      expect(result).toBe('/tmp/foo');
+      const file = path.resolve('/tmp/foo');
+      expect(safePath(file)).toBe(file);
     });
 
     it('accepts a path within the allowed root', () => {
-      const root = '/tmp';
-      const result = safePath('/tmp/subdir/file.txt', root);
-      expect(result).toBe('/tmp/subdir/file.txt');
+      const root = path.resolve('/tmp');
+      const file = path.join(root, 'subdir', 'file.txt');
+      expect(safePath(file, root)).toBe(file);
     });
 
     it('accepts a path equal to the allowed root', () => {
-      const root = '/tmp';
-      const result = safePath('/tmp', root);
-      expect(result).toBe('/tmp');
+      const root = path.resolve('/tmp');
+      expect(safePath(root, root)).toBe(root);
     });
 
     it('throws when path escapes the allowed root', () => {

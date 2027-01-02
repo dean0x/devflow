@@ -30,11 +30,11 @@ describe('option help text', () => {
   });
 
   it.each([
-    ['memory', memoryCommand],
-    ['curation', curationCommand],
-    ['knowledge', knowledgeCommand],
-  ])('%s --enable notes that a repository can opt out', (_name, command) => {
-    expect(optionHelp(command, '--enable')).toMatch(/every project \(a repository can opt out\)$/);
+    ['memory', memoryCommand, '(a repository can opt out; not available on Windows)'],
+    ['curation', curationCommand, '(a repository can opt out)'],
+    ['knowledge', knowledgeCommand, '(a repository can opt out; not available on Windows)'],
+  ])('%s --enable names its limits', (_name, command, limits) => {
+    expect(optionHelp(command, '--enable').endsWith(`every project ${limits}`)).toBe(true);
   });
 });
 

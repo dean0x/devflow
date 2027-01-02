@@ -264,7 +264,7 @@ export function collectStaleOutputs(root: string = ROOT): string[] {
  */
 export const SANDBOX_ENV_ALLOWLIST = [
   'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'SHELL', 'USER', 'LOGNAME',
-  'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'WINDIR',
+  'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'WINDIR', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
 ] as const
 
 /** Use one spelling per name. Prefer the canonical spelling when the parent has both. */

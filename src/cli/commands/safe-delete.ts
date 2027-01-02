@@ -13,15 +13,15 @@ import {
   combineSafeDeleteStates,
   readSafeDeleteState,
   removeSafeDelete,
+  safeDeleteBlockVersion,
   setUpSafeDelete,
-  SAFE_DELETE_BLOCK_VERSION,
   type SafeDeleteState,
 } from '../../core/safe-delete-install.js';
 
 /**
  * Status of the safe-delete block over all startup files that need it.
  *
- * - 'installed' — every file has the block at the current SAFE_DELETE_BLOCK_VERSION
+ * - 'installed' — every file has the block at its current version
  * - 'partial'   — some files have the block and some do not
  * - 'outdated'  — every file has the block, and one or more are at an older version
  * - 'absent'    — no file has the block
@@ -39,7 +39,7 @@ export async function getSafeDeleteStatus(): Promise<{
   profiles: SafeDeleteProfileStatus[];
 }> {
   const profiles = await Promise.all(safeDeleteTargets().map(
-    async target => ({ ...target, state: await readSafeDeleteState(target.profilePath) }),
+    async target => ({ ...target, state: await readSafeDeleteState(target.profilePath, target.shell) }),
   ));
   return { status: overallStatus(profiles.map(profile => profile.state)), profiles };
 }
@@ -90,7 +90,7 @@ interface SafeDeleteOptions {
 
 export const safeDeleteCommand = new Command('safe-delete')
   .description('Enable or disable the safe-delete shell function (routes rm → trash)')
-  .option('--enable', 'Install safe-delete shell function')
+  .option('--enable', 'Install safe-delete (on Windows, only for your own PowerShell 7 terminal)')
   .option('--disable', 'Remove safe-delete shell function')
   .option('--status', 'Show current safe-delete state')
   .action(async (options: SafeDeleteOptions) => {
@@ -127,7 +127,9 @@ export const safeDeleteCommand = new Command('safe-delete')
 
       if (targets.length === 0) {
         p.log.warn('Cannot find a shell that safe-delete supports');
-        p.log.info(color.dim('Set $SHELL and retry, or add the safe-delete function manually'));
+        p.log.info(color.dim(platform === 'windows'
+          ? 'Install PowerShell 7 to use safe-delete in your own terminal.'
+          : 'Set $SHELL and retry, or add the safe-delete function manually'));
         return;
       }
 
@@ -148,7 +150,7 @@ export const safeDeleteCommand = new Command('safe-delete')
             p.log.success(`Safe-delete installed in ${file}`);
             break;
           case 'upgraded':
-            p.log.success(`Safe-delete upgraded to v${SAFE_DELETE_BLOCK_VERSION} in ${file}`);
+            p.log.success(`Safe-delete upgraded to v${safeDeleteBlockVersion(change.shell, process.platform)} in ${file}`);
             break;
           case 'current':
             p.log.info(`Safe-delete already installed at the current version in ${file} — no change`);
@@ -166,7 +168,9 @@ export const safeDeleteCommand = new Command('safe-delete')
 
       if (changes.some(change => change.kind === 'failed')) process.exitCode = 1;
       if (changes.some(change => change.kind === 'installed' || change.kind === 'upgraded')) {
-        p.log.info(color.dim('Restart your shell, and start a new Claude Code session'));
+        p.log.info(color.dim(platform === 'windows'
+          ? 'Restart your PowerShell 7 terminal.'
+          : 'Restart your shell, and start a new Claude Code session'));
       }
       return;
     }

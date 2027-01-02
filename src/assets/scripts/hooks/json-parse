@@ -16,10 +16,21 @@ _HAS_NODE=false
 command -v jq &>/dev/null && _HAS_JQ=true
 command -v node &>/dev/null && _HAS_NODE=true
 
-# On Windows, jq ends each line with CR LF, and a command substitution keeps the CR. `-b` stops that.
-case "${OSTYPE:-}" in
-  msys*|cygwin*) [ "$_HAS_JQ" = "false" ] || jq() { command jq -b "$@"; } ;;
-esac
+_json_is_windows() {
+  case "$1" in
+    *msys*|*cygwin*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Use Bash's machine type, not an environment value.
+_DF_WINDOWS=false
+if _json_is_windows "${BASH_VERSINFO[5]}"; then _DF_WINDOWS=true; fi
+
+# On Windows, use binary mode so jq writes LF, not CR LF.
+if [ "$_DF_WINDOWS" = "true" ] && [ "$_HAS_JQ" = "true" ]; then
+  jq() { command jq -b "$@"; }
+fi
 
 if [ "$_HAS_JQ" = "false" ] && [ "$_HAS_NODE" = "false" ]; then
   _JSON_AVAILABLE=false

@@ -7,7 +7,7 @@ Synthesize outputs from multiple Debug agents into a single actionable bug repor
 - **BRANCH**: Branch name and base branch
 - **TIMESTAMP**: ISO timestamp for the report
 - **STATIC_STATUS** (trusted): the command's static analysis status, one `{tool}: {value}` per tool, or the `--no-static` skip text
-- **`REPORTS:` (trusted):** One `{name}: saved`, `{name}: saved (format fault)` or `{name}: not saved` line per focus. `not saved` may add `Kept: {path}`.
+- **`REPORTS:` (trusted):** One `{name}: saved`, `{name}: saved (format fault)` or `{name}: not saved` line per focus. A line may add `Kept: {path}`.
 
 **Process:**
 1. Read `${ANALYSIS_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:` (also `saved (format fault)`). Do not list the folder.

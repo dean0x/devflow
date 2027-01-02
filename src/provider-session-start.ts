@@ -1,8 +1,9 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
+import { isClaudeConfigPath } from './core/paths.js';
 import { ensurePrivateFolder } from './core/private-folder.js';
 import { renderNotice } from './core/provider-fallback.js';
 import {
@@ -12,7 +13,7 @@ import {
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
 import { verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision } from './core/relay-identity.js';
-import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
+import { peekProxySpawnLock, peekProxyUpdateLock, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
 import { canLaunchRelayUpgrade, describeRelayUpgrade, isConfigReason, isVersionHold } from './core/relay-upgrade.js';
 import { readOwnFileSync } from './core/read-own-file.js';
 import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
@@ -97,7 +98,8 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
     return pruneNoticeClaims(handle, folder, at) ? null : '[provider session start] Cannot prune provider notices.';
   });
   if (result.ok) return result.value;
-  return result.error === 'busy' ? null : CLAIM_FAILED;
+  if (result.error === 'busy') return null;
+  return result.error === 'refused' ? `${CLAIM_FAILED} ${proxyUpdateLockMessage(result, 'diagnostic')}` : CLAIM_FAILED;
 }
 
 /**
@@ -110,7 +112,9 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
   const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
   if (swapRelay) args.push('--swap-relay');
   if (ifStale) args.push('--if-stale');
-  if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
+  if (isClaudeConfigPath(claudeDir)) {
+    args.push('--claude-config-dir', process.platform === 'win32' ? claudeDir : resolve(claudeDir));
+  }
   const child = spawnRefresh(process.execPath, args, {
     cwd: devflowDir, stdio: 'ignore', detached: true, env: scrubChildEnv(),
   });
@@ -174,7 +178,8 @@ async function syncRelayHold(devflowDir: string, target: HoldTarget, outcome: Ho
       commands: installedOrder !== null && installedOrder >= 0 }, now);
   });
   if (result.ok ? result.value?.ok === false : result.error !== 'busy') {
-    await (deps.log ?? logProxyDiagnostic)(devflowDir, '[provider session start] Cannot save relay hold state.');
+    const detail = !result.ok && result.error === 'refused' ? ` ${proxyUpdateLockMessage(result, 'diagnostic')}` : '';
+    await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider session start] Cannot save relay hold state.${detail}`);
   }
 }
 
@@ -238,10 +243,11 @@ async function resetBeforeRelayStart(devflowDir: string, { claudeDir, log = logP
     const [{ resetRemovedRoute }, { getInstallTarget }] = await Promise.all([
       import('./core/provider-refresh.js'), import('./targets/claude-code/install-targets.js')]);
     // The hook passes an empty argument when CLAUDE_CONFIG_DIR is not set.
-    const target = getInstallTarget(claudeDir !== undefined && isAbsolute(claudeDir) ? claudeDir : undefined);
+    const target = getInstallTarget(isClaudeConfigPath(claudeDir) ? claudeDir : undefined);
     const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => resetRemovedRoute(handle, target.claudeDir, { log }));
     if (result.ok || result.error === 'busy') return;
-    await log(devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} Update lock: ${result.error}.`);
+    const message = result.error === 'refused' ? proxyUpdateLockMessage(result, 'diagnostic') : `Update lock: ${result.error}.`;
+    await log(devflowDir, `[agent reset] ${ROUTE_RESET_FAILED} ${message}`);
   } catch {
     await log(devflowDir, `[agent reset] ${ROUTE_RESET_FAILED}`);
   }

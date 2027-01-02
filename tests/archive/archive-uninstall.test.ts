@@ -140,6 +140,25 @@ function replaceArchiveWithLink(): string {
 }
 
 describe('full archive uninstall', () => {
+  it.skipIf(process.platform === 'win32')('completes on Windows when the archive folder has no consent file', async () => {
+    mkdirSync(archiveDir, { mode: 0o755 });
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(await run()).toBe('complete');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+    expect(existsSync(join(devflowScriptsDir, 'archive.mjs'))).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('still checks archive folder permissions without a consent file on macOS and Linux', async () => {
+    mkdirSync(archiveDir, { mode: 0o755 });
+
+    expect(await run()).toBe('failed');
+    expect(existsSync(join(devflowScriptsDir, 'archive.mjs'))).toBe(true);
+  });
+
   it('completes after the consent writer refuses another project yes', async () => {
     installBundle();
     const key = makeProject('one');
@@ -362,6 +381,7 @@ describe('full archive uninstall', () => {
     installBundle();
     const first = makeProject('one');
     const second = makeProject('two', 'no');
+    writeFileSync(join(second, 'devflow-archive-cleanup'), 'pending\n');
     mkdirSync(join(archiveDir, 'consent.lock'));
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
     const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
@@ -380,6 +400,7 @@ describe('full archive uninstall', () => {
       expect(existsSync(join(key, 'archive-store'))).toBe(true);
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
+    expect(existsSync(join(second, 'devflow-archive-cleanup'))).toBe(false);
     expect(text).not.toContain('devflow archive --purge');
     expect(text).toContain('claude mcp remove archive -s local');
     expect(existsSync(consentPath())).toBe(true);

@@ -1,6 +1,6 @@
 {
   "name": "devflow-kit",
-  "version": "3.40.0-beta.2",
+  "version": "3.40.0",
   "description": "A meta-harness for Claude Code — turns a single coding agent into an engineering team: orchestration, parallel review, persistent memory and curated decisions",
   "type": "module",
   "bin": {
@@ -59,7 +59,7 @@
   "bugs": {
     "url": "https://github.com/dean0x/devflow/issues"
   },
-  "homepage": "https://dean0x.github.io/x/devflow/",
+  "homepage": "https://deansharon.com/projects/devflow/",
   "engines": {
     "node": "^22.15.0 || >=24"
   },

@@ -5,9 +5,20 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      windows_no_bail:
+        description: Run all Windows tests for a release check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+# A new push to a pull request stops its older run. Each run on main has its own group, so none of them stops.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
@@ -85,6 +96,11 @@ jobs:
           tests/installer/link-refusal-uninstall.test.ts
           tests/hook-ownership.test.ts
           tests/hud.test.ts
+          tests/post-install-merge.test.ts
+          tests/proxy-update-lock.test.ts
+          tests/safe-delete-install.test.ts
+          tests/security-command.test.ts
+          tests/security-managed-removal.test.ts
 
   # devflow installs on Windows under other folder names, and its hooks run in Git Bash there.
   # This job installs, installs again, repairs a broken install, runs each hook and uninstalls. It also
@@ -98,36 +114,95 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        timeout-minutes: 2
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+        timeout-minutes: 4
       - run: npm run build
-      # Users type these commands in one of these two shells. The home folder is the one of the runner.
+        timeout-minutes: 4
       - name: Install from PowerShell
         shell: pwsh
+        timeout-minutes: 2
+        env:
+          HOME: ${{ runner.temp }}\devflow-smoke-home
+          USERPROFILE: ${{ runner.temp }}\devflow-smoke-home
+        working-directory: ${{ runner.temp }}
         run: |
-          New-Item -ItemType Directory -Force "$HOME/.claude" | Out-Null
-          node dist/cli.js init --recommended
+          New-Item -ItemType Directory -Force "$env:HOME/.claude" | Out-Null
+          node "$env:GITHUB_WORKSPACE/dist/cli.js" init --recommended
       - name: Uninstall from the Command Prompt
         shell: cmd
-        run: node dist/cli.js uninstall --yes
-      - name: Install, repair and uninstall on Windows
+        timeout-minutes: 2
+        env:
+          HOME: ${{ runner.temp }}\devflow-smoke-home
+          USERPROFILE: ${{ runner.temp }}\devflow-smoke-home
+        working-directory: ${{ runner.temp }}
+        run: node "%GITHUB_WORKSPACE%\dist\cli.js" uninstall --yes
+      - name: Install, repair, limits and hooks on Windows
+        timeout-minutes: 14
+        env:
+          WINDOWS_NO_BAIL: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.windows_no_bail) }}
         run: |
-          # The first line holds the checks that are written for Windows. The other lines are suites that
-          # read and write files or start the CLI, and that pass there as they are. The rest stays out:
-          # its fixtures use paths with `/`, POSIX modes, links or fake programs that are shell scripts.
-          suites="tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts
-            tests/init-saved-models.test.ts
-            tests/init-seed.test.ts tests/init-review-publication.test.ts tests/init-unsaved-manifest.test.ts tests/install-targets.test.ts
-            tests/installer/explore-no-clobber.test.ts tests/installer/setup-no-clobber.test.ts tests/installer/track-no-clobber.test.ts
-            tests/installer/variant-axes-install.test.ts tests/installer/workflow-folder-shadow.test.ts tests/compliance-rules-enable.test.ts
-            tests/agents-cli-subprocess.test.ts tests/agents-state.test.ts tests/flags-cli.test.ts tests/tracker-cli.test.ts
-            tests/behavior-cli.test.ts tests/design-e2e.test.ts tests/fs-atomic.test.ts tests/hud-render.test.ts tests/hud-git-unknown.test.ts
-            tests/evidence/resolve-base.test.ts tests/evidence/resolve-base-process.test.ts tests/evidence/test-plan-input.test.ts
-            tests/review/review-verdict.test.ts tests/decisions/curation-retire.test.ts tests/decisions/curation-backup-rows.test.ts
-            tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts
-            tests/uninstall-bare-legacy-skills.test.ts"
-          npx vitest run --no-file-parallelism $suites
-          npx vitest run --no-file-parallelism tests/uninstall-logic.test.ts -t 'previews (both scopes with their own manifest|selected files in both scopes)'
+          bail=2
+          if [[ $WINDOWS_NO_BAIL == true ]]; then bail=0; fi
+          failed=0
+          group=0
+          run_cases() {
+            group=$((group + 1))
+            local result="$RUNNER_TEMP/windows-vitest-$group.json"
+            local count file
+            local files=()
+            for file in "$@"; do
+              if [[ $file == -t ]]; then break; fi
+              files+=("$file")
+            done
+            if npx vitest run --no-file-parallelism --bail="$bail" \
+                --reporter=default --reporter=json --outputFile.json="$result" "$@"; then
+              [[ -s $result ]] && jq -e '
+                .testResults as $results | all($ARGS.positional[]; . as $file | any($results[];
+                  (.name | gsub("\\\\"; "/") | endswith("/" + $file)) and
+                  any(.assertionResults[]; .status == "passed")))
+              ' "$result" --args "${files[@]}" >/dev/null || {
+                echo "No passed test or no report for group $group: ${files[*]}" >&2
+                failed=1
+              }
+              return
+            fi
+            failed=1
+            if (( bail > 0 )); then
+              count=$(jq -erj '.numFailedTests | select(type == "number" and . > 0 and . == floor)' "$result") || exit 1
+              bail=$((bail - count))
+              if (( bail <= 0 )); then exit 1; fi
+            fi
+          }
+          run_cases tests/install-round-trip.test.ts tests/windows-names.test.ts tests/command-scripts-round-trip.test.ts \
+            tests/init-saved-models.test.ts tests/init-seed.test.ts tests/init-review-publication.test.ts \
+            tests/init-unsaved-manifest.test.ts tests/install-targets.test.ts tests/post-install-merge.test.ts \
+            tests/installer/explore-no-clobber.test.ts tests/installer/setup-no-clobber.test.ts tests/installer/track-no-clobber.test.ts \
+            tests/installer/variant-axes-install.test.ts tests/installer/workflow-folder-shadow.test.ts tests/compliance-rules-enable.test.ts \
+            tests/agents-cli-subprocess.test.ts tests/agents-state.test.ts tests/flags-cli.test.ts tests/tracker-cli.test.ts \
+            tests/behavior-cli.test.ts tests/design-e2e.test.ts tests/fs-atomic.test.ts tests/hud-render.test.ts tests/hud-git-unknown.test.ts \
+            tests/evidence/resolve-base.test.ts tests/evidence/resolve-base-process.test.ts tests/evidence/test-plan-input.test.ts \
+            tests/review/review-verdict.test.ts tests/decisions/curation-retire.test.ts tests/decisions/curation-backup-rows.test.ts \
+            tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts tests/uninstall-bare-legacy-skills.test.ts
+          run_cases tests/uninstall-logic.test.ts \
+            -t 'previews (both scopes with their own manifest|selected files in both scopes)|if the package cannot be read|copies only manual|a new file in a shadow folder|cannot remove .* after confirmation|a backup cannot be removed'
+          # The groups above keep the TEMP of the runner, which holds a short name (RUNNER~1). Git prints long names.
+          export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
+          run_cases tests/windows-hooks.test.ts tests/typed-paths.test.ts tests/git.test.ts tests/program-path.test.ts \
+            tests/hook-log-paths.test.ts tests/decisions/safe-path.test.ts tests/decisions/mkdir-lock.test.ts \
+            tests/proxy-update-lock.test.ts tests/security-command.test.ts tests/security-managed-removal.test.ts tests/safe-delete-install.test.ts
+          # Select the Windows cases in suites that also need POSIX profiles, file modes or shell fixtures.
+          run_cases tests/memory.test.ts tests/commands/knowledge-list.test.ts tests/init-questions.test.ts \
+            tests/proxy-provider-command.test.ts tests/proxy-status-providers.test.ts tests/proxy-state.test.ts \
+            tests/agents-command.test.ts tests/agent-models.test.ts tests/migrations.test.ts tests/curation/curation-variants-install.test.ts \
+            tests/safe-delete.test.ts tests/safe-delete-command.test.ts tests/evidence-policy/report-copies.test.ts tests/lint-pack-template.test.ts \
+            tests/provider-session-start.test.ts tests/installer/packaged-hashes.test.ts \
+            -t 'on win32|on Windows|for win32|Windows PowerShell|lock path and code|collect with no saved copies|function-size check|Windows form of packaged prompts|supported platform \(win32\)'
+          run_cases tests/read-own-file.test.ts \
+            -t 'returns absent|rejects a link|descriptor identity|file over the cap|accepts the regular file'
+          exit "$failed"

@@ -50,6 +50,7 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tracked-area-session-')));
     home = path.join(base, 'home');
     fs.mkdirSync(path.join(home, '.devflow', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{}');
     main = repo(path.join(base, 'main'));
     shimBin = path.join(base, 'shim');
     callLog = path.join(base, 'calls.log');

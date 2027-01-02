@@ -6,21 +6,118 @@ import { describe, expect, it, vi } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv, sandboxInheritedEnv } from './helpers.js';
 import { isolatedEnv, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
+import { isClaudeConfigPath } from '../src/core/paths.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
   devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher, type Settings,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
-import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
+import { checkWindowsGitBash, type WindowsGitBashIO } from '../src/targets/claude-code/windows-git-bash.js';
+import { copyPromptFile, installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
 import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
 import { addCaptureHooks, removeCaptureHooks } from '../src/cli/commands/capture.js';
-import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
+import { getClaudeDirectory, getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
 const REFUSED_ON_WINDOWS = /[<>:"|?*]/;
+
+describe('Git Bash before init on Windows', () => {
+  const home = 'C:\\Users\\Long Name';
+  const configured = 'D:\\My Git\\bin\\bash.exe';
+  const standard = 'D:\\Programs\\Git\\bin\\bash.exe';
+  const local = 'C:\\Users\\Long Name\\AppData\\Local\\Programs\\Git\\bin\\bash.exe';
+  const portable = 'E:\\Portable Git\\bin\\bash.exe';
+  const env = { USERPROFILE: home, CLAUDE_CODE_GIT_BASH_PATH: configured,
+    ProgramFiles: 'D:\\Programs', LOCALAPPDATA: `${home}\\AppData\\Local`,
+    PATH: '..\\Git\\cmd;\\Git\\cmd;"E:\\Portable Git\\cmd"' };
+  const execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  function probe(overrides: Partial<WindowsGitBashIO> = {}) {
+    const start = vi.fn<WindowsGitBashIO['start']>(() => ({ status: 0, stdout: JSON.stringify(home) }));
+    return {
+      start,
+      result: checkWindowsGitBash(home, {
+        env, execPath, isFile: file => file === configured,
+        realDirectory: file => file === 'C:\\Users\\LONGNA~1' ? home : file,
+        start, ...overrides,
+      }),
+    };
+  }
+
+  it.each([
+    { files: [configured, standard, local, portable], expected: configured },
+    { files: [standard, local, portable], expected: standard },
+    { files: [local, 'E:\\Portable Git\\cmd\\git.exe', portable], expected: local },
+    { files: ['E:\\Portable Git\\cmd\\git.exe', portable], expected: portable },
+    { files: ['E:\\Portable Git\\bin\\git.exe', portable], search: 'E:\\Portable Git\\bin', expected: portable },
+    { files: ['E:\\Portable Git\\mingw64\\bin\\git.exe', portable],
+      search: '"E:\\Portable Git\\mingw64\\bin"', expected: portable },
+  ])('uses Git Bash at $expected in search order', ({ files, expected, search }) => {
+    const { result, start } = probe({ env: { ...env, PATH: search ?? env.PATH }, isFile: file => files.includes(file) });
+    expect(result.ok).toBe(true);
+    expect(start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledWith(expected,
+      ['--noprofile', '--norc', '-c', expect.stringContaining('"$HOME"'), expect.any(String), 'C:/Program Files/nodejs/node.exe'],
+      expect.objectContaining({ timeout: 30_000 }));
+  });
+
+  it('does not use bare Bash or Git in relative or drive-relative PATH entries', () => {
+    const { result, start } = probe({
+      env: { ...env, LOCALAPPDATA: 'C:AppData', PATH: `..\\Git\\cmd;\\Git\\cmd;C:Git\\cmd;C:\\Windows\\System32` },
+      isFile: file => !file.startsWith('D:'),
+    });
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/Git for Windows.*CLAUDE_CODE_GIT_BASH_PATH/) });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('compares real home folders and ignores case and an absent home drive', () => {
+    const { result } = probe({
+      env: { ...env, USERPROFILE: home.toLowerCase(), HOMEDRIVE: 'Z:' },
+      start: () => ({ status: 0, stdout: JSON.stringify('C:\\Users\\LONGNA~1') }),
+    });
+    expect(result).toEqual({ ok: true, value: undefined });
+  });
+
+  it.each([
+    { bashHome: 'H:\\Company Home', profile: home, other: 'H:\\Company Home' },
+    { bashHome: home, profile: 'C:\\Other Profile', other: 'C:\\Other Profile' },
+    { bashHome: home, profile: `${home}\\${'Long folder name\\'.repeat(8)}Profile`,
+      other: `${home}\\${'Long folder name\\'.repeat(8)}Profile` },
+  ])('names both homes when $other differs', ({ bashHome, profile, other }) => {
+    const { result } = probe({ env: { ...env, USERPROFILE: profile, CLAUDE_CONFIG_DIR: 'C:\\Settings' },
+      start: () => ({ status: 0, stdout: JSON.stringify(bashHome) }) });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain(home);
+    expect(result.error).toContain(other);
+    expect(result.error).toContain('HOME and USERPROFILE');
+  });
+
+  it.each(['/c/Users/Long Name', 'C:\\Missing', "C:\\Users\\O'Brien"])(
+    'stops when Git Bash cannot use %s', (bashHome) => {
+      const { result } = probe({
+        start: () => ({ status: 0, stdout: JSON.stringify(bashHome) }),
+        realDirectory: file => file === 'C:\\Missing' ? undefined : file,
+      });
+      expect(result).toEqual({ ok: false, error: expect.stringContaining('Git Bash cannot use') });
+    },
+  );
+
+  it.each([
+    { code: 'ETIMEDOUT', expected: { ok: true, value: expect.stringContaining('could not check the home folder') } },
+    { code: 'ENOENT', expected: { ok: false, error: expect.stringContaining('Git Bash could not start') } },
+  ])('reports $code from the home check', ({ code, expected }) => {
+    const { result } = probe({ start: () => ({ status: null, stdout: '', error: Object.assign(new Error(code), { code }) }) });
+    expect(result).toEqual(expected);
+  });
+
+  it('stops when Git Bash cannot start node', () => {
+    const { result } = probe({ start: () => ({ status: 127, stdout: '' }) });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('Git Bash could not start Node.js') });
+  });
+});
 
 describe('test environment names on Windows', () => {
   it('passes mixed-case system variables to the child and drops parent redirects', () => {
@@ -78,23 +175,58 @@ describe('test environment names on Windows', () => {
   });
 });
 
-describe.each(['x86_64-pc-msys', 'x86_64-pc-cygwin'])('Claude config directory on %s', system => {
-  const fallback = '/test-home/.claude';
-  it.each([
-    ['/c/custom config', '/c/custom config'],
-    ['C:/custom config', 'C:/custom config'],
-    ['z:\\custom config', 'z:\\custom config'],
-    ['//host/x', fallback],
-    ['\\\\host\\x', fallback],
-    ['/\\host/x', fallback],
-    ['\\/host/x', fallback],
-    ['\\custom config', fallback],
-    ['C:custom config', fallback],
-    ['é:/custom config', fallback],
-    ['', fallback],
-  ])('resolves %j to %j', (config, expected) => {
-    const env = sandboxEnv(homedir(), process.platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
-    expect(probeSessionStartClaudeDir(system, config, env)).toBe(expected);
+describe('Claude config directory on Windows', () => {
+  const cases = [
+    ['/c/custom config', true],
+    ['C:/custom config', true],
+    ['z:\\custom config', true],
+    ['/', true],
+    ['A:\\', true],
+    ['//host/x', false],
+    ['\\\\host\\x', false],
+    ['/\\host/x', false],
+    ['\\/host/x', false],
+    ['\\custom config', false],
+    ['C:custom config', false],
+    ['é:/custom config', false],
+    ['1:/custom config', false],
+    ['relative/path', false],
+    ['', false],
+  ] as const;
+
+  it.each(cases)('uses %j only when it names a supported path (%s)', (config, accepted) => {
+    const platform = process.platform;
+    const env = sandboxEnv(homedir(), platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
+    const expected = accepted ? config : '/test-home/.claude';
+    expect(isClaudeConfigPath(config, 'win32')).toBe(accepted);
+    for (const system of ['x86_64-pc-msys', 'x86_64-pc-cygwin']) {
+      expect(probeSessionStartClaudeDir(system, config, env), system).toBe(expected);
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (descriptor === undefined) throw new Error('Missing platform property');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', config);
+    vi.stubEnv('HOME', '/test-home');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      expect(getClaudeDirectory().replaceAll('\\', '/')).toBe(expected.replaceAll('\\', '/'));
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(cases)('uses the same path rule in installed prompts for %j (%s)', (config, accepted) => {
+    const env = sandboxEnv(homedir());
+    const bash = process.platform === 'darwin' ? '/bin/bash' : bashFor(env.PATH);
+    const command = 'case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac';
+    const script = installedPromptText('prompt.md', command, 'win32');
+    const run = spawnSync(bash, ['-es', '--', config], {
+      env, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+      input: `HOME=/test-home\nd=$1\n${script}\nprintf '%s' "$d"\n`,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toBe(accepted ? config : '/test-home/.claude');
   });
 });
 
@@ -181,6 +313,7 @@ describe('skill folder names', () => {
       expect(skillFolderName(name, 'win32')).not.toMatch(REFUSED_ON_WINDOWS);
     }
     expect(skillFolderName('devflow:security', 'win32')).toBe('devflow.security');
+    expect(skillFolderName('git', 'win32')).toBe('devflow.git');
   });
 
   it.each(['win32', 'darwin'] as const)('reads the skill name back from its folder on %s', (platform) => {
@@ -196,9 +329,10 @@ describe('prompt text on Windows', () => {
     readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
       .map(entry => join(entry.parentPath, entry.name)));
-  const windows = (file: string, text: string): string => installedPromptText(file, text, 'win32');
+  const windows = (file: string, text: string, skillName?: string): string => installedPromptText(file, text, 'win32', skillName);
 
   it('leaves no folder path with a colon, and no line that refuses a drive letter', () => {
+    expect(windows('prompt.md', 'Read skills/devflow:git/SKILL.md.')).toBe('Read skills/devflow.git/SKILL.md.');
     expect(shipped.filter(file => readFileSync(file, 'utf-8').includes('skills/devflow:')).length).toBeGreaterThan(10);
     for (const file of shipped) {
       const text = windows(file, readFileSync(file, 'utf-8'));
@@ -231,18 +365,59 @@ describe('prompt text on Windows', () => {
   it('gives each SKILL.md its full name, and changes no agent name', () => {
     const skills = join(ROOT, 'src', 'assets', 'skills');
     for (const folder of readdirSync(skills)) {
-      const text = windows('SKILL.md', readFileSync(join(skills, folder, 'SKILL.md'), 'utf-8'));
+      const text = windows('SKILL.md', readFileSync(join(skills, folder, 'SKILL.md'), 'utf-8'), folder);
       expect(text).toMatch(new RegExp(`^---\\r?\\nname: devflow:${folder}\\r?\\n`));
     }
     expect(windows('code.md', '---\nname: Code\n---\n')).toBe('---\nname: Code\n---\n');
   });
 
   it.each([
-    ['---\ndescription: x\nname: "go"\n---\n', '---\ndescription: x\nname: "devflow:go"\n---\n'],
-    ['---\r\nname: go\r\n---\r\n', '---\r\nname: devflow:go\r\n---\r\n'],
-    ['---\ndescription: x\n---\nname: go\n', '---\ndescription: x\n---\nname: go\n'],
-  ])('finds the name only in the frontmatter of %j', (source, wanted) => {
-    expect(windows('SKILL.md', source)).toBe(wanted);
+    ['---\ndescription: x\nname: "old"\n---\n', '---\ndescription: x\nname: devflow:git\n---\n'],
+    ['\uFEFF---\r\nname: devflow:testing\r\n---\r\n', '\uFEFF---\r\nname: devflow:git\r\n---\r\n'],
+    ['---\ndescription: x\n---\nname: old\n', '---\nname: devflow:git\ndescription: x\n---\nname: old\n'],
+    ['Skill body\n', '---\nname: devflow:git\n---\nSkill body\n'],
+  ])('uses the registry name for %j', (source, wanted) => {
+    expect(windows('SKILL.md', source, 'git')).toBe(wanted);
+    expect(windows('SKILL.md', wanted, 'git')).toBe(wanted);
+    expect(installedPromptText('SKILL.md', source, 'linux', 'git')).toBe(source);
+  });
+
+  it.each([
+    ['not UTF-8', Buffer.from([0xff, 0x0a])],
+    ['larger than 1 MiB', Buffer.alloc(1024 * 1024 + 1, 0x61)],
+  ] as const)('copies a skill that is %s without changes and warns', async (reason, bytes) => {
+    const dir = mkdtempSync(join(tmpdir(), 'devflow-prompt-'));
+    try {
+      const source = join(dir, 'SKILL.md');
+      const target = join(dir, 'copy.md');
+      const warn = vi.fn();
+      writeFileSync(source, bytes);
+
+      await copyPromptFile(source, target, 'win32', { skillName: 'git', warn });
+
+      expect(readFileSync(target).equals(bytes)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fills framework text in a Windows prompt larger than 1 MiB', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'devflow-prompt-'));
+    try {
+      const source = join(dir, 'SKILL.md');
+      const target = join(dir, 'copy.md');
+      writeFileSync(source, '{{framework}}' + 'x'.repeat(1024 * 1024));
+
+      await copyPromptFile(source, target, 'win32', {
+        skillName: 'compliance', compose: text => text.replace('{{framework}}', 'Framework text'),
+      });
+
+      const installed = readFileSync(target, 'utf-8');
+      expect(installed.startsWith('---\nname: devflow:compliance\n---\nFramework text')).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('changes nothing the second time, and nothing on macOS or Linux', () => {

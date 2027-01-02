@@ -45,7 +45,7 @@ const {
   getDecisionsIndexPath,
   getDecisionsLedgerPath,
 } = require('./project-paths.cjs');
-const { safePath } = require('./safe-path.cjs');
+const { isWindowsNetworkPath, safePath } = require('./safe-path.cjs');
 const {
   isActive,
   isV2,
@@ -435,7 +435,7 @@ function checkCommand(root) {
  */
 function runCli(argv) {
   const mode = argv[0] === 'render' || argv[0] === '--check' ? argv[0] : null;
-  if (mode === null || argv.length !== 2 || !argv[1]) {
+  if (mode === null || argv.length !== 2 || !argv[1] || isWindowsNetworkPath(argv[1])) {
     process.stderr.write(USAGE);
     return 1;
   }
@@ -448,6 +448,10 @@ function runCli(argv) {
 }
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('../../lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   // The one exit, outside every lock: withDecisionsLock has released its lock
   // before runCli returns or throws.
   let exitCode;

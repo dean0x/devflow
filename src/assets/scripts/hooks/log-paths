@@ -91,7 +91,10 @@ devflow_log_dir() {
     return 0
   fi
   local slug
-  slug=$(echo "$cwd" | sed 's|^/||' | tr '/' '-')
+  case "${OSTYPE:-}:${OS:-}" in
+    msys*:*|cygwin*:*|:Windows_NT) slug=${cwd#/}; slug=${slug//[\/:\\]/-} ;;
+    *) slug=$(echo "$cwd" | sed 's|^/||' | tr '/' '-') ;;
+  esac
   local dir="$HOME/.devflow/logs/$slug"
   local created=0
   [ -d "$dir" ] || created=1

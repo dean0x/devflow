@@ -1,48 +1,41 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ChildProcess, execFile, execFileSync, spawnSync, type ExecFileException } from 'child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'fs';
+import { homedir, tmpdir } from 'os';
+import { join } from 'path';
+import { getGitRoot, TRUNK_BRANCHES, TRUNK_BRANCH_PREFIXES, isTrunkBranch } from '../src/core/git.js';
+import { useSystemProgramPath } from '../src/core/windows-limits.js';
+import { managedCliArgs, parseSkillMdBranches, requireBuiltCli, sandboxEnv } from './helpers.js';
 
-// Mock child_process before importing git.ts
-vi.mock('child_process', () => ({
-  exec: vi.fn(),
+vi.mock('child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('child_process')>(),
+  execFile: vi.fn(),
 }));
 
-// We need to also mock the promisify wrapper
-vi.mock('util', async (importOriginal) => {
-  const original = await importOriginal<typeof import('util')>();
-  return {
-    ...original,
-    promisify: (fn: unknown) => {
-      // Return a function that calls our mocked exec and wraps it in a promise
-      return (...args: unknown[]) => {
-        return new Promise((resolve, reject) => {
-          (fn as Function)(...args, (err: Error | null, result: unknown) => {
-            if (err) reject(err);
-            else resolve(result);
-          });
-        });
-      };
-    },
-  };
-});
+const SUBPROCESS_TIMEOUT_MS = 30_000;
+const WINDOWS_PROGRAM_SEARCH = 'NoDefaultCurrentDirectoryInExePath';
+const mockedExecFile = vi.mocked(execFile);
 
-import { exec } from 'child_process';
-import { getGitRoot, TRUNK_BRANCHES, TRUNK_BRANCH_PREFIXES, isTrunkBranch } from '../src/core/git.js';
-import { parseSkillMdBranches } from './helpers.js';
-
-const mockedExec = vi.mocked(exec);
+function mockGitOutput(error: ExecFileException | null, stdout: string): void {
+  mockedExecFile.mockImplementation((_file, _args, _options, callback) => {
+    callback?.(error, stdout, '');
+    return new ChildProcess();
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  mockedExecFile.mockReset();
 });
 
 // ---------------------------------------------------------------------------
 // TRUNK_BRANCHES / isTrunkBranch — canonical list guards
 // ---------------------------------------------------------------------------
 
-describe('TRUNK_BRANCHES', () => {
+describe('TRUNK_BRANCHES', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   /**
    * These guards ensure TRUNK_BRANCHES stays in sync with the canonical list
    * in the worktree-support SKILL.md (Protected Branches section).
@@ -106,7 +99,7 @@ describe('TRUNK_BRANCHES', () => {
   });
 });
 
-describe('isTrunkBranch', () => {
+describe('isTrunkBranch', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it('returns true for develop', () => {
     expect(isTrunkBranch('develop')).toBe(true);
   });
@@ -152,64 +145,108 @@ describe('isTrunkBranch', () => {
 // getGitRoot
 // ---------------------------------------------------------------------------
 
-describe('getGitRoot', () => {
-  it('returns trimmed path on success', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(null, { stdout: '  /home/user/project  \n', stderr: '' });
-      return {} as ReturnType<typeof exec>;
-    });
+describe('getGitRoot', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it('on Windows, devflow starts only programs of the system path', async () => {
+    const cwd = homedir();
+    const root = join(cwd, 'project');
+    mockGitOutput(null, `  ${root}  \n`);
 
-    const result = await getGitRoot();
-    expect(result).toBe('/home/user/project');
+    const result = await getGitRoot(cwd);
+
+    expect(mockedExecFile).toHaveBeenCalledExactlyOnceWith(
+      'git', ['rev-parse', '--show-toplevel'], expect.objectContaining({ cwd, timeout: 0 }), expect.any(Function),
+    );
+    expect(mockedExecFile.mock.calls[0]?.[2]?.shell ?? false).toBe(false);
+    expect(result).toBe(root);
   });
 
-  it('returns null when not in a git repo', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(new Error('not a git repository'), { stdout: '', stderr: '' });
-      return {} as ReturnType<typeof exec>;
-    });
-
-    const result = await getGitRoot();
-    expect(result).toBeNull();
+  it.each([['not a git repository', 128], ['git not found', 'ENOENT']])('returns null: %s', async (_name, code) => {
+    mockGitOutput(Object.assign(new Error('git failed'), { code }), process.cwd());
+    expect(await getGitRoot()).toBeNull();
   });
 
-  it('returns null on injection characters (newlines)', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(null, { stdout: '/home/user\n; rm -rf /', stderr: '' });
-      return {} as ReturnType<typeof exec>;
-    });
+  it.each([['newlines', '/repo\nextra'], ['semicolons', '/repo;extra'], ['&&', '/repo && extra'], ['empty output', '']])(
+    'returns null on %s', async (_name, stdout) => {
+      mockGitOutput(null, stdout);
+      expect(await getGitRoot()).toBeNull();
+    },
+  );
 
-    const result = await getGitRoot();
-    expect(result).toBeNull();
+  it('finds a repository from its root and subfolders', async () => {
+    const actual = await vi.importActual<typeof import('child_process')>('child_process');
+    mockedExecFile.mockImplementation(actual.execFile);
+    const plain = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-git-')));
+    try {
+      const repo = join(plain, 'repo');
+      const sub = join(repo, 'sub');
+      const space = join(sub, 'with space');
+      mkdirSync(space, { recursive: true });
+      execFileSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(homedir()), timeout: SUBPROCESS_TIMEOUT_MS });
+
+      expect(await getGitRoot(repo)).toBe(repo);
+      expect(await getGitRoot(sub)).toBe(repo);
+      expect(await getGitRoot(space)).toBe(repo);
+      expect(await getGitRoot(plain)).toBeNull();
+      expect(await getGitRoot(join(plain, 'missing'))).toBeNull();
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('on Windows, devflow starts only programs of the system path', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it.each([
+    ['win32', {}, { [WINDOWS_PROGRAM_SEARCH]: '1' }],
+    ['win32', { nodefaultcurrentdirectoryinexepath: '0' }, { nodefaultcurrentdirectoryinexepath: '1' }],
+    ['darwin', { [WINDOWS_PROGRAM_SEARCH]: '0' }, { [WINDOWS_PROGRAM_SEARCH]: '0' }],
+    ['linux', {}, {}],
+  ] satisfies [NodeJS.Platform, NodeJS.ProcessEnv, NodeJS.ProcessEnv][])('%# %s', (platform, input, output) => {
+    const env = { ...input, PATH: 'example' };
+
+    useSystemProgramPath(platform, env);
+    expect(env).toEqual({ ...output, PATH: 'example' });
   });
 
-  it('returns null on injection characters (semicolons)', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(null, { stdout: '/home/user; rm -rf /', stderr: '' });
-      return {} as ReturnType<typeof exec>;
+  it('CLI', () => {
+    const preload = `data:text/javascript,${encodeURIComponent(`
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const write = process.stdout.write;
+      process.stdout.write = function (...args) {
+        process.stdout.write = write;
+        write.call(this, String(process.env.${WINDOWS_PROGRAM_SEARCH}) + '\\n');
+        return write.apply(this, args);
+      };
+    `)}`;
+    const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, requireBuiltCli(), 'flags', '--status']), {
+      encoding: 'utf-8', env: sandboxEnv(homedir()), timeout: SUBPROCESS_TIMEOUT_MS,
     });
 
-    const result = await getGitRoot();
-    expect(result).toBeNull();
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    expect(result.stdout).toContain('Claude Code Flags');
+    expect(result.stdout).toMatch(/^1\r?\n/);
   });
 
-  it('returns null on injection characters (&&)', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(null, { stdout: '/home/user && rm -rf /', stderr: '' });
-      return {} as ReturnType<typeof exec>;
-    });
+  it.runIf(process.platform === 'win32')('starts Git from the system path', () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-git-path-')));
+    try {
+      const repo = join(home, 'project');
+      mkdirSync(join(home, '.claude'));
+      mkdirSync(repo);
+      execFileSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS });
+      copyFileSync(process.execPath, join(repo, 'git.exe'));
 
-    const result = await getGitRoot();
-    expect(result).toBeNull();
-  });
-
-  it('returns null on empty output', async () => {
-    mockedExec.mockImplementation((_cmd, _opts, callback) => {
-      (callback as Function)(null, { stdout: '', stderr: '' });
-      return {} as ReturnType<typeof exec>;
-    });
-
-    const result = await getGitRoot();
-    expect(result).toBeNull();
-  });
+      for (const [command, option] of [['init', '--recommended'], ['uninstall', '--yes']]) {
+        const trace = join(home, `${command}-git.jsonl`);
+        const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), command, option]), {
+          cwd: repo, encoding: 'utf8', input: '', timeout: SUBPROCESS_TIMEOUT_MS,
+          env: sandboxEnv(home, { GIT_TRACE2_EVENT: trace }),
+        });
+        expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+        expect(existsSync(trace), `${command} did not start Git`).toBe(true);
+        expect(readFileSync(trace, 'utf8')).toMatch(/"event":"start"[^\n]+"rev-parse","--show-toplevel"/);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 120_000);
 });

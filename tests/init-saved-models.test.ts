@@ -172,9 +172,11 @@ describe('init with saved external models', () => {
     await cacheList(VERSION, 0);
     await fs.writeFile(codeFile(), shipped);
     const list = run('agents', '--list');
-    expect(list).toContain('code');
+    expect(list).toMatch(/\bcode \S+ Codex sol\b/);
     expect(list).not.toContain('These agents');
+    const saved = await fs.readFile(machine('agent-models.json'));
     run('tdd', '--disable');
+    expect(await fs.readFile(machine('agent-models.json'))).toEqual(saved);
     expect(await code()).not.toMatch(/^(?:model: sol|provider: codex)$/m);
     await fs.writeFile(codeFile(), routed());
     expect(run('agents', '--list')).not.toMatch(/code \S+ Codex sol .{0,40}? active/);
