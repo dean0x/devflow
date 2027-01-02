@@ -61,21 +61,24 @@ function _idleSleep50() {
  */
 function acquireMkdirLock(lockDir, timeoutMs = 30000, staleMs = 60000) {
   const start = Date.now();
-  while (true) {
+  const windows = process.platform === 'win32';
+  // Allow one immediate retry after removal of a stale lock, even with a zero timeout.
+  for (let attempt = 0; !windows || attempt < 2 + Math.ceil(timeoutMs / 50); attempt++) {
     try {
       fs.mkdirSync(lockDir, { recursive: false });
       return true;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      try {
+      if (err.code !== 'EEXIST' && (!windows || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code))) throw err;
+      if (err.code === 'EEXIST') try {
         const stat = fs.statSync(lockDir);
         const age = Date.now() - stat.mtimeMs;
         if (age > staleMs && breakStaleLock(lockDir)) continue;
       } catch { /* lock gone between check and stat */ }
-      if (Date.now() - start >= timeoutMs) return false;
+      if (Date.now() - start >= timeoutMs || (windows && attempt * 50 >= timeoutMs)) return false;
       _idleSleep50();
     }
   }
+  return false;
 }
 
 /**

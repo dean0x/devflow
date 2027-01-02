@@ -1,7 +1,7 @@
 import fs, { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
@@ -14,9 +14,11 @@ function consent(): ArchiveConsentModule {
   if (!loaded.ok) throw new Error(`Cannot load archive consent: ${loaded.error.kind}`);
   return loaded.value;
 }
-const a = '/project/a/.git';
-const b = '/project/b/.git';
-const c = '/project/c/.git';
+const windows = process.platform === 'win32';
+const projects = windows ? join(parse(tmpdir()).root, 'project') : '/project';
+const a = join(projects, 'a', '.git');
+const b = join(projects, 'b', '.git');
+const c = join(projects, 'c', '.git');
 const version = '0.2.0';
 const at = '2026-12-22T01:02:03.000Z';
 const id = 'consent-id-first';
@@ -63,7 +65,182 @@ function ready(child: ReturnType<typeof writer>['child']) {
   });
 }
 
-describe.skipIf(process.platform === 'win32')('archive consent', () => {
+function withWindows<T>(run: () => T): T {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try { return run(); } finally { Object.defineProperty(process, 'platform', { value: platform }); }
+}
+
+function busyError(code: string) {
+  return Object.assign(new Error('File is busy'), { code });
+}
+
+describe('archive consent with Windows file rules', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('refuses a different open file even when its file number differs by one above 2^53', () => {
+    put(JSON.stringify(model));
+    const lstat = fs.lstatSync;
+    const fstat = fs.fstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, opts?: fs.StatSyncOptions) => {
+      const stat = lstat(path, opts);
+      return path === file && stat ? Object.assign(stat, { ino: typeof stat.ino === 'bigint' ? 2n ** 53n : 2 ** 53 }) : stat;
+    }) as typeof fs.lstatSync);
+    vi.spyOn(fs, 'fstatSync').mockImplementation(((fd: number, opts?: { bigint?: boolean }) => {
+      const stat = fstat(fd, opts);
+      return Object.assign(stat, { ino: opts?.bigint ? 2n ** 53n + 1n : 2 ** 53 });
+    }) as typeof fs.fstatSync);
+    expect(withWindows(() => consent().readConsent(root))).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('saves consent after a temporary %s', code => {
+    put(JSON.stringify(model));
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError(code); });
+    expect(withWindows(() => consent().machineOff(root)).ok).toBe(true);
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(saved().all).toBe(false);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it.each([false, true])('retries a busy consent lock release without removing a replacement (%s)', replace => {
+    put(JSON.stringify(model));
+    const lock = join(dir, 'consent.lock');
+    const previous = join(dir, 'previous-lock');
+    const rmdir = vi.spyOn(fs, 'rmdirSync').mockImplementationOnce(() => { throw busyError('EBUSY'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      if (replace) {
+        fs.renameSync(lock, previous);
+        mkdirSync(lock);
+      }
+      return 'timed-out';
+    });
+    withWindows(() => {
+      const acquired = consent().acquireConsentLock(root);
+      if (!acquired.ok) throw new Error(`Could not acquire the consent lock: ${acquired.error}`);
+      acquired.value.release();
+    });
+    expect(fs.existsSync(lock)).toBe(replace);
+    expect(fs.existsSync(previous)).toBe(replace);
+    expect(rmdir).toHaveBeenCalledTimes(replace ? 1 : 2);
+  });
+
+  it('leaves a consent lock in place when it stays busy past the wait limit', () => {
+    put(JSON.stringify(model));
+    const lock = join(dir, 'consent.lock');
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'rmdirSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    withWindows(() => {
+      const acquired = consent().acquireConsentLock(root);
+      if (!acquired.ok) throw new Error(`Could not acquire the consent lock: ${acquired.error}`);
+      expect(acquired.value.release).not.toThrow();
+    });
+    expect(waits.mock.calls.reduce((total, call) => total + (call[3] ?? 0), 0)).toBe(500);
+    expect(fs.existsSync(lock)).toBe(true);
+  });
+
+  it('stops after the wait limit and keeps the prior consent', () => {
+    put(JSON.stringify(model));
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    const delays = waits.mock.calls.map(call => call[3] ?? 0);
+    expect(delays.slice(0, 5)).toEqual([5, 10, 20, 40, 50]);
+    expect(Math.max(...delays)).toBe(50);
+    expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(500);
+    expect(saved()).toEqual(model);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it('keeps a manual edit that arrives in the wait', () => {
+    put(JSON.stringify(model));
+    const manual = { ...model, bundle: '0.6.0' };
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EPERM'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      writeFileSync(file, JSON.stringify(manual));
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(manual);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it('keeps the prior consent and the replacement file before publication', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, 'replacement');
+    const write = fs.writeFileSync;
+    let temp = '';
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((fd, text, options) => {
+      write(fd, text, options);
+      const names = fs.readdirSync(dir).filter(name => name.endsWith('.tmp'));
+      expect(names).toHaveLength(1);
+      temp = join(dir, ...names);
+      fs.renameSync(temp, join(root, 'first.json'));
+      fs.renameSync(other, temp);
+    });
+
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+    expect(readFileSync(temp, 'utf8')).toBe('replacement');
+  });
+
+  it('does not publish or delete a replacement temporary file after a wait', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, 'replacement');
+    const rename = fs.renameSync;
+    let temp = '';
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(from => {
+      temp = String(from);
+      throw busyError('EPERM');
+    });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      rename(other, temp);
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+    expect(readFileSync(temp, 'utf8')).toBe('replacement');
+  });
+
+  it('uses one wait budget to remove a busy temporary file after a consent change', () => {
+    put(JSON.stringify(model));
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    const result = withWindows(() => consent().automaticYes(root, b, { randomId() {
+      writeFileSync(file, JSON.stringify({ ...model, all: false }));
+      return id;
+    } }));
+    expect(result).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    expect(waits.mock.calls.reduce((total, call) => total + (call[3] ?? 0), 0)).toBe(500);
+    expect(saved().all).toBe(false);
+  });
+
+  it('keeps a replacement consent file with the same contents', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, JSON.stringify(model), { mode: 0o600 });
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EPERM'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      rename(other, file);
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+  });
+
+  // Windows retries a busy replace.
+  it.skipIf(windows)('tries a busy replace only once on this system', () => {
+    put(JSON.stringify(model));
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EACCES'); });
+    expect(consent().machineOff(root)).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(saved()).toEqual(model);
+  });
+});
+
+describe('archive consent', () => {
   it('distinguishes absent and valid files, and accepts future times as file data', () => {
     expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
     const future = { ...model, projects: { [a]: { ...entry, at: '9999-01-01T00:00:00.000Z' } } };
@@ -86,8 +263,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     ['duplicate project key', JSON.stringify(model).replace('"projects":{', `"projects":{${JSON.stringify(b)}:${JSON.stringify(entry)},${JSON.stringify(b)}:${JSON.stringify(entry)},`)],
     ['duplicate entry key', JSON.stringify(model).replace('"state":"on"', '"state":"off","st\\u0061te":"on"')],
     ['relative project', JSON.stringify({ ...model, projects: { 'project/.git': entry } })],
-    ['unnormalized project', JSON.stringify({ ...model, projects: { '/project/../a/.git': entry } })],
-    ['project control', JSON.stringify({ ...model, projects: { ['/project/' + String.fromCharCode(127)]: entry } })],
+    ['unnormalized project', JSON.stringify({ ...model, projects: { [[projects, '..', 'a', '.git'].join(sep)]: entry } })],
+    ['project control', JSON.stringify({ ...model, projects: { [join(projects, String.fromCharCode(127))]: entry } })],
     ['unexpected entry key', JSON.stringify({ ...model, projects: { [a]: { ...entry, extra: 1 } } })],
     ['bad state', JSON.stringify({ ...model, projects: { [a]: entry, [b]: { ...entry, state: 'yes' } } })],
     ['bad id', JSON.stringify({ ...model, projects: { [a]: { ...entry, id: `${id}\n` } } })],
@@ -97,7 +274,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().readConsent(root)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
   });
 
-  it('refuses non-private files, links, and a linked archive directory', () => {
+  // This case needs POSIX modes and symbolic links.
+  it.skipIf(windows)('refuses non-private files, links, and a linked archive directory', () => {
     put(JSON.stringify(model));
     chmodSync(file, 0o640);
     expect(consent().readConsent(root).ok).toBe(false);
@@ -114,7 +292,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().machineYes(root, version, deps).ok).toBe(false);
   });
 
-  it.each(['folder', 'file'])('refuses an archive %s of another owner', part => {
+  // Windows does not use POSIX owner IDs for consent.
+  it.skipIf(windows).each(['folder', 'file'])('refuses an archive %s of another owner', part => {
     put(JSON.stringify(model));
     const foreign = part === 'folder' ? dir : file;
     const lstat = fs.lstatSync;
@@ -142,8 +321,11 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('writes one private project yes while the machine is off', () => {
     expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: false } });
     expect(saved()).toEqual({ ...model, all: false });
-    expect(lstatSync(dir).mode & 0o7777).toBe(0o700);
-    expect(lstatSync(file).mode & 0o7777).toBe(0o600);
+    // Windows does not use POSIX modes for consent.
+    if (!windows) {
+      expect(lstatSync(dir).mode & 0o7777).toBe(0o700);
+      expect(lstatSync(file).mode & 0o7777).toBe(0o600);
+    }
     expect(consent().automaticYes(root, b, next)).toEqual({ ok: true, value: { changed: false, resetInvalid: false } });
     expect(consent().listProjects(root)).toEqual({ ok: true, value: [[a, entry]] });
   });
@@ -220,12 +402,26 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('leaves a replacement lock and the prior consent intact', () => {
     put(JSON.stringify(model));
     const lock = join(dir, 'consent.lock');
-    const change = consent().automaticYes(root, b, { randomId() {
-      rmdirSync(lock);
-      mkdirSync(lock);
-      return id;
-    } });
-    expect(change).toEqual({ ok: false, error: 'LOCK_BUSY' });
+    const lstat = fs.lstatSync;
+    const stat = windows ? vi.spyOn(fs, 'lstatSync') : undefined;
+    try {
+      const change = consent().automaticYes(root, b, { randomId() {
+        if (stat) {
+          stat.mockImplementation(((path: fs.PathLike, opts?: fs.StatSyncOptions) => {
+            const current = lstat(path, opts);
+            return path === lock && typeof current?.ino === 'bigint'
+              ? Object.assign(current, { ino: current.ino + 1n }) : current;
+          }) as typeof fs.lstatSync);
+        } else {
+          rmdirSync(lock);
+          mkdirSync(lock);
+        }
+        return id;
+      } });
+      expect(change).toEqual({ ok: false, error: 'LOCK_BUSY' });
+    } finally {
+      stat?.mockRestore();
+    }
     expect(saved()).toEqual(model);
     expect(lstatSync(lock).isDirectory()).toBe(true);
   });
@@ -243,7 +439,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('refuses consent changes through a linked machine folder', () => {
     put(JSON.stringify(model));
     const linked = join(root, 'link');
-    symlinkSync(root, linked);
+    symlinkSync(root, linked, windows ? 'junction' : 'dir');
     expect(consent().readConsent(linked).ok).toBe(false);
     expect(consent().projectOff(linked, a).ok).toBe(false);
     expect(saved()).toEqual(model);

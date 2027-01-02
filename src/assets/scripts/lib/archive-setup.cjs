@@ -20,11 +20,15 @@ const ok = value => ({ ok: true, value });
 const fail = error => ({ ok: false, error });
 
 function git(project, argv, maxBuffer, input) {
-  const { HOME, PATH, XDG_CONFIG_HOME } = process.env;
+  const { HOME, PATH, XDG_CONFIG_HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, SYSTEMROOT, TEMP, TMP } = process.env;
+  const windows = runtime.isWindows();
+  // Windows starts Git from the system path only.
+  if (windows) process.env.NoDefaultCurrentDirectoryInExePath = '1';
   return spawnSync('git', argv, {
-    cwd: project,
+    cwd: project, windowsHide: true,
     env: {
       HOME, PATH, ...(XDG_CONFIG_HOME ? { XDG_CONFIG_HOME } : {}),
+      ...(windows ? { USERPROFILE, HOMEDRIVE, HOMEPATH, SYSTEMROOT, TEMP, TMP } : {}),
       LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1',
       GIT_CONFIG_NOSYSTEM: '1', GIT_DISCOVERY_ACROSS_FILESYSTEM: '1',
     },
@@ -38,20 +42,30 @@ function plainAbsolutePath(value) {
 
 /** The archive identity is the real common .git folder, even without a devflow ledger. */
 function resolveArchiveProject(cwd) {
+  const windows = runtime.isWindows();
+  if (windows && !CONTROL.test(cwd)) cwd = runtime.gitPathToNative(cwd);
   if (!plainAbsolutePath(cwd)) return fail('NO_PROJECT');
   try {
     const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--absolute-git-dir', '--show-toplevel', '--is-inside-work-tree'], 32768);
     if (result.error || result.status === null) return fail('GIT_FAILED');
     if (result.status === 1 || result.status === 128) return fail('NO_PROJECT');
     if (result.status !== 0) return fail('GIT_FAILED');
-    const [common, admin, top, inside, ...extra] = result.stdout.toString('utf8').replace(/\n$/u, '').split('\n');
-    if (extra.length !== 0 || inside !== 'true' || ![common, admin, top].every(plainAbsolutePath)) return fail('NO_PROJECT');
-    if (path.basename(common) !== '.git' || !fs.lstatSync(common, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
+    const text = result.stdout.toString('utf8');
+    const paths = (windows ? text.replaceAll('\r\n', '\n') : text).replace(/\n$/u, '').split('\n');
+    if (paths.length !== 4 || paths.pop() !== 'true' || paths.some(value => CONTROL.test(value))) return fail('NO_PROJECT');
+    const [common, admin, top] = paths.map(value => runtime.gitPathToNative(value));
+    if (![common, admin, top].every(plainAbsolutePath)) return fail('NO_PROJECT');
+    if ((!windows && path.basename(common) !== '.git') || !fs.lstatSync(common, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
     const key = fs.realpathSync.native(common);
     const root = path.dirname(key);
     if (path.basename(key) !== '.git' || !plainAbsolutePath(key)) return fail('NO_PROJECT');
-    if (admin === common ? path.join(top, '.git') !== common
-      : path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(path.join(top, '.git'), IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+    const identity = windows ? key : common;
+    const adminPath = windows ? fs.realpathSync.native(admin) : admin;
+    const topGit = path.join(top, '.git');
+    if (adminPath === identity) {
+      if (windows && !fs.lstatSync(topGit, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
+      if ((windows ? fs.realpathSync.native(topGit) : topGit) !== identity) return fail('NO_PROJECT');
+    } else if (path.dirname(adminPath) !== path.join(identity, 'worktrees') || !fs.lstatSync(topGit, IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
     return ok({ key, root });
   } catch {
     return fail('GIT_FAILED');
@@ -94,7 +108,7 @@ function runArchiveEntry(devflowDir, cwd, argv) {
   try {
     const entry = path.join(devflowDir, 'scripts', 'archive.mjs');
     const result = spawnSync(process.execPath, [entry, ...argv], {
-      cwd, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: MAX_ARCHIVE_OUTPUT_MIB * 1024 * 1024,
+      cwd, windowsHide: true, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: MAX_ARCHIVE_OUTPUT_MIB * 1024 * 1024,
     });
     if (result.error?.code === 'ENOBUFS') return failedArchiveRun(`The archive command exceeded the ${MAX_ARCHIVE_OUTPUT_MIB} MiB output limit.`);
     if (result.signal) return failedArchiveRun('The archive command stopped before it completed.');
@@ -151,6 +165,7 @@ function diagnoseArchiveProject(devflowDir, project) {
     run,
     archiveSetup: doctorCode(archive?.setup),
     curator: doctorCode(curation?.curator),
+    lessonsOff: curation?.curator === 'NOT_ON_WINDOWS',
     executableIssue: executableIssue(curation?.executable),
   };
 }
@@ -159,7 +174,8 @@ function lifecycle(devflowDir, project, argv, answers) {
   const run = runArchiveEntry(devflowDir, project.root, argv);
   if (run.status !== 0) return { ...run, code: run.code ?? CALL_FAILED };
   if (run.code === 'GIT_FAILED') return { ...run, status: 1 };
-  if (!answers.some(answer => run.stdout.split('\n').includes(answer))) return { ...run, status: 1, code: 'NO_ANSWER' };
+  const lines = run.stdout.split(runtime.isWindows() ? /\r?\n/u : '\n');
+  if (!answers.some(answer => lines.includes(answer))) return { ...run, status: 1, code: 'NO_ANSWER' };
   return run;
 }
 
@@ -204,15 +220,17 @@ function listArchiveSetupMarkers(devflowDir) {
 function setupArchiveProject(devflowDir, project) {
   const dir = path.join(devflowDir, 'archive');
   const marker = path.join(dir, `setup.${process.pid}.${randomUUID()}`);
+  let ownMarker;
   try {
     if (!runtime.inspectBundlePath(devflowDir).ok) return { kind: 'busy' };
     const stat = fs.lstatSync(dir);
-    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== 0o700) return { kind: 'busy' };
+    if (!runtime.isPrivateDirectory(stat)) return { kind: 'busy' };
     fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
+    ownMarker = runtime.watchPaths(devflowDir, dir, marker);
   } catch { return { kind: 'busy' }; }
   try { return setupWithConsent(devflowDir, project); }
   finally {
-    try { if (runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }
+    try { runtime.whileBusy(() => { if (ownMarker() && runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }); }
     catch { /* A marker that stays becomes stale. */ }
   }
 }
@@ -226,7 +244,8 @@ function setupWithConsent(devflowDir, project) {
   if (selected.value.kind !== 'valid' || !consent.projectHasConsent(selected.value.consent, project.key)) return { kind: 'no-consent' };
   const bin = runtime.checkInstalledArchive(devflowDir, selected.value.consent.bundle);
   if (!bin.ok) return { kind: 'failed', code: typeof bin.error === 'string' ? bin.error : bin.error.code };
-  const run = lifecycle(devflowDir, project, ['init', '--curator-model', 'claude-haiku-5-5'], ['initialized', 'already initialized']);
+  const args = runtime.isWindows() ? ['init'] : ['init', '--curator-model', 'claude-haiku-5-5'];
+  const run = lifecycle(devflowDir, project, args, ['initialized', 'already initialized']);
   const latest = consent.readConsent(devflowDir);
   if (!latest.ok || latest.value.kind !== 'valid' || !consent.projectHasConsent(latest.value.consent, project.key)) {
     return { kind: 'turned-off', run: uninstallArchiveProject(devflowDir, project) };

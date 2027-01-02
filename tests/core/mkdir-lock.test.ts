@@ -6,7 +6,8 @@
  * live one, so the call answers false once the timeout passes. A caller with a timeout
  * of 0 gets the answer at once.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import mutableFs from 'node:fs';
 import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -37,6 +38,42 @@ function makeOld(target: string): void {
 }
 
 describe('acquireMkdirLock', () => {
+  it.each(['EPERM', 'EBUSY', 'EACCES'])('waits when the lock name is busy on Windows: %s', code => {
+    const lockDir = path.join(dir, '.archive.lock');
+    const platform = process.platform;
+    const mkdir = vi.spyOn(mutableFs, 'mkdirSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('Lock name is busy'), { code });
+    });
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(lock.acquireMkdirLock(lockDir, 500)).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      mkdir.mockRestore();
+    }
+    lock.releaseLock(lockDir);
+    expect(fs.existsSync(lockDir)).toBe(false);
+  });
+
+  it('stops after the Windows wait budget even if the clock does not advance', () => {
+    const lockDir = path.join(dir, '.archive.lock');
+    const platform = process.platform;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(mutableFs, 'mkdirSync').mockImplementation(() => {
+      if (wait.mock.calls.length > 40) throw new Error('Wait budget exceeded');
+      throw Object.assign(new Error('Lock name is busy'), { code: 'EPERM' });
+    });
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(lock.acquireMkdirLock(lockDir, 2000)).toBe(false);
+      expect(wait.mock.calls.reduce((total, call) => total + (call[3] ?? 0), 0)).toBe(2000);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.restoreAllMocks();
+    }
+  });
+
   it('breaks a stale empty lock and takes it', () => {
     const lockDir = path.join(dir, '.decisions.lock');
     fs.mkdirSync(lockDir);

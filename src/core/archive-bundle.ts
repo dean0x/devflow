@@ -1,4 +1,4 @@
-import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, promises as fs, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, promises as fs, renameSync, rmdirSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { loadArchiveConsent } from './archive-consent.js';
 import { scriptsDir } from './assets.js';
@@ -14,18 +14,25 @@ const IF_ABSENT = { throwIfNoEntry: false } as const;
 
 type PlatformError = 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_NODE';
 type RuntimeError = PlatformError | 'MISSING_BIN';
+type PlatformRuntime = { readonly platform: string; readonly nodeVersion: string };
 export interface ArchiveLinkError { readonly code: 'SYMBOLIC_LINK'; readonly path: string }
 export interface ArchiveRuntimeModule {
   isArchiveVersion(value: unknown): value is string;
-  checkArchivePlatform(): Result<undefined, PlatformError>;
-  checkArchiveRuntime(binPath: string | undefined, runtime?: { platform: string; nodeVersion: string }): Result<string, RuntimeError>;
+  checkArchivePlatform(version?: string, runtime?: PlatformRuntime): Result<undefined, PlatformError>;
+  checkArchiveRuntime(binPath: string | undefined, runtime?: PlatformRuntime, version?: string): Result<string, RuntimeError>;
   inspectBundlePath(devflowDir: string, version?: string): Result<string | undefined, ArchiveLinkError>;
-  checkInstalledArchive(devflowDir: string, version: string): Result<string, RuntimeError | ArchiveLinkError>;
+  checkInstalledArchive(devflowDir: string, version: string, runtime?: PlatformRuntime): Result<string, RuntimeError | ArchiveLinkError>;
+  isWindows(): boolean;
+  windowsArchiveKeyFolder(key: string, home: string): string;
+  isPrivateDirectory(stat: Stats): boolean;
+  watchPaths(...paths: string[]): () => boolean;
+  whileBusy<T>(run: () => T, ...paths: string[]): T;
 }
 
 const RUNTIME_SURFACE = {
   isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
   inspectBundlePath: 'function', checkInstalledArchive: 'function',
+  isWindows: 'function', isPrivateDirectory: 'function', watchPaths: 'function', whileBusy: 'function', windowsArchiveKeyFolder: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
 
 export function loadArchiveRuntime(dir = scriptsDir()): Result<ArchiveRuntimeModule, EvidencePolicyLoadError> {
@@ -42,11 +49,11 @@ export type ArchiveBundleUpdateError = ArchiveBundleError | 'ARCHIVE_CONSENT_UNA
 
 /** Locate the self-contained ESM build. An explicit package folder supports local builds and tests. */
 export async function resolveArchivePackage(packageDir?: string): Promise<Result<ArchivePackage, ArchiveBundleError>> {
-  const unavailable = { ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' } as const;
   const runtime = loadArchiveRuntime();
   if (!runtime.ok) return { ok: false, error: 'ARCHIVE_RUNTIME_UNAVAILABLE' };
   const platform = runtime.value.checkArchivePlatform();
-  if (!platform.ok) return platform;
+  if (!platform.ok && (platform.error !== 'UNSUPPORTED_PLATFORM' || !runtime.value.isWindows())) return platform;
+  const unavailable = platform.ok ? { ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' } as const : platform;
   try {
     const bin = packageDir === undefined
       ? await resolvePackageBin(ARCHIVE_PACKAGE, BIN_NAME)
@@ -57,7 +64,7 @@ export async function resolveArchivePackage(packageDir?: string): Promise<Result
     if (binPath !== join(root, 'dist', 'bin.js') || !(await fs.lstat(dirname(binPath))).isDirectory()) return unavailable;
     const manifest: unknown = JSON.parse(await fs.readFile(join(root, 'package.json'), 'utf8'));
     if (!isArchiveManifest(manifest, runtime.value)) return unavailable;
-    const supported = runtime.value.checkArchiveRuntime(binPath);
+    const supported = runtime.value.checkArchiveRuntime(binPath, undefined, manifest.version);
     return supported.ok ? { ok: true, value: { version: manifest.version, binPath } } : supported;
   } catch {
     return unavailable;
@@ -72,14 +79,14 @@ function isArchiveManifest(value: unknown, runtime: ArchiveRuntimeModule): value
     typeof bin === 'object' && bin !== null && 'archive' in bin && bin.archive === './dist/bin.js';
 }
 
-function privateArchiveDirectory(devflowDir: string): string | undefined {
+function privateArchiveDirectory(devflowDir: string, runtime: ArchiveRuntimeModule): string | undefined {
   if (!lstatSync(devflowDir, IF_ABSENT)?.isDirectory()) return undefined;
   const dir = join(devflowDir, 'archive');
   try { mkdirSync(dir, { mode: 0o700 }); } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return undefined;
   }
   const stat = lstatSync(dir, IF_ABSENT);
-  return stat?.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o7777) === 0o700 ? dir : undefined;
+  return stat !== undefined && runtime.isPrivateDirectory(stat) ? dir : undefined;
 }
 
 function stageArchiveFiles(source: string, stage: string, copyFile: typeof copyFileSync): boolean {
@@ -112,15 +119,17 @@ export function installArchiveBundle(
   if (!runtime.ok) return { ok: false, error: 'ARCHIVE_RUNTIME_UNAVAILABLE' };
   const { binPath, version } = source;
   if (!runtime.value.isArchiveVersion(version)) return failure;
-  const supported = runtime.value.checkArchiveRuntime(binPath);
+  const supported = runtime.value.checkArchiveRuntime(binPath, undefined, version);
   if (!supported.ok) return supported;
+  const { isWindows, watchPaths, whileBusy } = runtime.value;
   let stage: string | undefined;
   let displaced: string | undefined;
+  let stageIsOurs = () => false, backupIsOurs = () => !isWindows();
   let keepDisplaced = false;
   try {
     const location = runtime.value.inspectBundlePath(devflowDir, version);
     if (!location.ok) return location;
-    const dir = privateArchiveDirectory(resolve(devflowDir));
+    const dir = privateArchiveDirectory(resolve(devflowDir), runtime.value);
     if (dir === undefined) return failure;
     const target = join(dir, version);
     const success = { ok: true, value: version } as const;
@@ -138,20 +147,31 @@ export function installArchiveBundle(
     if (before.value === 'ready') return success;
 
     stage = mkdtempSync(join(dir, '.stage-'));
+    stageIsOurs = watchPaths(devflowDir, dir, stage);
     if (!stageArchiveFiles(dirname(binPath), stage, copyFile) || !lstatSync(join(stage, 'bin.js'), IF_ABSENT)?.isFile()) return failure;
     writeFileSync(join(stage, 'package.json'), '{"type":"module"}\n', { flag: 'wx', mode: 0o600 });
     if (lstatSync(target, IF_ABSENT) !== undefined) {
-      displaced = mkdtempSync(join(dir, '.stage-'));
-      const latest = targetState();
+      const backup = mkdtempSync(join(dir, '.stage-'));
+      displaced = backup;
+      if (isWindows()) whileBusy(() => rmdirSync(backup), devflowDir, dir, backup);
+      const latest = whileBusy(() => {
+        const state = targetState();
+        if (state.ok && state.value === 'damaged') renameSync(target, backup);
+        return state;
+      }, devflowDir, dir, target, backup);
       if (!latest.ok) return latest;
       if (latest.value === 'ready') return success;
-      if (latest.value === 'damaged') {
-        renameSync(target, displaced);
-        keepDisplaced = true;
-      }
+      keepDisplaced = latest.value === 'damaged';
+      if (keepDisplaced) backupIsOurs = watchPaths(devflowDir, dir, backup);
     }
     try {
-      renameSync(stage, target);
+      const staged = stage;
+      const published = whileBusy(() => {
+        if (!stageIsOurs()) return false;
+        renameSync(staged, target);
+        return true;
+      }, devflowDir, dir, staged, join(staged, 'bin.js'), join(staged, 'package.json'), target);
+      if (!published) return failure;
       stage = undefined;
     } catch {
       // A simultaneous install can publish this version first.
@@ -165,7 +185,8 @@ export function installArchiveBundle(
   } finally {
     for (const path of [stage, keepDisplaced ? undefined : displaced]) {
       if (path === undefined) continue;
-      try { rmSync(path, { recursive: true, force: true }); } catch { /* Uninstall also removes stages. */ }
+      const ours = path === stage ? stageIsOurs : backupIsOurs;
+      try { whileBusy(() => { if (ours()) rmSync(path, { recursive: true, force: true }); }); } catch { /* Uninstall also removes stages. */ }
     }
   }
 }

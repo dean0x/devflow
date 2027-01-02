@@ -11,6 +11,9 @@ import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
+const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
+const doctorWithoutLessons = (setup: string, executable?: unknown) =>
+  `archive: ${JSON.stringify({ setup })}\ncuration: ${JSON.stringify({ curator: 'NOT_ON_WINDOWS', executable })}\n`;
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
 const doctorWith = (setup: string, executable: unknown) =>
@@ -41,6 +44,10 @@ const DOCTORS = Object.fromEntries([
   ...CLAUDE_CASES.map(({ mode, doctor }) => [mode, doctor]),
   ['claude-invalid-code', doctorWith('IO_ERROR', { check: 'NOT_FOUND\n', version: null, versionCheck: 'skipped' })],
   ['claude-invalid-shape', doctorWith('IO_ERROR', { check: 'NOT_FOUND', version: '2.1.286', versionCheck: 'ok' })],
+  ['lessons-off', doctorWithoutLessons('ok')],
+  ['lessons-off-setup-fault', doctorWithoutLessons('SETTINGS_UNPARSABLE')],
+  ['lessons-off-doctor-fault', doctorWithoutLessons('ok')],
+  ['lessons-off-executable-issue', doctorWithoutLessons('ok', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' })],
 ]);
 const FAKE_BIN = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -96,7 +103,10 @@ if (mode === 'git-failed') {
     if (mode === 'off-during-failed-setup') {
       console.error('IO_ERROR: Setup did not complete.');
       process.exitCode = 1;
-    } else console.log(already ? 'already initialized' : 'initialized');
+    } else {
+      console.log(already ? 'already initialized' : 'initialized');
+      if (mode === 'init-note') console.log('The archive saves your sessions.');
+    }
   }
 } else if (args[0] === 'uninstall') {
   if (state === 'on') throw new Error('Consent still on');
@@ -140,6 +150,10 @@ if (mode === 'git-failed') {
 } else if (args[0] === 'doctor') {
   const doctors = ${JSON.stringify(DOCTORS)};
   process.stdout.write(Object.hasOwn(doctors, mode) ? doctors[mode] : ${JSON.stringify(DOCTOR)});
+  if (mode === 'lessons-off-doctor-fault') {
+    console.error('Doctor did not complete.');
+    process.exitCode = 7;
+  }
 } else if (args[0] === 'curation') {
   console.log('Curation status: ready');
 } else {
@@ -183,13 +197,13 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; noPackage?: boolean } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, ['--import', preload, ...terminal, requireBuiltCli(), ...args], {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
-      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
+      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' || opts.noPackage ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       PATH: opts.path ?? '/usr/bin:/bin',
@@ -230,6 +244,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it('confirms setup when a session note follows the answer', () => {
+    mkdirSync(join(home, '.claude'));
+    for (const answer of ['initialized', 'already initialized']) {
+      const result = run([...init, '--archive'], { mode: 'init-note' });
+      ok(result);
+      expect(result.stdout).toContain(`${answer}\nThe archive saves your sessions.`);
+      expect(result.stdout).toContain(PROJECT_READY);
+    }
+  });
+
   it('enables the machine and project, reports doctor as printed, and passes exact arguments and status', () => {
     ok(archive('--enable'));
     expect(stored().all).toBe(true);
@@ -253,6 +277,33 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       }
     }
     expect(calls().at(-1)?.args).toEqual(args);
+  });
+
+  it('shows the lessons notice once in enable and status without a curation status call', () => {
+    for (const flag of ['--enable', '--status']) {
+      const result = archiveWith([flag], { mode: 'lessons-off' });
+      ok(result);
+      expect(result.stdout.split('\n').filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
+      expect(result.stderr).toBe('');
+    }
+    expect(calls().map(call => call.args)).toEqual([
+      ['init', '--curator-model', 'claude-haiku-5-5'], ['doctor'], ['doctor'],
+    ]);
+  });
+
+  it.each([
+    ['setup-fault', 'SETTINGS_UNPARSABLE', 1],
+    ['doctor-fault', 'Doctor did not complete.', 7],
+    ['executable-issue', 'The archive could not find Claude Code (NOT_FOUND).', 1],
+  ])('keeps the %s visible when lessons are off', (kind, diagnostic, status) => {
+    const mode = `lessons-off-${kind}`;
+    for (const flag of ['--enable', '--status']) {
+      const result = archiveWith([flag], { mode });
+      expect(out(result)).toContain(diagnostic);
+      expect(result.status).toBe(flag === '--enable' ? 0 : status);
+      expect(result.stdout.split('\n').filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
+    }
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor', 'doctor']);
   });
 
   it('keeps the install manifest and its mark when the switch changes', () => {
@@ -291,10 +342,19 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ['old-node', 'The archive needs Node 22.22 or later.'],
     ['missing', 'The archive package is not available.'],
   ])('leaves the archive off on %s', (runtime, reason) => {
+    if (runtime === 'windows') writePackage('0.5.9');
     for (const flags of [['--enable'], yes]) {
       expect(archiveWith(flags, { runtime })).toEqual({ status: 1, stdout: '', stderr: `${reason}\n` });
       expect(existsSync(consentFile)).toBe(false);
     }
+    expect(calls()).toEqual([]);
+  });
+
+  it('keeps the archive off on Windows without the package', () => {
+    expect(archiveWith(['--enable'], { runtime: 'windows', noPackage: true })).toEqual({
+      status: 1, stdout: '', stderr: 'The archive needs macOS or Linux.\n',
+    });
+    expect(existsSync(consentFile)).toBe(false);
     expect(calls()).toEqual([]);
   });
 
