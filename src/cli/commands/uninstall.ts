@@ -1262,9 +1262,48 @@ function deferredGuard({ claudeDir, devflowDir }: ScopeInstallPaths): (target: s
   };
 }
 
+async function checkUninstallBackup(backupDevflowDir: string, roots: readonly string[], gitRoot?: string | null): Promise<boolean> {
+  const target = path.join(backupDevflowDir, BACKUP_ROOT_NAME);
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+  const inside = (a: string, b: string) => {
+    const rel = path.relative(a, b);
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  };
+  try {
+    let backup: string | undefined;
+    for (let dir = target, n = target.split(path.sep).length; n > 0; n--, dir = path.dirname(dir)) {
+      const real = await fs.realpath(dir).catch(error => { if (!missing(error)) throw error; });
+      if (real !== undefined) { backup = path.join(real, path.relative(dir, target)); break; }
+    }
+    if (backup === undefined) {
+      p.log.error(`Could not locate the backup folder ${escapeName(target)}. Nothing was changed.`);
+      return false;
+    }
+    const project = gitRoot ? path.join(await fs.realpath(gitRoot), '.devflow') : null;
+    const data = gitRoot && project && (inside(project, backup) || inside(backup, project))
+      ? await resolveProjectDataPlan({ gitRoot, homeDir: getHomeDirectory(), machineDevflowDir: backupDevflowDir }) : null;
+    const folders = data?.kind === 'plan' ? data.plan.remove.filter(e => e.isDir).map(e => path.join(data.plan.dir, e.name)) : [];
+    for (const root of [...roots, ...folders]) {
+      const stat = await fs.lstat(root).catch(error => {
+        if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+      });
+      if (!stat?.isDirectory()) continue;
+      const real = await fs.realpath(root);
+      if (inside(real, backup) || inside(backup, real)) {
+        p.log.error(`Backup folder ${escapeName(target)} overlaps a folder uninstall can remove: ${escapeName(root)}. Nothing was changed.`);
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    p.log.error(`Could not check the backup folder ${escapeName(target)}. Nothing was changed.`);
+    return false;
+  }
+}
+
 async function prepareScopes(
   scopes: readonly PlannedScope[], preview: boolean,
-  selectedPlugins?: PluginDefinition[], workflowFolders?: readonly WorkflowFolder[],
+  selectedPlugins?: PluginDefinition[], workflowFolders?: readonly WorkflowFolder[], projectRoot?: string | null,
 ): Promise<ReadonlyMap<UninstallScope, PreparedScope> | null> {
   const packageRoot = getPackageRoot();
   const pkg = await loadPackagedHashes(packageRoot);
@@ -1282,6 +1321,8 @@ async function prepareScopes(
     inputs.push({ ...paths, mayRead, manifest, links });
   }
   const plans = new Map<UninstallScope, PreparedScope>();
+  const backupDevflowDir = scopes.find(({ scope }) => scope === 'user')?.devflowDir ?? getDevFlowDirectory();
+  const removalFolders: string[] = [];
   let copiedBytes = 0;
   const chargeCopy = (size: number) => (copiedBytes += size) <= MAX_INSTALL_COPY_BYTES;
   for (const { links, ...paths } of inputs) {
@@ -1317,9 +1358,18 @@ async function prepareScopes(
       p.log.error(`${escapeName(prepared.reason)}. Nothing was removed.`);
       return null;
     }
+    removalFolders.push(...prepared.plan.removalFolders);
+    if (selective === null && await paths.mayRead(paths.devflowDir)) {
+      const entries = ['scripts', ...(paths.scope === 'user' ? [ARCHIVE_DIR] : []),
+        ...(await resolveInstallArtifactPaths(paths.devflowDir)).filter(entry => entry.isDir).map(entry => entry.relPath)];
+      for (const entry of entries) {
+        const target = path.join(paths.devflowDir, entry);
+        if (isContainedIn(paths.devflowDir, entry) && await paths.mayRead(target)) removalFolders.push(target);
+      }
+    }
     plans.set(paths.scope, { assets: prepared.plan, selective, deferred });
   }
-  return plans;
+  return await checkUninstallBackup(backupDevflowDir, removalFolders, projectRoot) ? plans : null;
 }
 
 async function resolveScopes(scopes: readonly UninstallScope[], gitRoot: string | null): Promise<PlannedScope[]> {
@@ -1387,14 +1437,16 @@ export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
   isSelectiveUninstall: boolean;
   selectedPlugins: PluginDefinition[];
+  keepDocs?: boolean;
 }): Promise<boolean> {
   const { scopesToUninstall, isSelectiveUninstall, selectedPlugins } = opts;
   p.log.info(`Scope(s): ${scopesToUninstall.join(', ')} (dry-run shows all detected scopes)`);
 
   const extras: string[] = [];
-  const gitRoot = scopesToUninstall.includes('local') ? await getGitRoot() : null;
+  const gitRoot = await getGitRoot();
   const scopes = await resolveScopes(scopesToUninstall, gitRoot);
-  const plans = await prepareScopes(scopes, true, isSelectiveUninstall ? selectedPlugins : undefined);
+  const plans = await prepareScopes(scopes, true, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
+    !isSelectiveUninstall && !opts.keepDocs ? gitRoot : null);
   if (plans === null) return false;
   for (const paths of scopes) {
     const { scope, claudeDir, devflowDir } = paths;
@@ -2616,6 +2668,11 @@ export const uninstallCommand = new Command('uninstall')
       if (scopesToUninstall.length === 0) {
         p.log.error('No Devflow installation found');
         p.log.info(`Checked user scope (${claudeDir}/) and legacy local scope (git-root/.claude/)`);
+        const printFinish = (scope: UninstallScope) =>
+          p.log.info(`Part of an earlier install is still here. To finish, run: npx devflow-kit uninstall --scope ${scope}`);
+        if (await isRegularFile(getDevFlowDirectory(), 'manifest.json')) printFinish('user');
+        if (legacyPaths !== null && await scopeChangeGuard('local', legacyPaths)(path.join(legacyPaths.devflowDir, 'manifest.json')) &&
+            await isRegularFile(legacyPaths.devflowDir, 'manifest.json')) printFinish('local');
         process.exit(1);
       }
 
@@ -2651,7 +2708,7 @@ export const uninstallCommand = new Command('uninstall')
 
     // === DRY RUN: show plan and exit ===
     if (dryRun) {
-      const ok = await runDryRunPhase({ scopesToUninstall, isSelectiveUninstall, selectedPlugins });
+      const ok = await runDryRunPhase({ scopesToUninstall, isSelectiveUninstall, selectedPlugins, keepDocs: options.keepDocs });
       if (!ok) process.exitCode = 1;
       p.outro(color.dim('No changes made (dry run)'));
       return;
@@ -2664,7 +2721,8 @@ export const uninstallCommand = new Command('uninstall')
     let incomplete = false;
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
-    const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined);
+    const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
+      !isSelectiveUninstall && !options.keepDocs && process.stdin.isTTY ? gitRoot : null);
     if (plans === null) {
       process.exitCode = 1;
       return;

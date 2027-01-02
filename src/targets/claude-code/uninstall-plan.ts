@@ -45,6 +45,7 @@ export type UninstallPlan = {
   readonly lines: () => readonly string[];
   readonly backupRun: () => string | null;
   readonly wipePaths: readonly string[];
+  readonly removalFolders: readonly string[];
   readonly wipeInventory: (userPaths: readonly string[], entryCap?: number) => Promise<string | null>;
   readonly removesAgent: (name: string) => boolean;
   readonly retiredAgentsRemoved: () => readonly string[];
@@ -338,6 +339,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   return { ok: true, plan: {
     mayRead: previewFilter === undefined ? mayRead : async file => previewFilter(file) && mayRead(file),
     saveCopies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
+    removalFolders: [...folders.map(({ folder }) => folder), ...whole],
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),
