@@ -542,6 +542,19 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     ).toHaveLength(0);
   });
 
+  it('tarball carries the compiled init runtime modules', () => {
+    expect(getPackFiles()).toEqual(expect.arrayContaining([
+      'dist/cli/commands/archive-copy.js',
+      'dist/cli/commands/init-questions.js',
+    ]));
+  });
+
+  it('tarball carries no Claude ignore file or template', () => {
+    const files = getPackFiles();
+    expect(files).toContain('src/targets/claude-code/templates/settings.json');
+    expect(files.filter(file => /^\.?claudeignore(?:\.|$)/i.test(path.basename(file)))).toEqual([]);
+  });
+
   it('tarball contains exactly the manifest\'s dist/commands/*.md set (AC-C3)', () => {
     const files = getPackFiles();
     expect(

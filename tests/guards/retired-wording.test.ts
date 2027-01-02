@@ -88,6 +88,8 @@ interface RetiredEntry {
   scope?: readonly string[];
 }
 
+const PUBLIC_PROSE = ['README.md', 'CONTRIBUTING.md', 'CLAUDE.md', 'docs/', 'src/assets/', 'dist/'];
+
 const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   {
     literal: 'ISSUE_NUMBERS',
@@ -602,6 +604,25 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     scope: ['src/cli.ts'],
     justification: 'The help example uses init to install the ambient plugin and its hooks.',
   },
+  {
+    literal: '--advanced',
+    scope: PUBLIC_PROSE,
+    removedFrom: 'docs/reference/init.md',
+    justification: 'Init documents --customize. The old option is a hidden alias.',
+  },
+  {
+    literal: '.claudeignore protects files',
+    scope: [...PUBLIC_PROSE, 'CHANGELOG.md', 'src/cli.ts', 'src/cli/', 'src/core/', 'src/targets/'],
+    pattern: new RegExp([
+      /\.claudeignore\b[^\n]{0,80}\b(?:protect|block|prevent|hide|exclude|keep)s?\b[^\n.]{0,80}\b(?:files?|reads?|secrets?|access|Claude Code)\b/,
+      /\b(?:protect|block|prevent|hide|exclude)\b[^\n.]{0,100}\b(?:with|via|using) `?\.claudeignore\b/,
+      /\b(?:files?|paths?) (?:listed|named|matched) in `?\.claudeignore`? (?:are|stay) (?:hidden|blocked|protected|unreadable)\b/,
+      /\bClaude Code (?:honors|respects|applies) (?:the )?`?\.claudeignore\b/,
+      /\bClaude Code (?:does not|will not) read files[^\n.]{0,80}`?\.claudeignore\b/,
+    ].map(rule => rule.source).join('|'), 'i'),
+    removedFrom: 'docs/privacy.md and init output',
+    justification: 'Claude Code does not apply .claudeignore to file reads.',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -878,6 +899,26 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     expect(collectRetiredLiteralViolations([{ relPath, content: literal }])).toEqual([
       `${relPath}: contains retired literal "${literal}" (removed from ${relPath})`,
     ]);
+  });
+
+  it.each([
+    ['docs/privacy.md', 'Use .claudeignore to protect files.', '.claudeignore protects files'],
+    ['src/cli/commands/init.ts', '.claudeignore keeps your secrets hidden.', '.claudeignore protects files'],
+    ['src/cli/commands/init.ts', '.claudeignore in each repository. Excludes secrets.', '.claudeignore protects files'],
+    ['docs/privacy.md', 'Claude Code respects `.claudeignore`.', '.claudeignore protects files'],
+    ['docs/privacy.md', 'Claude Code will not read files listed in `.claudeignore`.', '.claudeignore protects files'],
+    ['docs/reference/init.md', 'Use --advanced to choose each setting.', '--advanced'],
+  ])('flags retired init wording in %s: %s', (relPath, content, literal) => {
+    expect(collectRetiredLiteralViolations([{ relPath, content }])).toEqual([
+      expect.stringContaining(`contains retired literal "${literal}"`),
+    ]);
+  });
+
+  it('permits the file notice and the option history', () => {
+    expect(collectRetiredLiteralViolations([
+      { relPath: 'docs/privacy.md', content: 'Claude Code does not read `.claudeignore`.' },
+      { relPath: 'CHANGELOG.md', content: 'The --advanced option is now --customize.' },
+    ])).toEqual([]);
   });
 
   it('no retired literal appears in the shipping sources, the compiled output, or the repo docs', () => {
