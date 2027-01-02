@@ -1135,7 +1135,8 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         expect(gates(manifestWith({ ambient: true }))).toMatchObject({ memory: 'true', curation: 'true' });
       });
 
-      it.each(['{ not json', '[1, 2]', '[{"memory":false}]', '{"memory":false,}', '{"memory":false} {}'])(
+      it.each(['{ not json', '{not JSON}', '{"features":{"curation":true}', '{"features":{},}', '{} {}',
+        '[1, 2]', '[{"memory":false}]', '{"memory":false,}', '{"memory":false} {}'])(
         'a damaged manifest (%s) leaves only memory on', (raw) => {
           expect(gates(raw)).toMatchObject({ memory: 'true', curation: 'false', exitCode: 0 });
         },

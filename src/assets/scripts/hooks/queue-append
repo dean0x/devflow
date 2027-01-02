@@ -556,6 +556,20 @@ _qg_repo_file_can_narrow() {
   [[ $_qgf_text =~ $_qgf_re ]]
 }
 
+# Keep the zero-fork path for simple, complete objects. Braces alone do not
+# prove that the writer finished. Leave all other shapes to the JSON parser.
+_qg_simple_manifest() {
+  local LC_ALL=C gap=$'[ \t\r\n]*' word='"[-A-Za-z0-9_.:/]*"' bom=$'\xef\xbb\xbf'
+  local value="($word|true|false|null|[[]$gap($word($gap,$gap$word)*)?$gap[]])"
+  local pair object level
+  for level in 1 2 3; do
+    pair="$word$gap:$gap$value"
+    object="[{]$gap($pair($gap,$gap$pair)*)?$gap[}]"
+    value="($value|$object)"
+  done
+  [[ ${1#"$bom"} =~ ^$gap$object$gap$ ]]
+}
+
 queue_read_gates() {
   local _qg_manifest="${1:-}" _qg_root="${2:-}" _qg_text="" _qg_parse="false" _qg_repo="false" _qg_fields=""
   local _qg_scripts="${BASH_SOURCE[0]%/*}/.." _qg_ledger="${DF_LEDGER_ROOT:-}"
@@ -563,13 +577,13 @@ queue_read_gates() {
   _QG_CURATION="false"
 
   if [ -f "$_qg_manifest" ] && [ -r "$_qg_manifest" ]; then
-    # With no Unicode escape and no switch followed by `false`, builtins can
-    # decide the manifest gate. A successful read stopped at a NUL byte, so
-    # use the parser in that case too.
+    # A successful read stopped at a NUL byte or the size limit. In either
+    # case the prefix alone cannot decide the switches.
     local _qg_re='"(memory|curation|learning|decisions)"[[:space:]]*:[[:space:]]*false'
-    IFS= read -r -d '' _qg_text 2>/dev/null < "$_qg_manifest" && _qg_parse="true"
-    case "$_qg_text" in *'\u'*) _qg_parse="true" ;; esac
-    if [[ $_qg_text =~ $_qg_re ]]; then _qg_parse="true"; fi
+    if IFS= read -r -d '' -n 8193 _qg_text 2>/dev/null < "$_qg_manifest" ||
+      [[ $_qg_text =~ $_qg_re ]] || ! _qg_simple_manifest "$_qg_text"; then
+      _qg_parse="true"
+    fi
   else
     _qg_manifest=""
   fi
@@ -644,18 +658,13 @@ queue_read_gates() {
     fi
   fi
 
-  # Without a parser answer, memory keeps its default. Only the builtin path
-  # can enable curation: require object braces after a BOM and whitespace.
+  if [ -n "$_qg_manifest" ] && [ "$_qg_parse" = "false" ] && [ "$_qg_repo" = "false" ]; then
+    _QG_CURATION="true"
+  fi
   case "$_qg_fields" in
     true$'\n'true|true$'\n'false|false$'\n'true|false$'\n'false)
       _QG_MEMORY="${_qg_fields%%$'\n'*}"
       _QG_CURATION="${_qg_fields#*$'\n'}"
-      ;;
-    '')
-      local _qg_bom=$'\xef\xbb\xbf' _qg_object='^[[:space:]]*[{].*[}][[:space:]]*$'
-      if [ "$_qg_parse" = "false" ] && [[ ${_qg_text#"$_qg_bom"} =~ $_qg_object ]]; then
-        _QG_CURATION="true"
-      fi
       ;;
   esac
 
