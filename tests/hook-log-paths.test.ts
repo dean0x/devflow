@@ -8,13 +8,16 @@
  * which refuses a real home before anything runs. No `claude` is spawned.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import * as p from '@clack/prompts'
+import { stripVTControlCharacters } from 'node:util'
 import { spawnSync } from 'child_process'
 import { existsSync, promises as fs, readFileSync, lstatSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { sandboxEnv } from './helpers.js'
 import { MAX_HOOK_LOG_DIRS } from '../src/core/hook-log-dirs.js'
+import { debugCommand } from '../src/cli/commands/debug.js'
 
 const LOG_PATHS = path.resolve(import.meta.dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'log-paths')
 const LOG_PATHS_SOURCE = readFileSync(LOG_PATHS, 'utf-8')
@@ -33,9 +36,10 @@ let home: string
 let logs: string
 
 /** Run devflow_log_dir for `cwd` exactly as a hook does, and return the dir it printed. */
-function logDirFor(cwd: string): string {
+function logDirFor(cwd: string, env = sandboxEnv(home)): string {
   const r = spawnSync('bash', ['-c', 'source "$1" && devflow_log_dir "$2"', 'log-paths-test', LOG_PATHS, cwd], {
-    env: sandboxEnv(home),
+    cwd: home,
+    env,
     encoding: 'utf-8',
     timeout: 30_000,
   })
@@ -93,6 +97,31 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true })
+})
+
+it.skipIf(process.platform === 'win32').each([
+  ['win32', 'C:\\x', 'C--x', { OSTYPE: 'msys' }],
+  ['win32', 'C:/x', 'C--x', { OSTYPE: '', OS: 'Windows_NT' }],
+  ['darwin', '/work/x:y\\z', 'work-x:y\\z', {}],
+  ['linux', '/work/x:y\\z', 'work-x:y\\z', {}],
+] as const)('the hook and debug status use the same log folder on %s for %s', async (platform, cwd, slug, shellEnv) => {
+  const dir = path.join(logs, slug)
+  expect.soft(logDirFor(cwd, sandboxEnv(home, shellEnv))).toBe(dir)
+
+  const info = vi.spyOn(p.log, 'info').mockImplementation(() => {})
+  vi.stubEnv('HOME', home)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', undefined)
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+  vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+  try {
+    await debugCommand.parseAsync(['--status'], { from: 'user' })
+    expect.soft(info.mock.calls.map(([text]) => stripVTControlCharacters(text))).toContain(
+      `Log file: ${path.join(dir, '.hook-debug.log')}`,
+    )
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  }
 })
 
 describe('D-LOG-DIR-CAP: log-paths shares its cap with init', () => {

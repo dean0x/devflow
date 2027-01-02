@@ -135,7 +135,7 @@ export const debugCommand = new Command('debug')
       p.log.info(`Debug tracing: ${enabled ? color.green('enabled') : color.dim('disabled')}`);
 
       const cwd = process.cwd();
-      const slug = cwd.replace(/^\//, '').replace(/\//g, '-');
+      const slug = cwd.replace(/^\//, '').replace(process.platform === 'win32' ? /[/:\\]/g : /\//g, '-');
       const home = getHomeDirectory();
       const logPath = path.join(home, '.devflow', 'logs', slug, '.hook-debug.log');
       p.log.info(`Log file: ${color.dim(logPath)}`);

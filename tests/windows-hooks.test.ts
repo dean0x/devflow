@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { ROOT, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, ROOT, sandboxEnv } from './helpers.js';
 
 const WINDOWS = process.platform === 'win32';
 const HOOKS = join(ROOT, 'src', 'assets', 'scripts', 'hooks');
@@ -96,6 +96,22 @@ it.for(['normal environment', 'empty OSTYPE', 'no jq'] as const)(
     expect(existsSync(join(cwd, '.devflow'))).toBe(false);
   }, TEST_TIMEOUT_MS,
 );
+
+it.runIf(WINDOWS)('writes the hook trace to the file named by debug status', () => {
+  requireBuiltCli();
+  const cwd = join(base, 'project dir');
+  mkdirSync(cwd);
+  const env = sandboxEnv(home, { DEVFLOW_HOOK_DEBUG: '1' });
+  runHook('capture-prompt', cwd, { prompt: '' }, env);
+
+  const status = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), 'debug', '--status']), {
+    cwd, env, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS, killSignal: 'SIGKILL',
+  });
+  expect(status.status, status.stderr).toBe(0);
+  const file = join(home, '.devflow', 'logs', cwd.replace(/[:\\/]/g, '-'), '.hook-debug.log');
+  expect(status.stdout).toContain(`Log file: ${file}`);
+  expect(readFileSync(file, 'utf8')).toContain('capture-prompt: EXIT: empty PROMPT');
+}, TEST_TIMEOUT_MS);
 
 it('exits within the hook time limit without a queue outside a repository', () => {
   const outside = join(base, 'outside');

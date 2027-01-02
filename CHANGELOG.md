@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - If init cannot install a script, it stops and names the file.
+- On Windows, `devflow debug --status` shows the same log folder that hooks use.
 - On Windows, devflow starts Git and the GitHub program from the system path only.
 - On Windows, init and uninstall report an update lock refusal before they change files.
 - On Windows, init uses user settings when you request managed settings.
