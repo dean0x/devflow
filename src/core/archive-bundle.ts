@@ -165,7 +165,13 @@ export function installArchiveBundle(
       if (keepDisplaced) backupIsOurs = watchPaths(devflowDir, dir, backup);
     }
     try {
-      whileBusy(renameSync.bind(undefined, stage, target), devflowDir, dir, stage, join(stage, 'bin.js'), join(stage, 'package.json'), target);
+      const staged = stage;
+      const published = whileBusy(() => {
+        if (!stageIsOurs()) return false;
+        renameSync(staged, target);
+        return true;
+      }, devflowDir, dir, staged, join(staged, 'bin.js'), join(staged, 'package.json'), target);
+      if (!published) return failure;
       stage = undefined;
     } catch {
       // A simultaneous install can publish this version first.

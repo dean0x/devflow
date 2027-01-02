@@ -192,6 +192,42 @@ describe('archive bundle', () => {
     expect(readFileSync(join(stage, 'keep'), 'utf8')).toBe('replacement');
   });
 
+  it('leaves an incomplete version unpublished after a busy repair', async () => {
+    await seed(V1);
+    const target = join(archive, V1);
+    rmSync(join(target, 'bin.js'));
+    const source = await resolveArchivePackage(fixture(V1));
+    if (!source.ok) throw new Error('Cannot resolve archive fixture');
+
+    const platform = process.platform;
+    const move = fs.renameSync;
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('Version is busy'), { code: 'EBUSY' });
+    });
+    syncBuiltinESMExports();
+    let stage = '';
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      const name = readdirSync(archive).find(entry => entry.startsWith('.stage-'));
+      if (name === undefined) throw new Error('Cannot find the staged bundle');
+      stage = join(archive, name);
+      move(stage, join(home, 'original'));
+      mkdirSync(stage);
+      writeFileSync(join(stage, 'keep'), 'other folder');
+      return 'timed-out';
+    });
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(installArchiveBundle(devflow, source.value)).toEqual({ ok: false, error: 'ARCHIVE_COPY_FAILED' });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      wait.mockRestore();
+      rename.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(existsSync(target)).toBe(false);
+    expect(readFileSync(join(stage, 'keep'), 'utf8')).toBe('other folder');
+  });
+
   it('accepts a bundle that another install publishes at the same time', async () => {
     const source = await resolveArchivePackage(fixture(V1));
     const winnerPackage = fixture(V1);
@@ -264,12 +300,13 @@ describe('archive bundle', () => {
     expect(existsSync(join(archive, V2))).toBe(false);
   });
 
-  // This case needs a POSIX directory link.
-  it.skipIf(onWindows)('does not replace or select a version folder linked to another folder', async () => {
+  it('does not replace or select a version folder linked to another folder', async () => {
     await seed(V1);
     const packageDir = fixture(V2);
-    symlinkSync(join(packageDir, 'dist'), join(archive, V2), 'dir');
+    const link = join(archive, V2);
+    symlinkSync(join(packageDir, 'dist'), link, onWindows ? 'junction' : 'dir');
     expect((await updateArchiveBundle(devflow, { packageDir })).ok).toBe(false);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
     expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { bundle: V1 } } });
   });
 });
