@@ -36,7 +36,7 @@ On macOS and Linux, `init` and `uninstall` are more careful with your own files 
 - **`uninstall` ends with exit code 1 if it did not complete** — for example, if it loses its update lock or cannot remove the deny list from your user settings. Before, it gave a warning and exit code 0.
 - **`uninstall` keeps your files if there is no install** — if you have files in Devflow folders but no install, it keeps the files and ends with exit code 1. This is also true for `uninstall --dry-run`.
 - **`uninstall --dry-run` lists each file, not each folder.** The list is longer.
-- **`uninstall --verbose` no longer lists the commands, agents, rules and number of skills that it removed.**
+- **`uninstall --verbose` no longer lists the commands, agents, rules and number of skills that it removed.** In all modes, the line for a kept item is now `<path> (kept: <reason>)`, not `Kept <path>: <reason>`.
 - **`uninstall` can name a part of an earlier install after `init --hud-only`.** The exit code does not change.
 - **Some parts are off on Windows, and each command says so in one line** — external model routing, the session archive, working memory and the update of feature knowledge do not start there. `init` does not offer them or safe-delete. If you request managed settings, `init` puts the deny list in your user settings. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part.
 
@@ -49,7 +49,7 @@ On macOS and Linux, `init` and `uninstall` are more careful with your own files 
 - **`init` tells you the next step if the install stops part of the way** — run `devflow init` again to repair the install. If it loses its update lock, it says "Init ran in part."
 - **`init` sets file modes only on its own scripts** — your files in its scripts folder keep their modes.
 - **Curation saves nothing if Devflow cannot find or cannot read its own settings** — the file is `~/.devflow/manifest.json`. If it is missing, `devflow curation --status` says "disabled". To repair it, run `devflow init`. Then run `devflow curation --enable` if you want curation on. Working memory also saves nothing if the file is there but Devflow cannot read it.
-- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
+- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. It also leaves a store as it is if it cannot check the folder. `npx devflow-kit archive --status` shows the cause and the next step.
 - **Devflow sets up the session archive in a linked worktree only if its project lists it** — if you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title** — before, they refused the report. The saved file starts at the title, and a note shows what was left out.
 - **They also save a complete report with an extra section after its end line** — the saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
