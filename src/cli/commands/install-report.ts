@@ -38,10 +38,14 @@ export interface SummaryLine {
 
 const archiveOffLine = `${ARCHIVE_NAME}: off.`;
 
-export function formatArchiveBundleKept({ saved, packaged, comparison }: KeptArchiveBundle, damaged: boolean): string {
-  return `${ARCHIVE_NAME} keeps Archive ${describeEchoedValue(saved)}. ` +
-    `Packaged Archive ${describeEchoedValue(packaged)} has ${comparison} terms. ` +
-    `${damaged ? 'The saved copy is damaged. ' : ''}Run npx devflow-kit@latest init.`;
+export function formatArchiveBundleKept({ saved, packaged, comparison }: KeptArchiveBundle, damaged: boolean, archiveOn: boolean): string {
+  const savedName = `Archive ${describeEchoedValue(saved)}`;
+  const outcome = archiveOn ? `${ARCHIVE_NAME} keeps ${savedName}.` : `${ARCHIVE_NAME} stays off. The saved version is ${savedName}.`;
+  const packagedName = `Archive ${describeEchoedValue(packaged)}`;
+  const reason = comparison === 'lower'
+    ? `This DevFlow has the older ${packagedName}.`
+    : `This DevFlow has ${packagedName} and does not know if both have the same limits.`;
+  return `${outcome}${damaged ? ' The saved copy is damaged.' : ''} ${reason} To update DevFlow: npx devflow-kit@latest init`;
 }
 
 export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn: boolean): SummaryLine[] {

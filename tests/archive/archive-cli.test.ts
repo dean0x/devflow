@@ -184,7 +184,7 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; wizard?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no' } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
@@ -194,7 +194,7 @@ function run(args: string[], opts: { cwd?: string; mode?: string; input?: string
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       TEST_ARCHIVE_SETUP_MODE: opts.wizard ?? '',
-      TEST_ARCHIVE_ANSWER: 'yes',
+      TEST_ARCHIVE_ANSWER: opts.archiveAnswer ?? 'yes',
       PATH: opts.path ?? '/usr/bin:/bin',
       ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
     }),
@@ -701,11 +701,14 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(join(devflow, 'archive', newer))).toBe(false);
   });
 
-  const initModes = [
+  const passiveInitModes = [
     { mode: 'full', args: ['init'] },
     { mode: 'Recommended', args: init },
     { mode: 'plugin', args: ['init', '--plugin', 'code-review'] },
     { mode: 'HUD-only', args: ['init', '--hud-only'] },
+  ];
+  const initModes: { mode: string; args: string[]; wizard?: string }[] = [
+    ...passiveInitModes,
     { mode: 'archive flag', args: [...init, '--archive'] },
     { mode: 'Customize', args: ['init', '--customize'], wizard: 'advanced' },
   ];
@@ -721,7 +724,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
   const keptLines = (result: ReturnType<typeof run>) => stripVTControlCharacters(out(result)).split('\n')
     .flatMap(line => {
-      const start = line.indexOf('Unified long-term memory keeps Archive');
+      const start = line.search(/Unified long-term memory (?:keeps Archive|stays off\. The saved version)/u);
       return start < 0 ? [] : [line.slice(start).trimEnd()];
     });
 
@@ -733,7 +736,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const result = run(args, { wizard });
     ok(result);
     expect(keptLines(result)).toEqual([
-      'Unified long-term memory keeps Archive 0.4.0. Packaged Archive 0.2.5 has lower terms. Run npx devflow-kit@latest init.',
+      'Unified long-term memory keeps Archive 0.4.0. This DevFlow has the older Archive 0.2.5. To update DevFlow: npx devflow-kit@latest init',
     ]);
     expect(out(result)).not.toContain('Turn on Unified long-term memory?');
     expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
@@ -741,17 +744,55 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls()).toHaveLength(callsBefore);
   });
 
-  it.each(initModes)('updates only the version when terms are higher in $mode', ({ args, wizard }) => {
+  it.each(passiveInitModes)('updates only the version when terms are higher in $mode', ({ args }) => {
     const prior = seedSavedArchive('0.2.5', true);
     const other = join(makeRepo('other'), '.git');
     const stopped = { ...prior, projects: { ...prior.projects, [other]: { ...prior.projects[join(repo, '.git')], state: 'off' } } };
     writeFileSync(consentFile, JSON.stringify(stopped));
     writePackage('0.4.0');
-    const result = run(args, { wizard: wizard ?? (args === init ? 'recommended' : undefined) });
+    const result = run(args, { wizard: args === init ? 'recommended' : undefined });
     ok(result);
     expect(out(result)).not.toContain('Turn on Unified long-term memory?');
     expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
     expect(stored()).toEqual({ ...stopped, bundle: '0.4.0' });
+  });
+
+  it('turns on the machine with --archive when only a project is on and the packaged terms fit', () => {
+    const prior = seedSavedArchive('0.2.5', false);
+    writePackage('0.4.0');
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(stored()).toEqual({ ...prior, all: true, bundle: '0.4.0' });
+  });
+
+  it.each([['0.2.3', '0.2.5'], ['0.2.5', '0.4.0']])(
+    'asks in Customize and keeps %s on No when packaged %s has fitting terms', (saved, packaged) => {
+      seedSavedArchive(saved, true);
+      writePackage(packaged);
+      const result = run(['init', '--customize'], { wizard: 'advanced', archiveAnswer: 'no' });
+      ok(result);
+      expect(out(result)).toContain('Turn on Unified long-term memory?');
+      expect(out(result)).toContain('Current setting: on');
+      expect(stored()).toMatchObject({ all: false, bundle: saved });
+    },
+  );
+
+  it.each([
+    ['0.4.0', 'This DevFlow has the older Archive 0.2.5.'],
+    ['0.3.0', 'This DevFlow has Archive 0.2.5 and does not know if both have the same limits.'],
+  ])('explains why --archive stays off with saved %s', (saved, reason) => {
+    const prior = seedSavedArchive(saved, false);
+    writeFileSync(consentFile, JSON.stringify({ ...prior, projects: {} }));
+    writePackage('0.2.5');
+    const before = readFileSync(consentFile);
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(keptLines(result)).toEqual([
+      `Unified long-term memory stays off. The saved version is Archive ${saved}. ${reason} To update DevFlow: npx devflow-kit@latest init`,
+    ]);
+    expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
+    expect(out(result)).not.toContain('To turn it on: npx devflow-kit archive --enable');
+    expect(readFileSync(consentFile).equals(before)).toBe(true);
   });
 
   it.each(['0.2.5', '0.3.0', '0.5.0'])('keeps off without a terms notice or a repeat question from %s', saved => {
@@ -759,7 +800,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     writeFileSync(consentFile, JSON.stringify({ ...prior, all: false, projects: {} }));
     const before = readFileSync(consentFile);
     writePackage(saved === '0.2.5' ? '0.4.0' : '0.2.5');
-    const first = run([...init, ...(saved === '0.2.5' ? [] : ['--archive'])]);
+    const first = run(init);
     ok(first);
     const repeat = run(['init'], { wizard: 'advanced' });
     ok(repeat);
@@ -780,7 +821,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const result = run(init);
     ok(result);
     expect(keptLines(result)).toEqual([
-      'Unified long-term memory keeps Archive 0.3.0. Packaged Archive 0.2.5 has unknown terms. The saved copy is damaged. Run npx devflow-kit@latest init.',
+      'Unified long-term memory keeps Archive 0.3.0. The saved copy is damaged. This DevFlow has Archive 0.2.5 and does not know if both have the same limits. To update DevFlow: npx devflow-kit@latest init',
     ]);
   });
 

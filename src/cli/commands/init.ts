@@ -910,16 +910,28 @@ export function formatHudOnlySkew(recordedVersion: string | null, runningVersion
     '--hud-only refreshed only the scripts, so run `devflow init` to update the prompts.';
 }
 
-async function refreshArchiveBundle(devflowDir: string, warn: (message: string) => void, source?: ArchivePackage): Promise<boolean> {
+async function refreshArchiveBundle(
+  devflowDir: string, warn: (message: string) => void, source?: ArchivePackage, reportOffHold = false,
+): Promise<boolean> {
   const updated = await updateArchiveBundle(devflowDir, { source });
   if (!updated.ok) {
     warn(typeof updated.error === 'object' ? formatArchiveError(updated.error) : `Could not update ${ARCHIVE_NAME} (${updated.error}).`);
     return false;
   }
-  if (updated.value.kept !== undefined) {
-    const runtime = loadArchiveRuntime();
-    const damaged = runtime.ok && !runtime.value.checkInstalledArchive(devflowDir, updated.value.kept.saved).ok;
-    warn(formatArchiveBundleKept(updated.value.kept, damaged));
+  let kept = updated.value.kept;
+  const archiveOn = kept !== undefined;
+  if (!archiveOn && !reportOffHold) return true;
+  const runtime = loadArchiveRuntime();
+  if (kept === undefined && source !== undefined && runtime.ok) {
+    const api = loadArchiveConsent();
+    if (!api.ok) return true;
+    const latest = api.value.readConsent(devflowDir);
+    if (!latest.ok || latest.value.kind !== 'valid' || api.value.archiveConsentIsOn(latest.value.consent)) return true;
+    kept = archiveBundleHold(runtime.value, latest.value.consent.bundle, source.version);
+  }
+  if (kept !== undefined) {
+    const damaged = runtime.ok && !runtime.value.checkInstalledArchive(devflowDir, kept.saved).ok;
+    warn(formatArchiveBundleKept(kept, damaged, archiveOn));
   }
   return true;
 }
@@ -1430,11 +1442,10 @@ export const initCommand = new Command('init')
     const archiveRuntime = archiveSource === undefined ? undefined : loadArchiveRuntime();
     const archiveBlocked = archiveRuntime?.ok === true && priorArchive !== undefined && archiveSource !== undefined &&
       archiveBundleHold(archiveRuntime.value, priorArchive.bundle, archiveSource.version) !== undefined;
-    const archiveRefresh = !options.reset && archiveWasOn && archiveSource !== undefined && priorArchive?.bundle !== archiveSource.version;
-    const skipArchivePrompt = archiveBlocked || archiveRefresh;
+    const archiveEnableBlocked = archiveBlocked && archiveOverride === true;
     const archiveRecommendation = resolveArchiveRecommendation({
       ...askInput, reset: options.reset, override: archiveOverride, consent: savedArchive,
-      available: archiveSource !== undefined && !skipArchivePrompt,
+      available: archiveSource !== undefined && !archiveBlocked,
     }, ARCHIVE_LESSONS_VERSION);
     if (archiveRecommendation?.kind === 'notice') showRecommendedArchiveNotice();
     const firstFullInstall = existingManifest === null || isHudOnlyManifest(existingManifest);
@@ -1499,7 +1510,7 @@ export const initCommand = new Command('init')
       const { id, question } = INIT_SETTINGS[key];
       const hasCliOverride = overridesBySetting[key] !== undefined;
       const available = !unavailableSettings.has(id);
-      const skipQuestion = key === 'archive' && (skipArchivePrompt || (ask === 'new' && savedMachineYes));
+      const skipQuestion = key === 'archive' && (archiveBlocked || (ask === 'new' && savedMachineYes));
       const canRunHere = available && question && !skipQuestion;
       const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere });
       if (asks) settingQuestions.add(id);
@@ -1524,7 +1535,7 @@ export const initCommand = new Command('init')
     };
     if (priorArchive !== undefined && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
     const skippedArchiveChoice = options.reset ? 'disable' : 'keep';
-    const archive = skipArchivePrompt
+    const archive = archiveBlocked
       ? { kind: skippedArchiveChoice } as const
       : await askArchiveQuestion({
         source: archiveSource, current: priorArchive?.all, ask: askSetting('archive'), isTTY,
@@ -1932,7 +1943,9 @@ export const initCommand = new Command('init')
 
     let archiveSucceeded = answers.archive.kind === 'keep';
     if (answers.archive.kind === 'keep' && archiveSource !== undefined) {
-      archiveSucceeded = await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg), archiveSource);
+      archiveSucceeded = await refreshArchiveBundle(
+        devflowDir, msg => installWarnings.push(msg), archiveSource, archiveEnableBlocked,
+      );
     }
 
     // The one converge for every switch (D-LEARNING-VARIANT-INSTALL, AC-27): the file copy
@@ -2234,7 +2247,8 @@ export const initCommand = new Command('init')
       }
     } else if (answers.archive.kind === 'disable') {
       archiveSucceeded = stoppedArchive !== undefined && cleanDisabledArchiveProjects(stoppedArchive, {}) === 0;
-    } else if (answers.archive.kind === 'keep' && !archiveWasOn && (installSource.kind === 'new' || savedChoices !== null)) {
+    } else if (answers.archive.kind === 'keep' && !archiveEnableBlocked && !archiveWasOn &&
+        (installSource.kind === 'new' || savedChoices !== null)) {
       archiveLines = formatInitArchiveOutcome('off');
     }
 
