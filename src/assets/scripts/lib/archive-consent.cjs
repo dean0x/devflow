@@ -176,15 +176,21 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
       if (!windows) fs.fchmodSync(fd, 0o600);
       fs.writeFileSync(fd, text);
     } finally {
-      fs.closeSync(fd);
-      ownTemp = watchPaths(devflowDir, join(devflowDir, 'archive'), temp);
+      let opened;
+      try {
+        if (windows) opened = fs.fstatSync(fd, { bigint: true });
+        if (opened && !sameFile(opened, fs.lstatSync(temp, { bigint: true }))) opened = undefined;
+      } finally { fs.closeSync(fd); }
+      // File times can change when the write handle closes.
+      const guard = watchPaths(devflowDir, join(devflowDir, 'archive'), temp);
+      if (!windows || (opened && sameFile(opened, fs.lstatSync(temp, { bigint: true })))) ownTemp = guard;
     }
     const unchanged = watchPaths(path);
     const result = whileBusy(() => {
       // A manual edit or removal does not take our lock.
       const same = isDeepStrictEqual(readConsent(devflowDir), previous);
       const current = windows ? fs.lstatSync(path, ifPresent()) : undefined;
-      if (!same || !unchanged() || !ownTemp()) return { ok: false, error: 'CONSENT_CHANGED' };
+      if (!same || !unchanged() || !ownTemp?.()) return { ok: false, error: 'CONSENT_CHANGED' };
       if (!stillHeld()) return { ok: false, error: 'LOCK_BUSY' };
       if (current !== undefined && !privateFile(current)) return invalid;
       fs.renameSync(temp, path);

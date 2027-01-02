@@ -164,6 +164,26 @@ describe('archive consent with Windows file rules', () => {
     expect(fs.readdirSync(dir)).toEqual(['consent.json']);
   });
 
+  it('keeps the prior consent and the replacement file before publication', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, 'replacement');
+    const write = fs.writeFileSync;
+    let temp = '';
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((fd, text, options) => {
+      write(fd, text, options);
+      const names = fs.readdirSync(dir).filter(name => name.endsWith('.tmp'));
+      expect(names).toHaveLength(1);
+      temp = join(dir, ...names);
+      fs.renameSync(temp, join(root, 'first.json'));
+      fs.renameSync(other, temp);
+    });
+
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+    expect(readFileSync(temp, 'utf8')).toBe('replacement');
+  });
+
   it('does not publish or delete a replacement temporary file after a wait', () => {
     put(JSON.stringify(model));
     const other = join(root, 'replacement.json');
@@ -379,16 +399,29 @@ describe('archive consent', () => {
     expect(api.machineOff(root).ok).toBe(true);
   });
 
-  // This case replaces a lock folder while it is still open.
-  it.skipIf(windows)('leaves a replacement lock and the prior consent intact', () => {
+  it('leaves a replacement lock and the prior consent intact', () => {
     put(JSON.stringify(model));
     const lock = join(dir, 'consent.lock');
-    const change = consent().automaticYes(root, b, { randomId() {
-      rmdirSync(lock);
-      mkdirSync(lock);
-      return id;
-    } });
-    expect(change).toEqual({ ok: false, error: 'LOCK_BUSY' });
+    const lstat = fs.lstatSync;
+    const stat = windows ? vi.spyOn(fs, 'lstatSync') : undefined;
+    try {
+      const change = consent().automaticYes(root, b, { randomId() {
+        if (stat) {
+          stat.mockImplementation(((path: fs.PathLike, opts?: fs.StatSyncOptions) => {
+            const current = lstat(path, opts);
+            return path === lock && typeof current?.ino === 'bigint'
+              ? Object.assign(current, { ino: current.ino + 1n }) : current;
+          }) as typeof fs.lstatSync);
+        } else {
+          rmdirSync(lock);
+          mkdirSync(lock);
+        }
+        return id;
+      } });
+      expect(change).toEqual({ ok: false, error: 'LOCK_BUSY' });
+    } finally {
+      stat?.mockRestore();
+    }
     expect(saved()).toEqual(model);
     expect(lstatSync(lock).isDirectory()).toBe(true);
   });
@@ -403,11 +436,10 @@ describe('archive consent', () => {
     expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
   });
 
-  // This case needs a POSIX directory link.
-  it.skipIf(windows)('refuses consent changes through a linked machine folder', () => {
+  it('refuses consent changes through a linked machine folder', () => {
     put(JSON.stringify(model));
     const linked = join(root, 'link');
-    symlinkSync(root, linked);
+    symlinkSync(root, linked, windows ? 'junction' : 'dir');
     expect(consent().readConsent(linked).ok).toBe(false);
     expect(consent().projectOff(linked, a).ok).toBe(false);
     expect(saved()).toEqual(model);
