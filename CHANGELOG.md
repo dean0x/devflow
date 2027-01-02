@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Plans say where new files go** — they follow the layout your project chose.
+- **A test that reads one folder by chance does not set the layout** — the plan keeps the check and makes it cover the new folder.
+
 ---
 
 ## [3.40.0] - 2027-01-02
