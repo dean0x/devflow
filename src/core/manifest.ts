@@ -28,7 +28,7 @@ export type KnownSettings = Readonly<Record<string, string>>;
 
 const SETTINGS_ID = /^[a-z0-9-]{1,50}$/;
 const SETTINGS_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
-const MAX_KNOWN_SETTINGS = 128;
+export const MAX_KNOWN_SETTINGS = 128;
 
 function isSettingsVersion(value: unknown): value is string {
   return typeof value === 'string' && SETTINGS_VERSION.test(value);

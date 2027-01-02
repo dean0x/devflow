@@ -177,6 +177,30 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(manifest.features).toMatchObject({ gateLevel: level, tracker: { provider: tracker.toLowerCase() } });
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
+  it('keeps the known settings record within its limit across two runs', async () => {
+    const sandbox = sandboxForTest();
+    const first = runHeadless(sandbox, ['init', '--recommended', '--no-archive']);
+    expect(first.status, first.stderr).toBe(0);
+    const path = join(sandbox.home, '.devflow', 'manifest.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    const { 'gate-level': _level, ...known } = manifest.knownSettings;
+    const extra = Object.fromEntries(Array.from({ length: 128 - Object.keys(known).length },
+      (_, i) => [`later-setting-${i}`, '9.0.0']));
+    writeFileSync(path, JSON.stringify({ ...manifest, knownSettings: { ...extra, ...known } }));
+
+    const answer = await runInitTerminal(sandbox, question => question === GATE ? ENTER : undefined);
+    expect(answer.status, answer.output.slice(-3000)).toBe(0);
+    expect(answer.questions).toEqual([GATE]);
+    const saved = JSON.parse(readFileSync(path, 'utf8')).knownSettings;
+    expect(Object.keys(saved)).toHaveLength(128);
+    expect(saved).toMatchObject({ ...known, 'gate-level': INIT_SETTINGS.gateLevel.since, 'later-setting-0': '9.0.0' });
+
+    const repeat = await runInitTerminal(sandbox, () => undefined);
+    expect(repeat.status, repeat.output.slice(-3000)).toBe(0);
+    expect(repeat.questions).toEqual([]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toEqual(saved);
+  }, TIMEOUT + 2 * SUBPROCESS_TIMEOUT_MS);
+
   it('removes the saved safe-delete block only after No', async () => {
     const sandbox = sandboxForTest();
     const first = await runInitTerminal(sandbox, () => undefined, ['--recommended']);

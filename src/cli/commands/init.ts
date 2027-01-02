@@ -73,7 +73,7 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
-import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { MAX_KNOWN_SETTINGS, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { convergeFlagsIntoSettings, countActiveFlags, defaultValueOf, neutralValueOf, readViewMode, seedInitFlags } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
@@ -2447,6 +2447,12 @@ export const initCommand = new Command('init')
         return true;
       });
       for (const { id, since } of completedSettings) knownSettings[id] = since;
+      const knownRows = Object.entries(knownSettings);
+      const registryIds = new Set<string>(Object.values(INIT_SETTINGS).map(({ id }) => id));
+      const boundedSettings = knownRows.length <= MAX_KNOWN_SETTINGS ? knownSettings : Object.fromEntries([
+        ...knownRows.filter(([id]) => registryIds.has(id)),
+        ...knownRows.filter(([id]) => !registryIds.has(id)),
+      ].slice(0, MAX_KNOWN_SETTINGS));
       const commandRecord = resolveInitCommandRecord({
         registry: DEVFLOW_PLUGINS, installed: effectivePluginNames, pending: newCommands,
         prior: options.reset ? [] : currentManifest?.knownPlugins ?? seedManifest?.plugins ?? [],
@@ -2465,7 +2471,7 @@ export const initCommand = new Command('init')
         plugins: effectivePluginNames,
         scope: 'user' as const,
         knownPlugins: commandRecord.known,
-        knownSettings: options.plugin !== undefined && seedManifest === null ? priorSettings : knownSettings,
+        knownSettings: options.plugin !== undefined && seedManifest === null ? priorSettings : boundedSettings,
         features: {
           ...coreFeatures,
           ...unchangedHooks,
