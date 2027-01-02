@@ -211,7 +211,7 @@ describe('settleManifestStep', () => {
 
     expect(step.kind).toBe('stop');
     expect(run.log.error.mock.calls).toEqual([[
-      'Devflow no longer holds the update lock.\nDevflow installed files. Run `devflow init` again to finish.',
+      'Devflow no longer holds the update lock.\nInit ran in part. Devflow installed files. Run `devflow init` again to finish.',
     ]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expect(run.log.warn).not.toHaveBeenCalled();

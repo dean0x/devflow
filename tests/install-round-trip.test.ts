@@ -291,6 +291,22 @@ function windowsPreload(source = ''): string {
   return preload;
 }
 
+function replaceUpdateHolderAfterSettings(settings: string) {
+  const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+  const replacement = `${process.pid} ${'1'.repeat(32)}`;
+  const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+let replaced = false;
+fs.promises.rename = async (from, to) => {
+  await rename(from, to);
+  if (!replaced && to === ${JSON.stringify(settings)} && fs.existsSync(${JSON.stringify(holder)})) {
+    replaced = true;
+    fs.writeFileSync(${JSON.stringify(holder)}, ${JSON.stringify(replacement)});
+  }
+};`);
+  return { holder, replacement, preload };
+}
+
 function windowsLockFault(code: 'EPERM' | 'EBUSY', afterSettings = false): string {
   return windowsPreload(`const fs = require('node:fs');
 const { join } = require('node:path');
@@ -388,6 +404,24 @@ it('reports a partial install if Windows refuses the update lock after files cha
   expect(list('.devflow')).toContain('manifest.json');
 }, TEST_TIMEOUT_MS);
 
+it('repairs an init that loses the update lock after the settings change', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const { holder, replacement, preload } = replaceUpdateHolderAfterSettings(settings);
+  const args = ['init', '--recommended', '--ambient', '--security', 'none'];
+  const failed = runDevflow(args, preload);
+  expect(failed.code, failed.out).toBe(1);
+  expect(failed.out).toContain('in part');
+  expect(failed.out).not.toContain('Ready!');
+  expect(readFileSync(holder, 'utf8')).toBe(replacement);
+  expect(readFileSync(settings, 'utf8')).toContain(' preamble');
+  expect(list('.devflow')).not.toContain('manifest.json');
+
+  rmSync(dirname(holder), { recursive: true });
+  const repaired = runDevflow(args, windowsPreload());
+  expect(repaired.code, repaired.out).toBe(0);
+  expect(list('.devflow')).toContain('manifest.json');
+}, TEST_TIMEOUT_MS);
+
 describe('uninstall preview and removal', () => {
   it.runIf(process.platform === 'win32')('completes when the archive folder is empty', () => {
     devflowOk('init', '--recommended');
@@ -433,6 +467,41 @@ describe('uninstall preview and removal', () => {
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain(`at "${join(home, '.devflow', '.proxy-update.lock', 'holder')}" (${code})`);
     expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it.each([
+    { mode: 'full', args: ['--scope', 'user'] },
+    { mode: 'plugin', args: ['--scope', 'user', '--plugin', 'ambient'] },
+    { mode: 'local', args: ['--scope', 'local'] },
+  ])('$mode uninstall stops after a settings change if another run holds the update lock', ({ mode, args }) => {
+    devflowOk('init', '--recommended', '--ambient', '--security', 'none');
+    const root = mode === 'local' ? repo : home;
+    const settings = join(root, '.claude', 'settings.json');
+    if (mode === 'local') {
+      put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('3.39.0', 'devflow-ambient', 'devflow-implement')));
+      put(repo, join('.claude', edited), readFileSync(join(home, '.claude', edited)));
+      put(repo, join('.claude', 'settings.json'), readFileSync(join(home, '.claude', 'settings.json')));
+    }
+    const manifest = join(root, '.devflow', 'manifest.json');
+    const before = readFileSync(manifest);
+    const assets = tree(join(root, '.claude', 'commands'));
+    expect(readFileSync(settings, 'utf8')).toContain(' preamble');
+    const { holder, replacement, preload } = replaceUpdateHolderAfterSettings(settings);
+
+    const failed = runDevflow(['uninstall', '--yes', ...args], preload);
+    expect(failed.code, failed.out).toBe(1);
+    expect(failed.out).toContain('in part');
+    expect(failed.out).not.toContain('No change was made.');
+    expect(readFileSync(holder, 'utf8')).toBe(replacement);
+    expect(readFileSync(settings, 'utf8')).not.toContain(' preamble');
+    expect(readFileSync(manifest)).toEqual(before);
+    expect(tree(join(root, '.claude', 'commands'))).toEqual(assets);
+
+    rmSync(dirname(holder), { recursive: true });
+    const retried = runDevflow(['uninstall', '--yes', ...args], windowsPreload());
+    expect(retried.code, retried.out).toBe(0);
+    if (mode === 'plugin') expect(JSON.parse(readFileSync(manifest, 'utf8')).plugins).not.toContain('devflow-ambient');
+    else expect(existsSync(manifest)).toBe(false);
   }, TEST_TIMEOUT_MS);
 
   it.each(['scripts', 'manifest.json', 'logs'])('reports a partial uninstall when Windows keeps %s', file => {

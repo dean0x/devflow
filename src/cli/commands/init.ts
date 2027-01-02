@@ -954,7 +954,7 @@ export async function settleManifestStep<T>(input: {
   if (value === null) {
     io.stopSpinner();
     const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock, 'init');
-    io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+    io.error(`${reason}\n${lock.ok ? 'Init ran in part. ' : ''}Devflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
     if (!persisted && !priorReadable) {
