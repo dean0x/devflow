@@ -189,7 +189,9 @@ function writePackage(version: string): void {
   const pkg = join(modules, '@dean0x', 'archive');
   mkdirSync(join(pkg, 'dist'), { recursive: true });
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@dean0x/archive', type: 'module', version, bin: { archive: './dist/bin.js' } }));
-  writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
+  const cleanupTrace = version === '0.4.0'
+    ? '\nif (args[0] === "uninstall") console.log("Cleanup used Archive 0.4.0.");\n' : '';
+  writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN + cleanupTrace);
 }
 
 function run(args: string[], opts: {
@@ -466,8 +468,10 @@ fs.renameSync = (from, to) => {
     writeFileSync(join(key(), 'archive-store', 'project.json'), JSON.stringify(PROJECT_RECORD));
     const before = calls().length;
 
-    ok(archive(...no));
+    const off = archive(...no);
 
+    ok(off);
+    expect(out(off)).toContain('The hooks of the stand-alone archive stay.');
     expect(stored().projects[key()]?.state).toBe('no');
     expect(existsSync(hooks())).toBe(true);
     expect(calls()).toHaveLength(before);
@@ -831,14 +835,14 @@ esac
     expect(archive('notes')).toEqual({ status: 0, stdout: '(none)\n', stderr: '' });
   });
 
-  it.each(['missing version', 'missing bin'])('names the bundle cause and the project when cleanup gets no answer with a %s', damage => {
+  it.each(['missing version', 'missing bin'])('names the project and cause when it cannot repair a %s', damage => {
     ok(archive(...yes));
     const version = join(devflow, 'archive', VERSION);
     if (damage === 'missing version') rmSync(version, { recursive: true });
     else rmSync(join(version, 'bin.js'));
-    const result = archive(...no);
+    const result = archiveWith(no, { runtime: 'missing' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`${repo} (NO_ANSWER)`);
+    expect(result.stderr).toContain(repo);
     expect(result.stderr).toContain('MISSING_BIN');
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
   });
@@ -1013,7 +1017,7 @@ esac
     expect(off.status).toBe(record === 'missing' ? 0 : 1);
     expect(off.stdout).not.toContain(legacy);
     rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
-    const manual = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    const manual = archiveWith(purge, { terminal: true, input: 'yes\n', runtime: 'missing' });
     expect(manual.status).toBe(1);
     expect(manual.stderr).toContain(join(repo, '.git', 'archive-store'));
     expect(manual.stderr).not.toContain(legacy);
@@ -1049,6 +1053,154 @@ esac
     expect(existsSync(join(devflow, 'scripts', 'archive.mjs'))).toBe(false);
   });
 
+  function writeStoreFormat(format: 1 | 2): void {
+    const db = join(key(), 'archive-store', 'curation', 'curation.db');
+    mkdirSync(dirname(db), { recursive: true });
+    const header = Buffer.alloc(100);
+    header.write('SQLite format 3\0');
+    header.writeUInt32BE(format, 60);
+    writeFileSync(db, header);
+  }
+
+  const installedBin = (version = VERSION): string => join(devflow, 'archive', version, 'bin.js');
+  const manualCommand = (version: string): string => `ARCHIVE_CONSENT_FILE='${consentFile}' npx @dean0x/archive@${version} uninstall`;
+
+  it('keeps a damaged newer selection and saves the off without an older package call', () => {
+    seedSavedArchive('0.5.0', true);
+    rmSync(installedBin('0.5.0'));
+    writePackage(VERSION);
+    const before = calls();
+
+    const enable = archive(...yes);
+    expect(enable.status).toBe(1);
+    expect(keptLines(enable)).toHaveLength(1);
+    const off = archive(...no);
+
+    expect(off.status).toBe(1);
+    expect(out(enable) + out(off)).not.toContain('Parts go to Claude to write lessons.');
+    expect(out(off)).toContain(manualCommand('0.5.0'));
+    expect(stored()).toMatchObject({ bundle: '0.5.0', projects: { [key()]: { state: 'no' } } });
+    expect(calls()).toEqual(before);
+  });
+
+  it.each([no, purge].map(args => ({ args })))('uses the packaged Archive for $args when the saved start file is gone', ({ args }) => {
+    ok(archive(...yes));
+    rmSync(installedBin());
+    writePackage('0.4.0');
+
+    const off = archiveWith(args, { terminal: true, input: 'yes\n' });
+
+    ok(off);
+    expect(out(off)).toContain('Cleanup used Archive 0.4.0.');
+    expect(stored()).toMatchObject({ bundle: VERSION, projects: { [key()]: { state: 'no' } } });
+    expect(existsSync(hooks())).toBe(false);
+    expect(existsSync(join(key(), 'archive-store'))).toBe(!args.includes('--purge'));
+  });
+
+  it('uses the new Archive for one format 2 store and keeps other projects on', () => {
+    const other = makeRepo('other');
+    ok(archive('--enable'));
+    ok(archiveWith(yes, { cwd: other }));
+    writeStoreFormat(2);
+    writePackage('0.4.0');
+    const previous = stored().projects[join(other, '.git')];
+
+    const off = archive(...no);
+
+    ok(off);
+    expect(out(off)).toContain('Cleanup used Archive 0.4.0.');
+    expect(stored()).toMatchObject({ all: true, bundle: VERSION, projects: { [key()]: { state: 'no' }, [join(other, '.git')]: previous } });
+    expect(existsSync(join(other, '.git', 'archive-test-hooks'))).toBe(true);
+  });
+
+  it('uses the saved Archive for a format 1 store when it can read the store', () => {
+    ok(archive(...yes));
+    writeStoreFormat(1);
+    writePackage('0.4.0');
+
+    const off = archive(...no);
+
+    ok(off);
+    expect(out(off)).not.toContain('Cleanup used Archive 0.4.0.');
+    expect(existsSync(installedBin('0.4.0'))).toBe(false);
+    expect(calls().at(-1)?.args).toEqual(['uninstall']);
+  });
+
+  it('saves off with manual steps when no package is available and finishes on retry', () => {
+    ok(archive(...yes));
+    rmSync(installedBin());
+    const before = calls();
+
+    const off = archiveWith(no, { runtime: 'missing' });
+
+    expect(off.status).toBe(1);
+    expect(out(off)).toContain(manualCommand(VERSION));
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls()).toEqual(before);
+    ok(archive(...no));
+    expect(existsSync(hooks())).toBe(false);
+  });
+
+  it('saves off with manual steps when DevFlow cannot check the archive store', () => {
+    ok(archive(...yes));
+    writeFileSync(join(key(), 'archive-store', 'project.json'), '{');
+    const before = calls();
+
+    const off = archive(...no);
+
+    expect(off.status).toBe(1);
+    expect(out(off)).toContain(manualCommand(VERSION));
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls()).toEqual(before);
+  });
+
+  it('does not purge with the packaged Archive until a terminal user types yes', () => {
+    ok(archive(...yes));
+    rmSync(installedBin());
+    writePackage('0.4.0');
+    const before = calls();
+    expect(archiveWith(purge, { input: 'yes\n' }).status).toBe(1);
+    expect(archiveWith(purge, { terminal: true, input: 'no\n' }).status).toBe(1);
+    expect(calls()).toEqual(before);
+    expect(stored().projects[key()]?.state).toBe('on');
+    expect(existsSync(installedBin('0.4.0'))).toBe(false);
+
+    ok(archiveWith(purge, { terminal: true, input: 'yes\n' }));
+
+    expect(calls().at(-1)).toMatchObject({ args: ['uninstall', '--purge'], state: 'no' });
+  });
+
+  it('saves off and runs no package when the launcher cannot use the cleanup version', () => {
+    ok(archive(...yes));
+    writeStoreFormat(2);
+    writePackage('0.4.0');
+    const launcher = join(devflow, 'scripts', 'archive.mjs');
+    writeFileSync(launcher, `import '../archive/${VERSION}/bin.js';`);
+    const before = calls();
+
+    const off = archive(...no);
+
+    expect(off.status).toBe(1);
+    expect(out(off)).toContain(manualCommand('0.4.0'));
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(calls()).toEqual(before);
+  });
+
+  it('warns before the new Archive cleans a format 1 store and allows a later yes', () => {
+    ok(archive(...yes));
+    writeStoreFormat(1);
+    rmSync(installedBin());
+    writePackage('0.4.0');
+
+    const off = archive(...no);
+
+    ok(off);
+    expect(off.stdout.split('\n').filter(line => line.includes('format 1 to format 2'))).toHaveLength(1);
+    expect(off.stdout.indexOf('format 1 to format 2')).toBeLessThan(off.stdout.indexOf('Cleanup used Archive 0.4.0.'));
+    ok(archive(...yes));
+    expect(stored()).toMatchObject({ bundle: '0.4.0', projects: { [key()]: { state: 'on' } } });
+  });
+
   it('reports retained data and only purges after a terminal yes', () => {
     ok(archive(...yes));
     const off = archive(...no);
@@ -1073,7 +1225,7 @@ esac
     const refused = archiveWith(purge, { terminal: true, input: 'no\n' });
     expect(refused.status).toBe(1);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
-    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n', runtime: 'missing' });
     expect(result.status).toBe(1);
     expect(result.stderr).toBe(`Unified long-term memory is not installed; delete the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');

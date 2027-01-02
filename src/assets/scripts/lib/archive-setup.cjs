@@ -93,21 +93,29 @@ function failedArchiveRun(reason) {
 const CLEANUP_VERSION_FLAG = '--devflow-cleanup-version';
 const CLEANUP_CAPABILITY = `\nconst CLEANUP_VERSION_FLAG = '${CLEANUP_VERSION_FLAG}';\n`;
 
-function supportsCleanupVersion(entry) {
-  const before = fs.lstatSync(entry, IF_ABSENT);
-  if (!before?.isFile() || fs.realpathSync.native(entry) !== entry) return false;
-  const unchanged = stat => stat?.isFile() && sameFile(before, stat) &&
-    before.size === stat.size && before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
-  const read = settings.readBoundedRegularFile(entry, 16 * 1024, false, unchanged);
-  return read.kind === 'ok' && read.bytes.includes(CLEANUP_CAPABILITY) &&
-    unchanged(fs.lstatSync(entry, IF_ABSENT)) && fs.realpathSync.native(entry) === entry;
+const archiveEntryPath = dir => path.join(dir, 'scripts', 'archive.mjs');
+
+function checkArchiveCleanupLauncher(devflowDir, oneTime) {
+  try {
+    const entry = archiveEntryPath(devflowDir);
+    const before = fs.lstatSync(entry, IF_ABSENT);
+    if (!before?.isFile() || fs.realpathSync.native(entry) !== entry) return false;
+    if (!oneTime) return true;
+    const unchanged = stat => stat?.isFile() && sameFile(before, stat) &&
+      before.size === stat.size && before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
+    const read = settings.readBoundedRegularFile(entry, 16 * 1024, false, unchanged);
+    return read.kind === 'ok' && read.bytes.includes(CLEANUP_CAPABILITY) &&
+      unchanged(fs.lstatSync(entry, IF_ABSENT)) && fs.realpathSync.native(entry) === entry;
+  } catch {
+    return false;
+  }
 }
 
 /** Run the installed entry so the archive records the hook path it will actually use. */
 function runArchiveEntry(devflowDir, cwd, argv, cleanupVersion) {
   try {
-    const entry = path.join(devflowDir, 'scripts', 'archive.mjs');
-    if (cleanupVersion !== undefined && !supportsCleanupVersion(entry)) {
+    const entry = archiveEntryPath(devflowDir);
+    if (cleanupVersion !== undefined && !checkArchiveCleanupLauncher(devflowDir, true)) {
       return failedArchiveRun('The installed archive launcher cannot use a one-time cleanup version.');
     }
     const args = cleanupVersion === undefined ? argv : [`${CLEANUP_VERSION_FLAG}=${cleanupVersion}`, ...argv];
@@ -268,30 +276,32 @@ function canUseManagedStore(project, store) {
     !ignored.error && ignored.status === 0 && ignored.stdout.length === 0 && ignored.stderr.length === 0;
 }
 
-function canReadStoreFormat(store) {
+function readStoreFormat(store) {
   const dir = path.join(store.dir, 'curation');
   const parent = fs.lstatSync(dir, IF_ABSENT);
-  if (!parent) return fs.lstatSync(dir, IF_ABSENT) === undefined && sameDirectory(store.dir, store.before);
-  if (!sameDirectory(dir, parent)) return false;
+  if (!parent) return fs.lstatSync(dir, IF_ABSENT) === undefined && sameDirectory(store.dir, store.before) ? 'none' : 'unavailable';
+  if (!sameDirectory(dir, parent)) return 'unavailable';
   const file = path.join(dir, 'curation.db');
   const before = fs.lstatSync(file, IF_ABSENT);
-  if (!before) return fs.lstatSync(file, IF_ABSENT) === undefined && sameDirectory(dir, parent);
-  if (!before.isFile() || !fs.constants.O_NOFOLLOW) return false;
+  if (!before) return fs.lstatSync(file, IF_ABSENT) === undefined && sameDirectory(dir, parent) ? 'none' : 'unavailable';
+  if (!before.isFile() || !fs.constants.O_NOFOLLOW) return 'unavailable';
   const unchanged = stat => stat?.isFile() && sameFile(before, stat) &&
     before.size === stat.size && before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
-    if (!unchanged(fs.fstatSync(fd)) || !sameDirectory(dir, parent)) return false;
+    if (!unchanged(fs.fstatSync(fd)) || !sameDirectory(dir, parent)) return 'unavailable';
     const header = Buffer.alloc(SQLITE_HEADER_BYTES);
     let offset = 0;
     for (let index = 0; index < header.length && offset < header.length; index++) {
       const read = fs.readSync(fd, header, offset, header.length - offset, offset);
-      if (read === 0) return false;
+      if (read === 0) return 'unavailable';
       offset += read;
     }
-    return offset === header.length && header.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER) &&
-      header.readUInt32BE(60) <= 1 && unchanged(fs.fstatSync(fd)) && unchanged(fs.lstatSync(file, IF_ABSENT)) &&
-      sameDirectory(dir, parent);
+    if (offset !== header.length || !header.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER) ||
+        !unchanged(fs.fstatSync(fd)) || !unchanged(fs.lstatSync(file, IF_ABSENT)) || !sameDirectory(dir, parent)) return 'unavailable';
+    const version = header.readUInt32BE(60);
+    if (version <= 1) return 'legacy';
+    return version === 2 ? 'newer' : 'unavailable';
   } finally {
     fs.closeSync(fd);
   }
@@ -311,13 +321,14 @@ function scanArchiveSessions(project, store, olderTerms, limit, onManaged) {
     });
   } catch { /* A folder can become unavailable during the check. */ }
   if (complete && olderTerms && !found) {
-    try { compatible = canReadStoreFormat(store); }
-    catch { compatible = false; }
+    try {
+      const format = readStoreFormat(store);
+      compatible = format === 'none' || format === 'legacy';
+    } catch { compatible = false; }
   }
   const current = inspectArchiveStore(store.dir, store.legacy);
   if (current === STAND_ALONE) return STAND_ALONE;
-  if (!complete || current.kind !== 'managed' || current.id !== store.id ||
-      !sameFile(current.before, store.before) || !sameFile(current.identity, store.identity)) {
+  if (!complete || !sameManagedStore(store, current)) {
     return found ? OTHER_SESSIONS : STORE_UNAVAILABLE;
   }
   if (!compatible) return FORMAT_UNAVAILABLE;
@@ -336,9 +347,11 @@ function scanArchiveSessions(project, store, olderTerms, limit, onManaged) {
   }
 }
 
-function activeArchiveStore(project) {
+function activeArchiveStore(project, purge = false) {
   const gitStore = inspectArchiveStore(path.join(project.key, 'archive-store'), false);
   const olderStore = inspectArchiveStore(path.join(project.root, '.archive'), true);
+  // A confirmed purge of the managed store leaves the older stand-alone store in place.
+  if (purge && gitStore.kind === 'managed' && olderStore === STAND_ALONE) return gitStore;
   if (gitStore === STAND_ALONE || olderStore === STAND_ALONE) return STAND_ALONE;
   if (gitStore === STORE_UNAVAILABLE || olderStore === STORE_UNAVAILABLE) return STORE_UNAVAILABLE;
   if (gitStore.kind === 'managed') return gitStore;
@@ -348,6 +361,24 @@ function activeArchiveStore(project) {
     if (anchor.kind === 'ok' && anchor.bytes.toString('utf8').replace(/\n$/u, '') === olderStore.id) return olderStore;
   }
   return NO_STORE_RECORD;
+}
+
+function sameManagedStore(store, current) {
+  return current.kind === 'managed' && current.dir === store.dir && current.id === store.id &&
+    sameFile(current.before, store.before) && sameFile(current.identity, store.identity);
+}
+
+function checkArchiveCleanupStore(project, purge) {
+  try {
+    const store = activeArchiveStore(project, purge);
+    if (store === STAND_ALONE) return 'stand-alone';
+    if (store === STORE_UNAVAILABLE) return 'unavailable';
+    if (store.kind === 'absent') return 'none';
+    const format = readStoreFormat(store);
+    return sameManagedStore(store, activeArchiveStore(project, purge)) ? format : 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
 }
 
 /** Leave stand-alone stores as they are. Check compatibility only in the active store. */
@@ -497,14 +528,14 @@ const PURGED = [
 
 /** The caller records off or no first. The entry can run with either state. */
 function uninstallArchiveProject(devflowDir, project, purge = false, cleanupVersion) {
-  if (purge) return lifecycle(devflowDir, project, ['uninstall', '--purge'], PURGED, cleanupVersion);
   // Compatibility must not prevent an off. Check ownership before package cleanup.
   let store;
-  try { store = activeArchiveStore(project); }
+  try { store = activeArchiveStore(project, purge); }
   catch { store = STORE_UNAVAILABLE; }
   if (store === STAND_ALONE) return { status: 0, stdout: '', stderr: '', code: undefined };
   if (store === STORE_UNAVAILABLE) return { status: 1, stdout: '', stderr: '', code: store.code };
-  return lifecycle(devflowDir, project, ['uninstall'], UNINSTALLED, cleanupVersion);
+  const args = purge ? ['uninstall', '--purge'] : ['uninstall'];
+  return lifecycle(devflowDir, project, args, purge ? PURGED : UNINSTALLED, cleanupVersion);
 }
 
 const NOTICE_FILE = 'devflow-archive-code';
@@ -614,6 +645,6 @@ function recordStoreBlock(devflowDir, project, store, grantId) {
 
 module.exports = {
   resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, checkArchiveStore, runArchiveEntry, diagnoseArchiveProject,
-  setupArchiveProject, uninstallArchiveProject, listArchiveSetupMarkers,
+  setupArchiveProject, uninstallArchiveProject, checkArchiveCleanupStore, checkArchiveCleanupLauncher, listArchiveSetupMarkers,
   recordCode, readArchiveNotice, readSelected, retryCleanup, recordStoreBlock,
 };

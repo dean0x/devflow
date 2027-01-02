@@ -1219,7 +1219,7 @@ export const initCommand = new Command('init')
       }
 
       if (archiveOverride !== false) await refreshArchiveBundle(devflowDir, p.log.warn);
-      else if (stoppedArchive !== undefined) cleanDisabledArchiveProjects(stoppedArchive, {});
+      else if (stoppedArchive !== undefined) await cleanDisabledArchiveProjects(stoppedArchive, {});
 
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
       // stored there: --hud-only keeps it and says so, as the full init does. --reset with
@@ -2247,7 +2247,7 @@ export const initCommand = new Command('init')
         archiveLines = formatInitArchiveOutcome('off');
       }
     } else if (answers.archive.kind === 'disable') {
-      archiveSucceeded = stoppedArchive !== undefined && cleanDisabledArchiveProjects(stoppedArchive, {}) === 0;
+      archiveSucceeded = stoppedArchive !== undefined && await cleanDisabledArchiveProjects(stoppedArchive, {}) === 0;
     } else if (answers.archive.kind === 'keep' && !archiveEnableBlocked && !archiveWasOn &&
         (installSource.kind === 'new' || savedChoices !== null)) {
       archiveLines = formatInitArchiveOutcome('off');

@@ -61,11 +61,12 @@ import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-clean
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { ARCHIVE_PACKAGE, installArchiveBundle, loadArchiveRuntime, resolveArchivePackage } from '../../core/archive-bundle.js';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
-  ARCHIVE_CODE, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice, formatArchiveError, formatArchiveStore,
-  inspectArchiveProjectPath, loadArchiveContext, retainedArchiveStores, type ArchiveContext, type RetainedArchiveStore,
+  ARCHIVE_CODE, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice, formatArchiveStore,
+  inspectArchiveProjectPath, loadArchiveContext, manualArchiveProjectCleanup, manualArchiveVersion, retainedArchiveStores,
+  type ArchiveContext, type RetainedArchiveStore,
 } from './archive.js';
 import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifest-lock.js';
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
@@ -1935,10 +1936,11 @@ export async function runFullPhaseForScope(opts: {
     if (archive.kind === 'failed') return 'failed';
     const marker = peekDoctorMarker(devflowDir);
     if (marker !== 'free') return deferRemoval(handle, marker, true);
-    if (archive.kind === 'ready' && !await cleanArchiveProjects(archive, devflowScriptsDir, purgeProjects, handle.stillHeld)) return 'failed';
+    const cleaned = archive.kind === 'ready' ? await cleanArchiveProjects(archive, devflowScriptsDir, purgeProjects, handle.stillHeld) : archive;
+    if (cleaned === undefined) return 'failed';
     // Keep proxy.json and the archive bundle on a settings error so a retry can use them.
     if (!await removeSettings(handle)) return 'failed';
-    if (archive.kind === 'ready' && !await removeArchiveInstall(archive, handle.stillHeld)) return 'failed';
+    if (cleaned.kind === 'ready' && !await removeArchiveInstall(cleaned, handle.stillHeld)) return 'failed';
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
     const removed = await remove(handle, false, wipe);
@@ -2039,23 +2041,14 @@ const archiveStoreStays = (store: RetainedArchiveStore): string =>
 const ARCHIVE_MCP_CHECK = 'Run `claude mcp get archive` in that folder. ' +
   'If a local entry still points to the old Devflow `archive.mjs` script, run `claude mcp remove archive -s local`.';
 
-function manualArchiveProjectCleanup(packageSpec: string, root: string): string {
-  return `In ${archivePathText(root)}, run: npx ${packageSpec} uninstall. ` +
-    'If the hooks stay, remove only the entries for the old Devflow `archive.mjs` script from `.claude/settings.local.json`. ' +
-    ARCHIVE_MCP_CHECK;
-}
-
-const archiveProjectGone = (packageSpec: string) => (root: string): string =>
-  `The project folder at ${archivePathText(root)} does not exist. If it comes back, check its archive hooks and MCP entry. ` +
-  manualArchiveProjectCleanup(packageSpec, root);
+const archiveProjectGone = (root: string, manual: string): string =>
+  `The project folder at ${archivePathText(root)} does not exist. If it comes back, check its archive hooks and MCP entry.\n${manual}`;
 
 interface ArchiveUninstallPlan {
   readonly dir: string;
   readonly artifacts: readonly string[];
   readonly consentTemps: readonly string[];
   readonly projects: readonly string[];
-  /** The npm name of the archive, with the selected version when it is valid. */
-  readonly packageSpec: string;
   readonly bundle: string;
   readonly selectedDir: string | undefined;
   readonly consentPath: string;
@@ -2104,7 +2097,6 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     const bundle = hasConsent ? selected.value.consent.bundle : '';
     const validVersion = runtime.value.isArchiveVersion(bundle);
     return { kind: 'plan', plan: {
-      packageSpec: validVersion ? `${ARCHIVE_PACKAGE}@${bundle}` : ARCHIVE_PACKAGE,
       selectedDir: validVersion ? path.join(dir, bundle) : undefined,
       dir, artifacts, bundle, projects: projects.map(([key]) => key), consentPath: consent.value.consentPath(devflowDir),
       consentTemps: entries.filter(entry => entry.isFile() && CONSENT_TEMP.test(entry.name)).map(entry => path.join(dir, entry.name)),
@@ -2139,11 +2131,17 @@ async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores
   let keepsScripts = false;
   let storesStay = false;
   let projectGone = false;
+  let manualVersion: string | undefined;
   for (const key of plan.projects) {
     const root = path.dirname(key);
     const state = inspectArchiveProjectPath(key);
     if (state === 'gone') {
-      lines.push(archiveProjectGone(plan.packageSpec)(root));
+      if (!projectGone) {
+        const runtime = loadArchiveRuntime();
+        const source = await resolveArchivePackage();
+        if (runtime.ok) manualVersion = manualArchiveVersion(runtime.value, plan.bundle, source.ok ? source.value.version : undefined);
+      }
+      lines.push(archiveProjectGone(root, manualArchiveProjectCleanup(root, plan.consentPath, manualVersion)));
       projectGone = true;
       continue;
     }
@@ -2201,52 +2199,43 @@ async function beginArchiveUninstall(
 }
 
 async function cleanArchiveProjects(
-  { ctx, plan }: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlySet<string>, stillHeld: () => boolean,
-): Promise<boolean> {
+  archive: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlySet<string>, stillHeld: () => boolean,
+): Promise<ArchiveUninstallReady | undefined> {
+  const { ctx, plan } = archive;
   try {
     const lib = path.join(scripts, 'lib');
     const launcherPaths = [ctx.dir, scripts, path.join(scripts, 'archive.mjs'), lib,
       path.join(lib, 'archive-consent.cjs'), path.join(lib, 'archive-runtime.cjs')];
     const linked = plan.projects.length > 0 ? await firstSymbolicLink(launcherPaths) : null;
-    if (!stillHeld()) return false;
+    if (!stillHeld()) return undefined;
     if (linked !== null) {
       p.log.error(`Archive cleanup refused the symbolic link at ${archivePathText(linked)}.`);
-      return false;
+      return undefined;
     }
-    if (!await repairArchiveForUninstall(ctx, plan, stillHeld) || !stillHeld()) return false;
-    if (readInactiveArchiveProjects(ctx, plan) === undefined) return false;
-    return cleanDisabledArchiveProjects(ctx, {
-      purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone(plan.packageSpec),
-    }) === 0;
+    if (readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
+    const artifacts = new Set(plan.artifacts);
+    const status = await cleanDisabledArchiveProjects(ctx, {
+      purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone, stillHeld,
+      repair: source => repairArchiveForUninstall(archive, source, artifacts),
+    });
+    if (status === 0) return { ...archive, plan: { ...plan, artifacts: [...artifacts] } };
+    if (!stillHeld() || readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
+    if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
+    p.log.info(`After manual project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
+    return undefined;
   } catch {
     p.log.error(`Could not clean up archive projects for ${archivePathText(plan.dir)}.`);
-    return false;
+    return undefined;
   }
 }
 
-async function repairArchiveForUninstall(ctx: ArchiveContext, plan: ArchiveUninstallPlan, stillHeld: () => boolean): Promise<boolean> {
-  const projects = plan.projects.filter(key => inspectArchiveProjectPath(key) === 'ready');
-  if (projects.length === 0) return true;
-  const installed = ctx.runtime.checkInstalledArchive(ctx.dir, plan.bundle);
-  if (installed.ok) return true;
-  if (typeof installed.error === 'object') { p.log.error(formatArchiveError(installed.error)); return false; }
-  let cause: string = installed.error;
-  if (installed.error === 'MISSING_BIN') {
-    const source = await resolveArchivePackage();
-    if (!stillHeld()) return false;
-    if (!source.ok) cause += `; ${formatArchiveError(source.error)}`;
-    else if (source.value.version !== plan.bundle) cause += `; the installed package has version ${source.value.version}`;
-    else {
-      const repaired = installArchiveBundle(ctx.dir, source.value);
-      if (repaired.ok) return true;
-      cause += `; ${formatArchiveError(repaired.error)}`;
-    }
-  }
-  p.log.error(`Could not use the selected archive bundle (${cause}).`);
-  for (const key of projects) p.log.info(manualArchiveProjectCleanup(plan.packageSpec, path.dirname(key)));
-  if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
-  p.log.info(`After project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
-  return false;
+function repairArchiveForUninstall(
+  { ctx, plan }: ArchiveUninstallReady, source: ArchivePackage, artifacts: Set<string>,
+): ReturnType<typeof installArchiveBundle> {
+  if (readInactiveArchiveProjects(ctx, plan) === undefined) return { ok: false, error: 'ARCHIVE_COPY_FAILED' };
+  const installed = installArchiveBundle(ctx.dir, source);
+  if (installed.ok) artifacts.add(path.join(plan.dir, installed.value));
+  return installed;
 }
 
 async function removeArchiveInstall(archive: ArchiveUninstallReady, stillHeld: () => boolean): Promise<boolean> {

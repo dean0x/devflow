@@ -55,6 +55,8 @@ export interface ArchiveSetupModule {
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
   uninstallArchiveProject(devflowDir: string, project: ArchiveProject, purge?: boolean, cleanupVersion?: string): ArchiveRun;
+  checkArchiveCleanupStore(project: ArchiveProject, purge: boolean): 'none' | 'legacy' | 'newer' | 'unavailable' | 'stand-alone';
+  checkArchiveCleanupLauncher(devflowDir: string, oneTime: boolean): boolean;
   listArchiveSetupMarkers(devflowDir: string): Result<
     { readonly live: readonly string[]; readonly stale: readonly string[] }, 'SETUP_MARKERS_UNAVAILABLE'
   >;
@@ -63,6 +65,7 @@ export interface ArchiveSetupModule {
 const SURFACE = {
   resolveArchiveProject: 'function', readArchiveProjectPolicy: 'function', checkArchiveStore: 'function', runArchiveEntry: 'function',
   diagnoseArchiveProject: 'function', setupArchiveProject: 'function', uninstallArchiveProject: 'function',
+  checkArchiveCleanupStore: 'function', checkArchiveCleanupLauncher: 'function',
   listArchiveSetupMarkers: 'function', recordStoreBlock: 'function',
 } as const satisfies Record<keyof ArchiveSetupModule, SurfaceKind>;
 

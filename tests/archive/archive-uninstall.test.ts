@@ -57,7 +57,7 @@ let consent: ReturnType<typeof loadArchiveConsent> & { ok: true };
 let output: string[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'archive-uninstall-')));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "archive uninstall's-")));
   vi.stubEnv('HOME', home);
   devflowDir = join(home, '.devflow');
   archiveDir = join(devflowDir, 'archive');
@@ -246,6 +246,41 @@ describe('full archive uninstall', () => {
     expect(existsSync(devflowScriptsDir)).toBe(false);
   });
 
+  it('uses a compatible packaged version for full uninstall and removes it before the saved copy', async () => {
+    installBundle();
+    const key = makeProject('one');
+    availableBundle('0.4.0');
+    rmSync(selectedBin());
+    const remove = fs.rm.bind(fs);
+    const removed: string[] = [];
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === bundleDir() || target === join(archiveDir, '0.4.0')) removed.push(target);
+      return remove(target, options);
+    });
+
+    expect(await run()).toBe('complete');
+
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(JSON.parse(readFileSync(consentPath(), 'utf8'))).toMatchObject({ bundle: VERSION, projects: { [key]: { state: 'off' } } });
+    expect(removed).toEqual([join(archiveDir, '0.4.0'), bundleDir()]);
+  });
+
+  it('saves off and keeps the files for a retry when no cleanup package is available', async () => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(selectedBin());
+    vi.spyOn(bundleSource, 'resolveArchivePackage').mockResolvedValue({ ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' });
+
+    expect(await run()).toBe('failed');
+
+    neverRun();
+    expect(readEntry(key).state).toBe('off');
+    expect(output.join('')).toContain('ARCHIVE_CONSENT_FILE=');
+    expectInstallKept();
+    availableBundle('0.4.0');
+    expect(await run()).toBe('complete');
+  });
+
   it('gives a complete manual recovery when the installed package has a different version', async () => {
     installBundle();
     const key = makeProject('one');
@@ -257,7 +292,9 @@ describe('full archive uninstall', () => {
     const steps = output.join('');
     expect(steps).toMatch(/MISSING_BIN/);
     expect(steps).toContain(join(home, 'one'));
-    expect(steps).toContain(`npx @dean0x/archive@${VERSION} uninstall`);
+    const quoted = `'${consentPath().replaceAll("'", "'\\''")}'`;
+    expect(steps).toContain(`ARCHIVE_CONSENT_FILE=${quoted} npx @dean0x/archive@${VERSION} uninstall\nDo not run \`archive init --stand-alone\`.`);
+    expect(steps).toContain('That command stores all sessions of this project, also earlier sessions.');
     expect(steps).toMatch(/1\.0\.0/);
     expect(steps).toContain(consentPath());
     expect(steps).toMatch(/run (?:devflow )?uninstall again/i);
