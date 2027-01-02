@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installArchiveBundle, resolveArchivePackage } from '../../src/core/archive-bundle.js';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { loadArchiveSetup } from '../../src/core/archive-setup.js';
 import { scriptsDir } from '../../src/core/assets.js';
@@ -35,12 +35,16 @@ function windowsEnv() {
   });
 }
 
-function archiveCli(cwd: string, manifest: string, flag: string) {
-  const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'archive', flag], {
-    cwd, env: { ...windowsEnv(), TEST_ARCHIVE_MANIFEST: manifest }, encoding: 'utf8', timeout: 30_000,
+function cli(cwd: string, args: readonly string[], extra: Record<string, string> = {}, input?: string) {
+  const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), ...args], {
+    cwd, env: { ...windowsEnv(), ...extra }, input, encoding: 'utf8', timeout: 30_000,
   });
   expect(result.error).toBeUndefined();
   return result;
+}
+
+function archiveCli(cwd: string, manifest: string, flag: string) {
+  return cli(cwd, ['archive', flag], { TEST_ARCHIVE_MANIFEST: manifest });
 }
 
 function git(cwd: string, ...args: string[]) {
@@ -82,6 +86,8 @@ if (command === 'init') {
   console.log('archive: ' + JSON.stringify({ setup }));
   console.log('curation: ' + JSON.stringify({ curator: 'NOT_ON_WINDOWS' }));
   console.log('The archive saves your sessions.');
+} else if (command === 'uninstall') {
+  console.log(args.includes('--purge') ? 'uninstalled and purged' : 'uninstalled');
 } else if (command === 'curation' || command === 'notes') {
   console.error('NOT_ON_WINDOWS: Lessons are off.');
   process.exitCode = 1;
@@ -123,6 +129,36 @@ async function installWindowsFixture() {
   expect(installArchiveBundle(devflow, pkg.value)).toEqual({ ok: true, value: version });
   installEntryScripts();
   expect(consent().machineYes(devflow, version).ok).toBe(true);
+}
+
+const ACTIVE_ID = '12345678-1234-4123-8123-123456789012';
+const OLDER_ID = 'abcdef01-2345-4567-abcd-0123456789ab';
+const RETENTION = 'The archive keeps its store in your user folder. The store stays when you delete the clone.';
+
+function windowsKeyFolder(key: string, home: string): string {
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) throw new Error('Cannot load the archive runtime');
+  return runtime.value.windowsArchiveKeyFolder(key, home);
+}
+
+it.each([
+  [String.raw`C:\dev\App\.git`, 'e755989773d8a065d2f50d6d80a1fb91'],
+  [String.raw`D:\Müller\x\.git`, 'b8267c0d9fdc7c441df8de10f7d16b45'],
+])('finds the store key folder in the Windows user folder for %s', (key, name) => {
+  expect(windowsKeyFolder(key, String.raw`C:\Users\Test`)).toBe(`${String.raw`C:\Users\Test\AppData\Local\dean0x-archive`}\\${name}`);
+});
+
+function storeProject(repo = repository()) {
+  const key = join(fs.realpathSync.native(repo), '.git');
+  expect(consent().projectYes(devflow, key, version).ok).toBe(true);
+  const folder = windowsKeyFolder(key, root);
+  fs.mkdirSync(folder, { recursive: true });
+  return { repo, key, folder, active: join(folder, ACTIVE_ID), older: join(folder, OLDER_ID), anchor: join(folder, 'archive-anchor') };
+}
+
+function storeAt(path: string) {
+  fs.mkdirSync(path);
+  fs.writeFileSync(join(path, 'data'), 'test');
 }
 
 const forwardSlashes = (dir: string) => dir.replaceAll('\\', '/');
@@ -191,6 +227,107 @@ if (process.argv[2] === 'init') {
     expect(result.status).toBe(1);
     expect(result.stderr.split(/\r?\n/u)).toContain(SETUP_FAILED);
     expect(result.stdout).toBe('');
+  }, 35_000);
+
+  it.each([
+    ['active', true, false, 'line end'],
+    ['both', true, true, 'line end'],
+    ['older', false, true, 'absent'],
+    ['older with an unreadable selection', true, true, 'oversize'],
+    ['older with a folder in place of the selection', true, false, 'folder'],
+  ])('names the stores for the Windows purge: %s', (_name, hasActive, hasOlder, anchorKind) => {
+    const { repo, active, older, anchor } = storeProject();
+    if (hasActive) storeAt(active);
+    if (hasOlder) storeAt(older);
+    if (anchorKind === 'line end') fs.writeFileSync(anchor, `${ACTIVE_ID}\r\n`);
+    if (anchorKind === 'oversize') fs.writeFileSync(anchor, `${ACTIVE_ID}${' '.repeat(1024)}`);
+    if (anchorKind === 'folder') fs.mkdirSync(anchor);
+
+    const purge = cli(repo, ['archive', '--purge', '--project'], { TEST_ARCHIVE_PURGE: '1' }, 'no\n');
+    expect(purge.status, purge.stderr).toBe(1);
+    if (anchorKind === 'line end') expect(purge.stdout).toContain(`Store for this purge: ${active}, 4 bytes.`);
+    else expect(purge.stdout).not.toContain('Store for this purge:');
+    if (hasOlder) expect(purge.stdout).toContain(`Older store that stays: ${older}, 4 bytes.`);
+    if (hasActive && anchorKind !== 'line end') expect(purge.stdout).toContain(`Older store that stays: ${active}, 4 bytes.`);
+  });
+
+  it.each(['lock file', 'another name', 'linked folder'])('reports no store for a Windows key folder with a %s', kind => {
+    const { repo, folder, active, anchor } = storeProject();
+    if (kind === 'lock file') fs.writeFileSync(join(folder, 'archive-install.lock'), '');
+    if (kind === 'another name') storeAt(join(folder, 'other'));
+    if (kind === 'linked folder') {
+      const target = join(root, 'other');
+      storeAt(target);
+      fs.symlinkSync(target, active, 'junction');
+      fs.writeFileSync(anchor, ACTIVE_ID);
+    }
+    const purge = cli(repo, ['archive', '--purge', '--project'], { TEST_ARCHIVE_PURGE: '1' }, 'yes\n');
+    expect(purge.status).toBe(1);
+    expect(purge.stdout).toContain('No archive store was found.');
+    expect(purge.stderr).toContain('The archive is not installed. No archive store was found.');
+    expect(purge.stdout + purge.stderr).not.toContain(folder);
+  });
+
+  it('names the Windows key folder and each store for manual removal', () => {
+    const { repo, folder, active, older, anchor } = storeProject();
+    storeAt(active);
+    storeAt(older);
+    fs.writeFileSync(anchor, ACTIVE_ID);
+    const purge = cli(repo, ['archive', '--purge', '--project'], { TEST_ARCHIVE_PURGE: '1' }, 'yes\n');
+    expect(purge.status).toBe(1);
+    expect(purge.stderr).toContain(`The archive is not installed. Delete the folder at ${folder} by hand.`);
+    expect(purge.stderr).toContain(`Stores in this folder: ${active} and ${older}.`);
+    expect(fs.existsSync(active) && fs.existsSync(older)).toBe(true);
+  });
+
+  it('reports which Windows stores stay in full uninstall', async () => {
+    await installWindowsFixture();
+    const { repo, active, older, anchor } = storeProject();
+    storeAt(active);
+    storeAt(older);
+    fs.writeFileSync(anchor, ACTIVE_ID);
+    const preview = cli(repo, ['uninstall', '--scope', 'user', '--dry-run']);
+    expect(preview.status, preview.stderr).toBe(0);
+    expect(preview.stdout).toContain(`The store stays: ${active}, 4 bytes. ${RETENTION}`);
+    expect(preview.stdout).toContain(`The store stays: ${older}, 4 bytes. ${RETENTION}`);
+    const old = storeProject(repository(join(root, 'Other project')));
+    storeAt(old.older);
+    const uninstall = cli(repo, ['uninstall', '--scope', 'user', '--yes'], { TEST_ARCHIVE_SETUP_MODE: 'advanced' });
+    expect(uninstall.status, uninstall.stderr).toBe(0);
+    expect(uninstall.stdout).toContain(`Store for this purge: ${active}, 4 bytes.`);
+    expect(uninstall.stdout).toContain(`Older store that stays: ${older}, 4 bytes.`);
+    expect(uninstall.stdout).toContain(`Older store that stays: ${old.older}, 4 bytes.`);
+    expect(uninstall.stdout).not.toContain(`Store for this purge: ${old.older}`);
+    expect(fs.existsSync(active) && fs.existsSync(older) && fs.existsSync(old.older)).toBe(true);
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { kind: 'valid' } });
+  }, 60_000);
+
+  it.each(['status', 'disable', 'uninstall preview', 'full uninstall'])('reports Windows stores after a clone is gone: %s', action => {
+    const { repo, key, active, older, anchor } = storeProject();
+    storeAt(active);
+    storeAt(older);
+    fs.writeFileSync(anchor, ACTIVE_ID);
+    fs.renameSync(repo, join(root, 'Moved project'));
+    const args = action === 'uninstall preview' ? ['uninstall', '--scope', 'user', '--dry-run']
+      : action === 'full uninstall' ? ['uninstall', '--scope', 'user', '--yes'] : ['archive', `--${action}`];
+    const result = cli(root, args);
+    expect(result.status, result.stderr).toBe(action === 'disable' ? 1 : 0);
+    const out = result.stdout + result.stderr;
+    expect(out).toContain('The project folder is not there.');
+    expect(out).toContain(`${active}, 4 bytes`);
+    expect(out).toContain(`${older}, 4 bytes`);
+    expect(fs.existsSync(active) && fs.existsSync(older)).toBe(true);
+    expect(consent().listProjects(devflow)).toMatchObject({ ok: true, value: [[key, expect.anything()]] });
+  }, 35_000);
+
+  it('shows how to delete an older store after disable on Windows', async () => {
+    await installWindowsFixture();
+    const { repo, older } = storeProject();
+    storeAt(older);
+    const disabled = archiveCli(repo, '', '--disable');
+    expect(disabled.status, disabled.stderr).toBe(0);
+    expect(disabled.stdout).toContain(`The store stays: ${older}, 4 bytes. ${RETENTION} To delete it, delete this folder by hand.`);
+    expect(fs.existsSync(older)).toBe(true);
   }, 35_000);
 
   it('finds one project from its main and linked checkouts, letter case and slash forms', () => {

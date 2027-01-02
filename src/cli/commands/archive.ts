@@ -1,4 +1,5 @@
 import { lstatSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
@@ -25,6 +26,9 @@ export interface ArchiveContext extends ArchiveOutput {
 const MAX_PATH_TEXT = 4096;
 export const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
 export const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
+export const WINDOWS_STORE_RETENTION = 'The archive keeps its store in your user folder. The store stays when you delete the clone.';
+const MAX_KEY_ENTRIES = 4096;
+const STORE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/u;
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
@@ -260,33 +264,71 @@ function isLegacyArchiveStore(dir: string): boolean {
   } catch { return false; }
 }
 
-/** Include the active store and an identified older store. Do not follow a link. */
-function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
-  const active = join(project.key, 'archive-store');
-  const legacy = join(project.root, '.archive');
-  const stores: string[] = [];
+interface ArchiveStorePath {
+  readonly path: string;
+  readonly active: boolean;
+}
+
+function windowsArchiveStorePaths(folder: string): readonly ArchiveStorePath[] {
+  const stores: ArchiveStorePath[] = [];
   try {
-    if (lstatSync(active, IF_ABSENT)?.isDirectory()) stores.push(active);
-  } catch { /* The active store path cannot be checked. */ }
-  if (isLegacyArchiveStore(legacy)) stores.push(legacy);
+    for (let dir = folder, depth = 0; depth < 4; dir = dirname(dir), depth++) {
+      if (!lstatSync(dir, IF_ABSENT)?.isDirectory()) return [];
+    }
+    const lib = loadProjectConfigLib();
+    const anchor = lib.ok ? lib.value.readBoundedRegularFile(join(folder, 'archive-anchor'), 38, false) : undefined;
+    const id = anchor?.kind === 'ok' ? anchor.bytes.toString('utf8').replace(/\r?\n$/u, '') : undefined;
+    const list = opendirSync(folder);
+    try {
+      for (let i = 0; i < MAX_KEY_ENTRIES; i++) {
+        const entry = list.readSync();
+        if (entry === null) break;
+        if (STORE_ID.test(entry.name) && entry.isDirectory()) stores.push({ path: join(folder, entry.name), active: entry.name === id });
+      }
+    } finally { list.closeSync(); }
+  } catch { /* The store folder cannot be checked. */ }
   return stores;
 }
 
-export interface RetainedArchiveStore {
-  readonly path: string;
+function retainedArchiveStorePaths(project: ArchiveProject, runtime: ArchiveRuntimeModule): readonly ArchiveStorePath[] {
+  if (runtime.isWindows()) return windowsArchiveStorePaths(runtime.windowsArchiveKeyFolder(project.key, homedir()));
+  const active = join(project.key, 'archive-store');
+  const legacy = join(project.root, '.archive');
+  const stores: ArchiveStorePath[] = [];
+  try {
+    if (lstatSync(active, IF_ABSENT)?.isDirectory()) stores.push({ path: active, active: true });
+  } catch { /* The active store path cannot be checked. */ }
+  if (isLegacyArchiveStore(legacy)) stores.push({ path: legacy, active: stores.length === 0 });
+  return stores;
+}
+
+export interface RetainedArchiveStore extends ArchiveStorePath {
   readonly size: string;
 }
 
-export function retainedArchiveStores(project: ArchiveProject): readonly RetainedArchiveStore[] {
-  return retainedArchiveStorePaths(project).map(path => ({ path, size: measureStore(path) }));
+export function retainedArchiveStores(project: ArchiveProject, runtime: ArchiveRuntimeModule): readonly RetainedArchiveStore[] {
+  return retainedArchiveStorePaths(project, runtime).map(store => ({ ...store, size: measureStore(store.path) }));
+}
+
+export function goneWindowsArchiveStores(project: ArchiveProject, runtime: ArchiveRuntimeModule): string | undefined {
+  if (!runtime.isWindows()) return undefined;
+  const stores = retainedArchiveStores(project, runtime);
+  if (stores.length === 0) return undefined;
+  return ['The project folder is not there.', ...stores.map(store => `The store stays: ${formatArchiveStore(store)}.`)].join('\n');
 }
 
 export function formatArchiveStore(store: RetainedArchiveStore): string {
   return `${echo(store.path)}, ${store.size}`;
 }
 
-function storeStaysAfterDisable(store: RetainedArchiveStore): string {
-  return `The store stays: ${formatArchiveStore(store)}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project`;
+export function formatArchivePurgeStore(store: RetainedArchiveStore): string {
+  return `${store.active ? 'Store for this purge' : 'Older store that stays'}: ${formatArchiveStore(store)}.`;
+}
+
+function storeStaysAfterDisable(store: RetainedArchiveStore, windows: boolean): string {
+  const retention = windows ? WINDOWS_STORE_RETENTION : 'Deletion of the clone deletes it too.';
+  const removal = windows && !store.active ? 'delete this folder by hand.' : 'run in that project: devflow archive --purge --project';
+  return `The store stays: ${formatArchiveStore(store)}. ${retention} To delete it, ${removal}`;
 }
 
 /** The off holds without a usable bundle too, so a later repair does not start the storage again. */
@@ -294,7 +336,12 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
   const change = ctx.consent.projectOff(ctx.dir, project.key);
   // An invalid consent file already reads as no for each project.
   if (!change.ok && change.error !== 'INVALID_CONSENT') showChange(ctx, change);
-  const paths = retainedArchiveStorePaths(project);
+  const paths = retainedArchiveStorePaths(project, ctx.runtime).map(store => store.path);
+  if (ctx.runtime.isWindows()) {
+    const [first] = paths;
+    if (first === undefined) return problem(ctx, 'The archive is not installed. No archive store was found.');
+    return problem(ctx, `The archive is not installed. Delete the folder at ${echo(dirname(first))} by hand.\nStores in this folder: ${paths.map(echo).join(' and ')}.`);
+  }
   const destinations = paths.length === 0 ? [join(project.key, 'archive-store')] : paths;
   const store = destinations.length === 1 ? 'the store' : 'the stores';
   return problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
@@ -329,8 +376,9 @@ export function inspectArchiveProjectPath(key: string): 'ready' | 'gone' | 'miss
 }
 
 /** A usable project that has a store to keep or to purge. */
-export function archiveStoreExists(key: string): boolean {
-  return inspectArchiveProjectPath(key) === 'ready' && retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0;
+export function archiveStoreExists(key: string, runtime: ArchiveRuntimeModule, activeOnly = false): boolean {
+  return inspectArchiveProjectPath(key) === 'ready' &&
+    retainedArchiveStorePaths({ key, root: dirname(key) }, runtime).some(store => !activeOnly || store.active);
 }
 
 export const ARCHIVE_CODE = 'devflow-archive-code';
@@ -349,9 +397,13 @@ export function clearArchiveNotice(key: string): boolean {
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: ArchiveDisableOptions): number {
   const root = dirname(key);
   const pathState = inspectArchiveProjectPath(key);
-  if (pathState === 'gone' && options.goneProjectMessage !== undefined) {
-    ctx.out(`${options.goneProjectMessage(root)}\n`);
-    return 0;
+  if (pathState === 'gone') {
+    const stores = goneWindowsArchiveStores({ key, root }, ctx.runtime);
+    if (stores !== undefined && options.goneProjectMessage === undefined) return problem(ctx, stores);
+    if (options.goneProjectMessage !== undefined) {
+      ctx.out(`${stores ?? options.goneProjectMessage(root)}\n`);
+      return 0;
+    }
   }
   if (pathState === 'gone' || pathState === 'missing') return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
   if (pathState !== 'ready') return problem(ctx, `Archive cleanup could not check the project at ${echo(root)}.`);
@@ -363,15 +415,14 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: Arch
     ctx.error(`Could not clear the archive notice for ${echo(root)}.\n`);
   }
   const run = ctx.setup.uninstallArchiveProject(ctx.dir, project.value, purge);
-  const stores = retainedArchiveStores(project.value);
+  const stores = retainedArchiveStores(project.value, ctx.runtime);
   // A project can have a consent entry without a store, for example after purge.
   if (!purge && run.code === 'NOT_ACTIVE' && stores.length === 0) {
     if (options.retainedStoreMessage !== undefined) showRun(ctx, run);
     return 0;
   }
   showRun(ctx, run);
-  const storeStays = options.retainedStoreMessage ?? storeStaysAfterDisable;
-  for (const store of stores) ctx.out(`${storeStays(store)}\n`);
+  for (const store of stores) ctx.out(`${options.retainedStoreMessage?.(store) ?? storeStaysAfterDisable(store, ctx.runtime.isWindows())}\n`);
   if (run.status === 0) return 0;
   if (run.code === 'NO_ANSWER') checkSelectedBundle(ctx);
   return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
@@ -410,7 +461,7 @@ export function cleanDisabledArchiveProjects(
   let status = 0;
   // The consent file bounds the number of projects. A failure does not stop the loop.
   for (const key of project ? [project.key] : projects.value.map(([listed]) => listed)) {
-    const purgeProject = purge || (options.purgeProjects?.has(key) === true && archiveStoreExists(key));
+    const purgeProject = purge || (options.purgeProjects?.has(key) === true && archiveStoreExists(key, ctx.runtime, true));
     if (cleanup(ctx, key, purgeProject, options) !== 0) status = 1;
   }
   if (project || projects.value.length > 0) ctx.out(`${OLD_ENTRIES_STAY}\n`);
@@ -425,7 +476,12 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
   if (!projectOnly) ctx.out(`Archive machine switch: ${selected.value.kind === 'valid' && selected.value.consent.all ? 'on' : 'off'}\n`);
   if (selected.value.kind === 'valid') {
     for (const [key, entry] of Object.entries(selected.value.consent.projects)) {
-      if (!projectOnly || (project.ok && key === project.value.key)) ctx.out(`${echo(key)}: ${entry.state}\n`);
+      if (projectOnly && (!project.ok || key !== project.value.key)) continue;
+      ctx.out(`${echo(key)}: ${entry.state}\n`);
+      if (ctx.runtime.isWindows() && inspectArchiveProjectPath(key) === 'gone') {
+        const stores = goneWindowsArchiveStores({ key, root: dirname(key) }, ctx.runtime);
+        if (stores !== undefined) ctx.out(`${stores}\n`);
+      }
     }
   }
   if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? noProject(ctx, project.error) : 0;
@@ -443,14 +499,17 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
 
 async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promise<boolean> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return false;
-  const [path, older] = retainedArchiveStorePaths(project);
-  if (path === undefined) ctx.out('No archive store was found.\n');
-  else {
-    ctx.out(`Store for this purge: ${formatArchiveStore({ path, size: measureStore(path) })}. All worktrees of this clone share it.\n`);
-    if (older !== undefined) ctx.out('The older store in .archive/ stays.\n');
+  const stores = retainedArchiveStores(project, ctx.runtime);
+  const active = stores.find(store => store.active);
+  if (active !== undefined) {
+    ctx.out(`Store for this purge: ${formatArchiveStore(active)}. All worktrees of this clone share it.\n`);
+  } else if (stores.length === 0) ctx.out('No archive store was found.\n');
+  for (const store of stores) {
+    if (store.active) continue;
+    ctx.out(ctx.runtime.isWindows() ? `${formatArchivePurgeStore(store)}\n` : 'The older store in .archive/ stays.\n');
   }
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  const action = path === undefined ? 'continue archive cleanup' : 'delete the archive store';
+  const action = active === undefined ? 'continue archive cleanup' : 'delete the archive store';
   try { return await input.question(`To ${action}, type yes: `) === 'yes'; }
   catch { return false; }
   finally { input.close(); }

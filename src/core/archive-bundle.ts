@@ -23,6 +23,7 @@ export interface ArchiveRuntimeModule {
   inspectBundlePath(devflowDir: string, version?: string): Result<string | undefined, ArchiveLinkError>;
   checkInstalledArchive(devflowDir: string, version: string, runtime?: PlatformRuntime): Result<string, RuntimeError | ArchiveLinkError>;
   isWindows(): boolean;
+  windowsArchiveKeyFolder(key: string, home: string): string;
   isPrivateDirectory(stat: Stats): boolean;
   watchPaths(...paths: string[]): () => boolean;
   whileBusy<T>(run: () => T, ...paths: string[]): T;
@@ -31,7 +32,7 @@ export interface ArchiveRuntimeModule {
 const RUNTIME_SURFACE = {
   isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
   inspectBundlePath: 'function', checkInstalledArchive: 'function',
-  isWindows: 'function', isPrivateDirectory: 'function', watchPaths: 'function', whileBusy: 'function',
+  isWindows: 'function', isPrivateDirectory: 'function', watchPaths: 'function', whileBusy: 'function', windowsArchiveKeyFolder: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
 
 export function loadArchiveRuntime(dir = scriptsDir()): Result<ArchiveRuntimeModule, EvidencePolicyLoadError> {

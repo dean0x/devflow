@@ -5,7 +5,8 @@ const { TEST_ARCHIVE_MANIFEST, TEST_ARCHIVE_RUNTIME, TEST_ARCHIVE_SETUP_MODE } =
 if (TEST_ARCHIVE_RUNTIME === 'windows') Object.defineProperty(process, 'platform', { value: 'win32' });
 if (TEST_ARCHIVE_RUNTIME === 'old-node') Object.defineProperty(process.versions, 'node', { value: '22.21.1' });
 const wizard = new URL('./archive-wizard.mjs', import.meta.url).href;
-if (TEST_ARCHIVE_SETUP_MODE) Object.defineProperty(process.stdin, 'isTTY', { value: true });
+if (TEST_ARCHIVE_SETUP_MODE || process.env.TEST_ARCHIVE_PURGE) Object.defineProperty(process.stdin, 'isTTY', { value: true });
+if (process.env.TEST_ARCHIVE_PURGE) Object.defineProperty(process.stdout, 'isTTY', { value: true });
 
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (specifier, ...args) {

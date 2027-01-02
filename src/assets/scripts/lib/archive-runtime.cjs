@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { lstatSync } = require('node:fs');
 const { join, win32 } = require('node:path');
 
@@ -101,5 +102,9 @@ function whileBusy(run, ...paths) {
   return run();
 }
 const gitPathToNative = (path, platform) => isWindows(platform) ? win32.normalize(path.replace(/^\/([a-z])(?:\/|$)/iu, '$1:/')) : path;
+function windowsArchiveKeyFolder(key, home) {
+  const name = createHash('sha256').update(key.toLowerCase(), 'utf8').digest('hex').slice(0, 32);
+  return win32.join(home, 'AppData', 'Local', 'dean0x-archive', name);
+}
 module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive,
-  isWindows, isPrivateDirectory, isPrivateFile, sameFile, watchPaths, whileBusy, gitPathToNative };
+  isWindows, isPrivateDirectory, isPrivateFile, sameFile, watchPaths, whileBusy, gitPathToNative, windowsArchiveKeyFolder };

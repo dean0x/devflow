@@ -61,6 +61,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(out).toContain('Current setting: off');
     expect(out).toContain(QUESTION);
     expect(out).not.toContain(LESSONS_OFF);
+    expect(out).toContain('The archive keeps its store in the clone. Deletion of the clone deletes it too.');
     expect(out).toContain('keep the archive off for new projects');
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
@@ -112,6 +113,8 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(question).toBeGreaterThanOrEqual(0);
     expect(lines[question + 1]).toContain(LESSONS_OFF);
     expect(out.split(LESSONS_OFF)).toHaveLength(2);
+    expect(out).toContain('The archive keeps its store in your user folder. The store stays when you delete the clone.');
+    expect(out).not.toContain('Deletion of the clone deletes it too.');
   });
 
   it('shows each cost before the consent question', () => {
