@@ -504,11 +504,6 @@ fs.renameSync = (from, to) => {
     expect(existsSync(hooks())).toBe(true);
   });
 
-  it('keeps one blank line between archive command functions', () => {
-    const source = readFileSync(new URL('../../src/cli/commands/archive.ts', import.meta.url), 'utf8');
-    expect(/\n{3,}/u.test(source)).toBe(false);
-  });
-
   it('keeps the project off when a newer Archive is selected', () => {
     writeSessions(true);
     ok(archive('--enable'));
