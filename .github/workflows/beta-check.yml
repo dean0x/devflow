@@ -10,8 +10,8 @@ permissions:
 
 env:
   # For another release, change only these lines. OLD is the version that stops on Windows.
-  TAG: beta
-  EXPECTED: 3.40.0-beta.2
+  TAG: latest
+  EXPECTED: 3.40.0
   OLD: 3.39.1
 
 jobs:
