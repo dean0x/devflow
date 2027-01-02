@@ -76,7 +76,9 @@ import { BACKUP_ROOT_NAME, escapeName, MAX_INSTALL_COPY_BYTES } from '../../targ
 import { isUnrealFolder, newLinkReport, refuseUnrealFolder, refusedFolderStatement, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { formatReplacedLinksSummary, type SummaryLine } from './install-report.js';
 import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
-import { planUninstall, type UninstallPlan } from '../../targets/claude-code/uninstall-plan.js';
+import { isDevFlowInstalled, planUninstall, type UninstallPlan } from '../../targets/claude-code/uninstall-plan.js';
+
+export { isDevFlowInstalled };
 
 /**
  * Which install `uninstall` acts on: the machine-wide install (`user`), or a
@@ -1203,45 +1205,6 @@ export async function removeDevFlowInstallArtifacts(
       if (verbose) p.log.success(`Removed ${artifact.relPath}`);
     } catch { /* absent or unreadable — non-fatal */ }
   }
-}
-
-/**
- * Check if Devflow is installed at the given claudeDir by detecting any
- * owned namespace: commands/devflow/, agents/devflow/, or any skill dir
- * whose name starts with the devflow: namespace prefix.
- *
- * Keying off commands/devflow/ alone misses installs where the user selected
- * a commandless plugin set — agents and skills may still be present.
- */
-export async function isDevFlowInstalled(claudeDir: string, mayRead: ChangeGuard = changeUserOwned): Promise<boolean> {
-  // Check commands namespace
-  try {
-    const commands = path.join(claudeDir, 'commands', 'devflow');
-    if (await mayRead(commands)) {
-      await fs.access(commands);
-      return true;
-    }
-  } catch { /* not present */ }
-
-  // Check agents namespace
-  try {
-    const agents = path.join(claudeDir, 'agents', 'devflow');
-    if (await mayRead(agents)) {
-      await fs.access(agents);
-      return true;
-    }
-  } catch { /* not present */ }
-
-  // Check for any installed skill under the devflow: namespace
-  try {
-    const skills = path.join(claudeDir, 'skills');
-    if (await mayRead(skills)) {
-      const entries = await fs.readdir(skills);
-      if (entries.some(e => skillNameOfFolder(e) !== null)) return true;
-    }
-  } catch { /* skills dir absent or unreadable */ }
-
-  return false;
 }
 
 type PlannedScope = ScopeInstallPaths & { readonly scope: UninstallScope };

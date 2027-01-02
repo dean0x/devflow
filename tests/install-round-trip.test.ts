@@ -260,6 +260,33 @@ describe('uninstall preview and removal', () => {
     expect([...new Set([...expected.keys(), ...actual.keys()])].filter(file => actual.get(file) !== expected.get(file))).toEqual([]);
   }, TEST_TIMEOUT_MS);
 
+  it.each(['user', 'local'] as const)('does not detect the %s scope after uninstall keeps personal files', scope => {
+    const root = scope === 'local' ? repo : home;
+    const claude = join(root, '.claude');
+    const flags = ['--yes', '--keep-docs'];
+    put(claude, edited, 'a Devflow command');
+    for (const file of [ownCommand, prefixed]) put(claude, file, 'personal');
+    devflowOk('uninstall', ...flags);
+    expect(existsSync(join(claude, edited))).toBe(false);
+    for (const file of [ownCommand, prefixed]) expect(readFileSync(join(claude, file), 'utf8')).toBe('personal');
+    if (scope === 'local') {
+      put(repo, join('.devflow', 'scripts', 'personal'), 'my tool');
+      put(claude, 'settings.json', '{"viewMode":"verbose"}\n');
+    }
+    const before = tree(base);
+    const again = devflow('uninstall', ...flags);
+    expect(again.code, again.out).toBe(1);
+    expect(again.out).toContain('No Devflow installation found');
+    expect(tree(base)).toEqual(before);
+    if (scope === 'local') {
+      const project = tree(repo);
+      put(join(home, '.claude'), edited, 'a machine-wide Devflow command');
+      devflowOk('uninstall', ...flags);
+      expect(existsSync(join(home, '.claude', edited))).toBe(false);
+      expect(tree(repo)).toEqual(project);
+    }
+  }, TEST_TIMEOUT_MS);
+
   it.each([
     { scope: 'user', mode: 'plugin', onlyRecord: false },
     { scope: 'local', mode: 'full', onlyRecord: false },
@@ -270,19 +297,17 @@ describe('uninstall preview and removal', () => {
     const claude = join(root, '.claude');
     const file = join('commands', 'devflow', 'bug-analysis.md');
     const files = onlyRecord ? [file] : [file, join('agents', 'devflow', 'debug.md')];
-    const personal = onlyRecord ? join('rules', 'devflow', 'mine.md') : ownCommand;
     const manifest = join('.devflow', 'manifest.json');
     const record = { version: '3.39.0', plugins: ['devflow-bug-analysis'], installedAt: 'then', updatedAt: 'then' };
     put(root, manifest, JSON.stringify(record));
-    put(claude, personal, 'my file');
+    put(claude, ownCommand, 'my file');
     for (const file of files) put(claude, file, `edit: ${file}`);
 
     const preload = join(base, 'stop-after-removal.cjs');
-    const stop = onlyRecord ? 'rmdir' : 'unlink';
-    const target = onlyRecord ? dirname(join(claude, file)) : join(claude, file);
+    const target = join(claude, file);
     writeFileSync(preload, `const fs = require('node:fs').promises;
-const remove = fs.${stop};
-fs.${stop} = async file => {
+const remove = fs.unlink;
+fs.unlink = async file => {
   await remove(file);
   if (file === ${JSON.stringify(target)}) process.exit(42);
 };
@@ -304,9 +329,9 @@ fs.${stop} = async file => {
       expect(auto.code, auto.out).toBe(1);
       const command = /npx devflow-kit (uninstall --scope (?:user|local))/.exec(auto.out)?.[1];
       expect(command, auto.out).toBe(args.join(' '));
-      expect(devflowOk(...(command ?? '').split(' '), ...flags)).toContain(join(claude, personal));
+      expect(devflowOk(...(command ?? '').split(' '), ...flags)).toContain(join(claude, ownCommand));
     } else devflowOk(...args, ...flags);
-    expect(readFileSync(join(claude, personal), 'utf8')).toBe('my file');
+    expect(readFileSync(join(claude, ownCommand), 'utf8')).toBe('my file');
     for (const file of files) {
       expect(existsSync(join(claude, file))).toBe(false);
       expect(readFileSync(join(backup, run, 'copies', file), 'utf8')).toBe(`edit: ${file}`);

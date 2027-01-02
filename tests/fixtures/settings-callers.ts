@@ -69,7 +69,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['securityCommand.action', 'settings path', 1, 'user only', 'Reads or changes the deny list in user settings.'],
   ]),
   ...reviewed('src/cli/commands/uninstall.ts', [
-    ['isDevFlowInstalled', 'agents path', 1, 'read only', 'Checks if the selected folder has an install.'],
     ['legacyLocalInstallPaths', 'claude folder', 1, 'resolver', 'Locates the project folder for legacy uninstall.'],
     ['legacyLocalInstallPaths', 'resolver call', 1, 'resolver', 'Rejects a legacy root that aliases the user or machine root.'],
     ['refreshRetainedCommandsAndAgents', 'agents path', 1, 'target', 'Refreshes the agents kept by the selected scope.'],

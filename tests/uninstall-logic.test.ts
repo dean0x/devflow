@@ -1802,14 +1802,7 @@ async function fullIn(claudeDir: string, devflowDir: string) {
     devflowScriptsDir: path.join(devflowDir, 'scripts'), verbose: false, keepDocs: true, isTTY: false });
 }
 
-// TEST-9e: isDevFlowInstalled — detects via any owned namespace (not just commands)
-// ---------------------------------------------------------------------------
-//
-// Commandless plugin installs (agents + skills, no commands) must still be
-// detected. Checks all three namespaces: commands/devflow/, agents/devflow/,
-// and any devflow:* skill directory.
-
-describe('isDevFlowInstalled — multi-namespace detection (TEST-9e)', () => {
+describe('isDevFlowInstalled', () => {
   let claudeDir: string;
 
   beforeEach(async () => {
@@ -1820,47 +1813,25 @@ describe('isDevFlowInstalled — multi-namespace detection (TEST-9e)', () => {
     await fs.rm(claudeDir, { recursive: true, force: true });
   });
 
-  it('(9e) returns true when agents/devflow exists but commands/devflow is absent', async () => {
-    await fs.mkdir(path.join(claudeDir, 'agents', 'devflow'), { recursive: true });
-    await fs.writeFile(
-      path.join(claudeDir, 'agents', 'devflow', 'code.md'),
-      '---\nmodel: sonnet\n---',
-      'utf-8',
-    );
-    // commands/devflow intentionally absent
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
+  it.each([
+    ['current command', 'commands/devflow/implement.md'],
+    ['current agent without commands', 'agents/devflow/code.md'],
+    ['current skill without commands', `skills/${skillFolderName('software-design')}/SKILL.md`],
+    ['retired command', 'commands/devflow/dynamic-plan.md'],
+    ['retired agent without commands', 'agents/devflow/reviewer.md'],
+    ['retired skill without commands', `skills/${skillFolderName('agent-teams')}/SKILL.md`],
+  ])('detects a %s', async (_name, relative) => {
+    const file = path.join(claudeDir, relative);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'prompt');
+    await expect(isDevFlowInstalled(claudeDir)).resolves.toBe(true);
   });
 
-  it('(9e) returns true when a devflow: skill dir exists but commands/devflow is absent', async () => {
-    await fs.mkdir(path.join(claudeDir, 'skills', 'devflow:software-design'), { recursive: true });
-    // commands/devflow and agents/devflow intentionally absent
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
-  });
-
-  it('(9e) returns true when commands/devflow exists (existing behavior preserved)', async () => {
-    await fs.mkdir(path.join(claudeDir, 'commands', 'devflow'), { recursive: true });
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
-  });
-
-  it('(9e) returns false when none of the owned namespaces are present', async () => {
-    // Empty claudeDir — no Devflow artifacts
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(false);
-  });
-
-  it('(9e) returns false when skills dir has only non-devflow entries', async () => {
-    // A skill dir without the devflow: prefix must not trigger detection
-    await fs.mkdir(path.join(claudeDir, 'skills', 'other-plugin:some-skill'), { recursive: true });
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(false);
-  });
+  it.each(['commands/devflow', 'agents/devflow', `skills/${skillFolderName('software-design')}`, 'skills/other'])
+    ('does not detect an empty %s folder', async relative => {
+      await fs.mkdir(path.join(claudeDir, relative), { recursive: true });
+      await expect(isDevFlowInstalled(claudeDir)).resolves.toBe(false);
+    });
 });
 
 describe('enumerateDryRunExtras', () => {

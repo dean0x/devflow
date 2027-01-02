@@ -43,7 +43,7 @@ Uninstall is the inverse of the install pipeline plus a boundary around what is 
 ## Exports and Detection
 
 - `removeAllDevFlow`, `removeSelectedPlugins`, `refreshRetainedCommandsAndAgents`, `isDevFlowInstalled`, `enumerateUserDevFlowContent`, `removeDevFlowInstallArtifacts`, `installArtifactPaths`, `enumerateDryRunExtras`, `sweepDevflowNamespaces`, `resolveDevflowDirCleanup`, `resolveProjectDataCleanup`, `resolveProjectDataPlan`, `partitionProjectData`, the phase runners and `userContentPaths` are all exported for direct testing.
-- **`isDevFlowInstalled(claudeDir)`** detects via `commands/devflow/` (exists), OR `agents/devflow/` (exists), OR any `devflow:`-prefixed skill dir in `skills/`. Keying off `commands/devflow/` alone misses commandless-plugin installs where agents and skills are still present.
+- **`isDevFlowInstalled(claudeDir)`** checks the uninstall plan's current and retired names for commands, agents and skills. Empty folders, personal files and an install record alone do not count.
 
 ## Scope: One Install, Legacy Local Cleanup (`D-SCOPE-RETIRED`, `D-LEGACY-LOCAL-CLEANUP`)
 

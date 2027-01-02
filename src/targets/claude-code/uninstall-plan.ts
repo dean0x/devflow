@@ -8,6 +8,7 @@ import { machineSwitches } from '../../core/curation-variants.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import { createPathSet } from '../../core/path-set.js';
+import { getPackageRoot } from '../../core/paths.js';
 import { skillFolderName, skillNameOfFolder } from '../../core/plugins.js';
 import { probeRegularFile, readRegularFileBytes } from '../../core/read-file-bytes.js';
 import { RETIRED_SHIPPED, retiredPathSet } from '../../core/retired-shipped-names.js';
@@ -57,6 +58,40 @@ const own = (file: string) => `${escapeName(file)} (kept: devflow did not instal
 const left = (file: string, reason: string) => `${escapeName(file)} (kept: ${reason})`;
 const bareSkills = new Set(LEGACY_SKILL_NAMES.filter(name => !name.startsWith('devflow:')));
 const retiredSkills = new Set(RETIRED_SHIPPED.skills.map(name => skillFolderName(name)));
+
+/** Check for a shipped asset without treating personal files or folders as an install. */
+export async function isDevFlowInstalled(claudeDir: string, mayRead: UninstallGuard = async () => true): Promise<boolean> {
+  const shipped = await loadShippedSet({ devflowDir: claudeDir, packageRoot: getPackageRoot(), workflowFolders: WORKFLOW_FOLDERS,
+    shadowListings: new Map() });
+  if (!shipped.ok) return false;
+  const paths = createPathSet([
+    ...shipped.shipped.files, ...retiredPathSet().files,
+    ...[...retiredSkills, ...bareSkills].map(name => `skills/${name}/SKILL.md`),
+    ...[...bareSkills].map(name => `skills/devflow/${name}/SKILL.md`),
+  ]);
+  let remaining = DEFAULT_ENTRY_CAP;
+  const scan = async (relative: string): Promise<boolean> => {
+    const folder = path.join(claudeDir, relative);
+    if (remaining === 0 || !await mayRead(folder)) return false;
+    const dir = await fs.opendir(folder).catch(() => null);
+    if (dir === null) return false;
+    try {
+      for (; remaining > 0;) {
+        remaining--;
+        const entry = await dir.read();
+        if (entry === null) return false;
+        const child = `${relative}/${entry.name}`;
+        if (entry.isDirectory() && paths.holds(child) && await scan(child)) return true;
+        if (!entry.isFile() || !paths.files.has(child) || !await mayRead(path.join(folder, entry.name))) continue;
+        const name = path.basename(folder);
+        if (relative !== `skills/${name}` || !bareSkills.has(name) || await judgeBareLegacySkill(folder, name) === 'devflow') return true;
+      }
+    } catch { /* absent or unreadable */ }
+    finally { await dir.close().catch(() => {}); }
+    return false;
+  };
+  return await scan('commands/devflow') || await scan('agents/devflow') || await scan('skills');
+}
 
 async function savedAgentHashes(opts: Options): Promise<(file: string, digest: string) => Promise<boolean>> {
   const mappingPath = path.join(opts.devflowDir, 'agent-models.json');
