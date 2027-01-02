@@ -40,7 +40,7 @@ function settlementIO(settings = CAPTURE) {
   };
 }
 
-function fixture(prior: Features | null, intended: Features = DISABLED) {
+function fixture(prior: Features | null, intended: Features = DISABLED, initialSettings = CAPTURE) {
   const state: InitManifestState = { intended: prior ?? intended, cleanup: null, persisted: false };
   const stillHeld = vi.fn(() => true);
   const io = {
@@ -49,7 +49,7 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
     rearmInference: vi.fn(async () => ({ ok: true, value: undefined } as const)),
     applySentinel: vi.fn(async () => ({ ok: true, value: undefined } as const)),
   };
-  let settings = CAPTURE;
+  let settings = initialSettings;
   const captureIO = {
     readFile: vi.fn(async () => settings),
     writeSettings: vi.fn(async (_path: string, updated: string, canCommit: () => boolean) => {
@@ -58,10 +58,13 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
       return true;
     }),
   };
-  const persist = () => persistManifestFailClosed({
-    devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
-    priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO,
-  }, state);
+  const persist = (tmpdirEdit?: { written: string; previous: string | undefined }) => {
+    const options = {
+      devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
+      priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO, tmpdirEdit,
+    };
+    return persistManifestFailClosed(options, state);
+  };
   const log = settlementIO();
   const settle = (lock: ManifestLockResult<ManifestTrackerOutcome>) => settleManifestStep({
     lock, state, priorReadable: prior !== null, prior, settingsPath: SETTINGS_PATH,
@@ -70,6 +73,16 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
   }, log);
   return { state, stillHeld, io, captureIO, settings: () => settings, persist, log, settle };
 }
+
+it.each([
+  ['/c/new', undefined, undefined],
+  ['/c/new', '/c/old', '/c/old'],
+  ['/c/user', '/c/old', '/c/user'],
+] as const)('keeps the right temporary folder after the manifest write fails (%s, %s)', async (current, previous, expected) => {
+  const run = fixture(previous === undefined ? null : PRIOR, DISABLED, JSON.stringify({ env: { TMPDIR: current, OTHER: 'keep' } }));
+  await run.persist({ written: '/c/new', previous });
+  expect(JSON.parse(run.settings()).env).toEqual({ OTHER: 'keep', ...(expected === undefined ? {} : { TMPDIR: expected }) });
+});
 
 function expectNoDrain({ drain }: ReturnType<typeof settlementIO>): void {
   expect(drain.drainMemoryQueue).not.toHaveBeenCalled();

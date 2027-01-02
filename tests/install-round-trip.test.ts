@@ -8,7 +8,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 requireBuiltCli();
 
 const RUN_TIMEOUT_MS = 120_000;
-const TEST_TIMEOUT_MS = 480_000;
+const TEST_TIMEOUT_MS = 120_000;
 
 let base = '';
 let home = '';
@@ -165,6 +165,20 @@ describe('install, second install and uninstall', () => {
     const installed = tree(join(home, '.claude'));
     devflowOk('init', '--recommended');
     expect(tree(join(home, '.claude'))).toEqual(installed);
+
+    const nativeWindows = process.platform === 'win32';
+    const installedGit = join(home, '.claude', 'skills', gitFolder);
+    const windowsGit = join(home, '.claude', 'skills', 'devflow.git');
+    if (!nativeWindows) renameSync(installedGit, windowsGit);
+    try {
+      const shadow = runDevflow(['skills', 'shadow', 'git'], nativeWindows ? undefined : windowsPreload());
+      expect(shadow.code, shadow.out).toBe(0);
+      expect(shadow.out).toContain('Shadowed git');
+      expect(shadow.out).not.toMatch(/inactive|not (active|installed)/i);
+      devflowOk('skills', 'unshadow', 'git');
+    } finally {
+      if (!nativeWindows) renameSync(windowsGit, installedGit);
+    }
 
     const generated = [
       join('agents', 'devflow', 'setup.md'),
@@ -692,6 +706,26 @@ describe('curation after an install', () => {
 });
 
 describe('an install that stopped in the middle', () => {
+  it('on Windows, asks the user to run init again when a settings update fails', () => {
+    const settings = join(home, '.claude', 'settings.json');
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+let refused = false;
+fs.promises.rename = async (from, to) => {
+  if (!refused && to === ${JSON.stringify(settings)} && JSON.parse(fs.readFileSync(from, 'utf8')).permissions?.deny?.length) {
+    refused = true;
+    throw Object.assign(new Error('Could not write settings'), { code: 'EPERM' });
+  }
+  return rename(from, to);
+};
+`);
+    const run = runDevflow(['init', '--recommended', '--security', 'user'], preload);
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(settings);
+    expect(run.out).toContain('npx devflow-kit init');
+    expect(run.out).not.toContain('Ready!');
+  }, TEST_TIMEOUT_MS);
+
   /** The three paths that the init of 3.38.0 and 3.39.0 left on Windows before it stopped. */
   function leaveBrokenInstall(): void {
     for (const kind of ['commands', 'agents']) {
@@ -1006,6 +1040,25 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(settingsEnv().TMPDIR).toBe(bashPath(dirname(base)));
     const uninstall = devflow('uninstall', '--yes');
     expect(uninstall.code, uninstall.out).toBe(0);
+    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+  }, TEST_TIMEOUT_MS);
+
+  it('leaves no temporary folder setting after a failed install, repair and uninstall', () => {
+    const manifest = join(home, '.devflow', 'manifest.json');
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {
+  if (to === ${JSON.stringify(manifest)}) throw Object.assign(new Error('Could not save the install record'), { code: 'EPERM' });
+  return rename(from, to);
+};
+`);
+    const failed = runDevflow(['init', '--recommended'], preload, { temp: { folder: base, tmpdir: '' } });
+    expect(failed.out).toContain('Could not save the install record');
+    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    const repaired = installTemp(base);
+    expect(repaired.code, repaired.out).toBe(0);
+    expect(settingsEnv().TMPDIR).toBe(bashPath(base));
+    devflowOk('uninstall', '--yes');
     expect(settingsEnv()).not.toHaveProperty('TMPDIR');
   }, TEST_TIMEOUT_MS);
 

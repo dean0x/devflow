@@ -37,6 +37,7 @@ import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifac
 import {
   installSettings,
   configureWindowsTmpdir,
+  removeWindowsTmpdir,
   installManagedSettings,
   installClaudeignore,
   hasClaudeignore,
@@ -660,6 +661,7 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   readonly settingsPath: string;
   readonly handle: InitSettingsLock;
   readonly captureIO: CaptureCleanupIO;
+  readonly tmpdirEdit?: { readonly written: string; readonly previous: string | undefined } | undefined;
 }, state: InitManifestState): Promise<ManifestTrackerOutcome | null> {
   if (!opts.handle.stillHeld()) return null;
   state.intended = opts.manifestData.features;
@@ -670,6 +672,17 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   if (!state.persisted && !opts.priorReadable) {
     state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);
     if (state.cleanup === 'lock-lost') return null;
+  }
+  if (!state.persisted && opts.tmpdirEdit !== undefined) {
+    if (!opts.handle.stillHeld()) return null;
+    const { written, previous } = opts.tmpdirEdit;
+    const settings: unknown = JSON.parse(await opts.captureIO.readFile(opts.settingsPath, 'utf-8'));
+    if (isJsonObject(settings) && isJsonObject(settings.env) && settings.env.TMPDIR === written) {
+      const restored = previous === undefined
+        ? removeWindowsTmpdir(settings, written)
+        : { ...settings, env: { ...settings.env, TMPDIR: previous } };
+      if (!await opts.captureIO.writeSettings(opts.settingsPath, JSON.stringify(restored, null, 2) + '\n', opts.handle.stillHeld)) return null;
+    }
   }
   return outcome;
 }
@@ -2411,51 +2424,45 @@ export const initCommand = new Command('init')
         p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
 
-      if (securityMode === 'managed') {
-        if (managedSettingsConfirmed) {
-          // Managed path: attempt sudo write, fall back to user on failure
-          s.stop('Configuring managed settings (may prompt for sudo password)...');
-          const managed = await installManagedSettings(rootDir, verbose);
-          if (!managed) {
-            // Real fallback: actually write to user settings (not just a warning)
-            p.log.warn('Managed settings write failed — deny list written to user settings instead');
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // update so manifest reflects reality
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
-            }
-          } else {
-            // Managed write succeeded — strip from user settings to avoid duplication.
-            // Uses the canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-            const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-            if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
+      if (securityMode === 'managed' && managedSettingsConfirmed) {
+        // Managed path: attempt sudo write, fall back to user on failure
+        s.stop('Configuring managed settings (may prompt for sudo password)...');
+        const managed = await installManagedSettings(rootDir, verbose);
+        if (!managed) {
+          p.log.warn('Managed settings write failed — deny list written to user settings instead');
+          try {
+            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+            securityMode = 'user';
+            if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
+          } catch (e) {
+            p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
           }
-          s.start('Finalizing installation...');
         } else {
-          // User declined sudo and chose the settings.json fallback.
-          // securityMode is 'managed' (from resolveSecurityAction or interactive choice) but
-          // managedSettingsConfirmed is false — honor the "fall back to settings.json" label
-          // by writing to user settings. Manifest will record 'user' to match reality.
-          if (templateDeny.length > 0) {
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // manifest must reflect where the deny list actually landed
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
-            }
-          }
+          const stripResult = await stripUserSecurityDenyList(userSettingsPath);
+          if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
         }
-      } else if (securityMode === 'user') {
-        // User mode (default): merge deny list into ~/.claude/settings.json
+        s.start('Finalizing installation...');
+      } else if (securityMode === 'user' || securityMode === 'managed') {
+        // A declined managed choice uses user settings too.
+        const declinedManaged = securityMode === 'managed';
         if (templateDeny.length > 0) {
           try {
             await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
+            securityMode = 'user';
+            if (verbose) p.log.success(declinedManaged
+              ? 'Security deny list written to ~/.claude/settings.json (declined managed)'
+              : 'Security deny list applied to ~/.claude/settings.json');
           } catch (e) {
-            if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
+            const message = e instanceof Error ? e.message : e;
+            if (process.platform === 'win32') {
+              s.stop('Installation failed');
+              p.log.error(`Could not update ${userSettingsPath}: ${message}`);
+              p.log.info(INCOMPLETE_INSTALL_HELP);
+              process.exitCode = 1;
+              return;
+            }
+            if (declinedManaged) p.log.warn(`Could not write deny list to user settings: ${message}`);
+            else if (verbose) p.log.warn(`Could not apply security deny list: ${message}`);
           }
         }
       } else if (securityMode === 'none') {
@@ -2592,6 +2599,7 @@ export const initCommand = new Command('init')
       }, handle);
 
       let installedTmpdir = existingManifest?.windowsTmpdir;
+      let tmpdirEdit: { written: string; previous: string | undefined } | undefined;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await readSettingsFile(settingsPath);
@@ -2656,6 +2664,7 @@ export const initCommand = new Command('init')
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         let nextTmpdir = installedTmpdir;
+        let previousTmpdir: string | undefined;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2667,7 +2676,10 @@ export const initCommand = new Command('init')
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
           const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
           if (temp?.message) p.log.info(temp.message);
-          if (temp) nextTmpdir = temp.installed;
+          if (temp) {
+            nextTmpdir = temp.installed;
+            if (env?.TMPDIR === installedTmpdir) previousTmpdir = installedTmpdir;
+          }
           content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
@@ -2680,6 +2692,9 @@ export const initCommand = new Command('init')
 
         if (content !== original) {
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
+          if (nextTmpdir !== undefined && nextTmpdir !== previousTmpdir && path.sep === path.win32.sep) {
+            tmpdirEdit = { written: nextTmpdir, previous: previousTmpdir };
+          }
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
@@ -2751,6 +2766,7 @@ export const initCommand = new Command('init')
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
         captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
+        tmpdirEdit,
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const installDir = path.join(claudeDir, 'agents', 'devflow');
