@@ -191,6 +191,7 @@ describe('uninstall preview and removal', () => {
     }
     const before = tree(base);
     const preview = devflowOk('uninstall', '--dry-run', ...args);
+    const previewRows = preview.split(/\r?\n/).map(line => line.trimEnd());
     expect(tree(base)).toEqual(before);
 
     const removed = devflowOk('uninstall', '--yes', '--keep-docs', ...args);
@@ -233,8 +234,9 @@ describe('uninstall preview and removal', () => {
       }
       for (const [file, bytes] of assets) {
         if (!bytes.startsWith('file:') || old.some(folder => file.startsWith(join(claude, folder) + sep))) continue;
-        if (!after.has(file)) expect(preview).toContain(file);
-        else expect(after.get(file)).toBe(bytes);
+        const willRemove = previewRows.some(line => line.endsWith(file) || line.includes(`${file} (a copy goes to `));
+        expect(after.has(file), file).toBe(!willRemove);
+        if (!willRemove) expect(after.get(file)).toBe(bytes);
       }
     }
   }, TEST_TIMEOUT_MS);
