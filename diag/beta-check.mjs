@@ -1,5 +1,5 @@
 // Checks the state of the home folder between the steps of beta-check.yml. Only the check `own` writes files in `.claude`.
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -9,6 +9,8 @@ const { EXPECTED, LATEST } = process.env;
 const claude = join(homedir(), '.claude');
 const devflow = join(homedir(), '.devflow');
 const snapshotFile = join(process.env.RUNNER_TEMP ?? tmpdir(), 'beta-check-snapshot.json');
+// Claude Code on Windows starts hooks with Git Bash. A plain `bash` can be the one of WSL.
+const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
 const ownFiles = {
   'skills/devflow.notes/SKILL.md': '---\nname: notes\ndescription: my notes\n---\nmine\n',
   'commands/devflow/own.md': '---\ndescription: my command\n---\nmine\n',
@@ -84,6 +86,22 @@ const checks = {
     check(Object.keys(after).length > 0, `${Object.keys(after).length} files in .claude`);
     check(changed.length === 0, `changed files: ${changed.slice(0, 20).join(', ') || 'none'}`);
     check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
+  },
+  hooks() {
+    const hooks = Object.entries(settings().hooks ?? {}).flatMap(([event, groups]) =>
+      groups.flatMap(group => group.hooks.map(hook => ({ event, command: hook.command ?? '' }))))
+      .filter(({ command }) => command.replaceAll('\\', '/').includes('/.devflow/'));
+    check(hooks.length > 0, `${hooks.length} devflow hooks to start`);
+    for (const { event, command } of hooks) {
+      const input = JSON.stringify({
+        session_id: 'beta-check', hook_event_name: event, cwd: process.cwd(), source: 'startup', prompt: 'hello',
+        transcript_path: join(tmpdir(), 'none.jsonl'),
+      });
+      const run = spawnSync(bash, ['-c', command], { encoding: 'utf-8', input, timeout: 60_000, killSignal: 'SIGKILL' });
+      const ok = run.status === 0 && run.stderr === '' && !run.stdout.includes('is paused for this project');
+      check(ok, `${event}: ${command.split(/[\\/]/).at(-1)} (exit ${run.status})`);
+      if (!ok) console.log(run.error ?? '', run.stderr?.slice(0, 1000), run.stdout?.slice(0, 1000));
+    }
   },
   removed() {
     const own = Object.keys(ownFiles).filter(file => existsSync(join(claude, file)));

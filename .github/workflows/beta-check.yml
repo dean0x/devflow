@@ -61,6 +61,8 @@ jobs:
         run: npx -y devflow-kit@beta init --recommended
       - name: Check that the second install changed nothing
         run: node "${{ github.workspace }}/diag/beta-check.mjs" same
+      - name: Start each installed hook
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" hooks
       - name: Add files of the user to the devflow folders
         run: node "${{ github.workspace }}/diag/beta-check.mjs" own
       - name: Uninstall
