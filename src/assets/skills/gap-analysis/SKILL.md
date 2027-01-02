@@ -34,7 +34,7 @@ Domain expertise for detecting gaps in design documents, specifications, and pla
 ### 2. Architecture
 
 **Detection patterns:**
-- Implied patterns violating existing conventions — new module structure that contradicts codebase layout
+- Implied patterns violating existing conventions — new module structure that contradicts a layout the project chose (docs, layout check, language, framework, repeated folders or file names), not one that only a test or script happens to hold in place
 - Missing integration points — feature touches shared state but integration method unspecified
 - Layering issues — business logic pushed to wrong layer (e.g., validation in presentation layer)
 - Undeclared dependencies — feature needs data/service not mentioned in scope

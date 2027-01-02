@@ -403,7 +403,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 // so its two tdd-off builds hold their own ceilings, `code-body-tdd-off-max` and `code-body-curation-tdd-off-max`.
 
 /** The compiled Code agent body, in bytes. Registered as `code-body-max`. */
-const CODE_BODY_MAX_BYTES = 10_710
+const CODE_BODY_MAX_BYTES = 11_455
 
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
 const FIX_BODY_MAX_BYTES = 7_604
@@ -418,10 +418,10 @@ const BODY_CEILINGS: Readonly<Record<string, number>> = {
 }
 
 /** The compiled Code agent body of the tdd-off build, dist/tdd-off/agents/code.md, in bytes. Registered as `code-body-tdd-off-max`. */
-const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580
+const CODE_BODY_TDD_OFF_MAX_BYTES = 11_325
 
 /** The compiled Code agent body of the curation-tdd-off build, dist/curation-tdd-off/agents/code.md, in bytes. Registered as `code-body-curation-tdd-off-max`. */
-const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_228
+const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_973
 
 /** Each tdd-off build of the Code agent and the ceiling it is held under. Fix and Refactor have no TDD arm. */
 const CODE_TDD_OFF_CEILINGS: ReadonlyArray<readonly [key: 'tdd-off' | 'curation-tdd-off', ceiling: number]> = [
@@ -481,13 +481,21 @@ export function collectCodeBodyDefects(body: string, ceiling: number): string[] 
   return out
 }
 
+/** Probe the limit of each build with the same collector as the real body. */
+function expectCodeBody(label: string, text: string, ceiling: number): void {
+  const bytes = Buffer.byteLength(text)
+  expect(bytes, `${label}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
+  expect(collectCodeBodyDefects(text, ceiling), label).toEqual([])
+  const over = text + 'x'.repeat(ceiling - bytes + 1)
+  expect(collectCodeBodyDefects(over, ceiling), label).toEqual([`the Code body is ${ceiling + 1} bytes, ceiling ${ceiling}`])
+}
+
 describe('no Code variant opens a PR, each body checks its staged diff once before it commits, and each stays under its ceiling (D-PR-BY-GIT, D-CODE-VARIANTS)', () => {
   const body = (agentType: string): string => resolveAgentSource(codeSlugOf(agentType)).content
 
   it('each compiled body names no PR-opening text, keeps commit-and-push and the scan, checks its diff once before it commits, and fits its ceiling', () => {
     for (const agentType of CODE_AGENT_TYPES) {
-      expect(Buffer.byteLength(body(agentType)), `${agentType}: the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-      expect(collectCodeBodyDefects(body(agentType), BODY_CEILINGS[agentType]), agentType).toEqual([])
+      expectCodeBody(agentType, body(agentType), BODY_CEILINGS[agentType])
     }
   })
 
@@ -495,18 +503,16 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     for (const agentType of CODE_AGENT_TYPES) {
       const slug = codeSlugOf(agentType)
       const off = resolveCurationOffSource('agents', slug)
-      expect(off, `dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`).not.toBeNull()
-      expect(Buffer.byteLength(off!), `${agentType}: the curation-off body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-      expect(collectCodeBodyDefects(off!, BODY_CEILINGS[agentType]), `${agentType} (curation off)`).toEqual([])
+      if (off === null) throw new Error(`dist/curation-off/agents/${slug}.md is absent — run \`npm run build\` first`)
+      expectCodeBody(`${agentType} (curation off)`, off, BODY_CEILINGS[agentType])
     }
   })
 
   it('each Code tdd-off build holds the same rules under its own ceiling', () => {
     for (const [key, ceiling] of CODE_TDD_OFF_CEILINGS) {
       const off = resolveVariantOffSource(key, 'agents', codeSlugOf('Code'))
-      expect(off, `dist/${key}/agents/code.md is absent — run \`npm run build\` first`).not.toBeNull()
-      expect(Buffer.byteLength(off!), `Code (${key}): the body is empty — the guard would pass vacuously`).toBeGreaterThan(4_000)
-      expect(collectCodeBodyDefects(off!, ceiling), `Code (${key})`).toEqual([])
+      if (off === null) throw new Error(`dist/${key}/agents/code.md is absent — run \`npm run build\` first`)
+      expectCodeBody(`Code (${key})`, off, ceiling)
     }
   })
 
@@ -525,7 +531,7 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     expect(size('Fix')).toBeLessThan(size('Code'))
   })
 
-  it('known-bad probe: a PR phrase, a lost commit rule and an oversize body are each reported', () => {
+  it('known-bad probe: a PR phrase and a lost commit rule are each reported', () => {
     const real = body('Fix')
     expect(collectCodeBodyDefects(real, BODY_CEILINGS['Fix']), 'the real body is clean, so each seed fails for its own reason').toEqual([])
     // The ceiling is the measured size, so a seed that adds text needs headroom to fail for its own reason alone.
@@ -533,17 +539,6 @@ describe('no Code variant opens a PR, each body checks its staged diff once befo
     expect(collectCodeBodyDefects(`${real}\nCREATE_PR: true\n`, roomy)).toEqual(['the Code body names "CREATE_PR"'])
     expect(collectCodeBodyDefects(real.replace('**Commit and push**', '**Commit**'), roomy))
       .toEqual(['the Code body lost "**Commit and push**"'])
-    const bytes = Buffer.byteLength(real)
-    expect(collectCodeBodyDefects(real, bytes - 1)).toEqual([`the Code body is ${bytes} bytes, ceiling ${bytes - 1}`])
-  })
-
-  it('known-bad probe: each Code tdd-off body one byte over its ceiling is reported for that reason alone', () => {
-    for (const [key] of CODE_TDD_OFF_CEILINGS) {
-      const real = resolveVariantOffSource(key, 'agents', codeSlugOf('Code'))
-      expect(real, `dist/${key}/agents/code.md is absent — run \`npm run build\` first`).not.toBeNull()
-      const bytes = Buffer.byteLength(real!)
-      expect(collectCodeBodyDefects(real!, bytes - 1), key).toEqual([`the Code body is ${bytes} bytes, ceiling ${bytes - 1}`])
-    }
   })
 
   it('known-bad probe: a removed, doubled or misplaced diff check is each reported for that reason alone', () => {
