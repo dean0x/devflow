@@ -23,6 +23,7 @@ vi.mock('@clack/prompts', async importOriginal => {
 import * as p from '@clack/prompts';
 
 import {
+  enumerateDryRunExtras,
   formatPluginRemovedLine,
   formatUninstallOutro,
   formatUninstallRefusedSummary,
@@ -410,6 +411,28 @@ describe('a full uninstall removes a linked Devflow folder as a link and leaves 
       expect(await exists(folderPath(row)), 'the link was removed').toBe(false);
     },
   );
+
+  it('removes listed files through a linked commands parent and keeps the other files', async () => {
+    const row = FOLDER_ROWS[0];
+    const linked = path.join(claudeDir, 'commands');
+    const target = path.join(outside, 'devflow');
+    const listed = path.join(target, row.owned[0]);
+    const own = path.join(target, 'own.md');
+    await fs.mkdir(target, { recursive: true });
+    await fs.symlink(outside, linked, 'dir');
+    await fs.writeFile(listed, OWNED_BYTES);
+    await fs.writeFile(own, USER_BYTES);
+    const alias = path.join(folderPath(row), row.owned[0]);
+    expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(
+      `${alias} (a copy goes to ~/.devflow/install-backups: it differs from this version)`,
+    );
+    expect(await runFullPhaseForScope({ scope: 'user', claudeDir, devflowDir,
+      devflowScriptsDir: path.join(devflowDir, 'scripts'), verbose: false, keepDocs: true, isTTY: false,
+    })).toBe('complete');
+    expect(await isLink(linked)).toBe(true);
+    expect(await exists(listed)).toBe(false);
+    await expect(fs.readFile(own, 'utf8')).resolves.toBe(USER_BYTES);
+  });
 
   it('a linked agents/devflow: no agent file the link leads to is rewritten, and the link is removed', async () => {
     const row = FOLDER_ROWS[1];

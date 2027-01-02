@@ -49,6 +49,7 @@ import * as p from '@clack/prompts';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { runCleanupPhase, runFullPhaseForScope, runSelectivePhaseForScope } from '../src/cli/commands/uninstall.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
+import { getPackageRoot } from '../src/core/paths.js';
 import * as claudePaths from '../src/targets/claude-code/claude-paths.js';
 import { DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 
@@ -125,12 +126,13 @@ async function seedLegacyRepo(repo: string): Promise<void> {
   execFileSync('git', ['init', '-q'], { cwd: repo });
   const claude = path.join(repo, '.claude');
   const devflow = path.join(repo, '.devflow');
+  const packageRoot = getPackageRoot();
   await fs.mkdir(path.join(claude, 'commands', 'devflow'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'commands', 'devflow', 'implement.md'), '# implement\n');
+  await fs.copyFile(path.join(packageRoot, 'dist', 'commands', 'implement.md'), path.join(claude, 'commands', 'devflow', 'implement.md'));
   await fs.mkdir(path.join(claude, 'agents', 'devflow'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'agents', 'devflow', 'code.md'), '# code\n');
+  await fs.copyFile(path.join(packageRoot, 'dist', 'agents', 'code.md'), path.join(claude, 'agents', 'devflow', 'code.md'));
   await fs.mkdir(path.join(claude, 'skills', 'devflow:testing'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'skills', 'devflow:testing', 'SKILL.md'), '# testing\n');
+  await fs.copyFile(path.join(packageRoot, 'src', 'assets', 'skills', 'testing', 'SKILL.md'), path.join(claude, 'skills', 'devflow:testing', 'SKILL.md'));
   await fs.writeFile(path.join(claude, 'settings.json'), JSON.stringify({
     hooks: {
       Stop: [hookEntry(`${devflow}/scripts/hooks/run-hook capture-turn`)],

@@ -19,7 +19,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { computeAssetsToRemove, enumerateDryRunExtras, formatDryRunPlan, removeAllDevFlow, removeSelectedPlugins, sweepDevflowNamespaces } from '../../src/cli/commands/uninstall.js';
+import { computeAssetsToRemove, formatDryRunPlan, removeSelectedPlugins, sweepDevflowNamespaces } from '../../src/cli/commands/uninstall.js';
+import { getPackageRoot } from '../../src/core/paths.js';
+import { planUninstall } from '../../src/targets/claude-code/uninstall-plan.js';
 import { workflowFolderShadowRefusal } from '../../src/cli/commands/skills.js';
 import { ALL_SWITCHES_ON, type VariantSwitches } from '../../src/core/curation-variants.js';
 import { FOLDER_VARIANT_KEYS, stampBuildId, workflowBuildId, workflowFolderFiles, workflowFolderKey, workflowFolderRelPath, workflowFoldersRootRelPath, type WorkflowFolder } from '../../src/core/mds-variants.js';
@@ -507,11 +509,22 @@ describe('a link at the folder is never followed', () => {
   });
 });
 
-describe('the uninstall knows the folder (TP-21 uninstall half)', () => {
+describe('the uninstall knows the folder', () => {
+  const mayRead = async () => true;
+  async function plan(preview: boolean, workflowFolders: readonly WorkflowFolder[]) {
+    const result = await planUninstall({ scope: 'user', claudeDir, devflowDir, backupDevflowDir: devflowDir,
+      packageRoot: getPackageRoot(), hashes: new Set(), manifest: null, preview, mayRead, workflowFolders,
+    }, () => undefined);
+    if (!result.ok) throw new Error(result.reason);
+    expect(await result.plan.copy()).toBe(true);
+    await result.plan.remove(mayRead);
+    return result.plan.lines();
+  }
+
   it('a full uninstall removes the folder', async () => {
     await install(ON);
 
-    await removeAllDevFlow(claudeDir, path.join(devflowDir, 'scripts'), false, undefined, FOLDER_SET);
+    await plan(false, [FIXTURE_FOLDER]);
     expect(await exists(folderDir())).toBe(false);
   });
 
@@ -532,9 +545,8 @@ describe('the uninstall knows the folder (TP-21 uninstall half)', () => {
 
   it('the dry run lists the folder', async () => {
     await install(ON);
-    const extras = await enumerateDryRunExtras(claudeDir, devflowDir, FOLDER_SET);
-    expect(extras).toContain(folderDir());
-    expect(await enumerateDryRunExtras(claudeDir, devflowDir, new Set()), 'without the set the folder is not known').not.toContain(folderDir());
+    expect(await plan(true, [FIXTURE_FOLDER])).toContain(folderDir());
+    expect(await plan(true, [])).toContain(`${folderDir()} (kept: devflow did not install it)`);
   });
 
   it('a selective uninstall of the owning plugin removes the folder as a skill, never as a command, and plans it', async () => {

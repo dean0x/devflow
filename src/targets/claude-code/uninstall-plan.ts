@@ -1,0 +1,257 @@
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { rewriteAgentFrontmatter } from '../../core/agent-frontmatter.js';
+import { loadShippedAgentDefaults, readAgentMapping, resolveEffective } from '../../core/agent-models.js';
+import { agentSourceDirs } from '../../core/assets.js';
+import { machineSwitches } from '../../core/curation-variants.js';
+import type { ManifestData } from '../../core/manifest.js';
+import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
+import { createPathSet } from '../../core/path-set.js';
+import { skillFolderName, skillNameOfFolder } from '../../core/plugins.js';
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { RETIRED_SHIPPED, retiredPathSet } from '../../core/retired-shipped-names.js';
+import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES, type PrepassTarget } from './install-backup.js';
+import { getInstallTarget } from './install-targets.js';
+import { LEGACY_SKILL_NAMES } from './legacy.js';
+import { judgeBareLegacySkill } from './legacy-sweep.js';
+import { hashBytes, loadPackagedHashes } from './packaged-hashes.js';
+import { installedPromptBytes } from './prompt-text.js';
+import { loadShippedSet } from './shipped-set.js';
+
+export const loadUninstallPackage = loadPackagedHashes;
+export type UninstallGuard = (file: string) => Promise<boolean>;
+
+type Options = {
+  readonly scope: 'user' | 'local';
+  readonly claudeDir: string;
+  readonly devflowDir: string;
+  readonly backupDevflowDir: string;
+  readonly packageRoot: string;
+  readonly hashes: ReadonlySet<string>;
+  readonly manifest: ManifestData | null;
+  readonly preview: boolean;
+  readonly mayRead: UninstallGuard;
+  readonly include?: (folder: string) => PrepassTarget['include'];
+  readonly skipAgents?: boolean;
+  readonly workflowFolders?: readonly WorkflowFolder[];
+};
+
+export type UninstallPlan = {
+  readonly mayRead: UninstallGuard;
+  readonly copy: (guard?: UninstallGuard) => Promise<boolean>;
+  readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
+  readonly lines: () => readonly string[];
+  readonly removesAgent: (name: string) => boolean;
+};
+
+type Result = { readonly ok: true; readonly plan: UninstallPlan } | { readonly ok: false; readonly reason: string };
+const BACKUPS = '~/.devflow/install-backups';
+const own = (file: string) => `${escapeName(file)} (kept: devflow did not install it)`;
+const left = (file: string, reason: string) => `${escapeName(file)} (kept: ${reason})`;
+const bareSkills = new Set(LEGACY_SKILL_NAMES.filter(name => !name.startsWith('devflow:')));
+const retiredSkills = new Set(RETIRED_SHIPPED.skills.map(name => skillFolderName(name)));
+
+async function savedAgentHashes(opts: Options): Promise<(file: string, digest: string) => Promise<boolean>> {
+  const mappingPath = path.join(opts.devflowDir, 'agent-models.json');
+  if (opts.skipAgents || !await opts.mayRead(mappingPath)) return async () => false;
+  const mapping = await readAgentMapping(opts.devflowDir);
+  if (!mapping.ok) return async () => false;
+  const dirs = agentSourceDirs(opts.packageRoot, opts.manifest === null ? undefined : machineSwitches(opts.manifest.features));
+  let defaults: ReturnType<typeof loadShippedAgentDefaults> | undefined;
+  return async (file, digest) => {
+    if (path.dirname(file) !== getInstallTarget(opts.claudeDir).agentsDir) return false;
+    const name = path.basename(file, '.md');
+    if (!Object.hasOwn(mapping.value.agents, name)) return false;
+    for (const dir of dirs) {
+      const source = path.join(dir, path.basename(file));
+      const read = await readRegularFileBytes(source, MAX_INSTALL_FILE_BYTES);
+      if (!read.ok) {
+        if (read.code === 'ENOENT') continue;
+        return false;
+      }
+      const bytes = installedPromptBytes(source, read.bytes);
+      const shipped = await (defaults ??= loadShippedAgentDefaults(dirs));
+      for (const proxyEnabled of [false, true]) {
+        const { model, provider, effort } = resolveEffective(name, mapping.value, shipped, proxyEnabled);
+        if (model === undefined) continue;
+        const rendered = rewriteAgentFrontmatter(bytes.toString('utf8'), { model, provider, effort: effort ?? null });
+        if (rendered.ok && hashBytes(Buffer.from(rendered.value.content)) === digest) return true;
+      }
+      return false;
+    }
+    return false;
+  };
+}
+
+/** Plan one scope without a write. The same plan applies in preview mode. */
+export async function planUninstall(opts: Options, report: (line: string, level?: 'info' | 'error') => void): Promise<Result> {
+  const { claudeDir, devflowDir, mayRead, preview } = opts;
+  const notes = new Map<string, string>();
+  const { agentsDir } = getInstallTarget(claudeDir);
+  const shipped = await loadShippedSet({
+    devflowDir, packageRoot: opts.packageRoot, workflowFolders: opts.workflowFolders ?? WORKFLOW_FOLDERS,
+    mayReadShadow: mayRead,
+    onUnreadableShadow: folder => notes.set(folder, left(folder, 'could not read the shadow')),
+  });
+  if (!shipped.ok) return shipped;
+  const session = createBackupSession({
+    ...opts, keep: true, now: () => new Date(), bytes: randomBytes, shipped: shipped.shipped,
+    retired: createPathSet([...retiredPathSet().files, 'rules/devflow/commands.md']),
+  });
+  const folders: PrepassTarget[] = [];
+  const whole: string[] = [];
+  const links: string[] = [];
+  const addFolder = async (folder: string, legacy = false, bare?: string): Promise<void> => {
+    if (!await mayRead(folder)) return;
+    const stat = await fs.lstat(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') notes.set(folder, left(folder, 'could not read it'));
+      return null;
+    });
+    if (stat === null) return;
+    if (bare !== undefined) {
+      if (!await mayRead(path.join(folder, 'SKILL.md'))) return;
+      const verdict = await judgeBareLegacySkill(folder, bare);
+      if (verdict === 'devflow') whole.push(folder);
+      else if (verdict !== 'absent') notes.set(folder, left(folder, verdict === 'other'
+        ? 'devflow did not make this folder' : 'devflow could not tell if it made this folder'));
+    } else if (stat.isSymbolicLink() && opts.scope === 'user' && opts.include === undefined) {
+      links.push(folder);
+    } else if (!stat.isDirectory()) {
+      notes.set(folder, own(folder));
+    } else if (legacy) {
+      whole.push(folder);
+    } else {
+      folders.push({ folder, include: opts.include?.(folder) });
+    }
+  };
+  for (const kind of ['commands', 'agents', 'rules']) {
+    if (kind !== 'agents' || !opts.skipAgents) await addFolder(path.join(claudeDir, kind, 'devflow'));
+  }
+  const skills = path.join(claudeDir, 'skills');
+  if (await mayRead(skills)) {
+    let names: string[] = [];
+    try {
+      const dir = await fs.opendir(skills);
+      try {
+        for (let n = 0; n <= DEFAULT_ENTRY_CAP; n++) {
+          const entry = await dir.read();
+          if (entry === null) break;
+          names.push(entry.name);
+        }
+      } finally {
+        await dir.close();
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') notes.set(skills, left(skills, 'could not read it'));
+      names = [];
+    }
+    if (names.length > DEFAULT_ENTRY_CAP) notes.set(skills, left(skills, 'too many entries'));
+    else for (const name of names.sort()) {
+      const folder = path.join(skills, name);
+      const current = shipped.shipped.holds(`skills/${name}`);
+      if (current) await addFolder(folder);
+      else if (opts.include === undefined && (name === 'devflow' || retiredSkills.has(name))) await addFolder(folder, true);
+      else if (opts.include === undefined && bareSkills.has(name)) await addFolder(folder, false, name);
+      else if (skillNameOfFolder(name) !== null) notes.set(folder, own(folder));
+    }
+  }
+
+  await session.prepass(folders);
+  const expected = await savedAgentHashes(opts);
+  const checked = new Map<string, { digest: string; copy: boolean }>();
+  const agents = new Set<string>();
+  async function read(file: string) {
+    if (!await mayRead(file) || !await session.canReadListed(file)) return null;
+    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES);
+    return result.ok ? result.bytes : null;
+  }
+  for (const entry of session.snapshot().records ?? []) {
+    if (entry.kind !== 'file' || entry.action !== 'remove' || path.basename(entry.path) === '.DS_Store') continue;
+    if (path.dirname(entry.path) === agentsDir) agents.add(entry.path);
+    const bytes = await read(entry.path);
+    if (bytes === null) {
+      notes.set(entry.path, left(entry.path, 'could not read it'));
+      continue;
+    }
+    const digest = hashBytes(bytes);
+    checked.set(entry.path, { digest, copy: !opts.hashes.has(digest) && !await expected(entry.path, digest) });
+  }
+
+  const savedCopies = new Set<string>();
+  let copiedBytes = 0;
+  const copies = async (guard = mayRead): Promise<boolean> => {
+    for (const [file, { digest, copy }] of checked) {
+      if (!copy || savedCopies.has(file) || !await guard(file)) continue;
+      const bytes = await read(file);
+      if (bytes === null || hashBytes(bytes) !== digest) continue;
+      copiedBytes += bytes.length;
+      if (copiedBytes > MAX_INSTALL_COPY_BYTES) {
+        report(`Could not save ${escapeName(file)}: copy size limit. Nothing was removed.`, 'error');
+        return false;
+      }
+      const result = await session.copyChanged(file, bytes);
+      if (!result.ok) {
+        report(`Could not save ${escapeName(file)} in ${escapeName(result.path)} (${result.code}). Nothing was removed.`, 'error');
+        return false;
+      }
+      savedCopies.add(file);
+    }
+    return true;
+  };
+
+  const remove = async (guard: UninstallGuard, wipe = false): Promise<void> => {
+    for (const folder of links) {
+      if (!await guard(folder)) {
+        notes.set(folder, left(folder, 'could not remove it'));
+        continue;
+      }
+      const result = await session.removeExact(folder, true);
+      if (result.status === 'kept') notes.set(folder, left(folder, 'could not remove it'));
+    }
+    for (const { folder } of folders) {
+      await session.removeListed(folder, async file => {
+        const wanted = checked.get(file);
+        const bytes = await read(file);
+        if (bytes === null || hashBytes(bytes) !== wanted?.digest) {
+          if (!notes.has(file)) notes.set(file, left(file, 'it changed during uninstall'));
+          return false;
+        }
+        return wipe || !wanted.copy || savedCopies.has(file);
+      }, guard);
+    }
+    for (const folder of whole) {
+      if (!await guard(folder)) continue;
+      const result = await session.moveWhole(folder);
+      if (result.status === 'kept') notes.set(folder, left(folder, 'could not move it'));
+    }
+    if (!preview) {
+      const snap = session.snapshot();
+      const saved = [...snap.copied, ...(wipe ? [] : snap.moved)];
+      if (saved.length > 0 && snap.runFolder !== null) {
+        report(`Files saved in ${escapeName(snap.runFolder)}:`);
+        for (const { original } of saved) report(`  ${escapeName(original)}`);
+      }
+      for (const line of lines(true)) report(line);
+    }
+  };
+
+  function lines(keptOnly = false): string[] {
+    const result = new Map(notes);
+    const snap = session.snapshot();
+    for (const entry of snap.records ?? []) {
+      if (result.has(entry.path)) continue;
+      if (entry.action === 'keep') result.set(entry.path, own(entry.path));
+      else if (entry.action === 'failed') result.set(entry.path, left(entry.path, 'could not check or remove it'));
+      else if (!keptOnly) result.set(entry.path, entry.action === 'copy-remove'
+        ? `${escapeName(entry.path)} (${whole.includes(entry.path) ? `moves to ${BACKUPS}` : `a copy goes to ${BACKUPS}: it differs from this version`})`
+        : escapeName(entry.path));
+    }
+    return [...result].sort(([a], [b]) => a.localeCompare(b)).map(([, line]) => line);
+  }
+
+  return { ok: true, plan: {
+    mayRead, copy: copies, remove, lines,
+    removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
+  } };
+}

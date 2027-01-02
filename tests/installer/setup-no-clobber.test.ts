@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { removeAllDevFlow } from '../../src/cli/commands/uninstall.js';
+import { runFullPhaseForScope } from '../../src/cli/commands/uninstall.js';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { DEVFLOW_PLUGINS, buildAssetMaps } from '../../src/core/plugins.js';
 import { installViaFileCopy } from '../../src/targets/claude-code/installer.js';
@@ -77,7 +77,9 @@ describe('install with a user-owned Setup agent', () => {
 
     await expect(fs.lstat(shipped)).rejects.toHaveProperty('code', 'ENOENT');
     expect(warnings.filter(message => message.includes(userAgent))).toHaveLength(1);
-    await removeAllDevFlow(claudeDir, path.join(devflowDir, 'scripts'), false);
+    expect(await runFullPhaseForScope({ scope: 'user', claudeDir, devflowDir,
+      devflowScriptsDir: path.join(devflowDir, 'scripts'), verbose: false, keepDocs: true, isTTY: false,
+    })).toBe('complete');
     expect(await fs.readdir(path.join(claudeDir, 'agents'))).toEqual(['team']);
     expect(await fs.readFile(userAgent, 'utf-8')).toBe(ownSetup);
   });

@@ -157,6 +157,8 @@ export interface LoadShippedSetOptions {
   readonly workflowFolders: readonly WorkflowFolder[];
   /** Shadow listings the caller already holds. Given, no shadow is read from disk. */
   readonly shadowListings?: ReadonlyMap<string, readonly string[]>;
+  readonly onUnreadableShadow?: (folder: string) => void;
+  readonly mayReadShadow?: (target: string) => Promise<boolean>;
 }
 
 export type LoadShippedSetResult =
@@ -184,9 +186,21 @@ export async function loadShippedSet(options: LoadShippedSetOptions): Promise<Lo
     const found = new Map<string, readonly string[]>();
     for (const skill of skills) {
       const shadowDir = path.join(options.devflowDir, 'skills', skill);
-      if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
+      if (await options.mayReadShadow?.(path.join(shadowDir, 'SKILL.md')) === false) continue;
+      const state = await validateSkillShadow(shadowDir);
+      if (state !== 'valid') {
+        if (options.onUnreadableShadow !== undefined) {
+          const fault = await fs.stat(path.join(shadowDir, 'SKILL.md')).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
+          if (fault !== undefined && fault !== 'ENOENT' && fault !== 'ENOTDIR') options.onUnreadableShadow(shadowDir);
+        }
+        continue;
+      }
       const listed = await listFiles(shadowDir);
-      if (!listed.ok) return { ok: false, reason: `shadow of skill "${skill}": ${listed.reason}` };
+      if (!listed.ok) {
+        if (options.onUnreadableShadow === undefined) return { ok: false, reason: `shadow of skill "${skill}": ${listed.reason}` };
+        options.onUnreadableShadow(shadowDir);
+        continue;
+      }
       found.set(skill, listed.files);
     }
     shadowListings = found;

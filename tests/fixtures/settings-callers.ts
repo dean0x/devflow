@@ -69,12 +69,10 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['securityCommand.action', 'settings path', 1, 'user only', 'Reads or changes the deny list in user settings.'],
   ]),
   ...reviewed('src/cli/commands/uninstall.ts', [
-    ['enumerateDryRunExtras', 'agents path', 1, 'read only', 'Lists agent files that the selected scope can remove.'],
     ['isDevFlowInstalled', 'agents path', 1, 'read only', 'Checks if the selected folder has an install.'],
     ['legacyLocalInstallPaths', 'claude folder', 1, 'resolver', 'Locates the project folder for legacy uninstall.'],
     ['legacyLocalInstallPaths', 'resolver call', 1, 'resolver', 'Rejects a legacy root that aliases the user or machine root.'],
     ['refreshRetainedCommandsAndAgents', 'agents path', 1, 'target', 'Refreshes the agents kept by the selected scope.'],
-    ['removeAllDevFlow', 'agents path', 1, 'target', 'Removes the Devflow agent namespace from the selected scope.'],
     ['removeConfirmedUserDenyList', 'resolver call', 1, 'user only', 'Finds the machine lock root for a confirmed user settings edit.'],
     ['removeSelectedPlugins', 'agents path', 1, 'target', 'Removes agent files from the selected scope for the chosen plugins.'],
     ['runCleanupPhase', 'resolver call', 1, 'user only', 'Finds the user folder after the user-scope gate.'],
@@ -83,6 +81,9 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runSelectivePhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a selective uninstall can restore.'],
     ['runSelectivePhaseForScope', 'settings path', 1, 'goes', 'Removes ambient hooks from the selected scope.'],
     ['sweepDevflowNamespaces', 'agents path', 1, 'target', 'Removes orphan agent files from the selected scope.'],
+  ]),
+  ...reviewed('src/targets/claude-code/uninstall-plan.ts', [
+    ['planUninstall', 'agents path', 1, 'read only', 'Checks if this agent is listed for removal in the selected scope.'],
   ]),
   ...reviewed('src/core/claude-md-audit.ts', [
     ['claudeMdAuditRoots', 'claude folder', 1, 'read only', 'Finds the project CLAUDE.md file under .claude for the audit.'],
