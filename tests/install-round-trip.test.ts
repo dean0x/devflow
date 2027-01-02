@@ -190,11 +190,14 @@ describe('uninstall preview and removal', () => {
     put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('2.0.0', 'devflow-implement')));
     put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
     const qa = join('skills', skillFolderName('qa'), 'SKILL.md');
+    const note = join(dirname(qa), 'note.txt');
+    const noteBytes = Buffer.from('My QA note\r\n');
     put(join(repo, '.claude'), qa, readFileSync(join(home, '.claude', qa)));
     const released = readFileSync(join(ROOT, 'tests', 'fixtures', 'released-legacy-skills', 'python.SKILL.md'));
     for (const root of [home, repo]) {
       const claude = join(root, '.claude');
       for (const file of own) put(claude, file, `Own file in ${root}: ${file}\n`);
+      if (mode !== 'plugin') put(claude, note, noteBytes);
       put(claude, edited, `Edited command in ${root}\n`);
       put(claude, join(old[0], 'SKILL.md'), released);
       for (const folder of old) put(claude, join(folder, 'nested', 'note.txt'), `Old note in ${root}: ${folder}\n`);
@@ -218,6 +221,8 @@ describe('uninstall preview and removal', () => {
     for (const [root, selected] of [[home, removeHome], [repo, removeRepo]] as const) {
       if (!selected) continue;
       const claude = join(root, '.claude');
+      if (mode !== 'plugin') expect([existsSync(join(claude, qa)), existsSync(join(claude, note)) && readFileSync(join(claude, note))])
+        .toEqual([false, noteBytes]);
       const run = runs[nextRun++] ?? '';
       expect(dirname(run)).toBe(join(home, '.devflow', 'install-backups'));
       for (const file of own) {

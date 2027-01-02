@@ -2412,16 +2412,26 @@ describe('full uninstall with a routing check', () => {
     await fs.readlink(link);
   });
 
+  async function seedRemovalSettings(root: string, state: string) {
+    const settings = path.join(root, 'settings.json');
+    const manifest = path.join(state, 'manifest.json');
+    const hooks = [{ type: 'command', command: runHookCommand(state, 'preamble') }];
+    const bytes = JSON.stringify({ model: 'opus', hooks: { UserPromptSubmit: [{ hooks }] } });
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-bug-analysis', 'devflow-ambient'],
+      features: { ambient: true }, installedAt: 'then', updatedAt: 'then' });
+    await fs.mkdir(state, { recursive: true });
+    await Promise.all([fs.writeFile(settings, bytes), fs.writeFile(manifest, record)]);
+    return { settings, bytes, manifest, record };
+  }
+
   it.each([
     [[], '--dry-run'], [[], '--yes'],
-    [['--plugin', 'bug-analysis'], '--dry-run'], [['--plugin', 'bug-analysis'], '--yes'],
+    [['--plugin', 'bug-analysis,ambient'], '--dry-run'], [['--plugin', 'bug-analysis,ambient'], '--yes'],
   ] as const)('stops on a local listed path check error (%j %s)', async (plugins, flag) => {
     const { repo, file } = await seedLocalCommand();
-    const settings = path.join(repo, '.claude', 'settings.json');
-    const bytes = JSON.stringify({ statusLine: { type: 'command', command: scriptCommand(path.join(repo, '.devflow', 'scripts', 'hud.sh')) } });
-    await fs.writeFile(settings, bytes);
+    const { settings, bytes, manifest, record } = await seedRemovalSettings(path.join(repo, '.claude'), path.join(repo, '.devflow'));
     const lstat = fs.lstat.bind(fs);
-    vi.spyOn(fs, 'lstat').mockImplementation(async (target, ...args) => {
+    const fault = vi.spyOn(fs, 'lstat').mockImplementation(async (target, ...args) => {
       if (target === file && args.length === 0) throw Object.assign(new Error(), { code: 'EACCES' });
       return lstat(target, ...args);
     });
@@ -2430,21 +2440,38 @@ describe('full uninstall with a routing check', () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining(`${file} (EACCES)`));
     await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
     await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
     await expect(fs.access(path.join(devflowDir, BACKUP_ROOT_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+    fault.mockRestore();
+    expect(await runCommand(false, ['--scope', 'local', ...plugins, '--yes'], repo)).toBe(0);
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({ model: 'opus' });
+    if (plugins.length) expect(JSON.parse(await fs.readFile(manifest, 'utf8'))).toMatchObject({ plugins: [] });
+    else await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('caps the total copies for both scopes in one run', async () => {
     const { repo, file } = await seedLocalCommand();
-    for (const root of [home, repo]) {
-      for (const name of ['code', 'debug', 'evaluate', 'plan', 'track']) {
-        const target = path.join(root, '.claude', 'agents', 'devflow', `${name}.md`);
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, 'edit');
-        await fs.truncate(target, 8 * 1024 * 1024);
-      }
+    const full = Buffer.alloc(8 * 1024 * 1024, 1);
+    const last = path.join(repo, '.claude', 'agents', 'devflow', 'plan.md');
+    const targets = [home, repo].flatMap(root => ['code', 'debug', 'evaluate', 'plan'].map(name =>
+      path.join(root, '.claude', 'agents', 'devflow', `${name}.md`)));
+    const below = full.length - Buffer.byteLength('local edit') - 1;
+    for (const target of targets) {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, target === last ? full.subarray(0, below) : full);
     }
-    expect(await runCommand(false, ['--dry-run'], repo)).toBe(1);
-    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+    expect(await runCommand(false, ['--dry-run'], repo)).toBe(0);
+    const over = full.subarray(0, below + 2);
+    await fs.writeFile(last, over);
+    for (const scope of ['user', 'local']) expect(await runCommand(false, ['--scope', scope, '--dry-run'], repo)).toBe(0);
+    const error = vi.spyOn(clack.log, 'error');
+    for (const flag of ['--dry-run', '--yes']) {
+      error.mockClear();
+      expect(await runCommand(false, [flag], repo)).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not save .+: copy size limit\. Nothing was removed\.$/));
+      await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+      for (const target of targets) expect((await fs.readFile(target)).equals(target === last ? over : full), target).toBe(true);
+    }
   });
 
   it('removes the local scope even when the user scope must wait', async () => {
@@ -2498,21 +2525,24 @@ describe('full uninstall with a routing check', () => {
     const manifest = (...plugins: string[]) => JSON.stringify({ version: '3.5.0', plugins,
       features: { ambient: false }, installedAt: 'then', updatedAt: 'then',
     });
-    const userSkill = path.join(claudeDir, 'skills', 'devflow:security', 'SKILL.md');
+    const userSkill = path.join(claudeDir, 'skills', skillFolderName('security'), 'SKILL.md');
     const entries = [
       [file, 'local edit', 'copy'],
-      [path.join(path.dirname(file), 'dynamic-plan.md'), 'retired command', 'copy'],
+      ...['dynamic-build', 'dynamic-plan', 'dynamic-profile', 'dynamic-tickets'].map(name =>
+        [path.join(path.dirname(file), `${name}.md`), `retired ${name}`, 'copy']),
+      [path.join(path.dirname(file), 'implement.md'), 'retained command', 'omit'],
       [path.join(path.dirname(file), 'my-command.md'), 'my command', 'keep'],
       [path.join(retired, 'SKILL.md'), 'retired skill', 'move'],
-      [path.join(localSkills, ['devflow', 'my-skill'].join(':'), 'SKILL.md'), 'my skill', 'keep-folder'],
+      [path.join(localSkills, skillFolderName('my-skill'), 'SKILL.md'), 'my skill', 'keep-folder'],
       [path.join(localSkills, 'devflow', 'SKILL.md'), 'nested skill', 'omit'],
       [path.join(localSkills, 'security', 'SKILL.md'), 'bare skill', 'omit'],
-      [path.join(localSkills, 'devflow:security', 'SKILL.md'), 'shared skill', 'omit'],
-      [path.join(localSkills, 'devflow:typescript', 'SKILL.md'), 'retained skill', 'omit'],
+      [path.join(claudeDir, 'skills', 'security', 'SKILL.md'), 'own security skill', 'omit'],
+      [path.join(localSkills, skillFolderName('security'), 'SKILL.md'), 'shared skill', 'omit'],
+      [path.join(localSkills, skillFolderName('typescript'), 'SKILL.md'), 'retained skill', 'omit'],
       [userSkill, 'unshared skill', 'copy'],
     ];
     const userBefore = manifest('devflow-bug-analysis');
-    const localBefore = manifest('devflow-bug-analysis', 'devflow-core-skills', 'devflow-typescript');
+    const localBefore = manifest('devflow-bug-analysis', 'devflow-core-skills', 'devflow-typescript', 'devflow-implement');
     for (const [entry, bytes] of [...entries, [userManifest, userBefore], [localManifest, localBefore]]) {
       await fs.mkdir(path.dirname(entry), { recursive: true });
       await fs.writeFile(entry, bytes);
@@ -2543,6 +2573,10 @@ describe('full uninstall with a routing check', () => {
     }
     const backups = path.join(devflowDir, BACKUP_ROOT_NAME);
     const saved = await fs.readdir(backups, { recursive: true });
+    for (const [entry, bytes, action] of entries) if (action === 'copy' && path.dirname(entry) === path.dirname(file)) {
+      const copy = saved.find(name => name.endsWith(path.join('copies', 'commands', 'devflow', path.basename(entry))));
+      await expect(fs.readFile(path.join(backups, copy ?? ''), 'utf8')).resolves.toBe(bytes);
+    }
     const moved = saved.find(entry => entry.endsWith(path.join('skills', path.basename(retired), 'SKILL.md')));
     expect(moved).toBeDefined();
     await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe('retired skill');
@@ -2553,11 +2587,8 @@ describe('full uninstall with a routing check', () => {
     const local = mode.endsWith('local');
     const root = local ? path.join(repo, '.claude') : claudeDir;
     const command = local ? file : path.join(root, 'commands', 'devflow', 'bug-analysis.md');
-    const listedAgent = mode === 'full' ? agent : path.join(root, 'agents', 'devflow', 'debug.md');
-    const settings = path.join(root, 'settings.json');
-    const hud = scriptCommand(path.join(local ? path.join(repo, '.devflow') : devflowDir, 'scripts', 'hud.sh'));
-    const bytes = JSON.stringify({ statusLine: { type: 'command', command: hud } });
-    await fs.writeFile(settings, bytes);
+    const listedAgent = local ? path.join(root, 'agents', 'devflow', 'debug.md') : agent;
+    const { settings, bytes, manifest, record } = await seedRemovalSettings(root, local ? path.join(repo, '.devflow') : devflowDir);
     await fs.mkdir(path.dirname(command), { recursive: true });
     await fs.mkdir(path.dirname(listedAgent), { recursive: true });
     await fs.writeFile(command, 'command edit');
@@ -2565,7 +2596,7 @@ describe('full uninstall with a routing check', () => {
     const open = fs.open.bind(fs);
     const copies: string[] = [];
     const backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
-    vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
+    const fault = vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
       if (flags === 'wx' && String(dest).startsWith(backupRoot + path.sep)) {
         copies.push(String(dest));
         if (copies.length === 2) throw Object.assign(new Error(), { code: 'EACCES' });
@@ -2574,14 +2605,21 @@ describe('full uninstall with a routing check', () => {
     });
     const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
     const args = ['--scope', local ? 'local' : 'user', '--yes'];
-    if (mode.startsWith('plugin')) args.push('--plugin', 'bug-analysis');
+    const selective = mode.startsWith('plugin');
+    if (selective) args.push('--plugin', 'bug-analysis,ambient');
     expect(await runCommand(false, args, repo)).toBe(1);
     expect(copies).toHaveLength(2);
     await expect(fs.readFile(copies[0], 'utf8')).resolves.toBe('agent edit');
     expect(error).toHaveBeenCalledWith(expect.stringContaining(`Could not save ${command} in ${copies[1]} (EACCES)`));
     await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
     await expect(fs.readFile(command, 'utf8')).resolves.toBe('command edit');
     await expect(fs.readFile(listedAgent, 'utf8')).resolves.toBe('agent edit');
+    fault.mockRestore();
+    expect(await runCommand(false, args, repo)).toBe(0);
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({ model: 'opus' });
+    if (selective) expect(JSON.parse(await fs.readFile(manifest, 'utf8'))).toMatchObject({ plugins: [] });
+    else await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('previews both scopes with their own manifest and does not heal either file', async () => {
@@ -2811,24 +2849,28 @@ describe('runFullPhaseForScope (A8)', () => {
   let devflowDir: string;
 
   beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-full-'));
-    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-devflowdir-'));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-full-'));
+    claudeDir = path.join(root, '.claude');
+    devflowDir = path.join(root, '.devflow');
+    await Promise.all([fs.mkdir(claudeDir), fs.mkdir(devflowDir)]);
   });
 
   afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-    await fs.rm(devflowDir, { recursive: true, force: true });
+    await fs.rm(path.dirname(claudeDir), { recursive: true, force: true });
   });
 
-  it('keeps a Plan agent outside the devflow folder', async () => {
+  it.each(['full', 'plugin'])('keeps a Plan agent outside the devflow folder on %s uninstall', async mode => {
     const folder = path.join(claudeDir, 'agents', 'devflow');
     const installed = path.join(folder, 'plan.md');
     const own = path.join(path.dirname(folder), 'Plan.md');
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(installed, 'devflow planner');
-    await fs.writeFile(own, 'my planner');
-    expect(await fullIn(claudeDir, devflowDir)).toBe('complete');
-    expect(await fs.readFile(own, 'utf8')).toBe('my planner');
+    await fs.writeFile(own, 'my planner\r\n');
+    if (mode === 'full') expect(await fullIn(claudeDir, devflowDir)).toBe('complete');
+    else expect(await runSelectivePhaseForScope({ claudeDir, devflowDir, verbose: false,
+      selectedPlugins: DEVFLOW_PLUGINS.filter(plugin => plugin.name === 'devflow-plan'),
+    })).not.toBeNull();
+    expect(await fs.readFile(own).catch(() => null)).toEqual(Buffer.from('my planner\r\n'));
     await expect(fs.lstat(installed)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -2861,6 +2903,8 @@ describe('runFullPhaseForScope (A8)', () => {
     const first = path.join(folder, 'bug-analysis.md');
     const second = path.join(folder, 'code-review.md');
     const settings = path.join(claudeDir, 'settings.json');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    await fs.writeFile(manifest, '{}\n');
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(first, 'first edit');
     await fs.writeFile(second, 'second edit');
@@ -2882,12 +2926,16 @@ describe('runFullPhaseForScope (A8)', () => {
       expect(await runFull(scope)).toBe('failed');
       expect(log.mock.calls.flat().join('\n')).toContain(second);
       expect(await fs.readFile(settings, 'utf8')).toBe(original);
+      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe('{}\n');
       expect(await fs.readFile(first, 'utf8')).toBe('first edit');
       expect(await fs.readFile(second, 'utf8')).toBe('second edit');
     } finally {
       spy.mockRestore();
       log.mockRestore();
     }
+    expect(await runFull(scope)).toBe('complete');
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({});
+    await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it.each(['user', 'local'] as const)('does not remove files in the %s scope if the package cannot be read', async scope => {
@@ -3371,14 +3419,17 @@ describe('uninstall and the install backups', () => {
     expect((await fs.stat(file)).size).toBe(size);
   });
 
-  it('keeps the backup folder when the wipe inventory exceeds its entry limit', async () => {
+  it.each([8, 10])('checks the backup tree against the wipe entry limit of %i', async cap => {
     await seedBackups();
-    const { outcome, asked, out } = await run({ isTTY: true, answer: true, wipeEntryCap: 2 });
+    // Four install files plus the five entries in the backup tree.
+    const { outcome, asked, out } = await run({ isTTY: true, answer: true, wipeEntryCap: cap });
 
     expect(asked).toHaveLength(1);
     expect(outcome).toBe('complete');
-    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
-    expect(out).toContain('could not check every file');
+    if (cap === 8) {
+      expect(out).toContain(`${devflowDir} stays: could not check every file`);
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    } else expect(await exists(devflowDir)).toBe(false);
     expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
   });
 

@@ -130,4 +130,4 @@ jobs:
             tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts
             tests/uninstall-bare-legacy-skills.test.ts"
           npx vitest run --no-file-parallelism $suites
-          npx vitest run --no-file-parallelism tests/uninstall-logic.test.ts -t 'previews both scopes with their own manifest and does not heal either file'
+          npx vitest run --no-file-parallelism tests/uninstall-logic.test.ts -t 'previews (both scopes with their own manifest|selected files in both scopes)'
