@@ -10,7 +10,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync
 import * as os from 'os';
 import * as path from 'path';
 import type { ManifestData } from '../src/core/manifest.js';
-import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { makeManifest, managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { PREVIOUS_COMMAND_PLUGINS } from '../src/core/plugins.js';
 
 const CLI = requireBuiltCli();
 const SPAWN_MS = 60_000;
@@ -560,6 +561,22 @@ describe('init --recommended in a terminal', () => {
   }, TEST_MS);
 });
 
+describe('malformed known settings', () => {
+  it.each([
+    ['array', '["array-output-marker"]', 'array-output-marker'],
+    ['prototype key', '{"__proto__":"7.31.41"}', '7.31.41'],
+    ['long id', JSON.stringify({ ['long-setting-id-'.repeat(4)]: '7.32.42' }), 'long-setting-id-'.repeat(4)],
+    ['version suffix', '{"hud":"1.8.0-output-marker"}', 'output-marker'],
+    ['huge version', '{"hud":"99999999999999999999.0.0"}', '99999999999999999999'],
+  ])('does not print the contents of a record with %s', (_case, record, marker) => {
+    mkdirSync(path.dirname(manifestPath()), { recursive: true });
+    const manifest = JSON.stringify(makeManifest());
+    writeFileSync(manifestPath(), `${manifest.slice(0, -1)},"knownSettings":${record}}`);
+    const out = initWithNoTerminal('--recommended');
+    expect(out).not.toContain(marker);
+  }, TEST_MS);
+});
+
 describe('profiles with no terminal', () => {
   it.each([
     { args: [], knowledge: false, security: 'user', level: undefined },
@@ -576,9 +593,17 @@ describe('profiles with no terminal', () => {
   }, TEST_MS);
 
   it('keeps saved choices with Recommended, then uses Recommended on reset', () => {
-    initWithNoTerminal('--no-knowledge', '--no-hud', '--security', 'none');
+    expect(PREVIOUS_COMMAND_PLUGINS).toHaveLength(10);
+    initWithNoTerminal('--no-knowledge', '--no-hud', '--security', 'none',
+      '--plugin', PREVIOUS_COMMAND_PLUGINS.map(name => name.slice('devflow-'.length)).join(','));
     const saved = installed();
+    expect(saved).toEqual(expect.arrayContaining([...PREVIOUS_COMMAND_PLUGINS]));
+    const consent = path.join(home, '.devflow', 'archive', 'consent.json');
+    const savedConsent = '{"v":1,"all":false,"bundle":"0.2.5","projects":{}}\n';
+    mkdirSync(path.dirname(consent), { recursive: true, mode: 0o700 });
+    writeFileSync(consent, savedConsent, { mode: 0o600 });
     initWithNoTerminal('--recommended');
+    expect(readFileSync(consent, 'utf8')).toBe(savedConsent);
     expect(readManifest().features).toMatchObject({ knowledge: false, hud: false, security: 'none' });
     expect(readManifest().features).not.toHaveProperty('gateLevel');
     expect(installed()).toEqual(saved);
