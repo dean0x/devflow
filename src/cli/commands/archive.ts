@@ -24,6 +24,7 @@ export interface ArchiveContext extends ArchiveOutput {
 
 const MAX_PATH_TEXT = 4096;
 export const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+export const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
@@ -40,9 +41,9 @@ export function loadArchiveContext(dir: string, cwd: string): ArchiveContext | u
   return { ...PROCESS_OUTPUT, dir, cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
 }
 
-function showRun(io: ArchiveOutput, run: ArchiveRun): number {
-  io.out(neutralizeTerminalControls(run.stdout, true));
-  io.error(neutralizeTerminalControls(run.stderr, true));
+function showRun(io: ArchiveOutput, run: ArchiveRun, layout: true | 'crlf' = true): number {
+  io.out(neutralizeTerminalControls(run.stdout, layout));
+  io.error(neutralizeTerminalControls(run.stderr, layout));
   return run.status;
 }
 
@@ -162,6 +163,7 @@ export function archiveStanding(ctx: ArchiveContext, cwd: string): ArchiveStandi
 export async function enableArchive(ctx: ArchiveContext, options: {
   readonly projectOnly?: boolean;
   readonly machineOnly?: boolean;
+  readonly showLessonsNotice?: boolean;
   readonly source?: ArchivePackage;
 } = {}): Promise<ArchiveEnableResult> {
   if (!checkLinks(ctx)) return notEnabled(1);
@@ -200,12 +202,17 @@ export async function enableArchive(ctx: ArchiveContext, options: {
       return { ...notReady(1), turnedOff: true };
     case 'ready':
     case 'failed': {
-      const runStatus = result.run ? showRun(ctx, result.run) : 1;
+      const layout = ctx.runtime.isWindows() ? 'crlf' : true;
+      const runStatus = result.run ? showRun(ctx, result.run, layout) : 1;
       const status = result.kind === 'failed'
         ? problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`)
         : runStatus;
       const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
       showExecutableIssue(ctx, doctor?.executableIssue);
+      if (doctor?.lessonsOff) {
+        if (options.showLessonsNotice) ctx.out(`${LESSONS_OFF}\n`);
+        if (doctor.run.status !== 0 || doctor.archiveSetup !== 'ok') showRun(ctx, doctor.run, layout);
+      }
       if (status !== 0 || doctor?.run.status !== 0 || doctor.archiveSetup !== 'ok' || doctor.executableIssue !== undefined) {
         return notReady(status);
       }
@@ -429,8 +436,10 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
   const doctor = ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
   const doctorStatus = showRun(ctx, doctor.run);
   showExecutableIssue(ctx, doctor.executableIssue);
+  if (doctor.lessonsOff) ctx.out(`${LESSONS_OFF}\n`);
   if (doctorStatus !== 0) return doctorStatus;
   if (doctor.run.stdout === '') return problem(ctx, 'The archive doctor did not answer (NO_ANSWER).');
+  if (doctor.lessonsOff) return doctor.archiveSetup === 'ok' && doctor.executableIssue === undefined ? 0 : 1;
   return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['curation', 'status']));
 }
 
@@ -470,7 +479,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
   }
   if (action === '--status') return status(ctx, projectOnly);
-  if (action === '--enable') return (await enableArchive(ctx, { projectOnly })).status;
+  if (action === '--enable') return (await enableArchive(ctx, { projectOnly, showLessonsNotice: true })).status;
   if (action === '--disable' && projectOnly && !checkArchiveLocation(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);

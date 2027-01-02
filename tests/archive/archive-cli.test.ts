@@ -11,6 +11,9 @@ import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
+const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
+const doctorWithoutLessons = (setup: string, executable?: unknown) =>
+  `archive: ${JSON.stringify({ setup })}\ncuration: ${JSON.stringify({ curator: 'NOT_ON_WINDOWS', executable })}\n`;
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
 const doctorWith = (setup: string, executable: unknown) =>
@@ -41,6 +44,10 @@ const DOCTORS = Object.fromEntries([
   ...CLAUDE_CASES.map(({ mode, doctor }) => [mode, doctor]),
   ['claude-invalid-code', doctorWith('IO_ERROR', { check: 'NOT_FOUND\n', version: null, versionCheck: 'skipped' })],
   ['claude-invalid-shape', doctorWith('IO_ERROR', { check: 'NOT_FOUND', version: '2.1.286', versionCheck: 'ok' })],
+  ['lessons-off', doctorWithoutLessons('ok')],
+  ['lessons-off-setup-fault', doctorWithoutLessons('SETTINGS_UNPARSABLE')],
+  ['lessons-off-doctor-fault', doctorWithoutLessons('ok')],
+  ['lessons-off-executable-issue', doctorWithoutLessons('ok', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' })],
 ]);
 const FAKE_BIN = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -143,6 +150,10 @@ if (mode === 'git-failed') {
 } else if (args[0] === 'doctor') {
   const doctors = ${JSON.stringify(DOCTORS)};
   process.stdout.write(Object.hasOwn(doctors, mode) ? doctors[mode] : ${JSON.stringify(DOCTOR)});
+  if (mode === 'lessons-off-doctor-fault') {
+    console.error('Doctor did not complete.');
+    process.exitCode = 7;
+  }
 } else if (args[0] === 'curation') {
   console.log('Curation status: ready');
 } else {
@@ -266,6 +277,33 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       }
     }
     expect(calls().at(-1)?.args).toEqual(args);
+  });
+
+  it('shows the lessons notice once in enable and status without a curation status call', () => {
+    for (const flag of ['--enable', '--status']) {
+      const result = archiveWith([flag], { mode: 'lessons-off' });
+      ok(result);
+      expect(result.stdout.split('\n').filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
+      expect(result.stderr).toBe('');
+    }
+    expect(calls().map(call => call.args)).toEqual([
+      ['init', '--curator-model', 'claude-haiku-5-5'], ['doctor'], ['doctor'],
+    ]);
+  });
+
+  it.each([
+    ['setup-fault', 'SETTINGS_UNPARSABLE', 1],
+    ['doctor-fault', 'Doctor did not complete.', 7],
+    ['executable-issue', 'The archive could not find Claude Code (NOT_FOUND).', 1],
+  ])('keeps the %s visible when lessons are off', (kind, diagnostic, status) => {
+    const mode = `lessons-off-${kind}`;
+    for (const flag of ['--enable', '--status']) {
+      const result = archiveWith([flag], { mode });
+      expect(out(result)).toContain(diagnostic);
+      expect(result.status).toBe(flag === '--enable' ? 0 : status);
+      expect(result.stdout.split('\n').filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
+    }
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor', 'doctor']);
   });
 
   it('keeps the install manifest and its mark when the switch changes', () => {

@@ -11,6 +11,9 @@ import { scriptsDir } from '../../src/core/assets.js';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const version = '0.6.0-beta.1';
+const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
+const SETUP_FAILED = 'SETUP_PAUSED: The archive setup did not finish.';
+const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
 const modulePath = fileURLToPath(new URL('../../src/assets/scripts/lib/archive-consent.cjs', import.meta.url));
 const invalid = { ok: false, error: 'INVALID_CONSENT' };
 let root: string;
@@ -30,6 +33,14 @@ function windowsEnv() {
   return sandboxEnv(root, {
     HOMEDRIVE: drive, HOMEPATH: root.slice(drive.length), SYSTEMROOT: process.env.SYSTEMROOT ?? process.env.SystemRoot ?? '',
   });
+}
+
+function archiveCli(cwd: string, manifest: string, flag: string) {
+  const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'archive', flag], {
+    cwd, env: { ...windowsEnv(), TEST_ARCHIVE_MANIFEST: manifest }, encoding: 'utf8', timeout: 30_000,
+  });
+  expect(result.error).toBeUndefined();
+  return result;
 }
 
 function git(cwd: string, ...args: string[]) {
@@ -102,11 +113,15 @@ function writer(project: string, barrier: string) {
   return { ready, done };
 }
 
+function installEntryScripts() {
+  fs.cpSync(scriptsDir(), join(devflow, 'scripts'), { recursive: true });
+}
+
 async function installWindowsFixture() {
   const pkg = await resolveArchivePackage(packageFixture(version, windowsArchive));
   if (!pkg.ok) throw new Error(`Cannot find the archive: ${pkg.error}`);
   expect(installArchiveBundle(devflow, pkg.value)).toEqual({ ok: true, value: version });
-  fs.cpSync(scriptsDir(), join(devflow, 'scripts'), { recursive: true });
+  installEntryScripts();
   expect(consent().machineYes(devflow, version).ok).toBe(true);
 }
 
@@ -129,11 +144,8 @@ describe.runIf(process.platform === 'win32')('archive on Windows', () => {
   });
 
   it.each(['old package', 'absent package'])('keeps the archive off with an %s', kind => {
-    const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
     const manifest = kind === 'old package' ? join(packageFixture('0.5.9'), 'package.json') : '';
-    const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'archive', '--enable'], {
-      cwd: root, env: sandboxEnv(root, { TEST_ARCHIVE_MANIFEST: manifest }), encoding: 'utf8', timeout: 30_000,
-    });
+    const result = archiveCli(root, manifest, '--enable');
     expect(result.status, result.error?.message ?? result.stderr).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr.trimEnd()).toBe('The archive needs macOS or Linux.');
@@ -151,6 +163,35 @@ describe.runIf(process.platform === 'win32')('archive on Windows', () => {
     expect(fs.readFileSync(bin, 'utf8')).toBe(fs.readFileSync(pkg.value.binPath, 'utf8'));
     expect(fs.readdirSync(archive)).toEqual([version]);
   });
+
+  it('enables the archive and reports status without lessons', () => {
+    const repo = repository();
+    installEntryScripts();
+    const manifest = join(packageFixture(version, windowsArchive), 'package.json');
+    const enabled = archiveCli(repo, manifest, '--enable');
+    expect(enabled.stdout).toContain('initialized\r\nThe archive saves your sessions.\r\n');
+    for (const result of [enabled, archiveCli(repo, manifest, '--status')]) {
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.split(/\r?\n/u).filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
+      expect(result.stderr).toBe('');
+    }
+  }, 35_000);
+
+  it('preserves the setup failure message and does not report success', () => {
+    const repo = repository();
+    installEntryScripts();
+    const program = `
+if (process.argv[2] === 'init') {
+  console.error(${JSON.stringify(SETUP_FAILED)});
+  process.exitCode = 1;
+}
+`;
+    const manifest = join(packageFixture(version, program), 'package.json');
+    const result = archiveCli(repo, manifest, '--enable');
+    expect(result.status).toBe(1);
+    expect(result.stderr.split(/\r?\n/u)).toContain(SETUP_FAILED);
+    expect(result.stdout).toBe('');
+  }, 35_000);
 
   it('finds one project from its main and linked checkouts, letter case and slash forms', () => {
     const repo = repository();

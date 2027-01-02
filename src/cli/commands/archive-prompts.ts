@@ -1,5 +1,5 @@
-import { resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
-import { formatArchiveError, OLD_ENTRIES_STAY, type ArchiveDisableOptions } from './archive.js';
+import { loadArchiveRuntime, resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
+import { formatArchiveError, LESSONS_OFF, OLD_ENTRIES_STAY, type ArchiveDisableOptions } from './archive.js';
 import { shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
 
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
@@ -51,11 +51,13 @@ export async function runArchiveStep(input: {
     return { kind: 'unavailable' };
   }
 
+  const runtime = loadArchiveRuntime();
+  const question = runtime.ok && runtime.value.isWindows() ? `${QUESTION}\n${LESSONS_OFF}` : QUESTION;
   prompts.note(`Current setting: ${input.current ? 'on' : 'off'}\n\n${COST}\n\n${RETENTION}`, 'Session archive');
   if (ask) {
     const turnsOff = input.current || input.reset;
     const answer = await prompts.select({
-      message: QUESTION,
+      message: question,
       options: [
         { value: true, label: 'Yes', hint: 'turn on the archive for this computer' },
         { value: false, label: 'No', hint: turnsOff ? 'turn off the archive for every project and keep the stores' : 'keep the archive off for new projects' },
@@ -69,7 +71,7 @@ export async function runArchiveStep(input: {
       return { kind: 'keep' };
     }
   } else {
-    prompts.info(QUESTION);
+    prompts.info(question);
   }
   return { kind: 'enable', source: source.value };
 }

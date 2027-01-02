@@ -9,6 +9,7 @@ import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
 const TIMEOUT = 60_000;
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
+const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
 const FIRST_SESSION = 'In each project, the first session sets it up and the next one is stored.';
 const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const PRELOAD = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
@@ -59,6 +60,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode });
     expect(out).toContain('Current setting: off');
     expect(out).toContain(QUESTION);
+    expect(out).not.toContain(LESSONS_OFF);
     expect(out).toContain('keep the archive off for new projects');
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
@@ -97,6 +99,19 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const before = readFileSync(consent, 'utf8');
     expect(init({ mode: 'recommended', flags: ['--recommended'] })).not.toContain(QUESTION);
     expect(readFileSync(consent, 'utf8')).toBe(before);
+  });
+
+  it.each([
+    { form: 'prompted', mode: 'recommended', flags: [] },
+    { form: 'unprompted', mode: '', flags: ['--archive'] },
+  ])('shows the lessons notice after the question in $form init on Windows', ({ mode, flags }) => {
+    writeFileSync(manifest, JSON.stringify({ name: '@dean0x/archive', version: '0.6.0-beta.1', type: 'module', bin: { archive: './dist/bin.js' } }));
+    const out = init({ mode, flags, runtime: 'windows' });
+    const lines = out.split('\n');
+    const question = lines.findIndex(line => line.includes(QUESTION));
+    expect(question).toBeGreaterThanOrEqual(0);
+    expect(lines[question + 1]).toContain(LESSONS_OFF);
+    expect(out.split(LESSONS_OFF)).toHaveLength(2);
   });
 
   it('shows each cost before the consent question', () => {
