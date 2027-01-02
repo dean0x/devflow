@@ -2,13 +2,13 @@ import * as p from '@clack/prompts';
 import { ARCHIVE_NAME, archiveDisclosure } from './archive-copy.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import type { ClaudeCodeFlag } from '../../core/flags.js';
-import type { GateLevel } from '../../core/gate-level.js';
+import { parseGateLevel, type GateLevel } from '../../core/gate-level.js';
 import type { ManifestData, SecurityMode } from '../../core/manifest.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, partitionSelectablePlugins, resolveFeatureRedirect, type PluginDefinition } from '../../core/plugins.js';
 import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteTarget } from '../../core/safe-delete.js';
 import { readSafeDeleteState, type SafeDeleteState } from '../../core/safe-delete-install.js';
-import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
+import { DEFAULT_TRACKER_PROVIDER, TRACKER_PROVIDERS, type TrackerFeatureState, type TrackerProvider } from '../../core/tracker.js';
 import { limitHere } from '../../core/windows-limits.js';
 import { escapeName } from '../../targets/claude-code/install-backup.js';
 import type { DenyPlacement } from '../../targets/claude-code/post-install.js';
@@ -61,21 +61,33 @@ export type AskInitSetting = (key: keyof typeof INIT_SETTINGS, hasCliOverride?: 
 
 export function askRecommendedQuestion(settings: Readonly<DisplayAnswers & {
   rules: boolean;
-  safeDelete: boolean;
-  github: boolean;
+  safeDeleteFiles?: readonly string[];
+  gateLevelOverride?: GateLevel;
+  gateLevelSource: Parameters<typeof carriedGateLevel>[0];
+  tracker: TrackerProvider;
   archive: boolean;
 }>): Promise<PromptOutcome<boolean>> {
+  const storedLevel = carriedGateLevel(settings.gateLevelSource).value;
+  const gateLevel = parseGateLevel(settings.gateLevelOverride ??
+    (storedLevel === undefined ? INIT_SETTINGS.gateLevel.recommended : storedLevel));
+  const safeDeleteFiles = settings.safeDeleteFiles?.join(', ');
   const enabled = [
     settings.archive && `${ARCHIVE_NAME}\n${archiveDisclosure('machine')}`,
     settings.hud && 'Status line        Git state, context use and cost',
-    settings.knowledge && 'Feature knowledge  Notes on your code',
+    settings.knowledge && 'Feature knowledge  Notes on your code, in files that Git shares',
     settings.rules && 'Rules              Short engineering rules for Claude',
-    settings.safeDelete && 'Safe-delete        rm moves files to the trash (changes shell profiles)',
+    settings.safeDeleteFiles !== undefined && ('Safe-delete        rm moves files to the trash' +
+      (safeDeleteFiles ? ` (changes ${safeDeleteFiles})` : '')),
   ].filter(Boolean);
+  const tracker = TRACKER_PROVIDERS.find(({ id }) => id === settings.tracker)?.label ?? settings.tracker;
+  const changes = [
+    ...(gateLevel.ok ? [`the quality gate level to ${gateLevel.value}`] : []),
+    `the issue tracker to ${tracker}`,
+  ];
   const text = [
     ...(enabled.length > 0 ? ['Recommended turns on:', enabled.join('\n')] : []),
-    ...(settings.github ? ['It uses GitHub as the issue tracker.'] : []),
-    'No: you choose each setting.',
+    `It also sets ${changes.join(' and ')}.`,
+    'No: you go through each setting and choose.',
   ].join('\n\n');
   clackNote(formatQuestionBox({ text, current: 'not set' }), 'Recommended settings');
   return clackSelect({
@@ -163,6 +175,7 @@ interface PluginQuestionInput {
 }
 
 interface PluginPromptIO {
+  note(text: string, title: string): void;
   multiselect(options: p.MultiSelectOptions<string>): Promise<PromptOutcome<string[]>>;
   info(text: string): void;
   warn(text: string): void;
@@ -174,6 +187,7 @@ type PluginQuestionOutcome = QuestionOutcome<PluginSelection>
   | { readonly kind: 'invalid'; readonly invalid: readonly string[] };
 
 const pluginPrompts: PluginPromptIO = {
+  note: clackNote,
   multiselect: async options => {
     const answer = await p.multiselect(options);
     return p.isCancel(answer) ? { kind: 'cancel' } : { kind: 'value', value: answer };
@@ -182,18 +196,18 @@ const pluginPrompts: PluginPromptIO = {
   warn: p.log.warn,
 };
 
-// Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts.
+// Short descriptions for the box and multiselect hints.
 const pluginHints: Readonly<Record<string, string>> = {
-  'devflow-plan': 'gap analysis, design review',
-  'devflow-implement': 'code, validate, self-review, PR',
-  'devflow-code-review': 'parallel specialized Review agents',
-  'devflow-resolve': 'fix review issues by risk',
-  'devflow-debug': 'competing hypotheses',
-  'devflow-explore': 'codebase exploration + knowledge bases',
-  'devflow-research': 'multi-type research with synthesis',
-  'devflow-release': 'adaptive release with learned config',
-  'devflow-self-review': 'Polish agent + Harden agent',
-  'devflow-bug-analysis': 'proactive bug finding, post-pipeline',
+  'devflow-plan': 'writes a plan before the code changes',
+  'devflow-implement': 'builds a task, tests it and opens a pull request',
+  'devflow-code-review': 'reviews a branch with several agents',
+  'devflow-resolve': 'fixes the findings of a review',
+  'devflow-debug': 'finds the cause of a fault',
+  'devflow-explore': 'explains a part of the code',
+  'devflow-research': 'answers a question, and can use the web',
+  'devflow-release': 'makes a release',
+  'devflow-self-review': 'cleans up and checks your own changes',
+  'devflow-bug-analysis': 'looks for bugs',
   'devflow-typescript': 'TypeScript patterns',
   'devflow-react': 'React patterns',
   'devflow-accessibility': 'WCAG compliance',
@@ -244,19 +258,39 @@ export function shouldRetry(attempt: number, maxAttempts: number, accepted: bool
   return attempt < maxAttempts;
 }
 
+function pluginSelectionLabel(choices: readonly string[] | undefined): string {
+  if (choices === undefined) return 'not set';
+  const labels = choices.map(name => name.replace('devflow-', ''));
+  const full = labels.join(', ');
+  if (labels.length <= 3 || full.length <= 55) return full || 'none';
+  return `${labels.slice(0, 3).join(', ')} (+${labels.length - 3} more)`;
+}
+
 async function selectPlugins(
   seed: PluginSeed,
   projectLanguages: readonly string[],
   prompts: PluginPromptIO,
-  allowEmpty: boolean,
+  hasSavedSeed: boolean,
 ): Promise<PluginQuestionOutcome> {
   const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
   const workflowChoices = workflow.map(pluginChoice);
   const languageChoices = language.map(pluginChoice);
+  const allowEmpty = hasSavedSeed && seed.workflowPlugins.length === 0 && seed.languagePlugins.length === 0;
   const maxAttempts = 3;
   const emptySelection: PromptOutcome<readonly string[]> = { kind: 'value', value: [] };
+  const workflowText = [
+    ...workflowChoices.map(({ label, hint }) => `${label.padEnd(14)}${hint}`),
+    '', 'In Claude Code, each name starts with /devflow:', 'Space selects, Enter continues.',
+  ].join('\n');
+  const languageText = 'Each one adds a skill and a rule for files of that type, and a reviewer\n' +
+    'in code-review.\n' + (hasSavedSeed ? 'Selected below: your saved languages.' :
+      'Selected below: the ones that fit the files of this project.');
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (attempt === 1 && workflowChoices.length > 0) {
+      const current = pluginSelectionLabel(hasSavedSeed ? seed.workflowPlugins : undefined);
+      prompts.note(formatQuestionBox({ text: workflowText, current }), 'Workflow commands');
+    }
     const workflowStep = workflowChoices.length > 0 ? await prompts.multiselect({
       message: 'Which commands?',
       options: workflowChoices,
@@ -265,6 +299,10 @@ async function selectPlugins(
     }) : emptySelection;
     if (workflowStep.kind === 'cancel') return { kind: 'cancelled' };
 
+    if (attempt === 1 && languageChoices.length > 0) {
+      const current = pluginSelectionLabel(hasSavedSeed ? seed.languagePlugins : undefined);
+      prompts.note(formatQuestionBox({ text: languageText, current }), 'Languages');
+    }
     const languageStep = languageChoices.length > 0 ? await prompts.multiselect({
       message: 'Which languages?',
       options: languageChoices,
@@ -300,8 +338,7 @@ export async function askPluginQuestion(
     : await detect(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
   if (ask) {
     const languagePlugins = hasSavedSeed ? seed.languagePlugins : projectLanguages;
-    const allowEmpty = hasSavedSeed && seed.workflowPlugins.length === 0 && languagePlugins.length === 0;
-    return selectPlugins({ ...seed, languagePlugins: [...languagePlugins] }, projectLanguages, prompts, allowEmpty);
+    return selectPlugins({ ...seed, languagePlugins: [...languagePlugins] }, projectLanguages, prompts, hasSavedSeed);
   }
   const selected = resolveUnaskedPlugins(hasSavedSeed ? seed : null, projectLanguages, DEVFLOW_PLUGINS);
   return { kind: 'resolved', value: { selected, projectLanguages } };

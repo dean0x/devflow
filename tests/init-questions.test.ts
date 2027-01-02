@@ -164,7 +164,7 @@ describe('init plugin choice', () => {
   function prompts() {
     return {
       multiselect: vi.fn(async (): Promise<PromptOutcome<string[]>> => ({ kind: 'value', value: ['devflow-explore'] })),
-      info: vi.fn(), warn: vi.fn(),
+      note: vi.fn<(text: string, title: string) => void>(), info: vi.fn(), warn: vi.fn(),
     };
   }
   const detect = async () => ['devflow-typescript'];
@@ -186,6 +186,10 @@ describe('init plugin choice', () => {
     expect(io.multiselect.mock.calls).toEqual([
       [expect.objectContaining({ initialValues: seed.workflowPlugins })],
       [expect.objectContaining({ initialValues: seed.languagePlugins })],
+    ]);
+    expect(io.note.mock.calls).toEqual([
+      [expect.stringContaining('Current setting: implement'), 'Workflow commands'],
+      [expect.stringContaining('Current setting: rust'), 'Languages'],
     ]);
   });
 
@@ -228,6 +232,7 @@ describe('init plugin choice', () => {
     io.multiselect.mockResolvedValue({ kind: 'value', value: [] });
     expect(await askPluginQuestion(input, io, detect)).toEqual({ kind: 'no-plugins' });
     expect(io.multiselect).toHaveBeenCalledTimes(6);
+    expect(io.note.mock.calls.map(([, title]) => title)).toEqual(['Workflow commands', 'Languages']);
     expect(io.warn.mock.calls).toEqual([['Select at least one plugin.'], ['Select at least one plugin.']]);
   });
 });

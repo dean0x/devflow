@@ -1451,11 +1451,16 @@ export const initCommand = new Command('init')
     if (askPlugins && installSource.kind === 'new' && !customize) {
       const choice = await askRecommendedQuestion({
         archive: archiveRecommendation?.kind === 'question',
-        hud: options.hud ?? recommendation.hud,
+        hud: canConfigureUserSettings && (options.hud ?? recommendation.hud),
         knowledge: knowledgeLimit === null && (options.knowledge ?? recommendation.knowledge),
         rules: options.rules ?? recommendation.rules,
-        safeDelete: safeDeleteSetup.state !== null && INIT_SETTINGS.safeDelete.recommended,
-        github: (cliTrackerOverride ?? recommendation.tracker).provider === DEFAULT_TRACKER_PROVIDER,
+        safeDeleteFiles: !unavailableSettings.has(INIT_SETTINGS.safeDelete.id) && INIT_SETTINGS.safeDelete.recommended
+          ? safeDeleteSetup.paths.filter((_, i) => safeDeleteSetup.states[i] !== 'current' && safeDeleteSetup.states[i] !== 'unreadable')
+            .map(file => escapeName(`~/${path.relative(homeDir, file)}`))
+          : undefined,
+        gateLevelOverride: cliGateLevel,
+        gateLevelSource: { manifest: seedManifest, reset: !!options.reset, stored: storedGate, seedLevel: recommendation.gateLevel },
+        tracker: (cliTrackerOverride ?? recommendation.tracker).provider,
       });
       if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');

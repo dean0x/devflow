@@ -62,6 +62,15 @@ function snapshotHome(home: string): Map<string, string> {
   }));
 }
 
+function questionBox(output: string, title: string): string {
+  const box = new RegExp(`◇ {2}${title} ─[^╯]+╯`, 'u').exec(output)?.[0];
+  expect(box, `Missing ${title} box`).toBeDefined();
+  return box ?? '';
+}
+
+const boxText = (box: string) => box.split(/\r?\n/u)
+  .map(line => line.replace(/^│/u, '').replace(/│$/u, '').trim()).join(' ').replaceAll(/ +/gu, ' ');
+
 const TIMEOUT = SUBPROCESS_TIMEOUT_MS + 2_000;
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('init in a real terminal', () => {
   it.each(['Recommended', 'Advanced', 'Second'] as const)('records the %s questions in order', async mode => {
@@ -105,6 +114,22 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   }, TIMEOUT + 3 * SUBPROCESS_TIMEOUT_MS);
 
+  it('shows the commands and languages boxes before their questions', async () => {
+    const sandbox = sandboxForTest();
+    const result = await runInitTerminal(sandbox, answers('Recommended'));
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    for (const [title, question, text] of [
+      ['Workflow commands', WORKFLOWS, 'writes a plan before the code changes'],
+      ['Languages', LANGUAGES, 'Selected below: the ones that fit the files of this project.'],
+    ]) {
+      const box = questionBox(result.output, title);
+      expect(box).toContain(text);
+      expect(box).toContain('Current setting: not set');
+      expect(result.output.indexOf(box)).toBeLessThan(result.output.indexOf(question));
+      expect(box.split('\n').every(line => line.length <= 80)).toBe(true);
+    }
+  }, TIMEOUT);
+
   it('preselects the four starter commands and both detected languages', async () => {
     const sandbox = sandboxForTest();
     writeFileSync(join(sandbox.repo, 'sample.ts'), 'export const value = 1;');
@@ -123,12 +148,34 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     if (ARCHIVE_QUESTIONS.length > 0) expect(result.output).toContain('To turn it on: npx devflow-kit archive --enable');
     expect(result.output).not.toContain('Recommended turns this on.');
     expect(result.output.indexOf('Recommended settings ─')).toBeGreaterThan(result.output.indexOf(LANGUAGES));
-    const box = /◇ {2}Recommended settings ─[^╯]+╯/u.exec(result.output)?.[0];
-    expect(box).toBeDefined();
-    expect(box).toContain('Safe-delete');
-    expect(box).not.toMatch(/Deny list|Gate level|Session archive|Unified long-term memory/i);
-    expect(box?.split('\n').every(line => line.length <= 80)).toBe(true);
+    const box = questionBox(result.output, 'Recommended settings');
+    expect(boxText(box)).toContain('It also sets the quality gate level to lean and the issue tracker to GitHub.');
+    expect(boxText(box)).toContain('Notes on your code, in files that Git shares');
+    expect(box).toContain('No: you go through each setting and choose.');
+    expect(box).toContain('rm moves files to the trash (changes ~/.bashrc)');
+    expect(box).not.toMatch(/Deny list|Session archive|Unified long-term memory/i);
+    expect(box.split('\n').every(line => line.length <= 80)).toBe(true);
   }, TIMEOUT);
+
+  it.each([
+    { flags: ['--gate-level', 'full', '--tracker', 'linear'], hudOnly: false, level: 'full', tracker: 'Linear' },
+    { flags: [], hudOnly: true, level: 'standard', tracker: 'GitHub' },
+  ])('names the gate level and tracker that Yes writes ($level, $tracker)', async ({ flags, hudOnly, level, tracker }) => {
+    const sandbox = sandboxForTest();
+    if (hudOnly) {
+      const first = runHeadless(sandbox, ['init', '--hud-only']);
+      expect(first.status, first.stderr).toBe(0);
+      const path = join(sandbox.home, '.devflow', 'manifest.json');
+      const manifest = JSON.parse(readFileSync(path, 'utf8'));
+      writeFileSync(path, JSON.stringify({ ...manifest, features: { ...manifest.features, gateLevel: level } }));
+    }
+    const result = await runInitTerminal(sandbox, answers('Recommended'), flags);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    const box = boxText(questionBox(result.output, 'Recommended settings'));
+    expect(box).toContain(`It also sets the quality gate level to ${level} and the issue tracker to ${tracker}.`);
+    const manifest = JSON.parse(readFileSync(join(sandbox.home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest.features).toMatchObject({ gateLevel: level, tracker: { provider: tracker.toLowerCase() } });
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
   it('removes the saved safe-delete block only after No', async () => {
     const sandbox = sandboxForTest();
