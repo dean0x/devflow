@@ -2954,17 +2954,27 @@ describe('runFullPhaseForScope (A8)', () => {
     }
   });
 
-  it('does not read artifacts through a linked local state folder', async () => {
+  it('keeps linked local state and removes an eligible local command', async () => {
     const local = path.join(claudeDir, 'state');
+    const manifest = JSON.stringify({ version: '2.0.0', plugins: [], features: { ambient: false, memory: true },
+      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' });
+    const state = [['manifest.json', manifest], ['migrations.json', '{}\n']];
+    for (const [name, bytes] of state) await fs.writeFile(path.join(devflowDir, name), bytes);
     await fs.symlink(devflowDir, local, 'junction');
+    const command = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(command), { recursive: true });
+    await fs.writeFile(command, 'installed command');
     const read = vi.spyOn(fs, 'readdir');
-    try {
-      await runFullPhaseForScope({ scope: 'local', claudeDir, devflowDir: local,
-        devflowScriptsDir: path.join(local, 'scripts'), verbose: false, keepDocs: true, isTTY: false });
-      expect(read.mock.calls.map(([dir]) => dir)).not.toContain(local);
-    } finally {
-      read.mockRestore();
-    }
+    const open = vi.spyOn(fs, 'open');
+    const readFile = vi.spyOn(fs, 'readFile');
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    expect(await runFullPhaseForScope({ scope: 'local', claudeDir, devflowDir: local,
+      devflowScriptsDir: path.join(local, 'scripts'), verbose: false, keepDocs: true, isTTY: false })).toBe('complete');
+    expect(warn.mock.calls.flat().join('\n')).toContain(`${local} is a symbolic link`);
+    expect(read.mock.calls.map(([dir]) => dir)).not.toContain(local);
+    expect([...open.mock.calls, ...readFile.mock.calls].map(([file]) => String(file)).filter(file => file.startsWith(local + path.sep))).toEqual([]);
+    for (const [name, bytes] of state) await expect(fs.readFile(path.join(devflowDir, name), 'utf8')).resolves.toBe(bytes);
+    await expect(fs.lstat(command)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('previews the old rule without changing bytes, then saves it', async () => {

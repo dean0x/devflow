@@ -171,6 +171,9 @@ describe('uninstall preview and removal', () => {
   const own = [ownSkill, bareOld, prefixed, join('agents', 'devflow', 'mine.md'), ownCommand,
     join('rules', 'devflow', 'mine.md'), join('commands', 'devflow', 'notes.txt')];
   const old = [join('skills', 'python'), join('skills', 'devflow')];
+  const installRecord = (version: string, ...plugins: string[]) => ({ version, plugins,
+    features: { ambient: false, memory: true }, installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  });
   const put = (root: string, file: string, bytes: string | Buffer): void => {
     const dest = join(root, file);
     mkdirSync(dirname(dest), { recursive: true });
@@ -184,7 +187,7 @@ describe('uninstall preview and removal', () => {
   ])('$mode preview changes no bytes and names the assets the removal acts on', ({ mode, args, removeHome, removeRepo }) => {
     devflowOk('init', '--recommended');
     put(home, join('.claude', 'settings.json'), '{}\n');
-    put(repo, join('.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', scope: 'local', plugins: ['devflow-implement'] }));
+    put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('2.0.0', 'devflow-implement')));
     put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
     const qa = join('skills', skillFolderName('qa'), 'SKILL.md');
     put(join(repo, '.claude'), qa, readFileSync(join(home, '.claude', qa)));
@@ -296,9 +299,9 @@ describe('uninstall preview and removal', () => {
     const root = scope === 'local' ? repo : home;
     const claude = join(root, '.claude');
     const file = join('commands', 'devflow', 'bug-analysis.md');
-    const files = onlyRecord ? [file] : [file, join('agents', 'devflow', 'debug.md')];
+    const files = onlyRecord ? [file] : [file, join('agents', 'devflow', 'synthesize.md')];
     const manifest = join('.devflow', 'manifest.json');
-    const record = { version: '3.39.0', plugins: ['devflow-bug-analysis'], installedAt: 'then', updatedAt: 'then' };
+    const record = installRecord('3.39.0', 'devflow-bug-analysis');
     put(root, manifest, JSON.stringify(record));
     put(claude, ownCommand, 'my file');
     for (const file of files) put(claude, file, `edit: ${file}`);

@@ -457,11 +457,14 @@ describe('uninstall --plugin re-stamps the remaining selection', () => {
   });
 
   it('removing a plugin that is not a language plugin leaves the list as it was', async () => {
-    await install({ plugins: installedAll, isPartialInstall: false });
-    await record(installedAll);
-    await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [plugin('devflow-explore')], verbose: false,
-    });
+    const explore = plugin('devflow-explore');
+    const plugins = [...installedAll, explore];
+    await install({ plugins, isPartialInstall: false });
+    await record(plugins);
+    const command = path.join(claudeDir, 'commands', 'devflow', 'explore.md');
+    await expect(fs.access(command)).resolves.toBeUndefined();
+    await runSelectivePhaseForScope({ claudeDir, devflowDir, selectedPlugins: [explore], verbose: false });
+    await expect(fs.lstat(command)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(stampOf(await readInstalledReview())).toBe('Installed language focuses: typescript, go');
   });
 

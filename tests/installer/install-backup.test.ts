@@ -1229,11 +1229,13 @@ describe('backup sessions for uninstall', () => {
     await fs.writeFile(path.join(outside, 'own.md'), 'own');
     await fs.symlink(outside, at(name), 'junction');
     const options = { keep: true, shipped: createPathSet([relative]) };
-    const local = open(options);
+    const local = open({ ...options, scope: 'local' });
     const user = open({ ...options, scope: 'user' });
 
     await local.prepass([at(name)]);
+    expect(local.snapshot().failures).toContainEqual({ path: at(name), action: 'scan', reason: 'not-a-real-folder' });
     expect((await local.removeListed(at(name))).removed).toEqual([]);
+    expect(await fs.readFile(path.join(outside, 'listed.md'), 'utf8')).toBe('listed');
     await user.prepass([at(name)]);
     expect((await user.removeListed(at(name))).removed).toEqual([at(relative)]);
     expect((await fs.lstat(at(name))).isSymbolicLink()).toBe(true);
