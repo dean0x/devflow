@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Windows, installed skills use their registered names. Init leaves files that are not UTF-8 unchanged.
 - On Windows, ambient mode works from a project subfolder. `devflow debug --status` shows the log folder that the hooks use.
 - On Windows, devflow starts Git and the GitHub program from the system path only.
-- On Windows, init and uninstall report an update lock refusal before they change files.
+- On Windows, init and uninstall report the path and error if Windows refuses an update lock.
+- On Windows, init tells you how to retry a failed settings update. Uninstall reports failure if it cannot finish a removal you confirmed.
 - On Windows, uninstall completes when the archive folder has no consent file. The safe-delete `rm` function in PowerShell 7 now obeys its options.
 
 ### Changed

@@ -168,7 +168,7 @@ Frozen externally-referenced paths: `~/.devflow/scripts/hooks/run-hook` and `~/.
 
 ### Skill Namespace and Selection-scoped Skill Install
 
-Skills install under `~/.claude/skills/devflow:{name}` (`devflow.{name}` on Windows); `prefixSkillName` / `unprefixSkillName` handle the folder prefix, source directories in `src/assets/skills/` stay unprefixed, and shadow dirs stay unprefixed at `~/.devflow/skills/{name}/`.
+Skills install under `~/.claude/skills/devflow:{name}` (`devflow.{name}` on Windows). `skillFolderName` and `skillNameOfFolder` handle folder names. Source directories in `src/assets/skills/` and shadow directories in `~/.devflow/skills/{name}/` have no prefix.
 
 Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries `requires: readonly string[]` beside `skills` — the skills it uses but does not own, hand-declared rather than derived, because a generated map cannot be reviewed and a wrong entry in it is invisible.
 
