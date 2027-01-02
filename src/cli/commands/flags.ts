@@ -84,7 +84,7 @@ async function checkCodeModeWrite(
     : before && codeModeRefusal(before, turnsOn);
   if (refusal) {
     const settings = refusal === CODE_MODE_READ_FAILURE
-      ? await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { maxBytes: MAX_SETTINGS_BYTES })
+      ? await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { maxBytes: MAX_SETTINGS_BYTES, beforeChanges: true })
       : null;
     p.log.error(settings !== null && !settings.ok ? settings.error : refusal);
     process.exitCode = 1;
@@ -101,7 +101,7 @@ function logFlagSuccess(id: string, line: string): void {
 async function readSettingsSafe(
   settingsPath: string,
 ): Promise<{ ok: true; content: string } | { ok: false; reason: string }> {
-  const read = await readSettingsForUpdate(settingsPath, { maxBytes: MAX_SETTINGS_BYTES });
+  const read = await readSettingsForUpdate(settingsPath, { maxBytes: MAX_SETTINGS_BYTES, beforeChanges: true });
   if (!read.ok) return { ok: false, reason: read.error };
   if (read.text === '') return { ok: false, reason: 'settings.json is not valid JSON' };
   const raw = read.text ?? '{}';

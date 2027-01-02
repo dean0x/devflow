@@ -179,12 +179,42 @@ for (const name of ['open', 'readFile']) {
         if (nativeMode) chmodSync(settings, 0o600);
       }
       expect(run.code, run.out).toBe(1);
-      expect(run.out).toContain('settings.json');
-      expect(run.out).toContain(unreadable ? 'EACCES' : 'is not valid JSON');
-      expect(run.out).not.toContain('userValue');
       expect(tree(base)).toEqual(before);
+      if (process.platform === 'win32' && args[0] === 'proxy' && args.includes('--enable')) {
+        expect(run.out).toContain('External model routing does not work on Windows. Routing stays off.');
+        return;
+      }
+      expect(run.out).toContain(unreadable ? `Cannot read ${settings}: EACCES` : `${settings} is not valid JSON.`);
+      expect(run.out).toContain(unreadable
+        ? 'Make sure the file can be read, then run the command again.'
+        : 'Correct the file, then run the command again.');
+      expect(run.out).toContain('No change was made.');
+      expect(run.out).not.toContain('userValue');
     }, TEST_TIMEOUT_MS,
   );
+
+  it('reports invalid settings that arrive during proxy disable', () => {
+    const settings = join(home, '.claude', 'settings.json');
+    const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    const preload = join(base, 'settings-change.cjs');
+    const cut = '{"userValue":';
+    writeFileSync(settings, '{}');
+    writeFileSync(preload, `const fs = require('node:fs');
+const open = fs.openSync;
+fs.openSync = (file, flags, ...args) => {
+  const fd = open(file, flags, ...args);
+  if (file === ${JSON.stringify(holder)} && flags === 'wx') fs.writeFileSync(${JSON.stringify(settings)}, ${JSON.stringify(cut)});
+  return fd;
+};
+require('node:module').syncBuiltinESMExports();`);
+
+    const disable = runDevflow(['proxy', '--disable'], preload);
+    expect(disable.code, disable.out).toBe(1);
+    expect(disable.out).toContain(`${settings} is not valid JSON. Correct the file, then run the command again.`);
+    expect(disable.out).not.toContain('No change was made.');
+    expect(disable.out).not.toContain('userValue');
+    expect(readFileSync(settings, 'utf8')).toBe(cut);
+  }, TEST_TIMEOUT_MS);
 });
 
 describe('install, second install and uninstall', () => {
@@ -1058,7 +1088,9 @@ describe('settings with a byte-order mark', () => {
     for (const args of [['init', '--recommended'], ['hud', '--disable']]) {
       const run = devflow(...args);
       expect(run.code, run.out).toBe(1);
-      expect(run.out).toContain('settings.json is not valid JSON');
+      expect(run.out).toContain(`${settingsPath()} starts with a byte-order mark.`);
+      expect(run.out).toContain('Save the file as UTF-8 without a byte-order mark, then run the command again.');
+      expect(run.out).toContain('No change was made.');
     }
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);

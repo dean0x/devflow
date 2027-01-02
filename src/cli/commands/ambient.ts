@@ -218,7 +218,7 @@ export function createAmbientCommand(): Command {
     const claudeDir = getClaudeDirectory();
     const settingsPath = path.join(claudeDir, 'settings.json');
 
-    const checkedSettings = await readSettingsForUpdate(settingsPath);
+    const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: !options.status });
     if (!checkedSettings.ok) {
       p.log.error(checkedSettings.error);
       process.exitCode = 1;

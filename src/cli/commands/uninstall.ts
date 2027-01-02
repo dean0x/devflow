@@ -2783,7 +2783,7 @@ export const uninstallCommand = new Command('uninstall')
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
     for (const { claudeDir } of scopes) {
-      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath);
+      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { beforeChanges: true });
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;

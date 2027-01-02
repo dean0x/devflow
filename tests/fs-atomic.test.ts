@@ -159,7 +159,9 @@ describe('writeSettingsFileAtomic (D-SETTINGS-ATOMIC)', () => {
       : vi.spyOn(fs, 'open').mockRejectedValueOnce(Object.assign(new Error('example file contents'), { code: problem }));
     try {
       await expect(writeSettingsFileAtomic(target, '{}', undefined, 'linux'))
-        .rejects.toThrow(problem === 'JSON' ? 'settings.json is not valid JSON' : `settings.json: ${problem}`);
+        .rejects.toThrow(problem === 'JSON'
+          ? /settings\.json is not valid JSON\. Correct the file, then run the command again\.$/
+          : new RegExp(`settings\\.json: ${problem}\\. Make sure the file can be read, then run the command again\\.$`));
     } finally {
       open?.mockRestore();
     }

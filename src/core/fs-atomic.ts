@@ -18,26 +18,31 @@ export async function readSettingsFile(
   return jsonFileText(await fs.readFile(filePath, encoding), platform);
 }
 
-/** Check the input before a command makes any changes. Keep empty files distinct from missing files. */
+/** Check settings before use or replacement. Keep empty files distinct from missing files. */
 export async function readSettingsForUpdate(
   filePath: string,
-  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number } = {},
+  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number; readonly beforeChanges?: boolean } = {},
 ): Promise<
   | { readonly ok: true; readonly text: string | null; readonly prefix: string }
   | { readonly ok: false; readonly error: string; readonly code?: string }
 > {
   const input = await readRegularFileBytes(filePath, options.maxBytes ?? MAX_PREFLIGHT_FILE_BYTES);
   const label = neutralizeTerminalControls(filePath);
+  const noChange = options.beforeChanges ? ' No change was made.' : '';
   if (!input.ok) return input.code === 'ENOENT'
     ? { ok: true, text: null, prefix: '' }
-    : { ok: false, error: `Cannot read ${label}: ${input.code}`, code: input.code };
+    : { ok: false, error: `Cannot read ${label}: ${input.code}. Make sure the file can be read, then run the command again.${noChange}`, code: input.code };
+  const platform = options.platform ?? process.platform;
+  if ((platform === 'darwin' || platform === 'linux') && input.bytes.subarray(0, 3).equals(Buffer.from('\uFEFF'))) {
+    return { ok: false, error: `${label} starts with a byte-order mark. Save the file as UTF-8 without a byte-order mark, then run the command again.${noChange}` };
+  }
   try {
     const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
-    const text = jsonFileText(raw, options.platform);
+    const text = jsonFileText(raw, platform);
     if (text !== '') JSON.parse(text);
-    return { ok: true, text, prefix: text === raw ? '' : jsonBom(options.platform ?? process.platform) };
+    return { ok: true, text, prefix: text === raw ? '' : jsonBom(platform) };
   } catch {
-    return { ok: false, error: `${label} is not valid JSON` };
+    return { ok: false, error: `${label} is not valid JSON. Correct the file, then run the command again.${noChange}` };
   }
 }
 

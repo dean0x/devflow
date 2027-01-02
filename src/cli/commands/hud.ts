@@ -202,7 +202,7 @@ export function createHudCommand(): Command {
     const { settingsPath } = getInstallTarget();
     let checkedText: string | null = null;
     if (options.enable || options.disable) {
-      const checkedSettings = await readSettingsForUpdate(settingsPath);
+      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;

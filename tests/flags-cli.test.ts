@@ -337,7 +337,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
             env: { ANTHROPIC_BASE_URL: relayUrl },
             pad: 'x'.repeat(1024 * 1024),
           })),
-          error: (file: string) => `Cannot read ${file}: EFBIG`,
+          error: (file: string) => `Cannot read ${file}: EFBIG. Make sure the file can be read, then run the command again.`,
         },
         {
           name: 'a file with invalid UTF-8',
@@ -346,7 +346,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
             Buffer.from([0xff]),
             Buffer.from('"}'),
           ]),
-          error: (file: string) => `${file} is not valid JSON`,
+          error: (file: string) => `${file} is not valid JSON. Correct the file, then run the command again.`,
         },
       ])('refuses $name without changes to either file', async ({ bytes, error }) => {
         const files = await seed({}, {});
@@ -354,7 +354,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
 
         await tryWrite(() => fs.writeFile(files.settingsPath, settingsBytes));
 
-        expectRefusal(error(files.settingsPath));
+        expectRefusal(`${error(files.settingsPath)} No change was made.`);
         expect(await fs.readFile(files.settingsPath)).toEqual(settingsBytes);
         expect(await fs.readFile(files.manifestPath)).toEqual(Buffer.from(files.manifestBytes));
       });
@@ -367,7 +367,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
           await fs.mkdir(files.settingsPath);
         });
 
-        expectRefusal(/settings\.json: E[A-Z]+$/);
+        expectRefusal(/settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/);
         expect(await fs.readdir(files.settingsPath)).toEqual([]);
         expect(await fs.readFile(files.manifestPath)).toEqual(Buffer.from(files.manifestBytes));
       });

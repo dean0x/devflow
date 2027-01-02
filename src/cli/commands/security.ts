@@ -160,7 +160,7 @@ export const securityCommand = new Command('security')
     // ── Load current state ──────────────────────────────────────────────────
     let userSettingsJson: string | null = null;
     if (!options.status && (options.enable || options.disable)) {
-      const checkedSettings = await readSettingsForUpdate(userSettingsPath);
+      const checkedSettings = await readSettingsForUpdate(userSettingsPath, { beforeChanges: true });
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;

@@ -2438,7 +2438,9 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'));
     expect(error).toHaveBeenCalledWith(expect.stringContaining(settingsPath));
-    expect(error).toHaveBeenCalledWith(expect.stringMatching(unreadable ? /settings\.json: E[A-Z]+$/ : /is not valid JSON$/));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(unreadable
+      ? /settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/
+      : /is not valid JSON\. Correct the file, then run the command again\. No change was made\.$/));
   });
 
   async function seedLocalCommand() {

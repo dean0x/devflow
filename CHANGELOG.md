@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Devflow keeps your settings if it cannot read settings.json or the file is not valid JSON.** The command names the file and exits with code 1.
+- **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. On macOS and Linux, save a marked file as UTF-8 without a byte-order mark.
 - **Init sets file modes only on its own scripts.** Your files in its scripts folder keep their modes.
 - **On Windows, init reports when it cannot load the selected settings template.** It gives the command to repair the install.
 - **Curation saves nothing if Devflow cannot read its own settings.** Before, it saved prompts when `~/.devflow/manifest.json` was missing or damaged, also if you had switched curation off.

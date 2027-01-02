@@ -1294,7 +1294,7 @@ export const initCommand = new Command('init')
       if (check.value) p.log.warn(check.value);
     }
     const target = getInstallTarget(claudeDir);
-    const checkedSettings = await readSettingsForUpdate(target.settingsPath);
+    const checkedSettings = await readSettingsForUpdate(target.settingsPath, { beforeChanges: true });
     if (!checkedSettings.ok) {
       p.log.error(checkedSettings.error);
       process.exitCode = 1;

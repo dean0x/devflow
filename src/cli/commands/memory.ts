@@ -427,7 +427,7 @@ export const memoryCommand = new Command('memory')
     if (options.status) {
       settingsContent = await readSettingsFile(settingsPath).catch(() => '{}');
     } else {
-      const checkedSettings = await readSettingsForUpdate(settingsPath);
+      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
       if (!checkedSettings.ok) {
         p.log.error(checkedSettings.error);
         process.exitCode = 1;

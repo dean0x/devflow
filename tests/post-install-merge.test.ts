@@ -562,7 +562,8 @@ describe('installSettings', () => {
     const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
 
     expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: expect.stringMatching(/^E[A-Z]+$/) } } });
-    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(/settings\.json: E[A-Z]+$/)]] : []);
+    expect(warn.mock.calls).toEqual(verbose
+      ? [[expect.stringMatching(/settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\.$/)]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 

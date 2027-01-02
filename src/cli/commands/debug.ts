@@ -145,7 +145,7 @@ export const debugCommand = new Command('debug')
       return;
     }
 
-    const checkedSettings = await readSettingsForUpdate(settingsPath);
+    const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
     if (!checkedSettings.ok) {
       p.log.error(checkedSettings.error);
       process.exitCode = 1;

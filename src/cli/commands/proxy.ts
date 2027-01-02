@@ -1808,7 +1808,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'));
+  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'), { beforeChanges: true });
   if (!read.ok) {
     p.log.error(read.error);
     process.exitCode = 1;
@@ -2155,7 +2155,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 // ─── Disable ──────────────────────────────────────────────────────────────────
 
 async function runDisable(): Promise<void> {
-  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'));
+  const read = await readSettingsForUpdate(path.join(getClaudeDirectory(), 'settings.json'), { beforeChanges: true });
   if (!read.ok) {
     p.log.error(read.error);
     process.exitCode = 1;
