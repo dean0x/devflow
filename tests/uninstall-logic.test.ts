@@ -2296,38 +2296,66 @@ describe('full uninstall with a routing check', () => {
     }
   });
 
-  it.each(['file', 'folder', 'plugin'])('reports a failed %s removal and completes on retry', async kind => {
-    const file = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+  it.each(['full', 'plugin'])('keeps a file at the skills path on %s uninstall', async mode => {
+    const skills = path.join(claudeDir, 'skills');
+    await fs.writeFile(skills, 'my file');
+    const log = vi.spyOn(clack.log, 'info');
+    const plugin = mode === 'plugin' ? ['--plugin', 'bug-analysis'] : [];
+    expect(await runCommand(false, ['--scope', 'user', '--yes', ...plugin])).toBe(0);
+    expect(log.mock.calls.flat().join('\n')).toContain(`${skills} (kept:`);
+    await expect(fs.readFile(skills, 'utf8')).resolves.toBe('my file');
+  });
+
+  it.each(['file', 'folder', 'plugin', 'plan'])('reports a failed %s removal and completes on retry', async kind => {
+    const file = path.join(claudeDir, 'commands', 'devflow', kind === 'plan' ? 'plan.md' : 'bug-analysis.md');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, 'command');
+    const debug = path.join(path.dirname(file), 'debug.md');
+    const coder = path.join(path.dirname(agent), 'coder.md');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-debug', 'devflow-plan'], scope: 'user',
+      features: { ambient: false, memory: false }, installedAt: 'x', updatedAt: 'x' });
+    if (kind === 'plan') {
+      await fs.writeFile(debug, 'Call coder');
+      await fs.writeFile(coder, '# Coder');
+      await fs.writeFile(manifest, record);
+    }
     const target = kind === 'folder' ? path.dirname(file) : file;
     const method = kind === 'folder' ? 'rmdir' : 'unlink';
     const remove = fs[method].bind(fs);
     const fault = vi.spyOn(fs, method).mockImplementation((entry, ...args) => entry === target
       ? Promise.reject(Object.assign(new Error(), { code: 'EACCES' })) : remove(entry, ...args));
     const log = vi.spyOn(clack.log, 'info');
-    const args = ['--scope', 'user', '--yes', ...(kind === 'plugin' ? ['--plugin', 'bug-analysis'] : [])];
+    const args = ['--scope', 'user', '--yes'];
+    if (kind === 'plugin' || kind === 'plan') args.push('--plugin', kind === 'plan' ? 'plan' : 'bug-analysis');
     expect(await runCommand(false, args)).toBe(1);
     expect(log.mock.calls.flat().join('\n')).toContain(`${target} (failed:`);
-    if (kind !== 'plugin') await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    if (kind === 'plan') {
+      await expect(fs.access(coder)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
+      await expect(fs.readFile(debug, 'utf8')).resolves.not.toBe('Call coder');
+    } else if (kind !== 'plugin') await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
     fault.mockRestore();
     expect(await runCommand(false, args)).toBe(0);
     await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it.each([false, true])('keeps a listed skill link only if its target is absent (target exists: %s)', async exists => {
-    const target = path.join(home, 'skill-target');
-    const link = path.join(claudeDir, 'skills', skillFolderName('qa'));
+  it.each(['absent', 'outside', 'listed'])('removes a listed link if its target exists at the start (%s)', async kind => {
+    const commands = path.join(claudeDir, 'commands', 'devflow');
+    const target = kind === 'listed' ? path.join(commands, 'debug.md') : path.join(home, 'skill-target');
+    const link = kind === 'listed' ? path.join(commands, 'plan.md') : path.join(claudeDir, 'skills', skillFolderName('qa'));
     await fs.mkdir(path.dirname(link), { recursive: true });
-    if (exists) await fs.mkdir(target);
-    await fs.symlink(target, link, 'junction');
+    if (kind === 'outside') await fs.mkdir(target);
+    if (kind === 'listed') await fs.writeFile(target, '# Debug');
+    await fs.symlink(target, link, kind === 'listed' ? 'file' : 'junction');
     const original = await fs.readlink(link);
     const log = vi.spyOn(clack.log, 'info');
     expect(await runCommand(false, ['--dry-run'])).toBe(0);
     expect(await runCommand(false)).toBe(0);
-    if (exists) {
+    if (kind !== 'absent') {
       await expect(fs.lstat(link)).rejects.toMatchObject({ code: 'ENOENT' });
-      await fs.access(target);
+      if (kind === 'outside') await fs.access(target);
+      else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
     } else {
       expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
       await expect(fs.readlink(link)).resolves.toBe(original);

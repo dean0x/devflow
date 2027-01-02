@@ -953,10 +953,11 @@ async function isRealDirectory(devflowDir: string, child: string): Promise<boole
   }
 }
 
-/** Whether `child` of `devflowDir` is a regular file (a link is not followed). */
-async function isRegularFile(devflowDir: string, child: string): Promise<boolean> {
+/** Whether `child` of `devflowDir` is a regular file. Follow links only for the user-scope hint. */
+async function isRegularFile(devflowDir: string, child: string, followLink = false): Promise<boolean> {
   try {
-    return (await fs.lstat(path.join(devflowDir, child))).isFile();
+    const file = path.join(devflowDir, child);
+    return (followLink ? await fs.stat(file) : await fs.lstat(file)).isFile();
   } catch {
     return false;
   }
@@ -1631,13 +1632,14 @@ export async function runSelectivePhaseForScope(opts: {
       onWarning: msg => { if (verbose) p.log.warn(msg); },
     });
   }
-  if (!await assets.remove(mayChange)) return null;
+  const removed = await assets.remove(mayChange);
 
   // Commands of older releases can still call an agent that we just removed.
   const retiredAgents = assets.retiredAgentsRemoved();
   if (retiredAgents.length > 0) {
     await refreshRetainedCommandsAndAgents({ claudeDir, devflowDir, retained, retiredAgents, scope, verbose, mayChange, links });
   }
+  if (!removed) return null;
 
   // Restamp after the refresh so review calls only the language skills that stay.
   await restampInstalledCommands({ claudeDir, effectivePlugins: retained, warn: msg => p.log.warn(msg), mayChange });
@@ -2648,7 +2650,7 @@ export const uninstallCommand = new Command('uninstall')
         p.log.info(`Checked user scope (${claudeDir}/) and legacy local scope (git-root/.claude/)`);
         const printFinish = (scope: UninstallScope) =>
           p.log.info(`Part of an earlier install is still here. To finish, run: npx devflow-kit uninstall --scope ${scope}`);
-        if (await isRegularFile(getDevFlowDirectory(), 'manifest.json')) printFinish('user');
+        if (await isRegularFile(getDevFlowDirectory(), 'manifest.json', true)) printFinish('user');
         if (legacyPaths !== null && await scopeChangeGuard('local', legacyPaths)(path.join(legacyPaths.devflowDir, 'manifest.json')) &&
             await isRegularFile(legacyPaths.devflowDir, 'manifest.json')) printFinish('local');
         process.exit(1);

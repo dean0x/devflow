@@ -201,7 +201,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
         await dir.close();
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = skills;
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === 'ENOTDIR') notes.set(skills, own(skills));
+      else if (code !== 'ENOENT') failed = skills;
       names = [];
     }
     if (names.length > DEFAULT_ENTRY_CAP) notes.set(skills, left(skills, 'too many entries'));
@@ -224,7 +226,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const scanned = await session.prepass(folders);
   failed ??= scanned.failures.find(({ reason }) => reason !== 'linked-ancestor')?.path;
   if (failed !== undefined) return { ok: false, reason: `Could not check ${failed}` };
-  const listedLinks = new Set(session.snapshot().records?.filter(entry => entry.kind === 'link' && entry.action === 'remove').map(entry => entry.path));
+  const records = session.snapshot().records;
+  if (records === undefined) return { ok: false, reason: 'Could not list files for removal' };
+  const listedLinks = new Set(records.filter(entry => entry.kind === 'link' && entry.action === 'remove').map(entry => entry.path));
   const expected = await savedAgentHashes(opts);
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
@@ -234,7 +238,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     const code = await session.listedReadRefusal(file);
     return code === null ? readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow: true }) : { ok: false, code } as const;
   }
-  for (const entry of session.snapshot().records ?? []) {
+  for (const entry of records) {
     if (entry.kind !== 'file' || entry.action !== 'remove' || path.basename(entry.path) === '.DS_Store') continue;
     if (path.dirname(entry.path) === agentsDir) agents.add(entry.path);
     const result = await read(entry.path);
@@ -329,10 +333,13 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   };
 
   const remove = async (guard: UninstallGuard, wipe = false): Promise<boolean> => {
-    const mayRemove = async (file: string) => await guard(file, () => cannotRemove(file)) &&
-      (!listedLinks.has(file) || !await dangling(file));
+    const danglingLinks = new Set<string>();
+    for (const file of [...links, ...listedLinks]) {
+      if (await guard(file) && await dangling(file)) danglingLinks.add(file);
+    }
+    const mayRemove = async (file: string) => await guard(file, () => cannotRemove(file)) && !danglingLinks.has(file);
     for (const folder of links) {
-      if (await mayRemove(folder) && !await dangling(folder)) await session.removeExact(folder, true);
+      if (await mayRemove(folder)) await session.removeExact(folder, true);
     }
     for (const { folder } of folders) {
       await session.removeListed(folder, async file => {
@@ -390,7 +397,8 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   return { ok: true, plan: {
     mayRead: previewFilter === undefined ? mayRead : async file => previewFilter(file) && mayRead(file),
     saveCopies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
-    removalFolders: [...folders.map(({ folder }) => folder), ...whole],
+    removalFolders: [...whole, ...records.filter(entry => entry.kind === 'directory' &&
+      (entry.action === 'remove' || entry.action === 'copy-remove')).map(entry => entry.path)],
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),

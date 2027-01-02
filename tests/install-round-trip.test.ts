@@ -300,14 +300,17 @@ describe('uninstall preview and removal', () => {
     { scope: 'local', mode: 'full', onlyRecord: false },
     { scope: 'user', mode: 'full', onlyRecord: true },
     { scope: 'local', mode: 'full', onlyRecord: true },
-  ])('finishes a stopped $scope $mode uninstall with an explicit scope (only record: $onlyRecord)', ({ scope, mode, onlyRecord }) => {
+    ...(process.platform === 'win32' ? [] : [{ scope: 'user', mode: 'full', onlyRecord: true, linked: true }]),
+  ].map(row => ({ linked: false, ...row })))('finishes a stopped $scope $mode uninstall (only record: $onlyRecord; link: $linked)', ({ scope, mode, onlyRecord, linked }) => {
     const root = scope === 'local' ? repo : home;
     const claude = join(root, '.claude');
     const file = join('commands', 'devflow', 'bug-analysis.md');
     const files = onlyRecord ? [file] : [file, join('agents', 'devflow', 'synthesize.md')];
     const manifest = join('.devflow', 'manifest.json');
     const record = installRecord('3.39.0', 'devflow-bug-analysis');
-    put(root, manifest, JSON.stringify(record));
+    const targetRecord = linked ? join('.devflow', 'saved.json') : manifest;
+    put(root, targetRecord, JSON.stringify(record));
+    if (linked) symlinkSync(join(root, targetRecord), join(root, manifest), 'file');
     put(claude, ownCommand, 'my file');
     for (const file of files) put(claude, file, `edit: ${file}`);
 
@@ -346,18 +349,26 @@ fs.unlink = async file => {
     }
     if (mode === 'full') expect(existsSync(join(root, manifest))).toBe(false);
     else expect(JSON.parse(readFileSync(join(root, manifest), 'utf8'))).toMatchObject({ plugins: [] });
+    if (linked) expect(readFileSync(join(root, targetRecord), 'utf8')).toBe(JSON.stringify(record));
   }, TEST_TIMEOUT_MS);
 
-  it.each([{ mode: 'uninstall', args: [] }, { mode: 'preview', args: ['--dry-run'] }])('$mode refuses a backup folder that overlaps cleanup', ({ args }) => {
-    const logs = join(repo, '.devflow', 'logs');
-    mkdirSync(logs, { recursive: true });
-    symlinkSync(logs, join(home, '.devflow'), 'junction');
+  it.each([{ mode: 'uninstall', args: [], kept: false }, { mode: 'preview', args: ['--dry-run'], kept: false },
+    { mode: 'uninstall', args: [], kept: true }])('$mode checks the backup location (folder stays: $kept)', ({ args, kept }) => {
+    const folder = kept ? join(repo, '.claude', 'commands', 'devflow', 'personal') : join(repo, '.devflow', 'logs');
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(folder, join(home, '.devflow'), 'junction');
     put(join(repo, '.claude'), edited, 'my edit');
     const before = tree(base);
 
     const run = devflow('uninstall', '--scope', 'local', '--yes', '--keep-docs', ...args);
 
-    expect(run.code, run.out).toBe(1);
+    expect(run.code, run.out).toBe(kept ? 0 : 1);
+    if (kept) {
+      const backup = join(folder, 'install-backups');
+      expect(readFileSync(join(backup, readdirSync(backup)[0], 'copies', edited), 'utf8')).toBe('my edit');
+      expect(existsSync(join(repo, '.claude', edited))).toBe(false);
+      return;
+    }
     expect(run.out).toContain('overlaps a folder uninstall can remove');
     expect(tree(base)).toEqual(before);
   }, TEST_TIMEOUT_MS);
