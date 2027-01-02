@@ -1325,13 +1325,24 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     install(temp);
     expect(readFileSync(settingsPath(), 'utf8')).toBe(bytes);
 
-    const file = spawnSync('bash', ['--noprofile', '--norc', '-c', 'mktemp'], {
+    const script = join(base, 'temp-file.sh');
+    const reader = join(base, 'read-bytes.cjs');
+    writeFileSync(reader, `process.stdout.write(require('node:fs').readFileSync(process.argv[2]).toString('base64'));`);
+    writeFileSync(script, String.raw`set -eu
+file=$(mktemp)
+printf '%s\n' "$file"
+printf 'first\r\nsecond\n\000' > "$file"
+node "$1" "$file"
+`);
+    const file = spawnSync('bash', ['--noprofile', '--norc', bashPath(script), bashPath(reader)], {
       env: sandboxEnv(home, { TEMP: temp, TMP: temp, TMPDIR: first }), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
     });
     expect(file.status, file.stderr).toBe(0);
-    expect(file.stdout.trim().startsWith(`${first}/`)).toBe(true);
-    const nativeFile = file.stdout.trim().replace(/^\/([a-z])\//, '$1:/');
+    const [created, encoded] = file.stdout.split(/\r?\n/);
+    expect(created.startsWith(`${first}/`)).toBe(true);
+    const nativeFile = created.replace(/^\/([a-z])\//, '$1:/');
     expect(existsSync(nativeFile)).toBe(true);
+    expect(Buffer.from(encoded, 'base64')).toEqual(Buffer.from('first\r\nsecond\n\0'));
     rmSync(nativeFile);
 
     install(dirname(base));
