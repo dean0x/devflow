@@ -72,8 +72,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['legacyLocalInstallPaths', 'resolver call', 1, 'resolver', 'Rejects a legacy root that aliases the user or machine root.'],
     ['refreshRetainedCommandsAndAgents', 'agents path', 1, 'target', 'Refreshes the agents kept by the selected scope.'],
     ['removeConfirmedUserDenyList', 'resolver call', 1, 'user only', 'Finds the machine lock root for a confirmed user settings edit.'],
-    ['runCleanupPhase', 'resolver call', 1, 'user only', 'Finds the user folder after the user-scope gate.'],
-    ['runCleanupPhase', 'settings path', 1, 'user only', 'Reads the user deny list before the removal prompt.'],
     ['runFullPhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a full uninstall can restore.'],
     ['runSelectivePhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a selective uninstall can restore.'],
   ]),

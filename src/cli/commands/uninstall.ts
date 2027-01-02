@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallationPaths, getDevFlowDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
@@ -1427,7 +1427,7 @@ async function findDenyList(): Promise<{
   readonly managedExists: boolean;
   readonly label: string;
 } | null> {
-  const userSettingsPath = path.join(getClaudeDirectory(), 'settings.json');
+  const userSettingsPath = getInstallTarget().settingsPath;
   const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
   const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
   const { user } = detectDenyState(userJson, false, null);
