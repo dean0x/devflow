@@ -1,11 +1,13 @@
 import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
+const onWindows = process.platform === 'win32';
+const project = onWindows ? join(parse(tmpdir()).root, 'example', '.git') : '/example/.git';
 const V1 = '1.0.0';
 const V2 = '2.0.0';
 const V3 = '3.0.0';
@@ -43,7 +45,7 @@ async function seed(version: string) {
   const loaded = await resolveArchivePackage(fixture(version));
   if (!loaded.ok) throw new Error(`Cannot resolve archive package: ${loaded.error}`);
   expect(installArchiveBundle(devflow, loaded.value)).toEqual({ ok: true, value: version });
-  expect(consent().projectYes(devflow, '/example/.git', version).ok).toBe(true);
+  expect(consent().projectYes(devflow, project, version).ok).toBe(true);
 }
 
 function snapshot(version: string) {
@@ -90,9 +92,9 @@ describe('archive versions on Windows', () => {
   });
 });
 
-const supported = process.platform === 'darwin' || process.platform === 'linux';
-describe.skipIf(!supported)('archive bundle', () => {
-  it('checks the platform, minimum Node version, and regular bin with one function', () => {
+describe('archive bundle', () => {
+  // This case needs a POSIX file link.
+  it.skipIf(onWindows)('checks the platform, minimum Node version, and regular bin with one function', () => {
     const loaded = loadArchiveRuntime();
     if (!loaded.ok) throw new Error(`Cannot load archive runtime: ${loaded.error.kind}`);
     const bin = join(fixture(V1), 'dist', 'bin.js');
@@ -135,7 +137,7 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(snapshot(V1)).toEqual(first);
     expect(snapshot(V2)).toEqual(second);
     expect(JSON.parse(snapshot(V3)['package.json'])).toMatchObject({ type: 'module' });
-    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { '/example/.git': { state: 'on' } } } } });
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { [project]: { state: 'on' } } } } });
   });
 
   it('keeps a repair that another install publishes while this copy is in its stage', async () => {
@@ -190,7 +192,8 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(readFileSync(file, 'utf8')).toBe('{}');
   });
 
-  it('does not select a new bundle if the open consent file has a different owner', async () => {
+  // Windows does not use POSIX owner IDs for consent.
+  it.skipIf(onWindows)('does not select a new bundle if the open consent file has a different owner', async () => {
     await seed(V1);
     const packageDir = fixture(V2);
     const file = consent().consentPath(devflow);
@@ -216,7 +219,8 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(readFileSync(file, 'utf8')).toBe(bytes);
   });
 
-  it('does not publish a bundle with a linked chunk', async () => {
+  // This case needs a POSIX file link.
+  it.skipIf(onWindows)('does not publish a bundle with a linked chunk', async () => {
     await seed(V1);
     const packageDir = fixture(V2);
     symlinkSync(join(archive, V1, 'chunk.js'), join(packageDir, 'dist', 'linked.js'));
@@ -224,7 +228,8 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(existsSync(join(archive, V2))).toBe(false);
   });
 
-  it('does not replace or select a version folder linked to another folder', async () => {
+  // This case needs a POSIX directory link.
+  it.skipIf(onWindows)('does not replace or select a version folder linked to another folder', async () => {
     await seed(V1);
     const packageDir = fixture(V2);
     symlinkSync(join(packageDir, 'dist'), join(archive, V2), 'dir');

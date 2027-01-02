@@ -1,7 +1,7 @@
 import fs, { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
@@ -14,9 +14,11 @@ function consent(): ArchiveConsentModule {
   if (!loaded.ok) throw new Error(`Cannot load archive consent: ${loaded.error.kind}`);
   return loaded.value;
 }
-const a = '/project/a/.git';
-const b = '/project/b/.git';
-const c = '/project/c/.git';
+const windows = process.platform === 'win32';
+const projects = windows ? join(parse(tmpdir()).root, 'project') : '/project';
+const a = join(projects, 'a', '.git');
+const b = join(projects, 'b', '.git');
+const c = join(projects, 'c', '.git');
 const version = '0.2.0';
 const at = '2026-12-22T01:02:03.000Z';
 const id = 'consent-id-first';
@@ -73,7 +75,7 @@ function busyError(code: string) {
   return Object.assign(new Error('File is busy'), { code });
 }
 
-describe.skipIf(process.platform === 'win32')('archive consent on a Windows platform', () => {
+describe('archive consent with Windows file rules', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('refuses a different open file even when its file number differs by one above 2^53', () => {
@@ -140,7 +142,8 @@ describe.skipIf(process.platform === 'win32')('archive consent on a Windows plat
     expect(saved()).toEqual(model);
   });
 
-  it('tries a busy replace only once on this system', () => {
+  // Windows retries a busy replace.
+  it.skipIf(windows)('tries a busy replace only once on this system', () => {
     put(JSON.stringify(model));
     const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EACCES'); });
     expect(consent().machineOff(root)).toEqual({ ok: false, error: 'WRITE_FAILED' });
@@ -149,7 +152,7 @@ describe.skipIf(process.platform === 'win32')('archive consent on a Windows plat
   });
 });
 
-describe.skipIf(process.platform === 'win32')('archive consent', () => {
+describe('archive consent', () => {
   it('distinguishes absent and valid files, and accepts future times as file data', () => {
     expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
     const future = { ...model, projects: { [a]: { ...entry, at: '9999-01-01T00:00:00.000Z' } } };
@@ -172,8 +175,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     ['duplicate project key', JSON.stringify(model).replace('"projects":{', `"projects":{${JSON.stringify(b)}:${JSON.stringify(entry)},${JSON.stringify(b)}:${JSON.stringify(entry)},`)],
     ['duplicate entry key', JSON.stringify(model).replace('"state":"on"', '"state":"off","st\\u0061te":"on"')],
     ['relative project', JSON.stringify({ ...model, projects: { 'project/.git': entry } })],
-    ['unnormalized project', JSON.stringify({ ...model, projects: { '/project/../a/.git': entry } })],
-    ['project control', JSON.stringify({ ...model, projects: { ['/project/' + String.fromCharCode(127)]: entry } })],
+    ['unnormalized project', JSON.stringify({ ...model, projects: { [[projects, '..', 'a', '.git'].join(sep)]: entry } })],
+    ['project control', JSON.stringify({ ...model, projects: { [join(projects, String.fromCharCode(127))]: entry } })],
     ['unexpected entry key', JSON.stringify({ ...model, projects: { [a]: { ...entry, extra: 1 } } })],
     ['bad state', JSON.stringify({ ...model, projects: { [a]: entry, [b]: { ...entry, state: 'yes' } } })],
     ['bad id', JSON.stringify({ ...model, projects: { [a]: { ...entry, id: `${id}\n` } } })],
@@ -183,7 +186,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().readConsent(root)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
   });
 
-  it('refuses non-private files, links, and a linked archive directory', () => {
+  // This case needs POSIX modes and symbolic links.
+  it.skipIf(windows)('refuses non-private files, links, and a linked archive directory', () => {
     put(JSON.stringify(model));
     chmodSync(file, 0o640);
     expect(consent().readConsent(root).ok).toBe(false);
@@ -200,7 +204,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().machineYes(root, version, deps).ok).toBe(false);
   });
 
-  it.each(['folder', 'file'])('refuses an archive %s of another owner', part => {
+  // Windows does not use POSIX owner IDs for consent.
+  it.skipIf(windows).each(['folder', 'file'])('refuses an archive %s of another owner', part => {
     put(JSON.stringify(model));
     const foreign = part === 'folder' ? dir : file;
     const lstat = fs.lstatSync;
@@ -228,8 +233,11 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('writes one private project yes while the machine is off', () => {
     expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: false } });
     expect(saved()).toEqual({ ...model, all: false });
-    expect(lstatSync(dir).mode & 0o7777).toBe(0o700);
-    expect(lstatSync(file).mode & 0o7777).toBe(0o600);
+    // Windows does not use POSIX modes for consent.
+    if (!windows) {
+      expect(lstatSync(dir).mode & 0o7777).toBe(0o700);
+      expect(lstatSync(file).mode & 0o7777).toBe(0o600);
+    }
     expect(consent().automaticYes(root, b, next)).toEqual({ ok: true, value: { changed: false, resetInvalid: false } });
     expect(consent().listProjects(root)).toEqual({ ok: true, value: [[a, entry]] });
   });
@@ -303,7 +311,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(api.machineOff(root).ok).toBe(true);
   });
 
-  it('leaves a replacement lock and the prior consent intact', () => {
+  // This case replaces a lock folder while it is still open.
+  it.skipIf(windows)('leaves a replacement lock and the prior consent intact', () => {
     put(JSON.stringify(model));
     const lock = join(dir, 'consent.lock');
     const change = consent().automaticYes(root, b, { randomId() {
@@ -326,7 +335,8 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
   });
 
-  it('refuses consent changes through a linked machine folder', () => {
+  // This case needs a POSIX directory link.
+  it.skipIf(windows)('refuses consent changes through a linked machine folder', () => {
     put(JSON.stringify(model));
     const linked = join(root, 'link');
     symlinkSync(root, linked);
